@@ -314,7 +314,7 @@ Each step is also checked **in the running application**, driven with real keybo
 - `reasoning_content` is not sent back to servers that do not use `reasoning_details`: a reasoning model that requires it would refuse to go on after a tool call.
 - The model list of OpenRouter (900 KB) is read again at each message in automatic mode. The "online" state of a remote provider may be 10 minutes old.
 - Secrets are only recognised by file name: a key written in an ordinary code file is read, and found by the search, without a question. Configuration files that are often ordinary (`appsettings.json`, `application.properties`, `database.yml`…) are not protected. A secret read with agreement stays in clear in `data.db` and the exports. If the model quotes it in an answer, that answer is sent to any server chosen next in the session.
-- A hard link to a secret file is not recognised (the current tools cannot create one).
+- A hard link to a secret file is not recognised. A command you allow could create one.
 - `search_code` stops after 20 s: on a very large folder never read before, the result may be incomplete (the model is told).
 - `read_file` only reads UTF-8 (neither Windows-1252 nor UTF-16).
 - OpenAI-compatible server that declares nothing (DeepInfra, llama.cpp, vLLM…): no tool is offered until the user sets it for the model.

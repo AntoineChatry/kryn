@@ -1,4 +1,4 @@
-//! Terminals of the user: a shell in a Windows pseudo console (docs/DESIGN.md §4.7).
+//! Terminals of the user: a shell in a Windows pseudo console (docs/DESIGN.md §4.3).
 //!
 //! The agent has no access to them. They have the rights and the environment of the user,
 //! like any terminal. The shell and the programs attached to its console end with the

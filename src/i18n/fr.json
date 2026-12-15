@@ -165,6 +165,7 @@
     "keyStored": "Enregistrée dans le Gestionnaire d'identification Windows (jamais réaffichée).",
     "keyNoneOllama": "Aucune (non requise pour un serveur Ollama local).",
     "keyNone": "Aucune (les serveurs locaux n'en demandent généralement pas).",
+    "keyWillBeDeleted": "Autre serveur : la clé API enregistrée sera effacée à l'enregistrement. Ressaisissez-la si elle y est toujours valable.",
     "replaceKey": "Remplacer la clé…",
     "enterKey": "Saisir une clé…",
     "connection": "Connexion",

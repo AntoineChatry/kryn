@@ -61,12 +61,16 @@ function RuntimeDot({ provider }: { provider: ProviderConfig }) {
   return <span className={cn("inline-block size-2 shrink-0 rounded-full", tone)} title={title} />;
 }
 
+const origin = (url: string) => (URL.canParse(url.trim()) ? new URL(url.trim()).origin : null);
+
 function ProviderForm({
   initial,
+  hasSecret = false,
   onSaved,
   onCancel,
 }: {
   initial: ProviderInput;
+  hasSecret?: boolean;
   onSaved(p: ProviderConfig): void;
   onCancel?: () => void;
 }) {
@@ -144,6 +148,9 @@ function ProviderForm({
             ? t("providers.ollamaAddressHint")
             : t("providers.openaiAddressHint")}
         </span>
+        {hasSecret && origin(form.baseUrl) !== null && origin(form.baseUrl) !== origin(initial.baseUrl) && (
+          <span className="text-xs text-warn">{t("providers.keyWillBeDeleted")}</span>
+        )}
       </div>
       {error && <p className="col-span-2 text-destructive select-text">{error}</p>}
       <div className="col-span-2 flex gap-2">
@@ -421,7 +428,7 @@ function ProviderDetail({ provider, onDeleted }: { provider: ProviderConfig; onD
           <span className={cn(label, "w-[140px] shrink-0")}>{t("providers.connection")}</span>
           <HealthLine id={provider.id} />
         </div>
-        <ProviderForm key={JSON.stringify({ ...initial, enabled: null })} initial={initial} onSaved={() => undefined} />
+        <ProviderForm key={JSON.stringify({ ...initial, enabled: null })} initial={initial} hasSecret={provider.hasSecret} onSaved={() => undefined} />
         <SecretSection provider={provider} />
         {error && <p className="px-3 pb-3 text-destructive select-text">{error}</p>}
       </SectionCard>

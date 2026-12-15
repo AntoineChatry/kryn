@@ -130,7 +130,18 @@ pub fn check_enabled(p: &ProviderConfig) -> Result<()> {
     )))
 }
 
+/// Protocol, host and port: what an API key is given to.
+fn same_server(a: &str, b: &str) -> bool {
+    match (reqwest::Url::parse(a), reqwest::Url::parse(b)) {
+        (Ok(a), Ok(b)) => a.origin() == b.origin(),
+        _ => false,
+    }
+}
+
 /// Creates or updates a provider. Names are unique (case-insensitive).
+///
+/// A key is never sent to another server than the one it was entered for: when the address
+/// moves to another one, the reference is cleared and the caller removes the stored secret.
 pub fn upsert(db: &Db, input: &ProviderInput) -> Result<ProviderConfig> {
     let name = input.name.trim();
     if name.is_empty() {
@@ -163,17 +174,24 @@ pub fn upsert(db: &Db, input: &ProviderInput) -> Result<ProviderConfig> {
             (kind, name, &base_url, enabled),
             from_row,
         )?,
-        Some(id) => conn
-            .query_row(
+        Some(id) => {
+            let missing = || CoreError::NotFound(format!("Provider {id} not found."));
+            let current: String = conn
+                .query_row("SELECT base_url FROM providers WHERE id = ?1", [id], |r| r.get(0))
+                .optional()?
+                .ok_or_else(missing)?;
+            conn.query_row(
                 &format!(
-                    "UPDATE providers SET kind = ?1, name = ?2, base_url = ?3, enabled = ?4
+                    "UPDATE providers SET kind = ?1, name = ?2, base_url = ?3, enabled = ?4,
+                            secret_ref = CASE WHEN ?6 THEN secret_ref END
                      WHERE id = ?5 RETURNING {COLUMNS}"
                 ),
-                (kind, name, &base_url, enabled, id),
+                (kind, name, &base_url, enabled, id, same_server(&current, &base_url)),
                 from_row,
             )
             .optional()?
-            .ok_or_else(|| CoreError::NotFound(format!("Provider {id} not found.")))?,
+            .ok_or_else(missing)?
+        }
     };
     Ok(row)
 }
@@ -272,6 +290,34 @@ mod tests {
         let mut i = input("x", "http://h:1");
         i.id = Some(42);
         assert_eq!(upsert(&st.config, &i).unwrap_err().code(), "not_found");
+    }
+
+    #[test]
+    fn the_key_does_not_follow_to_another_server() {
+        let (_t, st) = setup();
+        let id = upsert(&st.config, &input("x", "https://api.example.com/v1")).unwrap().id;
+        let kept = |url: &str| {
+            let mut i = input("x", "https://api.example.com/v1");
+            i.id = Some(id);
+            upsert(&st.config, &i).unwrap();
+            set_secret_ref(&st.config, id, Some("provider:1")).unwrap();
+            i.base_url = url.into();
+            let p = upsert(&st.config, &i).unwrap();
+            assert_eq!(p.has_secret, get(&st.config, id).unwrap().has_secret);
+            p.has_secret
+        };
+        for same in ["https://api.example.com/v1", "https://API.example.com:443/v2/"] {
+            assert!(kept(same), "{same}");
+        }
+        for other in [
+            "http://api.example.com/v1",
+            "https://api.example.com:8443/v1",
+            "https://api.example.com.evil.test/v1",
+            "https://api.example.com@evil.test/v1",
+            "https://example.com/v1",
+        ] {
+            assert!(!kept(other), "{other}");
+        }
     }
 
     #[test]

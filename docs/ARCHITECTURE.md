@@ -158,7 +158,7 @@ Native dialogs and Explorer go through `tauri-plugin-dialog` and `tauri-plugin-o
 
 - Two API families (`ProviderKind`): `ollama` (native API) and `openai` (OpenAI-compatible: LM Studio, llama.cpp, vLLM, OpenRouter…). No provider is created automatically.
 - **On or off**: all providers stay registered, only those turned on are contacted and offered in sessions. A message to a provider turned off is refused. Its test and model list are only asked if the user clicks.
-- API keys: Windows Credential Manager through `keyring-core` + `windows-native-keyring-store` (entry `provider:<id>.dev.localpilot.app`). `config.db` only holds the reference; the key is never sent to the frontend. It is sent to the server as `Authorization: Bearer`.
+- API keys: Windows Credential Manager through `keyring-core` + `windows-native-keyring-store` (entry `provider:<id>.dev.localpilot.app`). `config.db` only holds the reference; the key is never sent to the frontend. It is sent to the server as `Authorization: Bearer`. When the address of a provider moves to another server (protocol, host or port), its key is deleted: it must be entered again.
 - HTTP: `reqwest` 0.13 with `native-tls` (SChannel, Windows certificate store; the default rustls would compile aws-lc), no system proxy. 3 s to connect, 10 s per metadata request.
 - **Ollama**: test = `/api/version` + `/api/tags`; models = `/api/tags`, then `/api/show` per model (capabilities `completion`/`tools`/`vision`/`embedding`, `*.context_length`) and `/api/ps` (loaded, `size_vram`). A model refused by `/api/show` (for example a retired cloud model) stays listed with a note.
 - **OpenAI-compatible**: the list is that of `{base}/models` (ids accepted by the API). If `{root}/api/v1/models` answers (LM Studio), it adds type (`llm`/`embedding`), context, capabilities (`vision`, `trained_for_tool_use`), size, loaded state. OpenRouter and DeepInfra describe their models in `/models`. Otherwise only ids are known and the interface shows "—".
@@ -292,7 +292,6 @@ Each step is also checked **in the running application**, driven with real keybo
 - No button to undo an accepted change (step 2.7): use Git or the editor.
 - Replacing a file loses its own permissions (those of the folder apply), its NTFS streams and its hard links. A race of a few milliseconds remains between the last comparison and the rename.
 - What the model writes in a secret file stays in the arguments of the call, so in `data.db` and the exports.
-- If the address of a provider is changed, its API key is kept and sent to the new address.
 - OpenRouter, DeepInfra and Refuseless were never tried with a real key: only the public model lists of OpenRouter and DeepInfra were read, conversations were tried on simulated servers. Without a key, `/models` of Refuseless answers with a Cloudflare check.
 - With a remote provider, everything the agent reads in the project is sent to it (secret files still need an agreement).
 - `reasoning_content` is not sent back to servers that do not use `reasoning_details`: a reasoning model that requires it would refuse to go on after a tool call.

@@ -167,6 +167,7 @@
     "keyNone": "None (local servers usually ask for none).",
     "replaceKey": "Replace the key…",
     "enterKey": "Enter a key…",
+    "keyWillBeDeleted": "Another server: the stored API key will be deleted when you save. Enter it again if it is still valid there.",
     "connection": "Connection",
     "notTested": "Not tested yet.",
     "testing": "Testing…",

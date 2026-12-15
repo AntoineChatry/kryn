@@ -17,7 +17,18 @@ pub async fn providers_upsert(
     state: State<'_, AppState>,
     input: ProviderInput,
 ) -> Result<ProviderConfig> {
-    let saved = with_storage(&state, move |s| providers::upsert(&s.config, &input)).await?;
+    let saved = with_storage(&state, move |s| {
+        let key = match input.id {
+            Some(id) => providers::get(&s.config, id)?.secret_ref,
+            None => None,
+        };
+        let saved = providers::upsert(&s.config, &input)?;
+        if let Some(r) = key.filter(|_| !saved.has_secret) {
+            secrets::delete(&r)?;
+        }
+        Ok(saved)
+    })
+    .await?;
     state.remote_runtime()?.forget();
     Ok(saved)
 }

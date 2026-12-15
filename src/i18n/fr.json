@@ -428,5 +428,15 @@
     "noVram": "Ce serveur ne communique pas la VRAM.",
     "notLoaded": "Modèle non chargé actuellement.",
     "noGpu": "Aucun serveur ne fournit l'utilisation GPU."
+  },
+  "terminals": {
+    "name": "Terminal {{number}}",
+    "new": "Nouveau terminal",
+    "close": "Fermer le terminal et ses programmes",
+    "show": "Afficher le terminal",
+    "hide": "Masquer le terminal",
+    "toggle": "Afficher ou masquer le terminal",
+    "home": "Votre dossier utilisateur",
+    "ended": "terminé avec le code {{code}}"
   }
 }

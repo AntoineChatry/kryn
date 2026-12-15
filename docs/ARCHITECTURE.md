@@ -3,14 +3,14 @@
 This document describes **what is implemented**. The target and the reasons are in
 [DESIGN.md](DESIGN.md). Updated at every step.
 
-**Last finished step: MVP 2, step 2.4 (commands run by the agent with the agreement of the user).**
+**Last finished step: MVP 2, step 2.5 (terminals of the user).**
 
 ## Frontend
 
 | File | Role |
 |---|---|
 | `src/App.tsx` | Startup: `app_status`, loading of the `ui.*` settings, projects and providers, then the shell; listens to `lp://session` events; refreshes the runtime state every 30 s and at the end of each answer |
-| `src/components/layout/AppShell.tsx` | Horizontal `Group` (`react-resizable-panels` v4): sidebar in pixels (240 by default, 180–360, 48 when collapsed) + central area. Shortcuts |
+| `src/components/layout/AppShell.tsx` | Horizontal `Group` (`react-resizable-panels` v4): sidebar in pixels (240 by default, 180–360, 48 when collapsed) + central area, itself above the bottom panel. Shortcuts |
 | `src/components/layout/Sidebar.tsx`, `TopBar.tsx` | Navigation, state of the providers turned on (reachable, loaded models, VRAM) and "Current project" card at the bottom of the sidebar, top bar (current project and branch) |
 | `src/features/dashboard/DashboardPage.tsx` | Active sessions (generating an answer, all projects; live duration; click = open the session), recent projects (last 5 opened), model servers (reachable, loaded models, VRAM, loaded context), recent activity (`events` journal) |
 | `src/features/projects/ProjectsPage.tsx` | Project list (name, path, git state, last opening), details and actions, confirmation before removal |
@@ -21,7 +21,9 @@ This document describes **what is implemented**. The target and the reasons are 
 | `src/features/sessions/SessionsPage.tsx` | Agent workspace: nested `Group` (session list 230 px, conversation, inspector 300 px; layout kept in `ui.layout.workspace`), session creation (model choice, last choice kept in `ui.lastModel`), confirmed deletion |
 | `src/features/sessions/Conversation.tsx` | Header (title that can be renamed, status, model picker), messages (Markdown, collapsible reasoning, tool calls, errors, stops, metrics), input area (Enter sends, Shift+Enter adds a line, attached files, Stop) |
 | `src/features/sessions/ToolCallView.tsx`, `DiffView.tsx` | A tool call: state, arguments, result, question to the user; diff of a proposed change |
-| `src/features/sessions/AgentTerminal.tsx` | Bottom panel "Agent commands", read-only: what the agent ran in the session and its output, live. It appears with the first command; a button in the header hides it |
+| `src/features/terminal/BottomPanel.tsx`, `src/stores/terminals.ts` | Bottom panel, on every screen: tab of the agent commands (Sessions screen) and one tab per terminal of the user |
+| `src/features/terminal/terminal.ts`, `src/lib/batch.ts` | One terminal (xterm.js) and its link with the shell, kept outside React so that changing tab or screen loses nothing; calls sent one at a time, in order |
+| `src/features/sessions/AgentTerminal.tsx` | Tab "Agent commands", read-only: what the agent ran in the session and its output, live. It appears with the first command; a button in the header of the session shows or hides it |
 | `src/features/sessions/Inspector.tsx` | Context tab (project instructions, attached files, maximum and loaded context) and Details tab (model, provider, duration, tokens, throughput and its source, VRAM), which says when the server does not give a value |
 | `src/features/sessions/ModelPicker.tsx`, `useChatModels.ts` | Model picker grouped by provider turned on (chat or unknown models, loaded models marked) |
 | `src/stores/sessions.ts`, `session-messages.ts` | Session state (zustand): list of the current project, messages per session, deltas applied with a check of positions (reload from the database on a gap) |
@@ -57,20 +59,20 @@ Top bar: current project and branch (or "No project open"), title of the view, r
 | Panel proportions | `config.db` → `ui.layout.main` (`{ panelId: % }`, `requestedLayout` of the library) |
 | Current project | `config.db` → `ui.currentProject` (id; ignored at startup if the project is gone) |
 | Last open width of the sidebar | `config.db` → `ui.sidebar.width` (px): the library only remembers the size before collapsing in memory |
-| Panel of the agent commands | `config.db` → `ui.terminal.open`, `ui.terminal.height` (px) |
+| Bottom panel | `config.db` → `ui.terminal.open`, `ui.terminal.height` (px) |
 | Size, position, maximised state of the window | `.window-state.json` in the data folder (official plugin `tauri-plugin-window-state`, saved on close) |
 
 Density only changes the Tailwind spacing variable (`--spacing`: 0.2 rem in compact, 0.25 rem in comfortable).
 
 ### Shortcuts
 
-`Ctrl+B`: show or hide the sidebar · `Ctrl+1`: Dashboard · `Ctrl+2`: Projects · `Ctrl+3`: Sessions · `Ctrl+4`: Providers · `Ctrl+,`: Settings.
+`Ctrl+\`` (the key left of `1`, `Ctrl+²` on a French keyboard): show or hide the bottom panel · `Ctrl+B`: show or hide the sidebar · `Ctrl+1`: Dashboard · `Ctrl+2`: Projects · `Ctrl+3`: Sessions · `Ctrl+4`: Providers · `Ctrl+,`: Settings. While typing in a terminal, only the first one is for LocalPilot.
 
 ## Crates
 
 | Crate | Role |
 |---|---|
-| `crates/localpilot-core` | Business logic, no Tauri dependency. Modules: `error`, `storage`, `projects`, `git`, `providers` (configuration), `secrets` (Credential Manager), `llm` (Ollama and OpenAI-compatible clients, streaming chat), `sessions` (sessions, messages, turn, project instructions), `model_params` (generation parameters per model), `session_export` (Markdown, JSON), `paths` (checks of the paths given by a model), `permissions` (`decide`), `sensitive` (secret files, masking of `.env`), `tools`, `process` (running a program and stopping all it started), `tool_calls` (decision, execution and journal of calls), `diff` |
+| `crates/localpilot-core` | Business logic, no Tauri dependency. Modules: `error`, `storage`, `projects`, `git`, `providers` (configuration), `secrets` (Credential Manager), `llm` (Ollama and OpenAI-compatible clients, streaming chat), `sessions` (sessions, messages, turn, project instructions), `model_params` (generation parameters per model), `session_export` (Markdown, JSON), `paths` (checks of the paths given by a model), `permissions` (`decide`), `sensitive` (secret files, masking of `.env`), `tools`, `process` (running a program and stopping all it started), `terminal` (shells of the user in a pseudo console), `tool_calls` (decision, execution and journal of calls), `diff` |
 | `src-tauri` | Shell: `state.rs` (shared state), `commands/*` (IPC) |
 
 ## Storage (`localpilot-core::storage`)
@@ -141,6 +143,10 @@ If the storage cannot be opened, the application still starts: `app_status.stora
 | `sessions_pick_attachments` | `startDir, title` | `{ files: AttachmentMeta[], errors: string[] }` (native multiple picker, files checked) |
 | `project_instructions` | `projectId` | `{ path, exists, content, truncated }` |
 | `project_instructions_edit` | `projectId` | same; creates `.localpilot/INSTRUCTIONS.md` from a template if missing (**never overwrites**), then opens it in the default editor |
+| `terminal_open` | `projectId \| null, size {cols, rows}, channel` | `{ id, windowsBuild }`; the output arrives on the channel as bytes, then `{ exitCode }` |
+| `terminal_write`, `terminal_resize` | `id, text` / `id, size` | — |
+| `terminal_seen` | `id, bytes` | — (this much output was displayed, see "Terminals") |
+| `terminal_close`, `terminal_close_all` | `id` / — | — (ends the shell and the programs of its console) |
 | `open_external` | `url` | — (system browser; http(s) only) |
 
 Events `lp://session` (`SessionEvent`, field `type`): `status {sessionId, status}`, `message {sessionId, message}` (message created or finished, or tool call changed; the message holds its `toolCalls`), `delta {sessionId, messageId, textOffset, text, reasoningOffset, reasoning}` (positions in UTF-16 units, those of JavaScript strings), `output {sessionId, callId, text}` (all the output kept so far of a command in progress, at most 20 KB, every 200 ms), `failed {sessionId, error}` (storage error during a turn).
@@ -263,13 +269,24 @@ OpenRouter asks to give back the `reasoning_details` blocks with the tool call t
 - **Protocols**: Ollama sends each call whole (`message.tool_calls`, result as `role: tool` + `tool_name`); OpenAI-compatible sends the arguments in pieces marked by `index` (result as `role: tool` + `tool_call_id`).
 - **Prompt injection**: the system prompt asks to treat results as data. This is a mitigation; the barrier is `decide`, which does not depend on the text of the model.
 
+## Terminals
+
+`terminal.rs`: one Windows pseudo console (ConPTY) per tab, with PowerShell 7 (`pwsh.exe` in `PATH`), otherwise the PowerShell of Windows.
+
+- **Separate from the agent**: no tool reads or writes in them. They have the rights and the whole environment of the user, secret variables included, like any terminal.
+- **Folder**: that of the current project, otherwise that of the user. The interface gives the id of a project, not a path.
+- **End**: `exit` closes the tab; another exit code keeps it, to read the last messages. Closing the tab, reloading the interface, closing LocalPilot or a crash of it ends the shell and the programs of its console. A program with its own window goes on.
+- **Long outputs**: reading stops at 256 KB not displayed yet (`terminal_seen` tells what was). The program then waits, memory does not grow, and Ctrl+C acts at once.
+- **Ctrl+C**: Windows passes "ignore Ctrl+C" from a program to those it starts. This state is removed before starting a shell, otherwise nothing could be stopped when LocalPilot was itself started by such a program.
+- **Copy and paste**: Ctrl+C copies if text is selected, otherwise it goes to the program; Ctrl+V pastes. Links hidden behind a text only open if they are http(s).
+
 ## Tests
 
 `npm run check` = TypeScript check + `vitest run` + `cargo clippy -D warnings` + `cargo test`.
 
-Frontend tests (vitest, 40): commands shown with their arguments clearly separated, exit code; translations (see "Languages"); summary of tool arguments; parameter form (empty fields, decimal comma, integers, `num_ctx` for Ollama only, round trip); durations; settings cache (loading by prefix, grouped writes, immediate sending, deletion of a pending write, errors reported); event labels, relative time, git summary, sizes and contexts; application of deltas (UTF-16 positions, gap detected, input not modified).
+Frontend tests (vitest, 42): calls sent in order, one at a time; commands shown with their arguments clearly separated, exit code; translations (see "Languages"); summary of tool arguments; parameter form (empty fields, decimal comma, integers, `num_ctx` for Ollama only, round trip); durations; settings cache (loading by prefix, grouped writes, immediate sending, deletion of a pending write, errors reported); event labels, relative time, git summary, sizes and contexts; application of deltas (UTF-16 positions, gap detected, input not modified).
 
-Core tests (140):
+Core tests (144):
 - migrations: empty database, idempotence and increment, rollback of a failure, refusal of a future version;
 - opening: two separate files, pragmas, reopening; settings and events;
 - projects: adding, duplicate (case ignored), missing folder or file refused, order, removal without touching the disk, journal;
@@ -285,6 +302,7 @@ Core tests (140):
 - permissions: complete table level × risk × target, allowed commands compared whole;
 - tools: invalid calls refused with a reason, declared schema matching the implementation, limits, encodings, line endings, regular expressions, junctions;
 - commands (real processes): program found in `PATH` or in the project, trap in the current folder, exit code, time limit, stop, processes left in the background, encodings, bounded output, secret variables, agreement for the session, output kept from another server;
+- terminals (real shells): typing, accents, size, exit code, closing with the running programs, endless output paused then stopped by Ctrl+C;
 - secret files: names recognised and not recognised, masking without any value;
 - confirmations: each answer, memory limited to the file and the session, impossible choice refused, double answer, stop while waiting;
 - tool calls: real recorded streams assembled, cut arguments, format of each API, complete loop, stop after 25 answers, stop by the user, failure of a database write.
@@ -293,7 +311,8 @@ Each step is also checked **in the running application**, driven with real keybo
 
 ## Known limitations
 
-- Nothing can be typed in the commands of the agent: a program that asks a question gets no answer. The terminal of the user comes in step 2.5.
+- Nothing can be typed in the commands of the agent: a program that asks a question gets no answer. Run it in a terminal instead.
+- Terminals: PowerShell only (type `cmd` or `bash` to get another one); tabs and their content are not restored after a restart; the environment is that of LocalPilot when it started; no search, no clickable plain addresses. Pasting several lines runs them at once, without a warning.
 - A command has the rights of the user, network included. Only processes it starts itself are stopped: not what it asks a service to run (Docker, WSL, scheduled tasks).
 - The output of a command in progress is not stored: it is lost if LocalPilot stops suddenly. Programs that write neither UTF-8 nor the OEM code page show wrong accents.
 - Secret variables are recognised by usual names and forms only. A tool that needs one of them fails.

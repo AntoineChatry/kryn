@@ -1,0 +1,188 @@
+import { FitAddon } from "@xterm/addon-fit";
+import { Terminal as Xterm, type ITheme } from "@xterm/xterm";
+import "@xterm/xterm/css/xterm.css";
+import { t } from "@/i18n";
+import { batch } from "@/lib/batch";
+import { errorMessage, ipc } from "@/lib/ipc";
+import { TOGGLE_TERMINAL } from "@/lib/shortcuts";
+
+const FONT = '"JetBrains Mono Variable", monospace';
+
+/** Palette of the interface (globals.css), completed for the 16 colours of a terminal. */
+const THEME: ITheme = {
+  background: "#08111d",
+  foreground: "#e6ebf2",
+  cursor: "#e6ebf2",
+  cursorAccent: "#08111d",
+  selectionBackground: "#2f74f066",
+  black: "#1b2638",
+  red: "#ef5a6f",
+  green: "#22c08e",
+  yellow: "#f2c744",
+  blue: "#4a8cf5",
+  magenta: "#b98cf2",
+  cyan: "#45c4d6",
+  white: "#c9d2e0",
+  brightBlack: "#8b98af",
+  brightRed: "#ff8091",
+  brightGreen: "#4fdcb0",
+  brightYellow: "#ffdd70",
+  brightBlue: "#7fb0ff",
+  brightMagenta: "#d2b0ff",
+  brightCyan: "#7be0ee",
+  brightWhite: "#ffffff",
+};
+
+/**
+ * One terminal: the display and its link with the shell. It lives outside React, so that
+ * changing tab or screen keeps its content.
+ */
+export class Terminal {
+  private readonly element = document.createElement("div");
+  private readonly xterm: Xterm;
+  private readonly fit = new FitAddon();
+  /** `null` before the shell starts and after it has ended. */
+  private id: number | null = null;
+  private state: "new" | "started" | "ended" | "closed" = "new";
+
+  constructor(
+    private readonly projectId: number | null,
+    private readonly onExit: (code: number) => void,
+  ) {
+    this.element.className = "h-full w-full";
+    this.xterm = new Xterm({
+      fontFamily: FONT,
+      fontSize: 12,
+      cursorBlink: true,
+      scrollback: 5000,
+      theme: THEME,
+      // Links hidden behind a text (OSC 8): http(s) only, checked by the backend.
+      linkHandler: { activate: (_, url) => void ipc.openExternal(url).catch(() => {}) },
+    });
+    this.xterm.loadAddon(this.fit);
+    this.xterm.attachCustomKeyEventHandler((e) => this.isForShell(e));
+  }
+
+  /** Shows the terminal in `host`; the first time, starts the shell. */
+  async attach(host: HTMLElement) {
+    host.append(this.element);
+    if (this.state !== "new") {
+      this.resize();
+      return;
+    }
+    this.state = "started";
+    // The size of the characters is measured once: the font has to be there.
+    await document.fonts.load(`12px ${FONT}`).catch(() => {});
+    if (this.isClosed()) return;
+    this.xterm.open(this.element);
+    this.fit.fit();
+    this.xterm.focus();
+    await this.start();
+  }
+
+  detach() {
+    this.element.remove();
+  }
+
+  focus() {
+    this.xterm.focus();
+  }
+
+  resize() {
+    // Hidden or not opened yet: nothing to measure.
+    if (this.xterm.element && this.element.clientHeight > 0) this.fit.fit();
+  }
+
+  close() {
+    this.state = "closed";
+    if (this.id !== null) void ipc.terminalClose(this.id);
+    this.id = null;
+    this.element.remove();
+    this.xterm.dispose();
+  }
+
+  // A method, as TypeScript believes that the state does not change during an `await`.
+  private isClosed() {
+    return this.state === "closed";
+  }
+
+  private hasEnded() {
+    return this.state === "ended" || this.isClosed();
+  }
+
+  private async start() {
+    const seen = batch<number>(
+      (a, b) => a + b,
+      async (bytes) => this.id !== null && ipc.terminalSeen(this.id, bytes),
+    );
+    let early = 0;
+    const type = batch<string>(
+      (a, b) => a + b,
+      async (text) => this.id !== null && ipc.terminalWrite(this.id, text),
+    );
+    // What is typed while the shell starts is kept for it.
+    let typed = "";
+    this.xterm.onData((text) => {
+      if (this.id === null) typed += text;
+      else type(text);
+    });
+    const size = { cols: this.xterm.cols, rows: this.xterm.rows };
+    try {
+      const opened = await ipc.terminalOpen(this.projectId, size, (m) => {
+        if (this.isClosed()) return;
+        if (m instanceof ArrayBuffer) {
+          this.xterm.write(new Uint8Array(m), () => {
+            // The first output may come before the id.
+            if (this.id === null) early += m.byteLength;
+            else seen(m.byteLength);
+          });
+        } else {
+          this.state = "ended";
+          if (this.id !== null) void ipc.terminalClose(this.id);
+          this.id = null;
+          this.notice(t("terminals.ended", { code: m.exitCode }));
+          this.onExit(m.exitCode);
+        }
+      });
+      if (this.hasEnded()) {
+        void ipc.terminalClose(opened.id);
+        return;
+      }
+      this.id = opened.id;
+      this.xterm.options.windowsPty = { backend: "conpty", buildNumber: opened.windowsBuild };
+      if (early > 0) seen(early);
+      if (typed) type(typed);
+    } catch (e) {
+      if (!this.isClosed()) this.notice(errorMessage(e));
+      return;
+    }
+    const resize = batch<{ cols: number; rows: number }>(
+      (_, last) => last,
+      async (s) => this.id !== null && ipc.terminalResize(this.id, s),
+    );
+    this.xterm.onResize(resize);
+    // The panel may have changed while the shell was starting.
+    if (this.xterm.cols !== size.cols || this.xterm.rows !== size.rows) {
+      resize({ cols: this.xterm.cols, rows: this.xterm.rows });
+    }
+  }
+
+  private notice(text: string) {
+    this.xterm.write(`\r\n\x1b[90m[${text}]\x1b[0m\r\n`);
+  }
+
+  /** Copy and paste are left to the browser, the rest goes to the shell. */
+  private isForShell(e: KeyboardEvent) {
+    if (TOGGLE_TERMINAL.match(e)) return false;
+    if (e.ctrlKey && !e.altKey && !e.shiftKey) {
+      const key = e.key.toLowerCase();
+      if (key === "v") return false;
+      if (key === "c" && this.xterm.hasSelection()) {
+        // Once copied, the next Ctrl+C stops the program.
+        if (e.type === "keydown") setTimeout(() => this.xterm.clearSelection());
+        return false;
+      }
+    }
+    return true;
+  }
+}

@@ -47,7 +47,7 @@ Published versions, checked on crates.io and npm on 2026-12-15:
 | `rusqlite` (feature `bundled`) | 0.44 | Stable, active |
 | `reqwest` | 0.13 | Stable |
 | `tokio`, `tokio-util` (CancellationToken) | 1.x / 0.7 | Stable |
-| `portable-pty` | 0.9.0 | Last published in 02/2025. Widely used, relies on ConPTY. Risk R7 |
+| `portable-pty` | 0.9.0 | Last published in 02/2025. Not used in the end, see §4.3 |
 | `keyring-core` + `windows-native-keyring-store` | 1.1 | Windows Credential Manager; what the `keyring` README recommends for an application |
 | `ignore` (walker that respects `.gitignore`) | 0.4.35 | Active |
 | `similar` (diff) | 3.3 | Active |
@@ -182,7 +182,7 @@ localpilot/
 | HTTP | `reqwest` (stream) | NDJSON (Ollama) and SSE (OpenAI-compatible) streaming. The SSE parser is written by hand (simple format) |
 | Cancellation | `tokio_util::sync::CancellationToken` | Stops generation, tools and tasks |
 | Git | `git` command line (D2) | `git2` (libgit2): C build, partial worktrees, behaviour different from git (hooks, filters, longpaths). `gix`: writing is incomplete (commit, worktree add) |
-| User terminal | `portable-pty` (ConPTY) + `@xterm/xterm` | De facto standard. R7 covers the maintenance risk |
+| User terminal | ConPTY through `windows-sys` + `@xterm/xterm` | `portable-pty` was planned: it looks for a `conpty.dll` by its name alone, so possibly in the current folder or in `PATH`, and is rarely maintained. The few calls needed are written directly |
 | Agent commands | `std::process` without a shell by default (program + arguments), Job Object, timeout, capped output | Required control. The user terminal and agent execution are **separate** |
 | Secrets | `keyring-core` + `windows-native-keyring-store` (Credential Manager) | The database only holds a reference (`secret_ref`) |
 | Code search | `ignore` + `regex` | Respects `.gitignore`. No dependency on `rg.exe` |
@@ -548,18 +548,19 @@ Each step ends with: green tests, manual check, update of `ARCHITECTURE.md` and 
 | 1.5 | Chat sessions: streaming, stop, persistence, history, Markdown + Shiki, text attachments |
 | 1.6 | Model parameters, default model, Dashboard (only sections with real data), export and deletion of a session |
 
-**MVP 2: coding agent**: 2.1 tool framework + `decide()` (done); 2.2 file tools + search (done); 2.3 proposed writes + diff + accept/refuse (done); remote providers and translations (done, added on 2026-12-15); 2.4 `run_command` (Job Object, timeout) + "agent" terminal (done); external agents (moved forward, see §11); 2.5 user PTY terminal with tabs; 2.6 Git (status, diff, log, branch, confirmed commit); 2.7 Context, Files, Changes, Tools and Details tabs.
+**MVP 2: coding agent**: 2.1 tool framework + `decide()` (done); 2.2 file tools + search (done); 2.3 proposed writes + diff + accept/refuse (done); remote providers and translations (done, added on 2026-12-15); 2.4 `run_command` (Job Object, timeout) + "agent" terminal (done); external agents (paused, see §11); 2.5 user PTY terminal with tabs (done); 2.6 Git (status, diff, log, branch, confirmed commit); 2.7 Context, Files, Changes, Tools and Details tabs.
 
 Points raised by impact analysis:
 - **2.2**: done. Reading a secret file needs the agreement of the user at every level (once, for the session, names of the variables only, refusal). The confirmation mechanism, planned for 2.3, was therefore built here.
 - **2.3**: done (see ARCHITECTURE). Decisions: two tools (`edit_file`, `write_file`), waiting at each change, whole file, no agreement "for the session"; ReadOnly or Confirm level per session, Autonomous postponed to 3.2; versions before and after kept, undo button in 2.7; diff computed in Rust (`similar`). Deletion and renaming: not planned.
 - **2.4**: done (see ARCHITECTURE). Decisions: no shell; agreement once or for the session, compared whole (`decide` too: allowing "cargo test" by prefix would allow `cargo test --config …`, which runs anything). The list of allowed commands per project (§5.4, §5.6) only serves the Autonomous level: postponed to 3.2, and not to be read from the `project.toml` of a cloned repository.
+- **2.5**: done (see ARCHITECTURE). Decisions: one shell, PowerShell 7 or the one of Windows; tabs not restored after a restart; one bottom panel, on all screens, shared with the commands of the agent.
 - **2.6**: `git diff` may run `diff.external` and `textconv`: disable them.
 - **3.2**: `decide` allows Autonomous writes on any ordinary file: require a worktree.
 
 **MVP 3: multi-agent**: 3.1 agents CRUD + 6 presets; 3.2 worktrees per session; 3.3 parallel sessions + concurrency limit per provider; 3.4 plans and tasks (DAG, human approval); 3.5 Reviewer on worktree diffs, comparison per agent, confirmed merge.
 
-**MVP 4: extensibility**: 4.1 MCP stdio client (`rmcp`) with start, stop, exposed tools, activation per agent and Execute risk by default; 4.2 ACP client (moved forward, see §11); 4.3 routing by type of task, with visible switches; 4.4 OpenAI, Anthropic and Google connectors (official API key only); 4.5 monitoring (provider metrics, `sysinfo`, optional PDH GPU) and Logs screen.
+**MVP 4: extensibility**: 4.1 MCP stdio client (`rmcp`) with start, stop, exposed tools, activation per agent and Execute risk by default; 4.2 ACP client (paused, see §11); 4.3 routing by type of task, with visible switches; 4.4 OpenAI, Anthropic and Google connectors (official API key only); 4.5 monitoring (provider metrics, `sysinfo`, optional PDH GPU) and Logs screen.
 
 ---
 
@@ -573,7 +574,7 @@ Points raised by impact analysis:
 | R4 | False sense of security (no sandbox) | Medium | High | Explicit notice in the interface, Ask by default, Critical always confirmed, Job Objects, filtered environment |
 | R5 | Prompt injection through files or MCP | High | High | Permissions independent from the text of the model, MCP untrusted by default, delimited data |
 | R6 | Diverging APIs (Ollama, LM Studio and OpenAI-compatible evolve) | Medium | Medium | Tolerant parsers (optional fields), fixtures of real answers, version shown by the connection test |
-| R7 | `portable-pty` rarely published since 02/2025 | Low | Medium | Isolated code; possible fallback on ConPTY through `windows-sys` |
+| R7 | ConPTY called directly (own unsafe code) | Low | Medium | Isolated in `terminal.rs`, tested with real shells |
 | R8 | Long paths, antivirus and file locks on Windows | Medium | Medium | `core.longpaths`, worktrees under a short path, retries on `ERROR_SHARING_VIOLATION`, dedicated tests |
 | R9 | Streaming performance in the WebView (re-renders) | Medium | Low | Grouped deltas, virtualisation of long conversations if measured necessary |
 | R10 | Future migration to Tauri 3 | Medium | Medium | Thin Tauri layer (D1), no logic in `src-tauri` |
@@ -614,7 +615,9 @@ Sources: [Claude Code](https://code.claude.com/docs/en/legal-and-compliance), [C
 - DeepInfra (`https://api.deepinfra.com/v1/openai`): `/models` gives the context but not the tools (checked): to be set per model.
 - Refuseless (`https://api.refuseless.com/v1`): tools announced in their documentation. `/models` without a key returns a Cloudflare check: to be tried with a key.
 
-**External agents** (moved forward after step 2.4; ACP client, except Codex, whose documented interface is `codex app-server`). Consequence to show clearly: an external agent reads, writes and runs with **its own** rules. The controls of LocalPilot (secrets, diff, level) only apply to what the agent submits through the protocol.
+**External agents: paused** (decided on 2026-12-15). Driving these agents from another application is allowed under conditions that can change, and the account at risk is that of the user: the benefit is not worth it for now. A connector that cannot be tried with a real account would not be finished either. Instead, the integrated terminal (2.5) lets the user start `claude`, `codex` or another agent themselves, as in any terminal; LocalPilot sends it nothing and sees nothing of what it does. What follows is kept for a possible return.
+
+Planned design: ACP client, except for Codex, whose documented interface is `codex app-server`. Consequence to show clearly: an external agent reads, writes and runs with **its own** rules. The controls of LocalPilot (secrets, diff, level) only apply to what the agent submits through the protocol.
 
 **Codex: what was checked on 2026-12-15** (Codex 0.177.4, Windows 10, its sandbox not set up, no OpenAI account)
 - Codex runs through `app-server` (JSON lines on stdin/stdout) with a local Ollama model and no account.

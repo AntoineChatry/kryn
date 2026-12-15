@@ -6,6 +6,7 @@ import { LANGUAGES, isLanguage, setLanguage, systemLanguage, t } from "@/i18n";
 import { KEYS, settings } from "@/lib/settings";
 import { describeShortcut, SHORTCUTS } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
+import { useTerminals } from "@/stores/terminals";
 import { useUi, type Density } from "@/stores/ui";
 
 const DENSITIES: Density[] = ["compact", "comfortable"];
@@ -57,6 +58,7 @@ export function SettingsPage() {
     await settings.remove(KEYS.workspaceLayout);
     await settings.remove(KEYS.terminalOpen);
     await settings.remove(KEYS.terminalHeight);
+    useTerminals.setState({ open: true });
     bumpLayout();
   };
 

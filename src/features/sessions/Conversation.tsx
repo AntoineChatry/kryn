@@ -16,6 +16,8 @@ import { errorMessage, ipc, type AttachmentMeta, type ExportFormat, type Message
 import { cn } from "@/lib/utils";
 import { useCurrentProject } from "@/stores/projects";
 import { useSessions } from "@/stores/sessions";
+import { AGENT_TAB, useTerminals } from "@/stores/terminals";
+import { useCommands } from "./AgentTerminal";
 import { ModelPicker } from "./ModelPicker";
 import { ToolCallView } from "./ToolCallView";
 import { useSupportsTools } from "./useChatModels";
@@ -287,13 +289,10 @@ function ExportMenu({ session, onDone }: { session: Session; onDone(ok: boolean,
   );
 }
 
-interface Terminal {
-  open: boolean;
-  show(open: boolean): void;
-}
-
-/** `terminal`: `null` as long as the agent ran nothing. */
-export function Conversation({ session, terminal }: { session: Session; terminal: Terminal | null }) {
+export function Conversation({ session }: { session: Session }) {
+  const hasCommands = useCommands(session.id).length > 0;
+  const terminals = useTerminals();
+  const commandsShown = terminals.open && terminals.active === AGENT_TAB;
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const messages = useSessions((s) => s.messages[session.id]);
   const error = useSessions((s) => s.error);
@@ -321,14 +320,17 @@ export function Conversation({ session, terminal }: { session: Session; terminal
             disabled={session.status === "running"}
             onChange={(v) => setModel(session.id, v.providerId, v.model)}
           />
-          {terminal && (
+          {hasCommands && (
             <Button
               variant="ghost"
               size="icon-sm"
-              aria-pressed={terminal.open}
-              title={terminal.open ? t("terminal.hide") : t("terminal.show")}
-              className={cn(terminal.open && "text-primary")}
-              onClick={() => terminal.show(!terminal.open)}
+              aria-pressed={commandsShown}
+              title={commandsShown ? t("terminal.hide") : t("terminal.show")}
+              className={cn(commandsShown && "text-primary")}
+              onClick={() => {
+                terminals.select(AGENT_TAB);
+                terminals.setOpen(!commandsShown);
+              }}
             >
               <SquareTerminal />
             </Button>

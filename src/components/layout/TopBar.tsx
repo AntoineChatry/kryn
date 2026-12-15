@@ -1,6 +1,7 @@
-import { GitBranch, PanelLeft, Settings } from "lucide-react";
+import { GitBranch, PanelBottom, PanelLeft, Settings } from "lucide-react";
 import { StatusPill } from "@/components/ui/status-pill";
 import { t } from "@/i18n";
+import { TOGGLE_TERMINAL } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { useCurrentProject, useProjects } from "@/stores/projects";
 import { useUi } from "@/stores/ui";
@@ -8,7 +9,11 @@ import { useUi } from "@/stores/ui";
 const iconButton =
   "rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground";
 
-export function TopBar({ onToggleSidebar }: { onToggleSidebar(): void }) {
+export function TopBar({ onToggleSidebar, panelShown, onTogglePanel }: {
+  onToggleSidebar(): void;
+  panelShown: boolean;
+  onTogglePanel(): void;
+}) {
   const { view, setView, status, persistError, sidebarCollapsed } = useUi();
   const project = useCurrentProject();
   const git = useProjects((s) => (project ? s.git[project.id] : undefined));
@@ -61,6 +66,15 @@ export function TopBar({ onToggleSidebar }: { onToggleSidebar(): void }) {
           className={cn(iconButton, !sidebarCollapsed && "text-foreground")}
         >
           <PanelLeft className="size-4" strokeWidth={1.75} />
+        </button>
+        <button
+          type="button"
+          onClick={onTogglePanel}
+          aria-pressed={panelShown}
+          title={`${panelShown ? t("terminals.hide") : t("terminals.show")} (${TOGGLE_TERMINAL.keys})`}
+          className={cn(iconButton, panelShown && "text-foreground")}
+        >
+          <PanelBottom className="size-4" strokeWidth={1.75} />
         </button>
         <div className="mx-1 h-4 w-px bg-border" />
         <button

@@ -28,13 +28,16 @@ similar = "3.3.0"
 keyring-core = "1.1"
 windows-native-keyring-store = { version = "1.1", default-features = false }
 # run_command: stops a command with all the processes it started (job objects), decodes
-# the output of console programs.
+# the output of console programs. terminal: pseudo console.
 windows-sys = { version = "0.61", features = [
+    "Wdk_System_SystemServices",
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Security",
+    "Win32_System_Console",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_JobObjects",
+    "Win32_System_SystemInformation",
     "Win32_System_Threading",
 ] }
 

@@ -1,4 +1,3 @@
-import { SquareTerminal, X } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
 import { t } from "@/i18n";
 import type { Message } from "@/lib/ipc";
@@ -14,7 +13,7 @@ export function useCommands(sessionId: number | null) {
 }
 
 /** What the agent ran and what it displayed. Read-only: nothing can be typed here. */
-export function AgentTerminal({ sessionId, onClose }: { sessionId: number; onClose(): void }) {
+export function AgentTerminal({ sessionId }: { sessionId: number }) {
   const commands = useCommands(sessionId);
   const outputs = useSessions((s) => s.outputs);
   const scroller = useRef<HTMLDivElement>(null);
@@ -28,14 +27,7 @@ export function AgentTerminal({ sessionId, onClose }: { sessionId: number; onClo
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-8 shrink-0 items-center gap-2 border-b border-border px-3 text-xs">
-        <SquareTerminal className="size-4 text-muted-foreground" />
-        <span className="font-medium">{t("terminal.title")}</span>
-        <span className="truncate text-[11px] text-muted-foreground">{running > 0 ? t("terminal.running") : t("terminal.readOnly")}</span>
-        <button type="button" className="ml-auto text-muted-foreground hover:text-foreground" onClick={onClose} title={t("terminal.hide")}>
-          <X className="size-4" />
-        </button>
-      </div>
+      <div className="truncate px-3 pt-1.5 text-[11px] text-muted-foreground">{running > 0 ? t("terminal.running") : t("terminal.readOnly")}</div>
       <div
         ref={scroller}
         onScroll={(e) => {

@@ -5,8 +5,10 @@ import { ProjectsPage } from "@/features/projects/ProjectsPage";
 import { ProvidersPage } from "@/features/providers/ProvidersPage";
 import { SessionsPage } from "@/features/sessions/SessionsPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
+import { BottomPanel, useAgentSession, usePanelShown } from "@/features/terminal/BottomPanel";
 import { KEYS, settings } from "@/lib/settings";
 import { useShortcuts, type ShortcutAction } from "@/lib/shortcuts";
+import { useTerminals } from "@/stores/terminals";
 import { useUi } from "@/stores/ui";
 import { Sidebar } from "./Sidebar";
 import { TopBar } from "./TopBar";
@@ -32,9 +34,21 @@ export function AppShell() {
     }
   }, [sidebarRef]);
 
+  const panelShown = usePanelShown();
+  const agentSession = useAgentSession();
+  const togglePanel = useCallback(() => {
+    const { tabs, add, setOpen } = useTerminals.getState();
+    if (!panelShown && tabs.length === 0 && agentSession === null) add();
+    else setOpen(!panelShown);
+  }, [panelShown, agentSession]);
+
   const onShortcut = useCallback(
-    (a: ShortcutAction) => (a.type === "toggleSidebar" ? toggleSidebar() : setView(a.view)),
-    [toggleSidebar, setView],
+    (a: ShortcutAction) => {
+      if (a.type === "toggleSidebar") toggleSidebar();
+      else if (a.type === "toggleTerminal") togglePanel();
+      else setView(a.view);
+    },
+    [toggleSidebar, togglePanel, setView],
   );
   useShortcuts(onShortcut);
 
@@ -68,14 +82,32 @@ export function AppShell() {
       <Separator className="w-px bg-border transition-colors data-[separator]:hover:bg-primary/60" />
       <Panel id="content" minSize={480}>
         <div className="flex h-full flex-col">
-          <TopBar onToggleSidebar={toggleSidebar} />
-          <main className="min-h-0 flex-1 overflow-auto">
-            {view === "dashboard" && <DashboardPage />}
-            {view === "projects" && <ProjectsPage />}
-            {view === "sessions" && <SessionsPage />}
-            {view === "providers" && <ProvidersPage />}
-            {view === "settings" && <SettingsPage />}
-          </main>
+          <TopBar onToggleSidebar={toggleSidebar} panelShown={panelShown} onTogglePanel={togglePanel} />
+          <Group id="content-rows" orientation="vertical" className="min-h-0 flex-1">
+            <Panel id="page" minSize={240}>
+              <main className="h-full overflow-auto">
+                {view === "dashboard" && <DashboardPage />}
+                {view === "projects" && <ProjectsPage />}
+                {view === "sessions" && <SessionsPage />}
+                {view === "providers" && <ProvidersPage />}
+                {view === "settings" && <SettingsPage />}
+              </main>
+            </Panel>
+            {panelShown && (
+              <>
+                <Separator className="h-px bg-border transition-colors data-[separator]:hover:bg-primary/60" />
+                <Panel
+                  id="terminal"
+                  defaultSize={settings.get(KEYS.terminalHeight, 200)}
+                  minSize={90}
+                  groupResizeBehavior="preserve-pixel-size"
+                  onResize={(size) => settings.set(KEYS.terminalHeight, Math.round(size.inPixels))}
+                >
+                  <BottomPanel />
+                </Panel>
+              </>
+            )}
+          </Group>
         </div>
       </Panel>
     </Group>

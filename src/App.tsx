@@ -8,6 +8,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { SessionEvent } from "@/lib/ipc";
 import { RUNTIME_REFRESH_MS, useProviders } from "@/stores/providers";
 import { useSessions } from "@/stores/sessions";
+import { useTerminals } from "@/stores/terminals";
 import { useUi, type Density } from "@/stores/ui";
 
 /** Loads backend status and persisted UI settings before rendering the shell. */
@@ -20,6 +21,8 @@ export default function App() {
   useEffect(() => {
     setLanguage(systemLanguage());
     (async () => {
+      // After a reload of the interface, the terminals it had are lost.
+      await ipc.terminalCloseAll();
       const status = await ipc.appStatus();
       useUi.getState().setStatus(status);
       // Without storage there are no settings to load: start with defaults,
@@ -33,6 +36,7 @@ export default function App() {
           useUi.getState().setLanguage(language);
         }
         useUi.getState().setDensity(settings.get<Density>(KEYS.density, "compact"));
+        useTerminals.setState({ open: settings.get(KEYS.terminalOpen, true) });
         await useProjects.getState().load();
         await useProviders.getState().load();
       }

@@ -20,7 +20,6 @@ import { cn } from "@/lib/utils";
 import { useCurrentProject } from "@/stores/projects";
 import { type LastModel, useSessions } from "@/stores/sessions";
 import { useUi } from "@/stores/ui";
-import { AgentTerminal, useCommands } from "./AgentTerminal";
 import { Conversation } from "./Conversation";
 import { Inspector } from "./Inspector";
 import { ModelPicker } from "./ModelPicker";
@@ -133,16 +132,9 @@ function SessionList({ onNew }: { onNew(): void }) {
 export function SessionsPage() {
   const project = useCurrentProject();
   const setView = useUi((s) => s.setView);
-  const layoutEpoch = useUi((s) => s.layoutEpoch);
   const { sessions, selectedId, loadProject } = useSessions();
   const [creating, setCreating] = useState(false);
   const selected = sessions.find((s) => s.id === selectedId) ?? null;
-  const hasCommands = useCommands(selectedId).length > 0;
-  const [terminalOpen, setTerminalOpen] = useState(() => settings.get(KEYS.terminalOpen, true));
-  const showTerminal = (open: boolean) => {
-    setTerminalOpen(open);
-    settings.set(KEYS.terminalOpen, open);
-  };
 
   useEffect(() => {
     void loadProject(project?.id ?? null);
@@ -158,7 +150,7 @@ export function SessionsPage() {
     );
   }
 
-  const workspace = (
+  return (
     <Group
       id="workspace"
       className="h-full"
@@ -173,38 +165,13 @@ export function SessionsPage() {
         {creating || !selected ? (
           <NewSession onCancel={selected ? () => setCreating(false) : undefined} />
         ) : (
-          <Conversation
-            key={selected.id}
-            session={selected}
-            terminal={hasCommands ? { open: terminalOpen, show: showTerminal } : null}
-          />
+          <Conversation key={selected.id} session={selected} />
         )}
       </Panel>
       <Separator className="w-px bg-border transition-colors data-[separator]:hover:bg-primary/60" />
       <Panel id="inspector" defaultSize={300} minSize={220} maxSize={560} groupResizeBehavior="preserve-pixel-size">
         <Inspector session={creating ? null : selected} />
       </Panel>
-    </Group>
-  );
-  return (
-    <Group key={layoutEpoch} id="workspace-rows" orientation="vertical" className="h-full">
-      <Panel id="workspace-top" minSize={240}>
-        {workspace}
-      </Panel>
-      {selected && !creating && hasCommands && terminalOpen && (
-        <>
-          <Separator className="h-px bg-border transition-colors data-[separator]:hover:bg-primary/60" />
-          <Panel
-            id="terminal"
-            defaultSize={settings.get(KEYS.terminalHeight, 200)}
-            minSize={90}
-            groupResizeBehavior="preserve-pixel-size"
-            onResize={(size) => settings.set(KEYS.terminalHeight, Math.round(size.inPixels))}
-          >
-            <AgentTerminal sessionId={selected.id} onClose={() => showTerminal(false)} />
-          </Panel>
-        </>
-      )}
     </Group>
   );
 }

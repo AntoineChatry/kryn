@@ -69,6 +69,12 @@ pub fn run() {
             commands::sessions::sessions_pick_attachments,
             commands::sessions::project_instructions,
             commands::sessions::project_instructions_edit,
+            commands::terminals::terminal_open,
+            commands::terminals::terminal_write,
+            commands::terminals::terminal_resize,
+            commands::terminals::terminal_seen,
+            commands::terminals::terminal_close,
+            commands::terminals::terminal_close_all,
         ])
         .run(tauri::generate_context!())
         .expect("error while running LocalPilot");

@@ -26,7 +26,7 @@ export const KEYS = {
   lastModel: "ui.lastModel",
   /** Proportions of the Sessions workspace panels (list, conversation, inspector). */
   workspaceLayout: "ui.layout.workspace",
-  /** Panel of the agent's commands: shown or not, height in pixels. */
+  /** Bottom panel (terminals and commands of the agent): shown or not, height in pixels. */
   terminalOpen: "ui.terminal.open",
   terminalHeight: "ui.terminal.height",
   /** Model preselected for new sessions ({ providerId, model }). Not a UI setting. */

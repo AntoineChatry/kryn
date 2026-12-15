@@ -16,6 +16,7 @@ pub mod sensitive;
 pub mod session_export;
 pub mod sessions;
 pub mod storage;
+pub mod terminal;
 pub mod tool_calls;
 pub mod tools;
 

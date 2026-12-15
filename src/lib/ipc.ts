@@ -1,6 +1,6 @@
 // Typed wrappers around Tauri commands. One function per backend command
 // (docs/DESIGN.md §4.8). Never call `invoke` directly from components.
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
 
@@ -257,6 +257,14 @@ export interface PickedAttachments {
   errors: string[];
 }
 
+export interface TerminalSize {
+  cols: number;
+  rows: number;
+}
+
+/** Output of a terminal, as bytes, then its end. */
+export type TerminalMessage = ArrayBuffer | { exitCode: number };
+
 export const ipc = {
   appStatus: () => invoke<AppStatus>("app_status"),
   settingsGet: <T = unknown>(key: string) => invoke<T | null>("settings_get", { key }),
@@ -311,5 +319,14 @@ export const ipc = {
     invoke<ProjectInstructions>("project_instructions", { projectId }),
   projectInstructionsEdit: (projectId: number) =>
     invoke<ProjectInstructions>("project_instructions_edit", { projectId }),
+  /** Opens a terminal in the folder of a project (`null`: folder of the user). */
+  terminalOpen: (projectId: number | null, size: TerminalSize, onMessage: (m: TerminalMessage) => void) =>
+    invoke<{ id: number; windowsBuild: number }>("terminal_open", { projectId, size, channel: new Channel(onMessage) }),
+  terminalWrite: (id: number, text: string) => invoke<void>("terminal_write", { id, text }),
+  terminalResize: (id: number, size: TerminalSize) => invoke<void>("terminal_resize", { id, size }),
+  /** This much output was displayed: the backend waits for it before sending more. */
+  terminalSeen: (id: number, bytes: number) => invoke<void>("terminal_seen", { id, bytes }),
+  terminalClose: (id: number) => invoke<void>("terminal_close", { id }),
+  terminalCloseAll: () => invoke<void>("terminal_close_all"),
   openExternal: (url: string) => invoke<void>("open_external", { url }),
 };

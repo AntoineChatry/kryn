@@ -428,5 +428,15 @@
     "noVram": "This server does not report VRAM.",
     "notLoaded": "Model not loaded at the moment.",
     "noGpu": "No server reports GPU usage."
+  },
+  "terminals": {
+    "name": "Terminal {{number}}",
+    "new": "New terminal",
+    "close": "Close the terminal and its programs",
+    "show": "Show the terminal",
+    "hide": "Hide the terminal",
+    "toggle": "Show or hide the terminal",
+    "home": "Your user folder",
+    "ended": "ended with code {{code}}"
   }
 }

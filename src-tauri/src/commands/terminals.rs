@@ -1,0 +1,79 @@
+use localpilot_core::terminal::{Event, Opened, Size, Terminals};
+use localpilot_core::{projects, CoreError, Result};
+use serde_json::json;
+use std::sync::Arc;
+use tauri::ipc::{Channel, InvokeResponseBody};
+use tauri::{AppHandle, Manager, State};
+
+use crate::state::{with_storage, AppState};
+
+/// Opening, typing and closing may wait for Windows or for the programs.
+async fn off_thread<T: Send + 'static>(
+    state: &AppState,
+    f: impl FnOnce(&Terminals) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let terminals: Arc<Terminals> = state.terminals.clone();
+    tauri::async_runtime::spawn_blocking(move || f(&terminals))
+        .await
+        .map_err(|e| CoreError::Internal(format!("terminal task failed: {e}")))?
+}
+
+/// Opens a terminal in the folder of a project, or in the one of the user. The output
+/// arrives on `channel` as bytes, then `{ exitCode }` once it has ended.
+#[tauri::command]
+pub async fn terminal_open(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    project_id: Option<i64>,
+    size: Size,
+    channel: Channel<InvokeResponseBody>,
+) -> Result<Opened> {
+    let cwd = match project_id {
+        Some(id) => with_storage(&state, move |s| projects::get(&s.data, id)).await?.path.into(),
+        None => app.path().home_dir().map_err(|e| CoreError::Internal(format!("no home folder: {e}")))?,
+    };
+    off_thread(&state, move |t| {
+        t.open(&cwd, size, move |e| {
+            let _ = channel.send(match e {
+                Event::Output(bytes) => InvokeResponseBody::Raw(bytes),
+                Event::Exit(code) => InvokeResponseBody::Json(json!({ "exitCode": code }).to_string()),
+            });
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn terminal_write(state: State<'_, AppState>, id: u32, text: String) -> Result<()> {
+    off_thread(&state, move |t| t.write(id, &text)).await
+}
+
+#[tauri::command]
+pub async fn terminal_resize(state: State<'_, AppState>, id: u32, size: Size) -> Result<()> {
+    off_thread(&state, move |t| t.resize(id, size)).await
+}
+
+/// The interface displayed `bytes` of output: more may be sent.
+#[tauri::command]
+pub async fn terminal_seen(state: State<'_, AppState>, id: u32, bytes: usize) -> Result<()> {
+    state.terminals.seen(id, bytes)
+}
+
+#[tauri::command]
+pub async fn terminal_close(state: State<'_, AppState>, id: u32) -> Result<()> {
+    off_thread(&state, move |t| {
+        t.close(id);
+        Ok(())
+    })
+    .await
+}
+
+/// Called when the interface starts: after a reload it no longer knows the open ones.
+#[tauri::command]
+pub async fn terminal_close_all(state: State<'_, AppState>) -> Result<()> {
+    off_thread(&state, |t| {
+        t.close_all();
+        Ok(())
+    })
+    .await
+}

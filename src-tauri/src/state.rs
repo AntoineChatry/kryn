@@ -6,6 +6,7 @@ use std::time::Instant;
 use localpilot_core::llm::{self, HttpClient, ProviderRuntime};
 use localpilot_core::sessions::{self, CancellationToken};
 use localpilot_core::storage::Storage;
+use localpilot_core::terminal::Terminals;
 use localpilot_core::tool_calls::Confirmations;
 use localpilot_core::{CoreError, Result};
 
@@ -40,6 +41,8 @@ pub struct AppState {
     remote_runtime: Mutex<RemoteRuntime>,
     /// Tool calls waiting for the user's decision.
     pub confirmations: Arc<Confirmations>,
+    /// Terminals of the user.
+    pub terminals: Arc<Terminals>,
 }
 
 impl AppState {
@@ -56,6 +59,7 @@ impl AppState {
             runs: Mutex::new(HashMap::new()),
             remote_runtime: Mutex::default(),
             confirmations: Arc::default(),
+            terminals: Arc::default(),
         }
     }
 

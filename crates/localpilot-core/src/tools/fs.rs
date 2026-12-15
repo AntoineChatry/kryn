@@ -210,7 +210,7 @@ mod tests {
         std::fs::write(root.join("A.md"), "").unwrap();
         std::fs::create_dir(root.join("zeta")).unwrap();
         std::fs::create_dir(root.join("empty")).unwrap();
-        let run = |p: &str| prepare("list_dir", &json!({ "path": p }), root).and_then(|c| c.action.execute(false, &Default::default()));
+        let run = |p: &str| prepare("list_dir", &json!({ "path": p }), root).and_then(|c| c.action.execute(false, &Default::default(), &|_| {}));
 
         assert_eq!(run(".").unwrap(), "empty/\nzeta/\nA.md (0)\nb.txt (5)");
         assert_eq!(run("empty").unwrap(), "(empty folder)");
@@ -229,7 +229,7 @@ mod tests {
     fn reads_files_by_parts() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
-        let call = |args: Value| prepare("read_file", &args, root).and_then(|c| c.action.execute(false, &Default::default()));
+        let call = |args: Value| prepare("read_file", &args, root).and_then(|c| c.action.execute(false, &Default::default(), &|_| {}));
         let err = |args: Value| call(args).unwrap_err().to_string();
         std::fs::write(root.join("a.rs"), "\u{feff}un\r\ndeux\r\n\r\nquatre").unwrap();
         assert_eq!(call(json!({"path": "a.rs"})).unwrap(), "a.rs, lines 1-4 of 4\nun\ndeux\n\nquatre");
@@ -268,10 +268,10 @@ mod tests {
         std::fs::write(tmp.path().join("a.pem"), "abc123").unwrap();
         let action = |p: &str| prepare("read_file", &json!({ "path": p }), tmp.path()).unwrap().action;
         assert_eq!(
-            action(".env").execute(true, &Default::default()).unwrap(),
+            action(".env").execute(true, &Default::default(), &|_| {}).unwrap(),
             ".env, lines 1-1 of 1, values hidden by the user\nTOKEN=<masked>"
         );
         assert!(!action("a.pem").maskable());
-        assert!(action("a.pem").execute(true, &Default::default()).is_err());
+        assert!(action("a.pem").execute(true, &Default::default(), &|_| {}).is_err());
     }
 }

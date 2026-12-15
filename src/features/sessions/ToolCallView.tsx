@@ -1,12 +1,14 @@
-import { FilePen, ShieldAlert, Wrench } from "lucide-react";
+import { FilePen, ShieldAlert, SquareTerminal, Wrench } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { StatusPill, type StatusTone } from "@/components/ui/status-pill";
 import { t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
 import { Rich } from "@/i18n/Rich";
+import { formatElapsed } from "@/lib/format";
 import { errorMessage, ipc, type ToolAnswer, type ToolCall } from "@/lib/ipc";
-import { summarizeArgs, visibleText } from "@/lib/tool-calls";
+import { commandLine, exitCode, isCommand, parseCommand, summarizeArgs, visibleText } from "@/lib/tool-calls";
+import { useSessions } from "@/stores/sessions";
 import { DiffView } from "./DiffView";
 
 const TONE: Record<ToolCall["status"], StatusTone> = {
@@ -97,6 +99,82 @@ function ChangeConfirmation({ call }: { call: ToolCall }) {
   );
 }
 
+/** The question asked before running a command. */
+function CommandConfirmation({ call }: { call: ToolCall }) {
+  const { busy, error, answer } = useAnswer(call);
+  const [note, setNote] = useState("");
+  const [ready, setReady] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const command = parseCommand(call);
+  const critical = call.risk === "critical";
+
+  useEffect(() => {
+    box.current?.scrollIntoView({ block: "nearest" });
+    // The delay absorbs a double click on the previous question.
+    const timer = setTimeout(() => setReady(true), 400);
+    return () => clearTimeout(timer);
+  }, []);
+  if (!command) return null;
+
+  return (
+    <div ref={box} className="flex flex-col gap-2 rounded-md border border-warn/40 bg-warn/8 px-3 py-2 text-xs">
+      <div className="flex items-center gap-2 font-medium">
+        {critical ? <ShieldAlert className="size-4 shrink-0 text-warn" /> : <SquareTerminal className="size-4 shrink-0 text-warn" />}
+        {t("tools.commandQuestion")}
+      </div>
+      {critical && <p className="text-warn">{t("tools.commandCritical")}</p>}
+      <p className="text-muted-foreground">{t("tools.commandConsequence", { destination: call.destination ?? "?" })}</p>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
+        <dt>{t("tools.commandProgram")}</dt>
+        <dd className="font-mono break-all select-text">{visibleText(command.program)}</dd>
+        <dt>{t("tools.commandFolder")}</dt>
+        <dd className="font-mono break-all select-text">{command.cwd === "." ? t("tools.projectRoot") : visibleText(command.cwd)}</dd>
+        <dt>{t("tools.commandTimeout")}</dt>
+        <dd>{formatElapsed(command.timeout * 1000)}</dd>
+      </dl>
+      {/* Next to the buttons and never cut: in sight when answering. */}
+      <pre className="rounded-md bg-accent/40 p-2 font-mono break-all whitespace-pre-wrap select-text">
+        {commandLine(command)}
+      </pre>
+      <form
+        className="flex flex-wrap items-center gap-1.5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void answer("deny", note);
+        }}
+      >
+        <Button type="button" size="xs" disabled={busy || !ready} onClick={() => answer("once")}>
+          {t("tools.allowOnce")}
+        </Button>
+        {!critical && (
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            disabled={busy || !ready}
+            onClick={() => answer("session")}
+            title={t("tools.allowCommandSessionHint")}
+          >
+            {t("tools.allowCommandSession")}
+          </Button>
+        )}
+        <Button type="submit" size="xs" variant="destructive" disabled={busy}>
+          {t("tools.refuse")}
+        </Button>
+        <input
+          value={note}
+          maxLength={500}
+          disabled={busy}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder={t("tools.refusalNote")}
+          className="h-6 min-w-40 flex-1 rounded-md border border-input bg-input/20 px-2 outline-none select-text placeholder:text-muted-foreground focus:border-ring"
+        />
+      </form>
+      {error && <p className="text-destructive">{error}</p>}
+    </div>
+  );
+}
+
 /** The question asked before reading a file that holds secrets. */
 function ReadConfirmation({ call }: { call: ToolCall }) {
   const { busy, error, answer } = useAnswer(call);
@@ -139,30 +217,49 @@ function ReadConfirmation({ call }: { call: ToolCall }) {
 export function ToolCallView({ call }: { call: ToolCall }) {
   const [open, setOpen] = useState(false);
   const change = isChange(call);
-  if (call.status === "awaiting") return change ? <ChangeConfirmation call={call} /> : <ReadConfirmation call={call} />;
+  const output = useSessions((s) => s.outputs[call.id]);
+  if (call.status === "awaiting") {
+    if (change) return <ChangeConfirmation call={call} />;
+    return isCommand(call) ? <CommandConfirmation call={call} /> : <ReadConfirmation call={call} />;
+  }
+  const command = parseCommand(call);
+  const code = exitCode(call);
+  const summary = command ? commandLine(command) : change && call.target ? call.target : summarizeArgs(call.args);
   return (
     <details className="rounded-md border border-border text-xs" onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary className="flex cursor-default items-center gap-2 px-2 py-1.5">
-        <Wrench className="size-3.5 shrink-0 text-muted-foreground" />
+      <summary className="flex cursor-default flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1.5">
+        {command ? (
+          <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground" />
+        ) : (
+          <Wrench className="size-3.5 shrink-0 text-muted-foreground" />
+        )}
         <span className="shrink-0 font-mono">{call.tool}</span>
-        <span className="truncate font-mono text-muted-foreground">{change && call.target ? call.target : summarizeArgs(call.args)}</span>
+        <span className="min-w-0 flex-1 basis-32 truncate font-mono text-muted-foreground" title={summary}>{summary}</span>
         <span className="ml-auto flex shrink-0 items-center gap-2">
           {call.scope && !change && <span className="text-[11px] text-warn">{t(`tools.scope.${call.scope}`)}</span>}
           {call.risk && <span className="text-[11px] text-muted-foreground">{t(`tools.risk.${call.risk}`)}</span>}
-          <StatusPill tone={TONE[call.status]} label={t(`tools.status.${call.status}`)} />
+          {code ? (
+            <StatusPill tone="error" label={t("tools.exitCode", { code })} />
+          ) : (
+            <StatusPill tone={TONE[call.status]} label={t(`tools.status.${call.status}`)} />
+          )}
         </span>
       </summary>
       <div className="flex flex-col gap-2 border-t border-border px-2 py-2">
         {change && call.status === "interrupted" && call.startedAt && (
           <p className="text-warn">{t("tools.maybeWritten")}</p>
         )}
+        {command && call.status === "interrupted" && call.startedAt && (
+          <p className="text-warn">{t("tools.commandInterrupted")}</p>
+        )}
         {change && call.target ? (
           open && <DiffView callId={call.id} />
         ) : (
           <Block title={t("tools.arguments")} text={JSON.stringify(call.args, null, 2)} />
         )}
+        {call.status === "running" && output && <Block title={t("tools.output")} text={output} />}
         {call.result !== null && (
-          <Block title={call.status === "done" ? t("tools.result") : t("tools.reason")} text={call.result} />
+          <Block title={call.status === "done" || (command && call.startedAt && call.status !== "denied") ? t("tools.result") : t("tools.reason")} text={call.result} />
         )}
       </div>
     </details>

@@ -10,7 +10,7 @@ use std::sync::Mutex;
 use rusqlite::{Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use crate::diff::{file_diff, FileDiff};
@@ -40,7 +40,7 @@ const MAX_NOTE: usize = 500;
 struct Pending {
     sender: oneshot::Sender<(Answer, Option<String>)>,
     maskable: bool,
-    /// Only reading can be allowed for the whole session.
+    /// Only reading and ordinary commands can be allowed for the whole session.
     rememberable: bool,
     /// Change of a secret file, only kept here.
     secret_diff: Option<FileDiff>,
@@ -106,6 +106,8 @@ pub(crate) struct Runner<'a> {
     pub policy: ProjectPolicy,
     pub confirmations: &'a Confirmations,
     pub cancel: &'a CancellationToken,
+    /// Output so far of the command of a call.
+    pub output: &'a (dyn Fn(i64, String) + Send + Sync),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -125,6 +127,7 @@ pub struct ToolCallRecord {
     pub result: Option<String>,
     pub started_at: Option<String>,
     pub ended_at: Option<String>,
+    /// Path relative to the project, or command as JSON (see `RunCommand::target`).
     pub target: Option<String>,
     /// Why the user was asked.
     pub reason: Option<String>,
@@ -163,20 +166,24 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<ToolCallRecord> {
 }
 
 impl ToolCallRecord {
+    fn is_command(&self) -> bool {
+        self.tool == "run_command"
+    }
+
     /// Whether the call may hold the content of a secret file, for a server that is not the
-    /// one it was written on. A call that failed early has no target: it is not trusted,
+    /// one it was written on. A command may have printed anything. A call that failed early has no target: it is not trusted,
     /// since its path may be anything (other argument name, unknown tool…).
     fn is_withheld(&self, destination: &str) -> bool {
         let reads = tools::spec(&self.tool).is_some_and(|s| s.risk == Risk::Read);
-        let ordinary = self.target.as_deref().is_some_and(|t| !is_sensitive(Path::new(t)));
+        let ordinary = !self.is_command() && self.target.as_deref().is_some_and(|t| !is_sensitive(Path::new(t)));
         self.destination.as_deref() != Some(destination) && !reads && !ordinary
     }
 
     pub(crate) fn args_for_model(&self, destination: &str) -> Value {
         match (self.is_withheld(destination), &self.target) {
             (false, _) => self.args.clone(),
-            (true, Some(path)) => serde_json::json!({ "path": path }),
-            (true, None) => serde_json::json!({}),
+            (true, Some(path)) if !self.is_command() => serde_json::json!({ "path": path }),
+            (true, _) => serde_json::json!({}),
         }
     }
 
@@ -196,6 +203,11 @@ impl ToolCallRecord {
             && matches!(self.risk.as_deref(), Some("write" | "critical"))
     }
 
+    /// A command that did something and did not end by itself.
+    fn command_stopped(&self) -> bool {
+        self.is_command() && self.started_at.is_some() && matches!(self.status.as_str(), "cancelled" | "interrupted")
+    }
+
     /// What the model is told. Every call gets a result, or servers refuse the history.
     ///
     /// The content of a secret file is only sent to the server the user agreed to, even
@@ -207,11 +219,15 @@ impl ToolCallRecord {
         if agreed_content && self.status == "done" && self.destination.as_deref() != Some(destination) {
             return "Not available: the user allowed this file for another model server only.".into();
         }
+        if self.is_command() && self.is_withheld(destination) && self.started_at.is_some() && self.status != "denied" {
+            return "Not available: this command was run with another model server.".into();
+        }
         match self.status.as_str() {
             "done" => r.to_owned(),
             "error" if self.is_withheld(destination) => "Error: the call failed.".into(),
             "error" => format!("Error: {r}"),
             "denied" => format!("Denied, the tool was not executed: {r}"),
+            _ if self.command_stopped() => format!("The command was stopped before its end, it may have had effects. {r}"),
             _ if self.may_have_written() => {
                 "Interrupted: the file may have been changed or not, read it again.".into()
             }
@@ -350,7 +366,7 @@ pub(crate) async fn run(
     let risk = effective_risk(prepared.risk, target);
     let target_name = match target {
         Target::Path(p) | Target::Secret(p) => Some(display_rel(p)),
-        _ => None,
+        _ => action.command().map(|c| c.target()),
     };
     let decision = decide(cx.level, &cx.policy, prepared.risk, target);
     db.conn()?.execute(
@@ -369,7 +385,7 @@ pub(crate) async fn run(
         Decision::Allow => ("policy", None, None),
         Decision::Deny { reason } => ("policy", Some(Answer::Deny), Some(reason)),
         Decision::Ask { reason } => {
-            let rememberable = risk == Risk::Read && target_name.is_some();
+            let rememberable = matches!(risk, Risk::Read | Risk::Execute) && target_name.is_some();
             let known = match &target_name {
                 Some(t) if rememberable => allowed_for_session(&*db.conn()?, cx, &call.tool, t)?,
                 _ => false,
@@ -438,19 +454,27 @@ pub(crate) async fn run(
 
     let masked = answer == Some(Answer::Masked);
     let stop = cx.cancel.clone();
-    let writes = action.change().is_some();
-    let execution = blocking(move || action.execute(masked, &stop));
-    let outcome = if writes {
-        // Not abandoned when the user stops: the history must say whether the file changed.
-        execution.await
-    } else {
+    let command = action.command().is_some();
+    // Not abandoned when the user stops: the history must say whether the file changed, and
+    // what a command did.
+    let must_end = command || action.change().is_some();
+    let (live, mut output) = mpsc::unbounded_channel();
+    let execution = blocking(move || {
+        action.execute(masked, &stop, &|text| {
+            let _ = live.send(text);
+        })
+    });
+    tokio::pin!(execution);
+    let outcome = loop {
         tokio::select! {
-            _ = cx.cancel.cancelled() => return Ok(()),
-            r = execution => r,
+            r = &mut execution => break r,
+            Some(text) = output.recv() => (cx.output)(call.id, text),
+            _ = cx.cancel.cancelled(), if !must_end => return Ok(()),
         }
     };
     match outcome {
         Ok(text) => finish(db, call.id, "done", &text),
+        Err(e) if command && cx.cancel.is_cancelled() => finish(db, call.id, "cancelled", &e.to_string()),
         Err(e) => finish(db, call.id, "error", &e.to_string()),
     }
 }

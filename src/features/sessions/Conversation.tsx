@@ -1,4 +1,4 @@
-import { Brain, Download, FileText, Paperclip, Pencil, Send, Square, X } from "lucide-react";
+import { Brain, Download, FileText, Paperclip, Pencil, Send, Square, SquareTerminal, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
@@ -186,7 +186,7 @@ function Composer({ session }: { session: Session }) {
           }}
           className="block max-h-60 min-h-16 w-full resize-y bg-transparent px-3 py-2 outline-none select-text placeholder:text-muted-foreground"
         />
-        <div className="flex items-center gap-2 px-2 pb-2">
+        <div className="flex flex-wrap items-center gap-2 px-2 pb-2">
           <Button type="button" size="sm" variant="ghost" onClick={attach} title={t("chat.attachHint")}>
             <Paperclip /> {t("chat.attach")}
           </Button>
@@ -287,7 +287,13 @@ function ExportMenu({ session, onDone }: { session: Session; onDone(ok: boolean,
   );
 }
 
-export function Conversation({ session }: { session: Session }) {
+interface Terminal {
+  open: boolean;
+  show(open: boolean): void;
+}
+
+/** `terminal`: `null` as long as the agent ran nothing. */
+export function Conversation({ session, terminal }: { session: Session; terminal: Terminal | null }) {
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const messages = useSessions((s) => s.messages[session.id]);
   const error = useSessions((s) => s.error);
@@ -305,7 +311,7 @@ export function Conversation({ session }: { session: Session }) {
 
   return (
     <div className="flex h-full min-w-0 flex-col">
-      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
+      <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-3 py-1.5">
         <Title session={session} />
         <StatusPill tone={status.tone} label={status.label} className="shrink-0" />
         <div className="ml-auto flex min-w-0 items-center gap-2">
@@ -315,6 +321,18 @@ export function Conversation({ session }: { session: Session }) {
             disabled={session.status === "running"}
             onChange={(v) => setModel(session.id, v.providerId, v.model)}
           />
+          {terminal && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-pressed={terminal.open}
+              title={terminal.open ? t("terminal.hide") : t("terminal.show")}
+              className={cn(terminal.open && "text-primary")}
+              onClick={() => terminal.show(!terminal.open)}
+            >
+              <SquareTerminal />
+            </Button>
+          )}
           <ExportMenu session={session} onDone={(ok, text) => setNotice({ ok, text })} />
         </div>
       </div>

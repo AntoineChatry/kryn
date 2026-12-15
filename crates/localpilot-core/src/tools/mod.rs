@@ -8,6 +8,7 @@
 //! Arguments are never repaired: an invalid call is an error given back to the model
 //! and shown to the user.
 
+mod command;
 mod fs;
 mod search;
 mod text_edit;
@@ -32,7 +33,7 @@ pub struct ToolSpec {
     pub parameters: fn() -> Value,
 }
 
-pub const SPECS: &[ToolSpec] = &[fs::LIST_DIR, fs::READ_FILE, search::SEARCH_CODE, write::EDIT_FILE, write::WRITE_FILE];
+pub const SPECS: &[ToolSpec] = &[fs::LIST_DIR, fs::READ_FILE, search::SEARCH_CODE, write::EDIT_FILE, write::WRITE_FILE, command::RUN_COMMAND];
 
 impl ToolSpec {
     /// Declaration in the format shared by Ollama and OpenAI-compatible servers.
@@ -57,6 +58,7 @@ pub enum Action {
     ReadFile(fs::ReadFile),
     SearchCode(search::SearchCode),
     Change(write::Change),
+    Command(command::RunCommand),
 }
 
 impl Action {
@@ -69,6 +71,14 @@ impl Action {
             Self::SearchCode(a) => Target::Path(&a.start.rel),
             Self::Change(c) if is_sensitive(&c.file.rel) => Target::Secret(&c.file.rel),
             Self::Change(c) => Target::Path(&c.file.rel),
+            Self::Command(c) => Target::Command(&c.argv),
+        }
+    }
+
+    pub fn command(&self) -> Option<&command::RunCommand> {
+        match self {
+            Self::Command(c) => Some(c),
+            _ => None,
         }
     }
 
@@ -85,8 +95,8 @@ impl Action {
     }
 
     /// Blocking: call it from a blocking thread. `masked`: see `maskable`. `stop` ends
-    /// the actions that can be long.
-    pub fn execute(&self, masked: bool, stop: &CancellationToken) -> Result<String> {
+    /// the actions that can be long. `live` gets the output of a command in progress.
+    pub fn execute(&self, masked: bool, stop: &CancellationToken, live: &dyn Fn(String)) -> Result<String> {
         if masked && !self.maskable() {
             return Err(CoreError::Internal("this action cannot hide values".into()));
         }
@@ -95,6 +105,7 @@ impl Action {
             Self::ReadFile(a) => a.execute(masked),
             Self::SearchCode(a) => a.execute(stop),
             Self::Change(c) => c.execute(),
+            Self::Command(c) => c.execute(stop, live),
         }
     }
 }
@@ -117,9 +128,14 @@ pub fn prepare(name: &str, args: &Value, root: &Path) -> Result<Prepared> {
         "search_code" => Action::SearchCode(search::SearchCode::prepare(parse(args)?, root)?),
         "edit_file" => Action::Change(write::Change::edit(parse(args)?, root)?),
         "write_file" => Action::Change(write::Change::write(parse(args)?, root)?),
+        "run_command" => Action::Command(command::RunCommand::prepare(parse(args)?, root)?),
         other => return Err(CoreError::Internal(format!("tool {other} has no implementation"))),
     };
-    let risk = action.change().map_or(spec.risk, write::Change::risk);
+    let risk = match &action {
+        Action::Change(c) => c.risk(),
+        Action::Command(c) => c.risk(),
+        _ => spec.risk,
+    };
     Ok(Prepared { risk, action })
 }
 
@@ -161,6 +177,9 @@ mod tests {
                 .map(|(k, p)| {
                     let v = match p["type"].as_str().unwrap() {
                         "string" if k == "old_text" => json!("[package]"),
+                        "string" if k == "program" => json!("git"),
+                        "string" if k == "cwd" => json!("."),
+                        "array" => json!(["--version"]),
                         "string" => json!("Cargo.toml"),
                         "integer" => json!(1),
                         "boolean" => json!(false),

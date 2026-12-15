@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { summarizeArgs, visibleText } from "./tool-calls";
+import { commandLine, exitCode, parseCommand, summarizeArgs, visibleText } from "./tool-calls";
 
 describe("summarizeArgs", () => {
   it("shows the values of an object", () => {
@@ -11,6 +11,24 @@ describe("summarizeArgs", () => {
     expect(summarizeArgs('{"path": "sr')).toBe('{"path": "sr');
     expect(summarizeArgs([1, 2])).toBe("1 2");
     expect(summarizeArgs(null)).toBe("null");
+  });
+});
+
+describe("commands", () => {
+  const call = (target: string | null, result: string | null = null, status = "done") => ({ tool: "run_command", target, result, status });
+
+  it("are shown with their arguments clearly separated", () => {
+    const target = JSON.stringify({ program: "C:\\Node\\npm.cmd", args: ["run", "a b", "", 'x"y', "--p=1", "\u202e"], cwd: ".", timeout: 120 });
+    expect(commandLine(parseCommand(call(target))!)).toBe('npm run "a b" "" "x\\"y" --p=1 "⟨U+202E⟩"');
+    expect(parseCommand(call(null))).toBeNull();
+    expect(parseCommand({ tool: "read_file", target: "a.txt" })).toBeNull();
+  });
+
+  it("have an exit code when they ended by themselves", () => {
+    expect(exitCode(call(null, "Exit code: 0 (1.2 s)\nok"))).toBe(0);
+    expect(exitCode(call(null, "Exit code: -1073741510 (1.2 s)\n"))).toBe(-1073741510);
+    expect(exitCode(call(null, "Exit code: 0 (1 s)", "cancelled"))).toBeNull();
+    expect(exitCode(call(null, "Output\nExit code: 0 (1 s)"))).toBeNull();
   });
 });
 

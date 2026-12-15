@@ -43,8 +43,8 @@ pub enum PermissionLevel {
 /// Permissions granted by the user for one project.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProjectPolicy {
-    /// Allowed command prefixes, split into words: `["cargo", "test"]` also allows
-    /// `cargo test --lib`. Matching is exact, word by word.
+    /// Allowed commands, split into words. The whole command must be the same: allowing
+    /// `cargo test` by its beginning would allow `cargo test --config …`, which runs anything.
     pub allowed_commands: Vec<Vec<String>>,
 }
 
@@ -105,7 +105,7 @@ pub fn decide(level: PermissionLevel, policy: &ProjectPolicy, risk: Risk, target
         },
         (Autonomous, Risk::Execute) => match target {
             Target::Command(argv)
-                if policy.allowed_commands.iter().any(|p| !p.is_empty() && argv.starts_with(p)) =>
+                if policy.allowed_commands.iter().any(|p| !p.is_empty() && argv == p.as_slice()) =>
             {
                 Decision::Allow
             }
@@ -154,7 +154,7 @@ mod tests {
         let file = Target::Path(Path::new("src/a.rs"));
         let hook = Target::Path(Path::new("vendor/.GIT/hooks/pre-commit"));
         let rules = Target::Path(Path::new(".localpilot/project.toml"));
-        let (ok, ko) = (argv("cargo test --lib"), argv("cargo publish"));
+        let (ok, ko) = (argv("cargo test"), argv("cargo publish"));
         let (ok, ko) = (Target::Command(&ok), Target::Command(&ko));
         let o = Target::Other;
         let env = Target::Secret(Path::new(".env"));
@@ -203,10 +203,10 @@ mod tests {
     }
 
     #[test]
-    fn allowlist_matches_whole_words_from_the_start() {
+    fn allowlist_matches_the_whole_command() {
         let allowed = |s: &str| run(Autonomous, Risk::Execute, Target::Command(&argv(s))) == Allow;
         assert!(allowed("cargo test"));
-        for s in ["cargo", "cargo tests", "cargo-evil test", "x cargo test", "CARGO test"] {
+        for s in ["cargo", "cargo tests", "cargo-evil test", "x cargo test", "CARGO test", "cargo test --lib"] {
             assert!(!allowed(s), "{s}");
         }
     }

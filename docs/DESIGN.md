@@ -548,12 +548,12 @@ Each step ends with: green tests, manual check, update of `ARCHITECTURE.md` and 
 | 1.5 | Chat sessions: streaming, stop, persistence, history, Markdown + Shiki, text attachments |
 | 1.6 | Model parameters, default model, Dashboard (only sections with real data), export and deletion of a session |
 
-**MVP 2: coding agent**: 2.1 tool framework + `decide()` (done); 2.2 file tools + search (done); 2.3 proposed writes + diff + accept/refuse (done); remote providers and translations (done, added on 2026-12-15); 2.4 `run_command` (Job Object, timeout) + "agent" terminal; external agents (moved forward, see §11); 2.5 user PTY terminal with tabs; 2.6 Git (status, diff, log, branch, confirmed commit); 2.7 Context, Files, Changes, Tools and Details tabs.
+**MVP 2: coding agent**: 2.1 tool framework + `decide()` (done); 2.2 file tools + search (done); 2.3 proposed writes + diff + accept/refuse (done); remote providers and translations (done, added on 2026-12-15); 2.4 `run_command` (Job Object, timeout) + "agent" terminal (done); external agents (moved forward, see §11); 2.5 user PTY terminal with tabs; 2.6 Git (status, diff, log, branch, confirmed commit); 2.7 Context, Files, Changes, Tools and Details tabs.
 
 Points raised by impact analysis:
 - **2.2**: done. Reading a secret file needs the agreement of the user at every level (once, for the session, names of the variables only, refusal). The confirmation mechanism, planned for 2.3, was therefore built here.
 - **2.3**: done (see ARCHITECTURE). Decisions: two tools (`edit_file`, `write_file`), waiting at each change, whole file, no agreement "for the session"; ReadOnly or Confirm level per session, Autonomous postponed to 3.2; versions before and after kept, undo button in 2.7; diff computed in Rust (`similar`). Deletion and renaming: not planned.
-- **2.4**: stopping kills the Job Object and waits for its end; allowing "cargo test" by prefix also allows `cargo test --config …`, which runs anything: exact match by default (`decide` still compares by prefix: to change in this step); do not trust the list of a `project.toml` that comes from a cloned repository.
+- **2.4**: done (see ARCHITECTURE). Decisions: no shell; agreement once or for the session, compared whole (`decide` too: allowing "cargo test" by prefix would allow `cargo test --config …`, which runs anything). The list of allowed commands per project (§5.4, §5.6) only serves the Autonomous level: postponed to 3.2, and not to be read from the `project.toml` of a cloned repository.
 - **2.6**: `git diff` may run `diff.external` and `textconv`: disable them.
 - **3.2**: `decide` allows Autonomous writes on any ordinary file: require a worktree.
 

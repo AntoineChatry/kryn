@@ -199,7 +199,7 @@ export interface ToolCall {
   result: string | null;
   startedAt: string | null;
   endedAt: string | null;
-  /** Path relative to the project. */
+  /** Path relative to the project, or command (see `parseCommand`). */
   target: string | null;
   /** Why the user was asked. */
   reason: string | null;
@@ -241,6 +241,8 @@ export type SessionEvent =
       reasoningOffset: number;
       reasoning: string;
     }
+  /** All that the command of a call has displayed so far. */
+  | { type: "output"; sessionId: number; callId: number; text: string }
   | { type: "failed"; sessionId: number; error: string };
 
 export interface ProjectInstructions {

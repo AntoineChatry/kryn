@@ -197,7 +197,7 @@ mod tests {
     use crate::tools::prepare;
 
     fn run(root: &std::path::Path, args: Value) -> String {
-        prepare("search_code", &args, root).unwrap().action.execute(false, &CancellationToken::new()).unwrap()
+        prepare("search_code", &args, root).unwrap().action.execute(false, &CancellationToken::new(), &|_| {}).unwrap()
     }
 
     #[test]
@@ -299,6 +299,6 @@ mod tests {
         let stop = CancellationToken::new();
         stop.cancel();
         let call = prepare("search_code", &json!({"pattern": "a"}), tmp.path()).unwrap();
-        assert!(call.action.execute(false, &stop).unwrap().contains("incomplete"));
+        assert!(call.action.execute(false, &stop, &|_| {}).unwrap().contains("incomplete"));
     }
 }

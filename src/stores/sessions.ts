@@ -16,6 +16,8 @@ interface SessionsState {
   selectedId: number | null;
   /** Messages by session id, loaded on demand. */
   messages: Record<number, Message[]>;
+  /** Output of the commands in progress, by tool call id. */
+  outputs: Record<number, string>;
   /** Last error of an action or of a turn, shown above the composer. */
   error: string | null;
   /** Incremented on every session status change, any project (Dashboard refresh). */
@@ -54,6 +56,7 @@ export const useSessions = create<SessionsState>((set, get) => {
     sessions: [],
     selectedId: null,
     messages: {},
+    outputs: {},
     error: null,
     statusTick: 0,
 
@@ -162,7 +165,14 @@ export const useSessions = create<SessionsState>((set, get) => {
     apply(ev) {
       const msgs = get().messages[ev.sessionId];
       switch (ev.type) {
+        case "output":
+          set((s) => ({ outputs: { ...s.outputs, [ev.callId]: ev.text } }));
+          break;
         case "message":
+          if (ev.message.toolCalls.some((c) => c.id in get().outputs && c.status !== "running")) {
+            const ended = new Set(ev.message.toolCalls.filter((c) => c.status !== "running").map((c) => c.id));
+            set((s) => ({ outputs: Object.fromEntries(Object.entries(s.outputs).filter(([id]) => !ended.has(Number(id)))) }));
+          }
           if (msgs) set((s) => ({ messages: { ...s.messages, [ev.sessionId]: upsertMessage(msgs, ev.message) } }));
           break;
         case "delta": {

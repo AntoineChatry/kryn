@@ -138,6 +138,8 @@ pub enum SessionEvent {
         reasoning_offset: usize,
         reasoning: String,
     },
+    /// What the command of a call has written so far. Not stored before the command ends.
+    Output { session_id: i64, call_id: i64, text: String },
     /// The turn could not be stored (database error): shown as is.
     Failed { session_id: i64, error: String },
 }
@@ -450,10 +452,11 @@ fn system_prompt(project: &Project, instr: Option<&ProjectInstructions>, tools: 
     let abilities = match tools {
         Some(level) => {
             let changes = if level == PermissionLevel::ReadOnly {
-                "This session is read-only: you cannot change files. If a change is asked, show it in \
+                "This session is read-only: you cannot change files nor run commands. If a change is asked, show it in \
                  your answer and say that the user must apply it or allow changes."
             } else {
-                "Read a file before changing it; the user reviews each change and may refuse it."
+                "Read a file before changing it; the user reviews each change and each command and may \
+                 refuse it. Never run a command only to read, search or change files."
             };
             format!(
                 "You can only act through the tools provided: call them when you need information about \
@@ -669,6 +672,7 @@ async fn turn(
         },
     };
     let level = session.permission_level;
+    let output = |call_id: i64, text: String| emit(SessionEvent::Output { session_id, call_id, text });
     let declarations: Vec<_> = SPECS
         .iter()
         .filter(|s| with_tools && (level != PermissionLevel::ReadOnly || s.risk == Risk::Read))
@@ -683,6 +687,7 @@ async fn turn(
         policy: ProjectPolicy::default(),
         confirmations,
         cancel,
+        output: &output,
     };
     let show = |id: i64| -> Result<()> {
         emit(SessionEvent::Message { session_id, message: Box::new(message(db, id)?) });
@@ -1090,7 +1095,7 @@ mod tests {
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 2);
         let offered: Vec<_> = seen[0]["tools"].as_array().unwrap().iter().map(|t| t["function"]["name"].clone()).collect();
-        assert_eq!(offered, ["list_dir", "read_file", "search_code", "edit_file", "write_file"]);
+        assert_eq!(offered, ["list_dir", "read_file", "search_code", "edit_file", "write_file", "run_command"]);
         let m = seen[1]["messages"].as_array().unwrap();
         assert_eq!(m.len(), 5);
         assert_eq!(m[2]["tool_calls"][1]["function"]["arguments"], json!({"path": "docs"}));
@@ -1624,6 +1629,83 @@ mod tests {
     }
 
     /// What the model writes in a secret file stays with the server it was written on.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn commands_are_confirmed_and_stay_with_their_server() {
+        let e = env();
+        let db = &e.st.data;
+        let id = create(db, e.project.id, 1, "Ollama", "m").unwrap().id;
+        let server = MockServer::start().await;
+        let asked = Mutex::new(Vec::new());
+        let decide = |conf: &Confirmations, c: &ToolCallRecord| {
+            let target: serde_json::Value = serde_json::from_str(c.target.as_deref().unwrap()).unwrap();
+            let (risk, args) = (c.risk.clone().unwrap(), target["args"][0].as_str().unwrap().to_owned());
+            let answer = match (risk.as_str(), args.as_str()) {
+                ("critical", _) => {
+                    assert_eq!(conf.answer(c.id, Answer::Session, None).unwrap_err().code(), "invalid_input");
+                    Answer::Once
+                }
+                (_, "nothing-like-this") => Answer::Deny,
+                _ => Answer::Session,
+            };
+            asked.lock().unwrap().push((risk, args));
+            conf.answer(c.id, answer, None).unwrap();
+        };
+        let run = |program: &str, args: &[&str]| ("run_command", json!({"program": program, "args": args}));
+        let calls = [
+            run("where", &["cmd"]),
+            run("where", &["cmd"]),
+            ("run_command", json!({"program": "where", "args": ["cmd"], "timeout_s": 900})),
+            run("where", &["nothing-like-this"]),
+            run("cmd", &["/C", "echo SHELL_MARK"]),
+        ];
+        let (calls, sent) = writing_turn(&e, &server, id, &calls, &CancellationToken::new(), &decide).await;
+        let status: Vec<_> = calls.iter().map(|c| c.status.as_str()).collect();
+        assert_eq!(status, ["done", "done", "done", "denied", "done"], "{calls:?}");
+        // The same command is not asked twice; with another time limit it is another one.
+        let asked: Vec<_> = asked.into_inner().unwrap();
+        assert_eq!(asked.iter().map(|(_, a)| a.as_str()).collect::<Vec<_>>(), ["cmd", "cmd", "nothing-like-this", "/C"]);
+        assert!(calls[1].result.as_deref().unwrap().starts_with("Exit code: 0 ("));
+        assert!(sent.to_string().contains("SHELL_MARK"));
+
+        let elsewhere = MockServer::start().await;
+        let nobody = |_: &Confirmations, _: &ToolCallRecord| panic!("nothing to decide");
+        let (_, sent) = writing_turn(&e, &elsewhere, id, &[], &CancellationToken::new(), &nobody).await;
+        let sent = sent.to_string();
+        assert!(!sent.contains("SHELL_MARK") && sent.contains("another model server"), "{sent}");
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn stopping_a_command_keeps_what_it_wrote() {
+        let e = env();
+        let id = create(&e.st.data, e.project.id, 1, "Ollama", "m").unwrap().id;
+        let streams = vec![call_stream("run_command", json!({"program": "ping", "args": ["-n", "60", "127.0.0.1"]}))];
+        let server = MockServer::start().await;
+        mount_tools(&server, json!(["tools"]), streams).await;
+        let (conf, cancel) = (Confirmations::default(), CancellationToken::new());
+        let emit = |ev: SessionEvent| match ev {
+            SessionEvent::Message { message, .. } => {
+                for c in message.tool_calls.iter().filter(|c| c.status == "awaiting") {
+                    conf.answer(c.id, Answer::Once, None).unwrap();
+                }
+            }
+            SessionEvent::Output { text, .. } if text.contains("127.0.0.1") => cancel.cancel(),
+            _ => {}
+        };
+        let start = Instant::now();
+        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, id, "x", vec![], &conf, &cancel, &emit)
+            .await
+            .unwrap();
+        assert!(start.elapsed() < Duration::from_secs(20));
+        let c = messages(&e.st.data, id).unwrap()[1].tool_calls[0].clone();
+        let r = c.result.clone().unwrap();
+        assert_eq!(c.status, "cancelled");
+        assert!(r.starts_with("Stopped by the user after") && r.contains("127.0.0.1"), "{r}");
+        let told = c.result_for_model(&server.uri());
+        assert!(told.contains("may have had effects") && told.contains("127.0.0.1"), "{told}");
+    }
+
     #[tokio::test]
     async fn content_of_secret_files_is_not_sent_elsewhere() {
         let e = env();

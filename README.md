@@ -3,7 +3,7 @@
 Open source, local-first desktop application to run and orchestrate AI agents
 (local models first: Ollama, LM Studio, OpenAI-compatible servers).
 
-> **Status: in development. MVP 1 done, MVP 2 in progress (step 2.3).**
+> **Status: in development. MVP 1 done, MVP 2 in progress (step 2.4).**
 >
 > What works today:
 > - local projects with their git state;
@@ -13,10 +13,11 @@ Open source, local-first desktop application to run and orchestrate AI agents
 > - generation parameters per model, default model, dashboard;
 > - if the model can call tools, the agent lists, reads and searches the project. Reading a file that
 >   holds secrets (`.env`, keys…) needs your agreement. File changes are proposed as a diff that you accept or refuse;
+> - the agent runs commands, each one with your agreement; "Stop" ends them with everything they started;
 > - interface in English and French.
 >
 > OpenRouter, DeepInfra and Refuseless can be set up with your own API key (not tried with a real key yet).
-> Commands and Git come next in MVP 2. See [docs/DESIGN.md](docs/DESIGN.md) for the design and
+> External agents, a terminal and Git come next. See [docs/DESIGN.md](docs/DESIGN.md) for the design and
 > [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for what is really implemented.
 
 Data is stored in `%APPDATA%\dev.localpilot.app\` (`config.db`, `data.db`).

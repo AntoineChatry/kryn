@@ -3,7 +3,7 @@
 This document describes **what is implemented**. The target and the reasons are in
 [DESIGN.md](DESIGN.md). Updated at every step.
 
-**Last finished step: MVP 2, step 2.3 (file changes proposed by the agent, accepted or refused on a diff).**
+**Last finished step: MVP 2, step 2.4 (commands run by the agent with the agreement of the user).**
 
 ## Frontend
 
@@ -21,6 +21,7 @@ This document describes **what is implemented**. The target and the reasons are 
 | `src/features/sessions/SessionsPage.tsx` | Agent workspace: nested `Group` (session list 230 px, conversation, inspector 300 px; layout kept in `ui.layout.workspace`), session creation (model choice, last choice kept in `ui.lastModel`), confirmed deletion |
 | `src/features/sessions/Conversation.tsx` | Header (title that can be renamed, status, model picker), messages (Markdown, collapsible reasoning, tool calls, errors, stops, metrics), input area (Enter sends, Shift+Enter adds a line, attached files, Stop) |
 | `src/features/sessions/ToolCallView.tsx`, `DiffView.tsx` | A tool call: state, arguments, result, question to the user; diff of a proposed change |
+| `src/features/sessions/AgentTerminal.tsx` | Bottom panel "Agent commands", read-only: what the agent ran in the session and its output, live. It appears with the first command; a button in the header hides it |
 | `src/features/sessions/Inspector.tsx` | Context tab (project instructions, attached files, maximum and loaded context) and Details tab (model, provider, duration, tokens, throughput and its source, VRAM), which says when the server does not give a value |
 | `src/features/sessions/ModelPicker.tsx`, `useChatModels.ts` | Model picker grouped by provider turned on (chat or unknown models, loaded models marked) |
 | `src/stores/sessions.ts`, `session-messages.ts` | Session state (zustand): list of the current project, messages per session, deltas applied with a check of positions (reload from the database on a gap) |
@@ -56,6 +57,7 @@ Top bar: current project and branch (or "No project open"), title of the view, r
 | Panel proportions | `config.db` → `ui.layout.main` (`{ panelId: % }`, `requestedLayout` of the library) |
 | Current project | `config.db` → `ui.currentProject` (id; ignored at startup if the project is gone) |
 | Last open width of the sidebar | `config.db` → `ui.sidebar.width` (px): the library only remembers the size before collapsing in memory |
+| Panel of the agent commands | `config.db` → `ui.terminal.open`, `ui.terminal.height` (px) |
 | Size, position, maximised state of the window | `.window-state.json` in the data folder (official plugin `tauri-plugin-window-state`, saved on close) |
 
 Density only changes the Tailwind spacing variable (`--spacing`: 0.2 rem in compact, 0.25 rem in comfortable).
@@ -68,7 +70,7 @@ Density only changes the Tailwind spacing variable (`--spacing`: 0.2 rem in comp
 
 | Crate | Role |
 |---|---|
-| `crates/localpilot-core` | Business logic, no Tauri dependency. Modules: `error`, `storage`, `projects`, `git`, `providers` (configuration), `secrets` (Credential Manager), `llm` (Ollama and OpenAI-compatible clients, streaming chat), `sessions` (sessions, messages, turn, project instructions), `model_params` (generation parameters per model), `session_export` (Markdown, JSON), `paths` (checks of the paths given by a model), `permissions` (`decide`), `sensitive` (secret files, masking of `.env`), `tools`, `tool_calls` (decision, execution and journal of calls), `diff` |
+| `crates/localpilot-core` | Business logic, no Tauri dependency. Modules: `error`, `storage`, `projects`, `git`, `providers` (configuration), `secrets` (Credential Manager), `llm` (Ollama and OpenAI-compatible clients, streaming chat), `sessions` (sessions, messages, turn, project instructions), `model_params` (generation parameters per model), `session_export` (Markdown, JSON), `paths` (checks of the paths given by a model), `permissions` (`decide`), `sensitive` (secret files, masking of `.env`), `tools`, `process` (running a program and stopping all it started), `tool_calls` (decision, execution and journal of calls), `diff` |
 | `src-tauri` | Shell: `state.rs` (shared state), `commands/*` (IPC) |
 
 ## Storage (`localpilot-core::storage`)
@@ -141,7 +143,7 @@ If the storage cannot be opened, the application still starts: `app_status.stora
 | `project_instructions_edit` | `projectId` | same; creates `.localpilot/INSTRUCTIONS.md` from a template if missing (**never overwrites**), then opens it in the default editor |
 | `open_external` | `url` | — (system browser; http(s) only) |
 
-Events `lp://session` (`SessionEvent`, field `type`): `status {sessionId, status}`, `message {sessionId, message}` (message created or finished, or tool call changed; the message holds its `toolCalls`), `delta {sessionId, messageId, textOffset, text, reasoningOffset, reasoning}` (positions in UTF-16 units, those of JavaScript strings), `failed {sessionId, error}` (storage error during a turn).
+Events `lp://session` (`SessionEvent`, field `type`): `status {sessionId, status}`, `message {sessionId, message}` (message created or finished, or tool call changed; the message holds its `toolCalls`), `delta {sessionId, messageId, textOffset, text, reasoningOffset, reasoning}` (positions in UTF-16 units, those of JavaScript strings), `output {sessionId, callId, text}` (all the output kept so far of a command in progress, at most 20 KB, every 200 ms), `failed {sessionId, error}` (storage error during a turn).
 
 Native dialogs and Explorer go through `tauri-plugin-dialog` and `tauri-plugin-opener` **on the Rust side**: the WebView gets no permission of these plugins (capabilities: `core:default` only).
 
@@ -202,7 +204,7 @@ Native dialogs and Explorer go through `tauri-plugin-dialog` and `tauri-plugin-o
 
 ## Tools and permissions
 
-Five tools. Commands and Git come in steps 2.4 to 2.6.
+Six tools. Git comes in step 2.6.
 
 | Tool | Effect | Limits (always told to the model) |
 |---|---|---|
@@ -211,6 +213,7 @@ Five tools. Commands and Git come in steps 2.4 to 2.6.
 | `search_code(pattern, path?, regex?)` | matching lines (`path:line: text`); case ignored unless the pattern has an uppercase letter | 100 results, 200 characters per line, 2 MB files, 20 s; the project `.gitignore` is respected; `.git`, installed packages (`node_modules`, `.venv`, `__pycache__`, unless asked), binary files, links and secret files skipped; first 20 KB of each line |
 | `edit_file(path, old_text, new_text)` | replaces a unique excerpt of an existing file | 256 KB before and after; UTF-8 |
 | `write_file(path, content)` | creates a file (and its folders) or replaces its whole content | same; refused on an existing secret file |
+| `run_command(program, args?, cwd?, timeout_s?)` | runs a program and gives its exit code and output | 120 s by default, 1800 at most; 8000 characters of arguments; output: first 6 KB and last 14 KB |
 
 ### Reasoning and tool calls
 
@@ -227,6 +230,16 @@ OpenRouter asks to give back the `reasoning_details` blocks with the tool call t
 - **Stop**: a write that has started is finished and recorded as `done`. After a crash at that moment, the model is told that the file may have changed.
 - **Critical**: `.git`, `.localpilot`, any `HEAD` file, and the files of a repository without a `.git` folder.
 - **Kept**: both versions in `file_changes`, deleted with the session. Nothing for a secret file: its diff only exists in memory during the question, and the content written by the model is not sent to another server. Nor are the arguments of a call that failed before its path was known.
+
+### Commands
+
+- **No shell**: a program and its arguments, as a list. The program is an installed one (looked for in the folders of `PATH`, never in the current folder) or a file of the project (`./check.cmd`). The question shows the full path of the file that will run, the folder, the time limit and the whole command.
+- **Agreement**: once, or for the session. "For the session" covers the same program, arguments, folder and time limit, with the same model server. It does not cover what the scripts contain: `npm run build` is not asked again after `package.json` has changed.
+- **Critical**, so always asked: shells, deletions, system tools, `git` except its reading commands, commands that name a secret file, batch files whose arguments hold `& | < > ^ % "`. This only recognises obvious cases: the barrier is the agreement.
+- **Stop** (`process.rs`): the program is created suspended, put in a Windows job object, then started. Everything it started ends with it: at its end, at the time limit, on "Stop", and if LocalPilot is closed or crashes. No server can therefore be left in the background.
+- **Environment**: variables with the name of a secret (`*_KEY`, `*TOKEN*`, `*PASSWORD*`…), or whose value holds a password or an address with a user, are removed. `NoDefaultCurrentDirectoryInExePath` is set: without it, an installed tool such as `tsc.cmd` would run a `node.cmd` placed in the project. `PYTHONIOENCODING=utf-8` is set unless the user chose another value.
+- **Output**: errors and standard output in their order, without colours; each line is read as UTF-8, otherwise in the OEM code page. An exit code other than 0 is a result, not an error of the tool.
+- **Other server**: if the session moves to another model server, neither the arguments nor the output of past commands are sent to it.
 
 ### Secret files
 
@@ -254,9 +267,9 @@ OpenRouter asks to give back the `reasoning_details` blocks with the tool call t
 
 `npm run check` = TypeScript check + `vitest run` + `cargo clippy -D warnings` + `cargo test`.
 
-Frontend tests (vitest, 38): translations (see "Languages"); summary of tool arguments; parameter form (empty fields, decimal comma, integers, `num_ctx` for Ollama only, round trip); durations; settings cache (loading by prefix, grouped writes, immediate sending, deletion of a pending write, errors reported); event labels, relative time, git summary, sizes and contexts; application of deltas (UTF-16 positions, gap detected, input not modified).
+Frontend tests (vitest, 40): commands shown with their arguments clearly separated, exit code; translations (see "Languages"); summary of tool arguments; parameter form (empty fields, decimal comma, integers, `num_ctx` for Ollama only, round trip); durations; settings cache (loading by prefix, grouped writes, immediate sending, deletion of a pending write, errors reported); event labels, relative time, git summary, sizes and contexts; application of deltas (UTF-16 positions, gap detected, input not modified).
 
-Core tests (127):
+Core tests (140):
 - migrations: empty database, idempotence and increment, rollback of a failure, refusal of a future version;
 - opening: two separate files, pragmas, reopening; settings and events;
 - projects: adding, duplicate (case ignored), missing folder or file refused, order, removal without touching the disk, journal;
@@ -269,17 +282,21 @@ Core tests (127):
 - model parameters: ranges, `num_ctx` refused outside Ollama, cascade, names in each API, nothing sent when nothing is set, idle timeout;
 - export: Markdown, complete JSON, tool calls, safe file names on Windows;
 - paths: inside and outside the project, neighbour folder with the same prefix, UNC, `\\?\`, streams, reserved names, real junctions;
-- permissions: complete table level × risk × target, command list compared word by word;
+- permissions: complete table level × risk × target, allowed commands compared whole;
 - tools: invalid calls refused with a reason, declared schema matching the implementation, limits, encodings, line endings, regular expressions, junctions;
+- commands (real processes): program found in `PATH` or in the project, trap in the current folder, exit code, time limit, stop, processes left in the background, encodings, bounded output, secret variables, agreement for the session, output kept from another server;
 - secret files: names recognised and not recognised, masking without any value;
 - confirmations: each answer, memory limited to the file and the session, impossible choice refused, double answer, stop while waiting;
 - tool calls: real recorded streams assembled, cut arguments, format of each API, complete loop, stop after 25 answers, stop by the user, failure of a database write.
 
-Each step is also checked **in the running application**, driven with real keyboard and mouse events through the DevTools protocol of WebView2 (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`), with real Ollama and LM Studio servers. Checked this way so far: migrations on an existing database, streaming, stop, restart during an answer, parameters applied, export, tool calls, secret files, accepted and refused changes, switch of language, provider turned off. Choosing a file or folder in the native picker is not automated.
+Each step is also checked **in the running application**, driven with real keyboard and mouse events through the DevTools protocol of WebView2 (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`), with real Ollama and LM Studio servers. Checked this way so far: migrations on an existing database, streaming, stop, restart during an answer, parameters applied, export, tool calls, secret files, accepted and refused changes, commands (agreement, live output, stop, sudden end of LocalPilot), switch of language, provider turned off. Choosing a file or folder in the native picker is not automated.
 
 ## Known limitations
 
-- No bottom panel: it comes with the terminal (step 2.4).
+- Nothing can be typed in the commands of the agent: a program that asks a question gets no answer. The terminal of the user comes in step 2.5.
+- A command has the rights of the user, network included. Only processes it starts itself are stopped: not what it asks a service to run (Docker, WSL, scheduled tasks).
+- The output of a command in progress is not stored: it is lost if LocalPilot stops suddenly. Programs that write neither UTF-8 nor the OEM code page show wrong accents.
+- Secret variables are recognised by usual names and forms only. A tool that needs one of them fails.
 - Dark theme only. Shortcuts cannot be configured yet.
 - Interface in English and French. Tool results and exports are in English; errors stored by earlier versions stay in French. An error already displayed keeps its language until the next refresh.
 - The git state is computed on demand (opening of the page, of the project, refresh button): the disk is not watched. On a very large repository, `git status` may exceed 10 s: the state is then `unavailable`.
@@ -288,7 +305,7 @@ Each step is also checked **in the running application**, driven with real keybo
 - The Dashboard has no "Running tasks" (orchestration: MVP 3), system RAM or GPU % (monitoring: MVP 4).
 - The export holds neither the system prompt nor the project instructions in force at each answer.
 - The history is not cut: beyond the loaded context, the server cuts (Ollama keeps the end, LM Studio may refuse).
-- A single agent, "Assistant", which reads and changes files but runs nothing (step 2.4). It can neither delete nor rename a file.
+- A single agent, "Assistant", which reads and changes files and runs commands. It has no tool to delete or rename a file.
 - No button to undo an accepted change (step 2.7): use Git or the editor.
 - Replacing a file loses its own permissions (those of the folder apply), its NTFS streams and its hard links. A race of a few milliseconds remains between the last comparison and the rename.
 - What the model writes in a secret file stays in the arguments of the call, so in `data.db` and the exports.

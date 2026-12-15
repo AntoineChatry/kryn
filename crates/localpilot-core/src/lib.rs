@@ -8,6 +8,7 @@ pub mod llm;
 pub mod model_params;
 pub mod paths;
 pub mod permissions;
+pub mod process;
 pub mod projects;
 pub mod providers;
 pub mod secrets;

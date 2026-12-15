@@ -7,6 +7,36 @@ export function summarizeArgs(args: unknown): string {
     .join(" ");
 }
 
+export interface Command {
+  /** Full path of the file that runs. */
+  program: string;
+  args: string[];
+  /** Relative to the project. */
+  cwd: string;
+  /** Time limit in seconds. */
+  timeout: number;
+}
+
+export const isCommand = (call: { tool: string }) => call.tool === "run_command";
+
+/** `null`: the call was invalid, there is no command. */
+export function parseCommand(call: { tool: string; target: string | null }): Command | null {
+  return isCommand(call) && call.target !== null ? (JSON.parse(call.target) as Command) : null;
+}
+
+/** For reading only: an argument with anything else than usual characters is shown in quotes. */
+export function commandLine({ program, args }: Command): string {
+  const name = program.split("\\").pop()!.replace(/\.(exe|com|bat|cmd)$/i, "");
+  const quote = (a: string) => (/^[\w./:=@%+,~^\\-]+$/.test(a) ? a : JSON.stringify(a));
+  return visibleText([name, ...args].map(quote).join(" "));
+}
+
+/** Exit code of a command that ended by itself. */
+export function exitCode(call: { tool: string; status: string; result: string | null }): number | null {
+  const found = isCommand(call) && call.status === "done" ? /^Exit code: (-?\d+) /.exec(call.result ?? "") : null;
+  return found ? Number(found[1]) : null;
+}
+
 const INVISIBLE =
   /[\u0000-\u0008\u000a-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\u{e0000}-\u{e007f}]/gu;
 

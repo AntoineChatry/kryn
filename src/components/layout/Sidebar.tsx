@@ -66,8 +66,8 @@ function RuntimeSection({ collapsed }: { collapsed: boolean }) {
               className="flex items-center gap-2 rounded-md px-1 py-1 text-left text-[13px] hover:bg-sidebar-accent"
             >
               <span className={cn("size-2 shrink-0 rounded-full", r.reachable ? "bg-ok" : "bg-destructive")} />
-              <span className="min-w-0 flex-1 truncate">{r.name}</span>
-              <span className="shrink-0 text-muted-foreground">{status}</span>
+              <span className="max-w-3/5 shrink-0 truncate">{r.name}</span>
+              <span className="ml-auto min-w-0 truncate text-muted-foreground">{status}</span>
             </button>
           );
         })

@@ -55,6 +55,8 @@ export function SettingsPage() {
     await settings.remove(KEYS.mainLayout);
     await settings.remove(KEYS.sidebarWidth);
     await settings.remove(KEYS.workspaceLayout);
+    await settings.remove(KEYS.terminalOpen);
+    await settings.remove(KEYS.terminalHeight);
     bumpLayout();
   };
 

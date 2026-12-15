@@ -603,7 +603,7 @@ Goal (2026-12-15): work with Claude Code, Codex, Antigravity and API providers w
 | Service | API key | Subscription, through the official agent | Forbidden |
 |---|---|---|---|
 | Anthropic | yes | yes: unmodified Claude Code, the user signs in themselves, no sign-in method removed. Starting it from a product requires accepting the *Commercial Terms*; neither name nor logo in our brand | offering Claude.ai sign-in in LocalPilot, sending requests with the credentials of a subscription |
-| OpenAI | yes | yes for a local or open source application, through `codex app-server`. "Sign in with ChatGPT" is recommended for new applications (pages to be read) | `app-server` with a subscription in a commercial or hosted service |
+| OpenAI | yes | yes for a local or open source application, through `codex app-server`. For a new application OpenAI recommends "Sign in with ChatGPT"; the sign-in built into Codex is only confirmed for applications that already use it (see below) | either one in a paid or hosted service without an agreement with OpenAI; taking the tokens of Codex |
 | Google | yes (AI Studio) | yes: `agy acp` or `agy -p`, quoted as allowed uses | using Antigravity or Gemini CLI tokens in third-party software (account suspension) |
 | OpenRouter, DeepInfra, Refuseless… | yes, OpenAI-compatible API | not applicable | — |
 
@@ -615,5 +615,22 @@ Sources: [Claude Code](https://code.claude.com/docs/en/legal-and-compliance), [C
 - Refuseless (`https://api.refuseless.com/v1`): tools announced in their documentation. `/models` without a key returns a Cloudflare check: to be tried with a key.
 
 **External agents** (moved forward after step 2.4; ACP client, except Codex, whose documented interface is `codex app-server`). Consequence to show clearly: an external agent reads, writes and runs with **its own** rules. The controls of LocalPilot (secrets, diff, level) only apply to what the agent submits through the protocol.
+
+**Codex: what was checked on 2026-12-15** (Codex 0.177.4, Windows 10, its sandbox not set up, no OpenAI account)
+- Codex runs through `app-server` (JSON lines on stdin/stdout) with a local Ollama model and no account.
+- With a scripted model server, 5 actions (read, read outside the project, write, network, patch) under 4 settings (`untrusted` or `on-request`, `read-only` or `workspace-write`): Codex asked in all 20 cases, and nothing was changed after a refusal. After an agreement the command or the patch was applied.
+- A patch request does not hold the change itself: it is in the `item/started` event with the same item id.
+- `acceptWithExecpolicyAmendment` proposes a lasting rule: LocalPilot should not offer it.
+- Not checked: a set up Windows sandbox (Codex may then ask less often), MCP servers and hooks of the user's Codex configuration, resuming a thread, a real OpenAI account.
+
+**Codex: ways to pay for the model**
+
+| Way | Terms | Consequence |
+|---|---|---|
+| OpenAI API key, or local model | No subscription involved | Billed by use, or free |
+| "Sign in with ChatGPT" (preview) | Documented by OpenAI for open source and locally hosted applications | OpenAI issues a token **to LocalPilot**, which must store, renew and revoke it: an exception to the single rule, **to be decided**. The user sees the application in their ChatGPT settings, can limit it or disconnect it |
+| Sign-in built into Codex | "If you've built a local or open-source application […] you can continue using it", migration recommended; nothing clear for a new application | Not used as long as this is unclear |
+
+Sources: [auth section of app-server](https://learn.chatgpt.com/docs/app-server), [plan usage for open source applications](https://developers.openai.com/siwc/token-sharing-open-source), [with app-server](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server), [preview limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations).
 
 **Reuse of [t3code](https://github.com/pingdotgg/t3code)** (MIT, TypeScript): its recorded exchanges with real agents (Codex, Claude and others) can serve as test data, with its copyright notice. Its handling of agent processes and its checkpoints are read for ideas and rewritten in Rust. Its telemetry and its own sign-in flows are not reused: the ChatGPT one stores tokens, which the single rule excludes.

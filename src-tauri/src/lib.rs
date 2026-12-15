@@ -1,0 +1,75 @@
+//! Tauri shell: thin glue between the WebView and `localpilot-core`.
+//! No business logic here (docs/DESIGN.md, D1).
+
+mod commands;
+mod state;
+
+use tauri::Manager;
+use tauri_plugin_window_state::StateFlags;
+
+use state::AppState;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        // Window size/position/maximized are saved on close and restored at start.
+        // The official plugin keeps them in its own JSON file in the app config dir.
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED)
+                .build(),
+        )
+        // Used from Rust only (folder picker, open in file manager): no permission is
+        // granted to the WebView for these plugins.
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            // %APPDATA%\<identifier>\ on Windows.
+            let dir = app.path().app_data_dir()?;
+            app.manage(AppState::init(&dir));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::app::app_status,
+            commands::app::open_external,
+            commands::settings::settings_get,
+            commands::settings::settings_set,
+            commands::settings::settings_delete,
+            commands::settings::settings_list,
+            commands::events::events_recent,
+            commands::projects::projects_list,
+            commands::projects::projects_pick_folder,
+            commands::projects::projects_add,
+            commands::projects::projects_remove,
+            commands::projects::projects_mark_opened,
+            commands::projects::projects_open_folder,
+            commands::projects::projects_git_status,
+            commands::providers::providers_list,
+            commands::providers::providers_upsert,
+            commands::providers::providers_delete,
+            commands::providers::providers_set_secret,
+            commands::providers::providers_test,
+            commands::providers::providers_models,
+            commands::providers::runtime_status,
+            commands::sessions::sessions_list,
+            commands::sessions::sessions_create,
+            commands::sessions::sessions_messages,
+            commands::sessions::sessions_active,
+            commands::sessions::sessions_export,
+            commands::sessions::model_params_get,
+            commands::sessions::model_params_set,
+            commands::sessions::sessions_rename,
+            commands::sessions::sessions_set_model,
+            commands::sessions::sessions_delete,
+            commands::sessions::sessions_cancel,
+            commands::sessions::sessions_send,
+            commands::sessions::tool_calls_answer,
+            commands::sessions::tool_calls_diff,
+            commands::sessions::sessions_set_permission_level,
+            commands::sessions::sessions_pick_attachments,
+            commands::sessions::project_instructions,
+            commands::sessions::project_instructions_edit,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running LocalPilot");
+}

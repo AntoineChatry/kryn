@@ -1,0 +1,77 @@
+import { GitBranch, PanelLeft, Settings } from "lucide-react";
+import { StatusPill } from "@/components/ui/status-pill";
+import { t } from "@/i18n";
+import { cn } from "@/lib/utils";
+import { useCurrentProject, useProjects } from "@/stores/projects";
+import { useUi } from "@/stores/ui";
+
+const iconButton =
+  "rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground";
+
+export function TopBar({ onToggleSidebar }: { onToggleSidebar(): void }) {
+  const { view, setView, status, persistError, sidebarCollapsed } = useUi();
+  const project = useCurrentProject();
+  const git = useProjects((s) => (project ? s.git[project.id] : undefined));
+  const branch =
+    git && !git.loading && "status" in git && git.status.state === "repo"
+      ? (git.status.branch ?? t("git.detached"))
+      : null;
+
+  // App state: only real signals (storage health, persistence failures).
+  const problem = status?.storageError
+    ? t("topbar.storageError", { error: status.storageError })
+    : persistError
+      ? t("topbar.persistError", { error: persistError })
+      : null;
+
+  return (
+    <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-4">
+      {/* Active project, breadcrumb style. */}
+      {project ? (
+        <button
+          type="button"
+          onClick={() => setView("projects")}
+          title={project.path}
+          className="flex items-center gap-1.5 rounded-md px-1.5 py-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+        >
+          <span className="max-w-[220px] truncate font-medium text-foreground">{project.name}</span>
+          {branch && (
+            <span className="flex items-center gap-1 text-xs">
+              <GitBranch className="size-3.5" /> {branch}
+            </span>
+          )}
+        </button>
+      ) : (
+        <span className="text-muted-foreground">{t("topbar.noProject")}</span>
+      )}
+      <span className="text-muted-foreground">/</span>
+      <h1 className="text-[15px] font-semibold">{t(`nav.${view}`)}</h1>
+      {problem ? (
+        <StatusPill tone="error" label={problem} title={problem} className="max-w-[480px]" />
+      ) : (
+        status && <StatusPill tone="ok" label={t("topbar.ready")} />
+      )}
+
+      {/* Layout controls (concept): one button per panel that exists. */}
+      <div className="ml-auto flex items-center gap-1">
+        <button
+          type="button"
+          onClick={onToggleSidebar}
+          title={sidebarCollapsed ? t("sidebar.show") : t("sidebar.hide")}
+          className={cn(iconButton, !sidebarCollapsed && "text-foreground")}
+        >
+          <PanelLeft className="size-4" strokeWidth={1.75} />
+        </button>
+        <div className="mx-1 h-4 w-px bg-border" />
+        <button
+          type="button"
+          onClick={() => setView("settings")}
+          title={t("topbar.settings")}
+          className={iconButton}
+        >
+          <Settings className="size-4" strokeWidth={1.75} />
+        </button>
+      </div>
+    </header>
+  );
+}

@@ -1,0 +1,181 @@
+//! Tools offered to the model (docs/DESIGN.md §4.7).
+//!
+//! A call goes through three steps, so that nothing runs before it is decided:
+//! 1. `prepare`: the tool exists, its arguments match its type, its paths are valid;
+//! 2. `permissions::decide` on the prepared action;
+//! 3. `Action::execute`.
+//!
+//! Arguments are never repaired: an invalid call is an error given back to the model
+//! and shown to the user.
+
+mod fs;
+mod search;
+mod text_edit;
+mod write;
+
+use std::path::Path;
+
+use serde::de::DeserializeOwned;
+use serde_json::{json, Value};
+use tokio_util::sync::CancellationToken;
+
+use crate::error::{CoreError, Result};
+use crate::permissions::{Risk, Target};
+use crate::sensitive::{is_env_file, is_sensitive};
+
+pub struct ToolSpec {
+    pub name: &'static str,
+    /// For the model.
+    pub description: &'static str,
+    pub risk: Risk,
+    /// JSON Schema of the arguments.
+    pub parameters: fn() -> Value,
+}
+
+pub const SPECS: &[ToolSpec] = &[fs::LIST_DIR, fs::READ_FILE, search::SEARCH_CODE, write::EDIT_FILE, write::WRITE_FILE];
+
+impl ToolSpec {
+    /// Declaration in the format shared by Ollama and OpenAI-compatible servers.
+    pub fn declaration(&self) -> Value {
+        json!({
+            "type": "function",
+            "function": { "name": self.name, "description": self.description, "parameters": (self.parameters)() }
+        })
+    }
+}
+
+/// A validated call, ready to be decided then executed.
+#[derive(Debug)]
+pub struct Prepared {
+    pub risk: Risk,
+    pub action: Action,
+}
+
+#[derive(Debug)]
+pub enum Action {
+    ListDir(fs::ListDir),
+    ReadFile(fs::ReadFile),
+    SearchCode(search::SearchCode),
+    Change(write::Change),
+}
+
+impl Action {
+    pub fn target(&self) -> Target<'_> {
+        match self {
+            Self::ListDir(a) => Target::Path(&a.dir.rel),
+            Self::ReadFile(a) if is_sensitive(&a.file.rel) => Target::Secret(&a.file.rel),
+            Self::ReadFile(a) => Target::Path(&a.file.rel),
+            // Skips the files that hold secrets.
+            Self::SearchCode(a) => Target::Path(&a.start.rel),
+            Self::Change(c) if is_sensitive(&c.file.rel) => Target::Secret(&c.file.rel),
+            Self::Change(c) => Target::Path(&c.file.rel),
+        }
+    }
+
+    pub fn change(&self) -> Option<&write::Change> {
+        match self {
+            Self::Change(c) => Some(c),
+            _ => None,
+        }
+    }
+
+    /// Whether `execute` can hide the values and give the names only.
+    pub fn maskable(&self) -> bool {
+        matches!(self, Self::ReadFile(a) if is_env_file(&a.file.rel))
+    }
+
+    /// Blocking: call it from a blocking thread. `masked`: see `maskable`. `stop` ends
+    /// the actions that can be long.
+    pub fn execute(&self, masked: bool, stop: &CancellationToken) -> Result<String> {
+        if masked && !self.maskable() {
+            return Err(CoreError::Internal("this action cannot hide values".into()));
+        }
+        match self {
+            Self::ListDir(a) => a.execute(),
+            Self::ReadFile(a) => a.execute(masked),
+            Self::SearchCode(a) => a.execute(stop),
+            Self::Change(c) => c.execute(),
+        }
+    }
+}
+
+pub fn spec(name: &str) -> Option<&'static ToolSpec> {
+    SPECS.iter().find(|s| s.name == name)
+}
+
+pub fn prepare(name: &str, args: &Value, root: &Path) -> Result<Prepared> {
+    let Some(spec) = spec(name) else {
+        let known: Vec<&str> = SPECS.iter().map(|s| s.name).collect();
+        return Err(CoreError::InvalidInput(format!(
+            "Unknown tool “{name}”. Available tools: {}.",
+            known.join(", ")
+        )));
+    };
+    let action = match spec.name {
+        "list_dir" => Action::ListDir(fs::ListDir::prepare(parse(args)?, root)?),
+        "read_file" => Action::ReadFile(fs::ReadFile::prepare(parse(args)?, root)?),
+        "search_code" => Action::SearchCode(search::SearchCode::prepare(parse(args)?, root)?),
+        "edit_file" => Action::Change(write::Change::edit(parse(args)?, root)?),
+        "write_file" => Action::Change(write::Change::write(parse(args)?, root)?),
+        other => return Err(CoreError::Internal(format!("tool {other} has no implementation"))),
+    };
+    let risk = action.change().map_or(spec.risk, write::Change::risk);
+    Ok(Prepared { risk, action })
+}
+
+fn parse<T: DeserializeOwned>(args: &Value) -> Result<T> {
+    if !args.is_object() {
+        return Err(CoreError::InvalidInput("Invalid arguments: a JSON object is expected.".into()));
+    }
+    T::deserialize(args).map_err(|e| CoreError::InvalidInput(format!("Invalid arguments: {e}.")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn err(name: &str, args: Value) -> String {
+        prepare(name, &args, Path::new(".")).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn invalid_calls_are_refused_with_a_reason() {
+        assert!(err("rm_rf", json!({})).contains("Unknown tool “rm_rf”. Available tools: list_dir"));
+        assert!(err("list_dir", json!({})).contains("missing field `path`"));
+        assert!(err("list_dir", json!({"path": 3})).contains("invalid type"));
+        assert!(err("list_dir", json!({"path": ".", "recursive": true})).contains("unknown field `recursive`"));
+        // Arguments that were not valid JSON are kept as a string by the chat client.
+        assert!(err("list_dir", json!("{\"path\": ")).contains("JSON object is expected"));
+    }
+
+    /// Each declared tool is implemented, and the arguments its schema declares are the
+    /// ones it accepts.
+    #[test]
+    fn schemas_match_implementations() {
+        for s in SPECS {
+            let schema = (s.parameters)();
+            assert_eq!(schema["additionalProperties"], false, "{}", s.name);
+            let props = schema["properties"].as_object().unwrap();
+            let args: Value = props
+                .iter()
+                .map(|(k, p)| {
+                    let v = match p["type"].as_str().unwrap() {
+                        "string" if k == "old_text" => json!("[package]"),
+                        "string" => json!("Cargo.toml"),
+                        "integer" => json!(1),
+                        "boolean" => json!(false),
+                        other => panic!("{}.{k}: {other}", s.name),
+                    };
+                    (k.clone(), if s.name == "list_dir" { json!(".") } else { v })
+                })
+                .collect::<serde_json::Map<_, _>>()
+                .into();
+            prepare(s.name, &args, Path::new(".")).unwrap_or_else(|e| panic!("{}: {e}", s.name));
+            for r in schema["required"].as_array().unwrap() {
+                let mut without = args.clone();
+                without.as_object_mut().unwrap().remove(r.as_str().unwrap());
+                assert!(err(s.name, without).contains("missing field"), "{} {r}", s.name);
+            }
+        }
+    }
+}

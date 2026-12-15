@@ -1,0 +1,25 @@
+# Rust
+/target/
+/src-tauri/gen/schemas
+
+# Node / Vite
+node_modules
+dist
+*.local
+
+# Logs
+*.log
+
+# Editors / OS
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+
+# Local Claude Code data (project memory, settings)
+/.claude/
+
+# Art direction references: kept out of git (user decision)
+/docs/concept.jpg
+/docs/concept2.jpg
+/docs/idee.md

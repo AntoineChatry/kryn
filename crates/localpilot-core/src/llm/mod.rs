@@ -1,0 +1,191 @@
+//! Talking to model servers (docs/DESIGN.md §4.5).
+//!
+//! Step 1.4 covers what the Providers screen needs: connection test, model list and
+//! loaded models. Chat streaming comes with sessions (step 1.5).
+//!
+//! An `enum` dispatch over the two API families is used instead of a trait object:
+//! the set is finite and `async fn` in traits is not dyn-compatible.
+
+pub mod chat;
+mod http;
+pub mod ollama;
+pub mod openai;
+
+use std::net::IpAddr;
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+
+use crate::error::Result;
+
+/// HTTP client type, re-exported so the shell does not depend on reqwest directly.
+pub use reqwest::Client as HttpClient;
+use crate::providers::{ProviderConfig, ProviderKind};
+
+/// What a request to a provider needs: kind, address and the API key (read from the
+/// Credential Manager by the caller, never stored in the database).
+#[derive(Debug, Clone)]
+pub struct Endpoint {
+    pub kind: ProviderKind,
+    pub base_url: String,
+    pub api_key: Option<String>,
+}
+
+impl Endpoint {
+    pub fn new(cfg: &ProviderConfig, api_key: Option<String>) -> Self {
+        Self { kind: cfg.kind, base_url: cfg.base_url.clone(), api_key }
+    }
+}
+
+/// Result of a connection test. Failure is a normal outcome, reported in `error`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Health {
+    pub ok: bool,
+    /// Server version when the API exposes it (Ollama).
+    pub version: Option<String>,
+    pub model_count: Option<usize>,
+    pub latency_ms: u64,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ModelKind {
+    /// Text generation (usable in a chat session).
+    Chat,
+    Embedding,
+    /// Known capabilities, but neither chat nor embedding (image generation, OCR…).
+    Other,
+    /// The server does not say (plain OpenAI-compatible `/v1/models`).
+    Unknown,
+}
+
+/// A model reported by the server. `None` means "not reported", never a guess.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelInfo {
+    pub id: String,
+    pub display_name: Option<String>,
+    pub kind: ModelKind,
+    pub context_length: Option<u64>,
+    pub supports_tools: Option<bool>,
+    /// Choice of the user, which prevails (filled by the caller, see `model_params`).
+    pub tools_setting: Option<bool>,
+    pub supports_vision: Option<bool>,
+    pub loaded: Option<bool>,
+    pub size_bytes: Option<u64>,
+    /// Short technical summary, e.g. "7.6B · Q4_K_M".
+    pub details: Option<String>,
+    /// Why some information is missing (e.g. the server refused to describe the model).
+    pub note: Option<String>,
+}
+
+/// A model currently loaded in memory.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadedModel {
+    pub id: String,
+    pub size_bytes: Option<u64>,
+    /// Part held in GPU memory (Ollama `/api/ps`).
+    pub vram_bytes: Option<u64>,
+    /// Context size the model was loaded with (smaller than its maximum, usually).
+    pub context_length: Option<u64>,
+}
+
+/// Runtime state of one provider (bottom of the sidebar).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderRuntime {
+    pub id: i64,
+    pub name: String,
+    pub reachable: bool,
+    pub error: Option<String>,
+    /// `None` when the server cannot tell which models are loaded.
+    pub loaded: Option<Vec<LoadedModel>>,
+}
+
+/// Shared HTTP client. No overall timeout on the client (chat streams are long):
+/// every request sets its own.
+pub fn http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(3))
+        .user_agent(concat!("LocalPilot/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .expect("static reqwest configuration")
+}
+
+/// Connection test: never fails, the outcome is in `Health`.
+pub async fn health(client: &reqwest::Client, ep: &Endpoint) -> Health {
+    let start = Instant::now();
+    let res = match ep.kind {
+        ProviderKind::Ollama => ollama::health(client, ep).await,
+        ProviderKind::Openai => openai::health(client, ep).await,
+    };
+    let latency_ms = start.elapsed().as_millis() as u64;
+    match res {
+        Ok((version, count)) => Health {
+            ok: true,
+            version,
+            model_count: Some(count),
+            latency_ms,
+            error: None,
+        },
+        Err(e) => Health { ok: false, version: None, model_count: None, latency_ms, error: Some(e.to_string()) },
+    }
+}
+
+pub async fn list_models(client: &reqwest::Client, ep: &Endpoint) -> Result<Vec<ModelInfo>> {
+    match ep.kind {
+        ProviderKind::Ollama => ollama::list_models(client, ep).await,
+        ProviderKind::Openai => openai::list_models(client, ep).await,
+    }
+}
+
+/// Whether the server declares that the model can call tools. `None`: it does not say.
+pub async fn supports_tools(client: &reqwest::Client, ep: &Endpoint, model: &str) -> Result<Option<bool>> {
+    match ep.kind {
+        ProviderKind::Ollama => Ok(ollama::supports_tools(client, ep, model).await),
+        ProviderKind::Openai => openai::supports_tools(client, ep, model).await,
+    }
+}
+
+/// Whether the server is on this computer or the local network, judging by its address.
+pub fn is_local(base_url: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(base_url) else { return false };
+    let host = url.host_str().unwrap_or_default().trim_matches(['[', ']']);
+    match host.parse::<IpAddr>() {
+        Ok(IpAddr::V4(a)) => a.is_loopback() || a.is_private() || a.is_link_local() || a.is_unspecified(),
+        Ok(IpAddr::V6(a)) => {
+            a.is_loopback() || a.is_unique_local() || a.is_unicast_link_local() || a.is_unspecified()
+        }
+        Err(_) => !host.contains('.') || host.ends_with(".local"),
+    }
+}
+
+pub async fn runtime(client: &reqwest::Client, cfg: &ProviderConfig, ep: &Endpoint) -> ProviderRuntime {
+    let res = match ep.kind {
+        ProviderKind::Ollama => ollama::loaded_models(client, ep).await.map(Some),
+        ProviderKind::Openai => openai::loaded_models(client, ep).await,
+    };
+    let (reachable, error, loaded) = match res {
+        Ok(loaded) => (true, None, loaded),
+        Err(e) => (false, Some(e.to_string()), None),
+    };
+    ProviderRuntime { id: cfg.id, name: cfg.name.clone(), reachable, error, loaded }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_addresses() {
+        for u in ["http://127.0.0.1:1234/v1", "http://localhost:1", "http://192.168.1.4:8080", "http://[::1]:1/v1", "http://nas:1", "http://pc.local"] {
+            assert!(is_local(u), "{u}");
+        }
+        for u in ["https://openrouter.ai/api/v1", "http://8.8.8.8", "https://[2606:4700::1]/v1", "x"] {
+            assert!(!is_local(u), "{u}");
+        }
+    }
+}

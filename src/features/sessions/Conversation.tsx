@@ -1,0 +1,363 @@
+import { Brain, Download, FileText, Paperclip, Pencil, Send, Square, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Markdown } from "@/components/Markdown";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { StatusPill, type StatusTone } from "@/components/ui/status-pill";
+import { formatNumber, formatTime, t } from "@/i18n";
+import { translateMessage } from "@/i18n/messages";
+import { formatBytes, sessionTitle } from "@/lib/format";
+import { errorMessage, ipc, type AttachmentMeta, type ExportFormat, type Message, type Session, type PermissionLevel } from "@/lib/ipc";
+import { cn } from "@/lib/utils";
+import { useCurrentProject } from "@/stores/projects";
+import { useSessions } from "@/stores/sessions";
+import { ModelPicker } from "./ModelPicker";
+import { ToolCallView } from "./ToolCallView";
+import { useSupportsTools } from "./useChatModels";
+
+const SESSION_TONE: Record<Session["status"], StatusTone> = {
+  idle: "idle",
+  running: "ok",
+  error: "error",
+  cancelled: "paused",
+  interrupted: "warn",
+};
+
+/** What to show for a session: waiting for the user wins over "running". */
+export const sessionStatus = (s: Session): { tone: StatusTone; label: string } =>
+  s.awaiting
+    ? { tone: "warn", label: t("sessions.awaiting") }
+    : { tone: SESSION_TONE[s.status], label: t(`sessions.status.${s.status}`) };
+
+export function formatMs(ms: number | null): string {
+  if (ms === null) return "—";
+  return ms < 1000 ? `${ms} ms` : `${formatNumber(ms / 1000, 1)} s`;
+}
+
+function MetricsLine({ m }: { m: Message }) {
+  const x = m.metrics;
+  if (!x) return null;
+  const parts = [
+    x.completionTokens !== null && `${x.completionTokens} tokens`,
+    x.tokensPerSecond !== null &&
+      `${formatNumber(x.tokensPerSecond, 1)} tok/s${x.throughputSource === "measured" ? ` ${t("chat.measured")}` : ""}`,
+    formatMs(x.totalMs),
+    x.finishReason === "length" && t("chat.cut"),
+  ].filter(Boolean);
+  return <div className="mt-1.5 text-[11px] text-muted-foreground">{parts.join(" · ")}</div>;
+}
+
+function AttachmentChips({ items, onRemove }: { items: AttachmentMeta[]; onRemove?: (path: string) => void }) {
+  if (items.length === 0) return null;
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {items.map((a) => (
+        <span
+          key={a.path}
+          title={a.path}
+          className="inline-flex items-center gap-1 rounded-md border border-border bg-accent/50 px-1.5 py-0.5 text-[11px]"
+        >
+          <FileText className="size-3.5 text-muted-foreground" />
+          {a.name}
+          <span className="text-muted-foreground">{formatBytes(a.size)}</span>
+          {onRemove && (
+            <button type="button" title={t("common.remove")} onClick={() => onRemove(a.path)} className="text-muted-foreground hover:text-foreground">
+              <X className="size-3" />
+            </button>
+          )}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function MessageView({ m }: { m: Message }) {
+  if (m.role === "user") {
+    return (
+      <div className="flex flex-col gap-1.5 rounded-lg bg-accent/40 px-3 py-2">
+        <div className="text-[11px] font-medium text-muted-foreground">
+          {t("chat.you")} · {formatTime(m.createdAt)}
+        </div>
+        <AttachmentChips items={m.attachments} />
+        {m.content && <div className="whitespace-pre-wrap select-text">{m.content}</div>}
+      </div>
+    );
+  }
+  const live = m.status === "streaming";
+  return (
+    <div className="flex flex-col gap-1 px-3 py-1">
+      <div className="text-[11px] font-medium text-muted-foreground">
+        {t("chat.assistant")} · {formatTime(m.createdAt)}
+        {m.model && <span className="font-normal"> · {m.model}</span>}
+        {m.providerName && <span className="font-normal"> ({m.providerName})</span>}
+      </div>
+      {m.reasoning && (
+        <details className="rounded-md border border-border px-2 py-1 text-xs text-muted-foreground" open={live && !m.content}>
+          <summary className="flex cursor-default items-center gap-1.5">
+            <Brain className="size-3.5" /> {t("chat.reasoning")}
+          </summary>
+          <div className="mt-1 whitespace-pre-wrap select-text">{m.reasoning}</div>
+        </details>
+      )}
+      {m.content ? (
+        <Markdown text={m.content} live={live} />
+      ) : (
+        live && <div className="text-muted-foreground">{t("chat.waiting")}</div>
+      )}
+      {m.toolCalls.map((c) => (
+        <ToolCallView key={c.id} call={c} />
+      ))}
+      {m.status === "done" && !m.content && m.toolCalls.length === 0 && (
+        <div className="text-xs text-muted-foreground">{t("chat.emptyAnswer")}</div>
+      )}
+      {live && m.content && <span className="inline-block h-3.5 w-1.5 animate-pulse bg-primary" aria-label={t("chat.generating")} />}
+      {m.status === "cancelled" && <div className="text-xs text-paused">{t("chat.cancelled")}</div>}
+      {m.status === "interrupted" && (
+        <div className="text-xs text-warn">{t("chat.interrupted")}</div>
+      )}
+      {m.status === "error" && (
+        <div className="rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-xs text-destructive select-text">
+          {translateMessage(m.error ?? "")}
+        </div>
+      )}
+      <MetricsLine m={m} />
+    </div>
+  );
+}
+
+function Composer({ session }: { session: Session }) {
+  const project = useCurrentProject();
+  const { send, cancel, setPermissionLevel } = useSessions();
+  const [text, setText] = useState("");
+  const [attachments, setAttachments] = useState<AttachmentMeta[]>([]);
+  const [notice, setNotice] = useState<string | null>(null);
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const running = session.status === "running";
+  const tools = useSupportsTools(session.providerId, session.model);
+
+  useEffect(() => {
+    ref.current?.focus();
+  }, [session.id]);
+
+  const submit = async () => {
+    if (running || (!text.trim() && attachments.length === 0)) return;
+    if (await send(text, attachments)) {
+      setText("");
+      setAttachments([]);
+      setNotice(null);
+    }
+  };
+
+  const attach = async () => {
+    try {
+      const r = await ipc.sessionsPickAttachments(project?.path ?? null);
+      setAttachments((cur) => [...cur, ...r.files.filter((f) => !cur.some((c) => c.path === f.path))]);
+      setNotice(r.errors.length ? r.errors.map((e) => translateMessage(e)).join("\n") : null);
+    } catch (e) {
+      setNotice(errorMessage(e));
+    }
+  };
+
+  return (
+    <div className="border-t border-border p-3">
+      {notice && <p className="mb-2 text-xs whitespace-pre-wrap text-warn select-text">{notice}</p>}
+      <div className="rounded-lg border border-input bg-input/20 focus-within:border-ring">
+        {attachments.length > 0 && (
+          <div className="px-2 pt-2">
+            <AttachmentChips items={attachments} onRemove={(p) => setAttachments((a) => a.filter((x) => x.path !== p))} />
+          </div>
+        )}
+        <textarea
+          ref={ref}
+          value={text}
+          rows={3}
+          placeholder={t("chat.placeholder")}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              void submit();
+            }
+          }}
+          className="block max-h-60 min-h-16 w-full resize-y bg-transparent px-3 py-2 outline-none select-text placeholder:text-muted-foreground"
+        />
+        <div className="flex items-center gap-2 px-2 pb-2">
+          <Button type="button" size="sm" variant="ghost" onClick={attach} title={t("chat.attachHint")}>
+            <Paperclip /> {t("chat.attach")}
+          </Button>
+          <span
+            className="text-[11px] text-muted-foreground"
+            title={tools ? t("chat.toolsHint") : t("chat.noToolsHint")}
+          >
+            {tools ? t("chat.agent") : t("chat.agentNoTools")}
+          </span>
+          {tools && (
+            <select
+              value={session.permissionLevel}
+              disabled={running}
+              onChange={(e) => setPermissionLevel(session.id, e.target.value as PermissionLevel)}
+              aria-label={t("chat.permissionLevel")}
+              title={session.permissionLevel === "readonly" ? t("chat.readonlyHint") : t("chat.confirmHint")}
+              className="h-6 rounded-md border border-input bg-popover px-1.5 text-[11px] text-foreground outline-none focus:border-ring disabled:opacity-50"
+            >
+              <option value="readonly">{t("chat.readonly")}</option>
+              <option value="confirm">{t("chat.confirm")}</option>
+            </select>
+          )}
+          <div className="ml-auto">
+            {running ? (
+              <Button type="button" size="sm" variant="destructive" onClick={() => cancel(session.id)}>
+                <Square /> {t("chat.stop")}
+              </Button>
+            ) : (
+              <Button type="button" size="sm" onClick={submit} disabled={!text.trim() && attachments.length === 0}>
+                <Send /> {t("chat.send")}
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Title({ session }: { session: Session }) {
+  const rename = useSessions((s) => s.rename);
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(sessionTitle(session.title));
+  if (editing) {
+    return (
+      <input
+        autoFocus
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        onBlur={() => setEditing(false)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            if (value !== sessionTitle(session.title)) void rename(session.id, value);
+            setEditing(false);
+          }
+          if (e.key === "Escape") setEditing(false);
+        }}
+        className="h-7 min-w-0 flex-1 rounded-md border border-input bg-input/30 px-2 font-medium outline-none select-text"
+      />
+    );
+  }
+  return (
+    <button
+      type="button"
+      title={t("chat.rename")}
+      onClick={() => {
+        setValue(sessionTitle(session.title));
+        setEditing(true);
+      }}
+      className="group flex min-w-0 items-center gap-1.5 truncate font-medium"
+    >
+      <span className="truncate">{sessionTitle(session.title)}</span>
+      <Pencil className="size-3.5 shrink-0 text-muted-foreground opacity-0 group-hover:opacity-100" />
+    </button>
+  );
+}
+
+function ExportMenu({ session, onDone }: { session: Session; onDone(ok: boolean, text: string): void }) {
+  const run = (format: ExportFormat) =>
+    ipc.sessionsExport(session.id, format).then(
+      (path) => path && onDone(true, t("chat.exported", { path })),
+      (e) => onDone(false, errorMessage(e)),
+    );
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button size="sm" variant="ghost" disabled={session.status === "running"} title={t("chat.exportHint")}>
+          <Download /> {t("chat.export")}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-auto">
+        <DropdownMenuItem onSelect={() => void run("markdown")}>{t("chat.exportMarkdown")}</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => void run("json")}>
+          {t("chat.exportJson")}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+export function Conversation({ session }: { session: Session }) {
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const messages = useSessions((s) => s.messages[session.id]);
+  const error = useSessions((s) => s.error);
+  const clearError = useSessions((s) => s.clearError);
+  const setModel = useSessions((s) => s.setModel);
+  const scroller = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  const status = sessionStatus(session);
+
+  // Follow the answer while the user is at the bottom; leave them alone if they scrolled up.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+  }, [messages]);
+
+  return (
+    <div className="flex h-full min-w-0 flex-col">
+      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
+        <Title session={session} />
+        <StatusPill tone={status.tone} label={status.label} className="shrink-0" />
+        <div className="ml-auto flex min-w-0 items-center gap-2">
+          <span className="text-[11px] text-muted-foreground">{t("chat.model")}</span>
+          <ModelPicker
+            value={{ providerId: session.providerId, model: session.model }}
+            disabled={session.status === "running"}
+            onChange={(v) => setModel(session.id, v.providerId, v.model)}
+          />
+          <ExportMenu session={session} onDone={(ok, text) => setNotice({ ok, text })} />
+        </div>
+      </div>
+      {notice && (
+        <div
+          className={cn(
+            "flex items-center gap-2 border-b border-border px-3 py-1.5 text-xs",
+            notice.ok ? "text-ok" : "text-destructive",
+          )}
+        >
+          <span className="flex-1 break-all select-text">{notice.text}</span>
+          <button type="button" onClick={() => setNotice(null)} title={t("common.close")}>
+            <X className="size-3.5" />
+          </button>
+        </div>
+      )}
+      <div
+        ref={scroller}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+        }}
+        className="min-h-0 flex-1 overflow-y-auto"
+      >
+        <div className="mx-auto flex max-w-[900px] flex-col gap-3 px-4 py-4">
+          {messages === undefined && <p className="text-muted-foreground">{t("common.loading")}</p>}
+          {messages?.length === 0 && (
+            <p className="text-muted-foreground">
+              {t("chat.empty")}
+            </p>
+          )}
+          {messages?.map((m) => <MessageView key={m.id} m={m} />)}
+        </div>
+      </div>
+      {error && (
+        <div className={cn("mx-3 mt-2 flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-destructive")}>
+          <span className="flex-1 text-xs select-text">{error}</span>
+          <button type="button" onClick={clearError} title={t("common.close")}>
+            <X className="size-4" />
+          </button>
+        </div>
+      )}
+      <Composer session={session} />
+    </div>
+  );
+}

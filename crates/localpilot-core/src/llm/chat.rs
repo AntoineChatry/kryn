@@ -1,0 +1,882 @@
+//! Streaming chat (docs/DESIGN.md §4.5): Ollama `/api/chat` (NDJSON) and
+//! OpenAI-compatible `/chat/completions` (SSE, `stream_options.include_usage`).
+//!
+//! The response is read chunk by chunk (`Response::chunk`), split into lines, and each
+//! line is parsed on its own. Text and reasoning deltas go to a callback as they come;
+//! the function returns once the server ends the stream, the user cancels, or an
+//! error occurs. Partial text already passed to the callback is the caller's to keep.
+//!
+//! Tool calls are returned once the stream is complete: Ollama sends each call whole,
+//! OpenAI-compatible servers send the arguments in fragments identified by `index`.
+
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tokio_util::sync::CancellationToken;
+
+use super::Endpoint;
+use crate::error::{CoreError, Result};
+use crate::model_params::ModelParams;
+use crate::providers::ProviderKind;
+
+/// A tool call written by the model.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolCall {
+    /// Id given by the server (some give none).
+    pub id: Option<String>,
+    pub name: String,
+    /// The arguments, or the raw text as a string if it was not valid JSON.
+    pub arguments: Value,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ChatMessage {
+    System(String),
+    User(String),
+    Assistant {
+        content: String,
+        tool_calls: Vec<ToolCall>,
+        /// `ChatOutcome::reasoning_details` of this answer, given back unchanged.
+        reasoning_details: Vec<Value>,
+    },
+    /// Result of a call of the previous assistant message.
+    Tool { id: Option<String>, name: String, content: String },
+}
+
+impl ChatMessage {
+    fn to_json(&self, kind: ProviderKind) -> Value {
+        match self {
+            Self::System(c) => json!({ "role": "system", "content": c }),
+            Self::User(c) => json!({ "role": "user", "content": c }),
+            Self::Assistant { content, tool_calls, reasoning_details } => {
+                let mut m = json!({ "role": "assistant", "content": content });
+                if !tool_calls.is_empty() {
+                    m["tool_calls"] = tool_calls.iter().map(|c| c.to_json(kind)).collect();
+                }
+                if !reasoning_details.is_empty() {
+                    m["reasoning_details"] = reasoning_details.clone().into();
+                }
+                m
+            }
+            Self::Tool { id, name, content } => match kind {
+                ProviderKind::Ollama => json!({ "role": "tool", "tool_name": name, "content": content }),
+                ProviderKind::Openai => json!({ "role": "tool", "tool_call_id": id, "content": content }),
+            },
+        }
+    }
+}
+
+impl ToolCall {
+    fn to_json(&self, kind: ProviderKind) -> Value {
+        // Servers reject a history whose arguments are not an object. The error result
+        // that follows tells the model what was wrong.
+        let args = if self.arguments.is_object() { self.arguments.clone() } else { json!({}) };
+        match kind {
+            ProviderKind::Ollama => json!({ "function": { "name": self.name, "arguments": args } }),
+            ProviderKind::Openai => json!({
+                "id": self.id,
+                "type": "function",
+                "function": { "name": self.name, "arguments": args.to_string() }
+            }),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ChatRequest {
+    pub model: String,
+    pub messages: Vec<ChatMessage>,
+    /// Generation parameters; unset fields are not sent (server default applies).
+    /// `timeout_secs` is the longest wait for the server's next bytes, model loading
+    /// included: generous by default because loading can take minutes on CPU/AMD.
+    pub params: ModelParams,
+    /// Tool declarations (`ToolSpec::declaration`), empty: no tools offered.
+    pub tools: Vec<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Delta {
+    Text(String),
+    Reasoning(String),
+}
+
+/// Figures reported by the server. `None` = not reported (never estimated).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Usage {
+    pub prompt_tokens: Option<u64>,
+    pub completion_tokens: Option<u64>,
+    /// Generation time measured by the server (Ollama `eval_duration`).
+    pub eval_ms: Option<u64>,
+    /// Model load time reported by the server (Ollama `load_duration`).
+    pub load_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Finish {
+    /// The server ended the stream; reason as given ("stop", "length"…), if any.
+    Completed(Option<String>),
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChatOutcome {
+    pub finish: Finish,
+    pub usage: Usage,
+    /// Wall-clock time to the first text, reasoning or tool call, measured here.
+    pub first_token_ms: Option<u64>,
+    /// Empty when cancelled: a call may be incomplete.
+    pub tool_calls: Vec<ToolCall>,
+    /// Reasoning blocks (OpenRouter) that the server wants back with the tool calls: they
+    /// hold signatures or encrypted data, and some models refuse calls without them.
+    pub reasoning_details: Vec<Value>,
+}
+
+/// Adds a fragment to the reasoning blocks, whose order and content must not change.
+fn push_reasoning(items: &mut Vec<Value>, part: &Value) {
+    // A text comes in pieces, then its signature: same block. Anything else is whole.
+    if let (Some(last), Some(p)) = (items.last_mut().and_then(Value::as_object_mut), part.as_object())
+        && continues(last, p)
+    {
+        for (k, v) in p.iter().filter(|(_, v)| !v.is_null()) {
+            match (last.get_mut(k), v) {
+                (Some(Value::String(s)), Value::String(more)) if k == "text" || k == "summary" => s.push_str(more),
+                _ => {
+                    last.insert(k.clone(), v.clone());
+                }
+            }
+        }
+        return;
+    }
+    items.push(part.clone());
+}
+
+fn continues(last: &serde_json::Map<String, Value>, part: &serde_json::Map<String, Value>) -> bool {
+    let known = |m: &serde_json::Map<String, Value>, k: &str| m.get(k).filter(|v| !v.is_null()).cloned();
+    let compatible = |k: &str| {
+        let (l, p) = (known(last, k), known(part, k));
+        l.is_none() || p.is_none() || l == p
+    };
+    let text = matches!(part.get("type").and_then(Value::as_str), Some("reasoning.text" | "reasoning.summary"));
+    // The signature ends a block: it covers the text before it.
+    let signed = known(last, "signature").is_some();
+    text && last.get("type") == part.get("type") && compatible("index") && compatible("id") && !signed
+}
+
+/// A whole tool call (Ollama) or a fragment of one (OpenAI).
+#[derive(Debug, PartialEq)]
+struct CallPart {
+    index: Option<u64>,
+    id: Option<String>,
+    name: Option<String>,
+    arguments: Option<Value>,
+}
+
+impl CallPart {
+    fn parse(v: &Value) -> Self {
+        let f = v.get("function");
+        Self {
+            index: v.get("index").or_else(|| f.and_then(|f| f.get("index"))).and_then(Value::as_u64),
+            id: non_empty(v.get("id")),
+            name: non_empty(f.and_then(|f| f.get("name"))),
+            arguments: f.and_then(|f| f.get("arguments")).filter(|a| !a.is_null()).cloned(),
+        }
+    }
+}
+
+/// Assembles tool calls from their parts.
+#[derive(Default)]
+struct CallBuilder {
+    calls: Vec<(Option<u64>, ToolCall)>,
+}
+
+impl CallBuilder {
+    fn push(&mut self, p: CallPart) {
+        // A part with an index completes the last call that has it, unless its id says it
+        // is another call (some servers always send index 0). Without index, a named part
+        // starts a call and the others complete the last one.
+        let pos = match p.index {
+            Some(_) => self
+                .calls
+                .iter()
+                .rposition(|(i, _)| *i == p.index)
+                .filter(|&i| p.id.is_none() || self.calls[i].1.id.is_none() || self.calls[i].1.id == p.id),
+            None if p.name.is_none() => self.calls.len().checked_sub(1),
+            None => None,
+        };
+        let pos = pos.unwrap_or_else(|| {
+            let empty = ToolCall { id: None, name: String::new(), arguments: Value::String(String::new()) };
+            self.calls.push((p.index, empty));
+            self.calls.len() - 1
+        });
+        let call = &mut self.calls[pos].1;
+        if p.id.is_some() {
+            call.id = p.id;
+        }
+        if let Some(n) = p.name {
+            call.name.push_str(&n);
+        }
+        match (&mut call.arguments, p.arguments) {
+            (Value::String(acc), Some(Value::String(s))) => acc.push_str(&s),
+            (args, Some(v)) => *args = v,
+            (_, None) => {}
+        }
+    }
+
+    fn finish(self) -> Vec<ToolCall> {
+        self.calls
+            .into_iter()
+            .map(|(_, mut c)| {
+                if let Value::String(s) = &c.arguments {
+                    if s.trim().is_empty() {
+                        c.arguments = json!({}); // a tool without arguments
+                    } else if let Ok(v) = serde_json::from_str(s) {
+                        c.arguments = v;
+                    }
+                }
+                c
+            })
+            .collect()
+    }
+}
+
+/// Splits a byte stream into lines (`\n` or `\r\n`), across chunk boundaries.
+#[derive(Default)]
+struct LineBuffer {
+    buf: Vec<u8>,
+}
+
+impl LineBuffer {
+    fn push(&mut self, bytes: &[u8]) -> Vec<String> {
+        self.buf.extend_from_slice(bytes);
+        let mut lines = Vec::new();
+        while let Some(pos) = self.buf.iter().position(|&b| b == b'\n') {
+            let mut line: Vec<u8> = self.buf.drain(..=pos).collect();
+            line.pop();
+            if line.last() == Some(&b'\r') {
+                line.pop();
+            }
+            lines.push(String::from_utf8_lossy(&line).into_owned());
+        }
+        lines
+    }
+
+    fn rest(&mut self) -> Option<String> {
+        let rest = std::mem::take(&mut self.buf);
+        let s = String::from_utf8_lossy(&rest).trim().to_owned();
+        (!s.is_empty()).then_some(s)
+    }
+}
+
+/// What one line of the stream means.
+#[derive(Debug, PartialEq)]
+enum Event {
+    Deltas(Vec<Delta>),
+    ToolCalls(Vec<CallPart>),
+    ReasoningDetails(Vec<Value>),
+    Usage(Usage),
+    Finish(String),
+    /// End of stream (Ollama `done`, SSE `[DONE]`).
+    Done { reason: Option<String>, usage: Option<Usage> },
+}
+
+fn stream_error(v: &Value) -> Option<String> {
+    let e = v.get("error").filter(|e| !e.is_null())?;
+    let text = e
+        .as_str()
+        .or_else(|| e.get("message").and_then(Value::as_str))
+        .map(str::to_owned)
+        .unwrap_or_else(|| e.to_string());
+    // OpenRouter: what the actual provider answered, often the only useful part.
+    let raw = e.pointer("/metadata/raw").filter(|r| !r.is_null());
+    Some(match raw.map(|r| r.as_str().map_or_else(|| r.to_string(), str::to_owned)) {
+        Some(raw) => format!("{text} ({})", raw.chars().take(300).collect::<String>()),
+        None => text,
+    })
+}
+
+fn call_parts(message: Option<&Value>) -> Option<Event> {
+    let calls = message?.get("tool_calls")?.as_array()?;
+    (!calls.is_empty()).then(|| Event::ToolCalls(calls.iter().map(CallPart::parse).collect()))
+}
+
+fn non_empty(v: Option<&Value>) -> Option<String> {
+    v.and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned)
+}
+
+fn ns_to_ms(v: Option<&Value>) -> Option<u64> {
+    v.and_then(Value::as_u64).map(|ns| ns / 1_000_000)
+}
+
+/// One NDJSON line of Ollama `/api/chat`.
+fn parse_ollama_line(line: &str) -> Result<Vec<Event>> {
+    if line.trim().is_empty() {
+        return Ok(vec![]);
+    }
+    let v: Value = serde_json::from_str(line)
+        .map_err(|e| CoreError::Provider(format!("Unreadable Ollama stream: {e}")))?;
+    if let Some(e) = stream_error(&v) {
+        return Err(CoreError::Provider(format!("Ollama: {e}")));
+    }
+    let mut out = Vec::new();
+    let msg = v.get("message");
+    let mut deltas = Vec::new();
+    if let Some(t) = non_empty(msg.and_then(|m| m.get("thinking"))) {
+        deltas.push(Delta::Reasoning(t));
+    }
+    if let Some(t) = non_empty(msg.and_then(|m| m.get("content"))) {
+        deltas.push(Delta::Text(t));
+    }
+    if !deltas.is_empty() {
+        out.push(Event::Deltas(deltas));
+    }
+    out.extend(call_parts(msg));
+    if v.get("done").and_then(Value::as_bool) == Some(true) {
+        out.push(Event::Done {
+            reason: non_empty(v.get("done_reason")),
+            usage: Some(Usage {
+                prompt_tokens: v.get("prompt_eval_count").and_then(Value::as_u64),
+                completion_tokens: v.get("eval_count").and_then(Value::as_u64),
+                eval_ms: ns_to_ms(v.get("eval_duration")),
+                load_ms: ns_to_ms(v.get("load_duration")),
+            }),
+        });
+    }
+    Ok(out)
+}
+
+/// One line of an OpenAI-compatible SSE stream. Only `data:` lines carry content.
+fn parse_sse_line(line: &str) -> Result<Vec<Event>> {
+    let Some(data) = line.strip_prefix("data:") else {
+        return Ok(vec![]); // blank separators, comments, `event:` lines
+    };
+    let data = data.trim();
+    if data == "[DONE]" {
+        return Ok(vec![Event::Done { reason: None, usage: None }]);
+    }
+    if data.is_empty() {
+        return Ok(vec![]);
+    }
+    let v: Value = serde_json::from_str(data)
+        .map_err(|e| CoreError::Provider(format!("Unreadable SSE stream: {e}")))?;
+    if let Some(e) = stream_error(&v) {
+        return Err(CoreError::Provider(e));
+    }
+    let mut out = Vec::new();
+    for c in v.get("choices").and_then(Value::as_array).into_iter().flatten() {
+        let d = c.get("delta");
+        let mut deltas = Vec::new();
+        // LM Studio: `reasoning_content`; some servers: `reasoning`.
+        let text = |k: &str| non_empty(d.and_then(|d| d.get(k)));
+        if let Some(t) = text("reasoning_content").or_else(|| text("reasoning")) {
+            deltas.push(Delta::Reasoning(t));
+        }
+        if let Some(t) = non_empty(d.and_then(|d| d.get("content"))) {
+            deltas.push(Delta::Text(t));
+        }
+        if !deltas.is_empty() {
+            out.push(Event::Deltas(deltas));
+        }
+        out.extend(call_parts(d));
+        if let Some(items) = d.and_then(|d| d.get("reasoning_details")).and_then(Value::as_array).filter(|l| !l.is_empty()) {
+            out.push(Event::ReasoningDetails(items.clone()));
+        }
+        if let Some(r) = non_empty(c.get("finish_reason")) {
+            out.push(Event::Finish(r));
+        }
+    }
+    if let Some(u) = v.get("usage").filter(|u| !u.is_null()) {
+        out.push(Event::Usage(Usage {
+            prompt_tokens: u.get("prompt_tokens").and_then(Value::as_u64),
+            completion_tokens: u.get("completion_tokens").and_then(Value::as_u64),
+            eval_ms: None,
+            load_ms: None,
+        }));
+    }
+    Ok(out)
+}
+
+fn request(client: &reqwest::Client, ep: &Endpoint, req: &ChatRequest) -> (String, reqwest::RequestBuilder) {
+    let p = &req.params;
+    let messages: Vec<Value> = req.messages.iter().map(|m| m.to_json(ep.kind)).collect();
+    let (url, mut body) = match ep.kind {
+        ProviderKind::Ollama => {
+            let mut body = json!({ "model": req.model, "messages": messages, "stream": true });
+            let mut options = serde_json::Map::new();
+            let mut put = |k: &str, v: Option<Value>| {
+                if let Some(v) = v {
+                    options.insert(k.into(), v);
+                }
+            };
+            put("temperature", p.temperature.map(Value::from));
+            put("top_p", p.top_p.map(Value::from));
+            put("num_predict", p.max_tokens.map(Value::from));
+            put("num_ctx", p.num_ctx.map(Value::from));
+            if !options.is_empty() {
+                body["options"] = Value::Object(options);
+            }
+            (format!("{}/api/chat", ep.base_url), body)
+        }
+        ProviderKind::Openai => {
+            let mut body = json!({
+                "model": req.model,
+                "messages": messages,
+                "stream": true,
+                "stream_options": { "include_usage": true }
+            });
+            // num_ctx has no OpenAI equivalent (refused by ModelParams::validate).
+            if let Some(t) = p.temperature {
+                body["temperature"] = t.into();
+            }
+            if let Some(t) = p.top_p {
+                body["top_p"] = t.into();
+            }
+            if let Some(m) = p.max_tokens {
+                body["max_tokens"] = m.into();
+            }
+            (format!("{}/chat/completions", ep.base_url), body)
+        }
+    };
+    if !req.tools.is_empty() {
+        body["tools"] = req.tools.clone().into();
+    }
+    let mut rb = client.post(&url).json(&body);
+    if let Some(k) = &ep.api_key {
+        rb = rb.bearer_auth(k);
+    }
+    (url, rb)
+}
+
+/// Streams a chat completion. Deltas are passed to `on_delta` as they arrive.
+pub async fn chat_stream(
+    client: &reqwest::Client,
+    ep: &Endpoint,
+    req: &ChatRequest,
+    cancel: &CancellationToken,
+    on_delta: &mut (dyn FnMut(Delta) + Send),
+) -> Result<ChatOutcome> {
+    let start = Instant::now();
+    let idle = Duration::from_secs(req.params.timeout_secs());
+    let (url, rb) = request(client, ep, req);
+    let cancelled = |usage| ChatOutcome { finish: Finish::Cancelled, usage, first_token_ms: None, tool_calls: vec![], reasoning_details: vec![] };
+
+    let mut resp = tokio::select! {
+        _ = cancel.cancelled() => return Ok(cancelled(Usage::default())),
+        r = tokio::time::timeout(idle, rb.send()) => match r {
+            Err(_) => return Err(CoreError::Provider(format!("No answer from {url} after {} s (the idle timeout can be changed in the model parameters).", idle.as_secs()))),
+            Ok(Err(e)) if e.is_connect() => return Err(CoreError::Provider(format!("Could not connect to {url}: is the server running?"))),
+            Ok(Err(e)) => return Err(CoreError::Provider(format!("Network error with {url}: {e}"))),
+            Ok(Ok(r)) => r,
+        },
+    };
+    let status = resp.status();
+    if !status.is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        let detail = serde_json::from_str::<Value>(&body)
+            .ok()
+            .and_then(|v| stream_error(&v))
+            .unwrap_or_else(|| body.chars().take(300).collect());
+        return Err(CoreError::Provider(format!("{url} answered HTTP {}: {}", status.as_u16(), detail.trim())));
+    }
+
+    let parse: fn(&str) -> Result<Vec<Event>> = match ep.kind {
+        ProviderKind::Ollama => parse_ollama_line,
+        ProviderKind::Openai => parse_sse_line,
+    };
+    let mut lines = LineBuffer::default();
+    let mut usage = Usage::default();
+    let mut reason: Option<String> = None;
+    let mut first_token_ms = None;
+    let mut done = false;
+    let mut calls = CallBuilder::default();
+    let mut reasoning_details = Vec::new();
+
+    let mut handle = |events: Vec<Event>, usage: &mut Usage, reason: &mut Option<String>, done: &mut bool| {
+        for ev in events {
+            match ev {
+                Event::Deltas(ds) => {
+                    first_token_ms.get_or_insert_with(|| start.elapsed().as_millis() as u64);
+                    for d in ds {
+                        on_delta(d);
+                    }
+                }
+                Event::ToolCalls(parts) => {
+                    first_token_ms.get_or_insert_with(|| start.elapsed().as_millis() as u64);
+                    parts.into_iter().for_each(|p| calls.push(p));
+                }
+                Event::ReasoningDetails(parts) => parts.iter().for_each(|p| push_reasoning(&mut reasoning_details, p)),
+                Event::Usage(u) => *usage = u,
+                Event::Finish(r) => *reason = Some(r),
+                Event::Done { reason: r, usage: u } => {
+                    if r.is_some() {
+                        *reason = r;
+                    }
+                    if let Some(u) = u {
+                        *usage = u;
+                    }
+                    // SSE: the usage chunk comes before [DONE], keep reading until then.
+                    *done = true;
+                }
+            }
+        }
+    };
+
+    while !done {
+        let chunk = tokio::select! {
+            _ = cancel.cancelled() => {
+                // Dropping the response closes the connection: the server stops generating.
+                return Ok(ChatOutcome { finish: Finish::Cancelled, usage, first_token_ms, tool_calls: vec![], reasoning_details: vec![] });
+            }
+            c = tokio::time::timeout(idle, resp.chunk()) => match c {
+                Err(_) => return Err(CoreError::Provider(format!("The server sent nothing for {} s (the idle timeout can be changed in the model parameters).", idle.as_secs()))),
+                Ok(Err(e)) => return Err(CoreError::Provider(format!("Stream interrupted: {e}"))),
+                Ok(Ok(c)) => c,
+            },
+        };
+        let Some(bytes) = chunk else { break };
+        for line in lines.push(&bytes) {
+            handle(parse(&line)?, &mut usage, &mut reason, &mut done);
+        }
+    }
+    if let Some(rest) = lines.rest() {
+        handle(parse(&rest)?, &mut usage, &mut reason, &mut done);
+    }
+    if !done {
+        return Err(CoreError::Provider("The stream ended without an end mark: the answer may be incomplete.".into()));
+    }
+    Ok(ChatOutcome { finish: Finish::Completed(reason), usage, first_token_ms, tool_calls: calls.finish(), reasoning_details })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use wiremock::matchers::{body_partial_json, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::*;
+    use crate::llm::http_client;
+
+    const OLLAMA: &str = include_str!("fixtures/ollama_chat.ndjson");
+    const LMSTUDIO: &str = include_str!("fixtures/lmstudio_chat.sse");
+
+    fn ep(kind: ProviderKind, server: &MockServer) -> Endpoint {
+        let base = match kind {
+            ProviderKind::Ollama => server.uri(),
+            ProviderKind::Openai => format!("{}/v1", server.uri()),
+        };
+        Endpoint { kind, base_url: base, api_key: None }
+    }
+
+    fn req() -> ChatRequest {
+        ChatRequest { model: "m".into(), messages: vec![ChatMessage::User("hi".into())], params: ModelParams::default(), tools: vec![] }
+    }
+
+    /// Feeds the fixture one byte at a time: line splitting must not depend on chunking.
+    fn parse_all(text: &str, parse: fn(&str) -> Result<Vec<Event>>) -> Vec<Event> {
+        let mut lb = LineBuffer::default();
+        let mut out = Vec::new();
+        for b in text.as_bytes() {
+            for l in lb.push(std::slice::from_ref(b)) {
+                out.extend(parse(&l).unwrap());
+            }
+        }
+        if let Some(r) = lb.rest() {
+            out.extend(parse(&r).unwrap());
+        }
+        out
+    }
+
+    fn text_of(events: &[Event]) -> String {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Deltas(d) => Some(d.iter().filter_map(|d| match d {
+                    Delta::Text(t) => Some(t.as_str()),
+                    _ => None,
+                }).collect::<String>()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn real_ollama_stream_parses_byte_by_byte() {
+        let ev = parse_all(OLLAMA, parse_ollama_line);
+        assert_eq!(text_of(&ev), "Hello!");
+        let Some(Event::Done { reason, usage: Some(u) }) = ev.last() else { panic!("{ev:?}") };
+        assert_eq!(reason.as_deref(), Some("stop"));
+        assert_eq!((u.prompt_tokens, u.completion_tokens, u.eval_ms, u.load_ms), (Some(36), Some(3), Some(17), Some(5671)));
+    }
+
+    #[test]
+    fn real_lmstudio_stream_parses_byte_by_byte() {
+        let ev = parse_all(LMSTUDIO, parse_sse_line);
+        assert!(text_of(&ev).starts_with("{\"name\""), "{}", text_of(&ev));
+        assert!(ev.contains(&Event::Finish("stop".into())));
+        assert!(ev.contains(&Event::Usage(Usage { prompt_tokens: Some(98), completion_tokens: Some(19), eval_ms: None, load_ms: None })));
+        assert_eq!(ev.last(), Some(&Event::Done { reason: None, usage: None }));
+    }
+
+    #[test]
+    fn crlf_reasoning_and_errors() {
+        let mut lb = LineBuffer::default();
+        assert_eq!(lb.push(b"data: a\r\ndata: b"), vec!["data: a"]);
+        assert_eq!(lb.rest().as_deref(), Some("data: b"));
+
+        let ev = parse_sse_line(r#"data: {"choices":[{"delta":{"reasoning_content":"hmm","content":""}}]}"#).unwrap();
+        assert_eq!(ev, vec![Event::Deltas(vec![Delta::Reasoning("hmm".into())])]);
+        let ev = parse_ollama_line(r#"{"message":{"role":"assistant","content":"","thinking":"so"},"done":false}"#).unwrap();
+        assert_eq!(ev, vec![Event::Deltas(vec![Delta::Reasoning("so".into())])]);
+
+        let e = parse_ollama_line(r#"{"error":"model 'x' not found"}"#).unwrap_err();
+        assert!(e.to_string().contains("model 'x' not found"));
+        let e = parse_sse_line(r#"data: {"error":{"message":"Context length exceeded"}}"#).unwrap_err();
+        assert_eq!(e.to_string(), "Context length exceeded");
+        assert_eq!(parse_sse_line(": keep-alive").unwrap(), vec![]);
+        assert_eq!(parse_sse_line("event: message").unwrap(), vec![]);
+    }
+
+    /// Calls rebuilt from a stream.
+    fn calls_of(events: Vec<Event>) -> Vec<ToolCall> {
+        let mut b = CallBuilder::default();
+        for e in events {
+            if let Event::ToolCalls(parts) = e {
+                parts.into_iter().for_each(|p| b.push(p));
+            }
+        }
+        b.finish()
+    }
+
+    #[test]
+    fn real_tool_calls_are_assembled() {
+        let call = |id: &str, path: &str| ToolCall {
+            id: Some(id.into()),
+            name: "list_dir".into(),
+            arguments: json!({ "path": path }),
+        };
+        // Ollama: two whole calls in two lines.
+        let ev = parse_all(include_str!("fixtures/ollama_tools.ndjson"), parse_ollama_line);
+        assert_eq!(calls_of(ev), [call("call_jbne2pbx", "src"), call("call_lvaxea85", "docs")]);
+        // LM Studio: each call in eight fragments.
+        let ev = parse_all(include_str!("fixtures/lmstudio_tools.sse"), parse_sse_line);
+        assert!(ev.contains(&Event::Finish("tool_calls".into())));
+        assert_eq!(
+            calls_of(ev),
+            [call("CkzEG2leS0HSOwSYy6pLgUbtYeD7Jkb3", "src"), call("yIVefWEdAJQkSWle4CvpOYy1uvGWDDsw", "docs")]
+        );
+    }
+
+    #[test]
+    fn odd_tool_calls() {
+        let part = |s: &str| parse_sse_line(&format!(r#"data: {{"choices":[{{"delta":{{"tool_calls":[{s}]}}}}]}}"#)).unwrap();
+        // Truncated arguments are kept as they are, not repaired.
+        let c = calls_of(part(r#"{"index":0,"id":"a","function":{"name":"t","arguments":"{\"path\": \"sr"}}"#));
+        assert_eq!(c[0].arguments, json!("{\"path\": \"sr"));
+        // No arguments at all: empty object.
+        assert_eq!(calls_of(part(r#"{"index":0,"function":{"name":"t","arguments":""}}"#))[0].arguments, json!({}));
+        // Whole calls that all have index 0 stay separate.
+        let mut ev = part(r#"{"index":0,"id":"a","function":{"name":"t","arguments":"{}"}}"#);
+        ev.extend(part(r#"{"index":0,"id":"b","function":{"name":"t","arguments":"{\"x\":"}}"#));
+        ev.extend(part(r#"{"index":0,"function":{"arguments":"1}"}}"#));
+        let c = calls_of(ev);
+        assert_eq!((c.len(), &c[0].arguments, &c[1].arguments), (2, &json!({}), &json!({"x": 1})));
+        // No index: a name starts a new call, the rest completes the last one.
+        let mut ev = part(r#"{"function":{"name":"t","arguments":"{\"a\""}}"#);
+        ev.extend(part(r#"{"function":{"arguments":":1}"}}"#));
+        ev.extend(part(r#"{"function":{"name":"u","arguments":"{}"}}"#));
+        let c = calls_of(ev);
+        assert_eq!((c.len(), &c[0].arguments, c[1].name.as_str()), (2, &json!({"a": 1}), "u"));
+    }
+
+    #[test]
+    fn reasoning_blocks_are_rebuilt_in_order() {
+        let mut items = vec![];
+        for p in [
+            json!({"type": "reasoning.text", "text": "Let ", "index": 0, "id": "r1", "signature": null}),
+            json!({"type": "reasoning.text", "text": "me", "index": 0, "id": null}),
+            json!({"type": "reasoning.text", "signature": "SIG"}),
+            json!({"type": "reasoning.text", "text": "again", "index": 0, "signature": null}),
+            json!({"type": "reasoning.text", "signature": "SIG2", "index": 0}),
+            json!({"type": "reasoning.encrypted", "data": "AAA", "index": 1, "id": "c1"}),
+            json!({"type": "reasoning.encrypted", "data": "BBB", "index": 1, "id": "c1"}),
+            json!({"type": "reasoning.text", "text": "x", "index": 2}),
+        ] {
+            push_reasoning(&mut items, &p);
+        }
+        assert_eq!(items, [
+            json!({"type": "reasoning.text", "text": "Let me", "index": 0, "id": "r1", "signature": "SIG"}),
+            json!({"type": "reasoning.text", "text": "again", "index": 0, "signature": "SIG2"}),
+            json!({"type": "reasoning.encrypted", "data": "AAA", "index": 1, "id": "c1"}),
+            json!({"type": "reasoning.encrypted", "data": "BBB", "index": 1, "id": "c1"}),
+            json!({"type": "reasoning.text", "text": "x", "index": 2}),
+        ]);
+    }
+
+    #[test]
+    fn openrouter_stream_lines() {
+        assert_eq!(parse_sse_line(": OPENROUTER PROCESSING").unwrap(), []);
+        let both = r#"data: {"error":null,"choices":[{"delta":{"content":"","reasoning":"hm","reasoning_content":null},"finish_reason":null}]}"#;
+        assert_eq!(parse_sse_line(both).unwrap(), [Event::Deltas(vec![Delta::Reasoning("hm".into())])]);
+        let err = r#"data: {"error":{"code":400,"message":"Provider returned error","metadata":{"raw":"no tools here"}},"choices":[{"index":0,"delta":{"content":""},"finish_reason":"error"}]}"#;
+        assert!(parse_sse_line(err).unwrap_err().to_string().contains("Provider returned error (no tools here)"));
+    }
+
+    #[test]
+    fn tool_history_uses_each_api_format() {
+        let bad = ToolCall { id: Some("2".into()), name: "t".into(), arguments: json!("{oops") };
+        let ok = ToolCall { id: Some("1".into()), name: "t".into(), arguments: json!({"a": 1}) };
+        let req = ChatRequest {
+            messages: vec![
+                ChatMessage::Assistant { content: String::new(), tool_calls: vec![ok, bad], reasoning_details: vec![] },
+                ChatMessage::Tool { id: Some("1".into()), name: "t".into(), content: "r".into() },
+            ],
+            tools: vec![json!({"type": "function"})],
+            ..req()
+        };
+        let o = sent(ProviderKind::Ollama, &req);
+        assert_eq!(o["messages"][0]["tool_calls"][0]["function"], json!({"name": "t", "arguments": {"a": 1}}));
+        assert_eq!(o["messages"][0]["tool_calls"][1]["function"]["arguments"], json!({}));
+        assert_eq!(o["messages"][1], json!({"role": "tool", "tool_name": "t", "content": "r"}));
+        assert_eq!(o["tools"], json!([{"type": "function"}]));
+        let a = sent(ProviderKind::Openai, &req);
+        assert_eq!(
+            a["messages"][0]["tool_calls"][0],
+            json!({"id": "1", "type": "function", "function": {"name": "t", "arguments": "{\"a\":1}"}})
+        );
+        assert_eq!(a["messages"][1], json!({"role": "tool", "tool_call_id": "1", "content": "r"}));
+        // Without tools, the field is not sent at all.
+        assert!(body_of(ProviderKind::Ollama, ModelParams::default()).get("tools").is_none());
+    }
+
+    fn body_of(kind: ProviderKind, params: ModelParams) -> Value {
+        sent(kind, &ChatRequest { params, ..req() })
+    }
+
+    fn sent(kind: ProviderKind, req: &ChatRequest) -> Value {
+        let ep = Endpoint { kind, base_url: "http://127.0.0.1:1".into(), api_key: None };
+        let (_, rb) = request(&http_client(), &ep, req);
+        let built = rb.build().unwrap();
+        serde_json::from_slice(built.body().unwrap().as_bytes().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn parameters_are_sent_with_each_api_names() {
+        // Nothing set: nothing sent, the server's defaults apply.
+        let b = body_of(ProviderKind::Ollama, ModelParams::default());
+        assert!(b.get("options").is_none());
+        let b = body_of(ProviderKind::Openai, ModelParams::default());
+        assert!(b.get("temperature").is_none() && b.get("max_tokens").is_none());
+
+        let p = ModelParams {
+            temperature: Some(0.2),
+            top_p: Some(0.9),
+            max_tokens: Some(512),
+            num_ctx: Some(8192),
+            timeout_secs: Some(60), ..Default::default()
+        };
+        let b = body_of(ProviderKind::Ollama, p.clone());
+        assert_eq!(b["options"], json!({"temperature": 0.2, "top_p": 0.9, "num_predict": 512, "num_ctx": 8192}));
+        let b = body_of(ProviderKind::Openai, ModelParams { num_ctx: None, ..p });
+        assert_eq!((b["temperature"].clone(), b["top_p"].clone(), b["max_tokens"].clone()), (json!(0.2), json!(0.9), json!(512)));
+        // The timeout is client-side only.
+        assert!(b.get("timeout_secs").is_none() && b.get("timeoutSecs").is_none());
+    }
+
+    #[tokio::test]
+    async fn idle_timeout_comes_from_the_parameters() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST")).and(path("/api/chat"))
+            .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(30)))
+            .mount(&server).await;
+        let req = ChatRequest { params: ModelParams { timeout_secs: Some(1), ..Default::default() }, ..req() };
+        let t0 = std::time::Instant::now();
+        let e = chat_stream(&http_client(), &ep(ProviderKind::Ollama, &server), &req, &CancellationToken::new(), &mut |_| {})
+            .await
+            .unwrap_err();
+        assert!(t0.elapsed() < Duration::from_secs(5), "took {:?}", t0.elapsed());
+        assert!(e.to_string().contains("after 1 s"), "{e}");
+    }
+
+    async fn run(ep: &Endpoint, cancel: &CancellationToken) -> (Result<ChatOutcome>, String) {
+        let mut text = String::new();
+        let mut cb = |d: Delta| {
+            if let Delta::Text(t) = d {
+                text.push_str(&t);
+            }
+        };
+        let r = chat_stream(&http_client(), ep, &req(), cancel, &mut cb).await;
+        (r, text)
+    }
+
+    #[tokio::test]
+    async fn ollama_end_to_end_with_request_body() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST")).and(path("/api/chat"))
+            .and(body_partial_json(json!({"model": "m", "stream": true, "messages": [{"role": "user", "content": "hi"}]})))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(OLLAMA, "application/x-ndjson"))
+            .mount(&server).await;
+        let (r, text) = run(&ep(ProviderKind::Ollama, &server), &CancellationToken::new()).await;
+        let out = r.unwrap();
+        assert_eq!(text, "Hello!");
+        assert_eq!(out.finish, Finish::Completed(Some("stop".into())));
+        assert_eq!(out.usage.completion_tokens, Some(3));
+        assert!(out.first_token_ms.is_some());
+    }
+
+    #[tokio::test]
+    async fn openai_end_to_end_asks_for_usage() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST")).and(path("/v1/chat/completions"))
+            .and(body_partial_json(json!({"stream": true, "stream_options": {"include_usage": true}})))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(LMSTUDIO, "text/event-stream"))
+            .mount(&server).await;
+        let (r, text) = run(&ep(ProviderKind::Openai, &server), &CancellationToken::new()).await;
+        let out = r.unwrap();
+        assert!(text.starts_with("{\"name\""));
+        assert_eq!(out.finish, Finish::Completed(Some("stop".into())));
+        assert_eq!(out.usage.prompt_tokens, Some(98));
+    }
+
+    #[tokio::test]
+    async fn truncated_stream_is_an_error() {
+        let server = MockServer::start().await;
+        let partial = OLLAMA.lines().next().unwrap().to_owned() + "\n";
+        Mock::given(method("POST")).and(path("/api/chat"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(partial, "application/x-ndjson"))
+            .mount(&server).await;
+        let (r, text) = run(&ep(ProviderKind::Ollama, &server), &CancellationToken::new()).await;
+        assert_eq!(text, "Hello", "partial text is still delivered");
+        assert!(r.unwrap_err().to_string().contains("without an end mark"));
+    }
+
+    #[tokio::test]
+    async fn http_error_is_reported_with_server_message() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST")).and(path("/api/chat"))
+            .respond_with(ResponseTemplate::new(404).set_body_json(json!({"error": "model \"m\" not found, try pulling it first"})))
+            .mount(&server).await;
+        let (r, _) = run(&ep(ProviderKind::Ollama, &server), &CancellationToken::new()).await;
+        let e = r.unwrap_err().to_string();
+        assert!(e.contains("HTTP 404") && e.contains("try pulling it first"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn cancel_returns_quickly() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST")).and(path("/api/chat"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(OLLAMA, "application/x-ndjson").set_delay(Duration::from_secs(20)))
+            .mount(&server).await;
+        let cancel = CancellationToken::new();
+        let c2 = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            c2.cancel();
+        });
+        let start = Instant::now();
+        let (r, _) = run(&ep(ProviderKind::Ollama, &server), &cancel).await;
+        assert_eq!(r.unwrap().finish, Finish::Cancelled);
+        assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
+    }
+}

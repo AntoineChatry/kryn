@@ -1,0 +1,287 @@
+//! Model providers configuration, stored in `config.db` (docs/DESIGN.md §4.5).
+//!
+//! Only the configuration lives here. Talking to the servers is in `llm`, API keys in
+//! `secrets` (the table only holds a reference to the Credential Manager entry).
+
+use rusqlite::{OptionalExtension, Row};
+use serde::{Deserialize, Serialize};
+
+use crate::error::{CoreError, Result};
+use crate::storage::Db;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProviderKind {
+    /// Native Ollama API (`/api/*`).
+    Ollama,
+    /// OpenAI-compatible API (`/v1/*`): LM Studio, llama.cpp server, vLLM…
+    Openai,
+}
+
+impl ProviderKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            ProviderKind::Ollama => "ollama",
+            ProviderKind::Openai => "openai",
+        }
+    }
+
+    fn parse(s: &str) -> rusqlite::Result<Self> {
+        match s {
+            "ollama" => Ok(ProviderKind::Ollama),
+            "openai" => Ok(ProviderKind::Openai),
+            other => Err(rusqlite::Error::FromSqlConversionFailure(
+                0,
+                rusqlite::types::Type::Text,
+                format!("unknown provider kind {other}").into(),
+            )),
+        }
+    }
+}
+
+/// A configured provider, as sent to the frontend. The API key itself never is:
+/// `has_secret` only tells whether one is stored.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderConfig {
+    pub id: i64,
+    pub kind: ProviderKind,
+    pub name: String,
+    pub base_url: String,
+    #[serde(skip)]
+    pub secret_ref: Option<String>,
+    pub has_secret: bool,
+    pub enabled: bool,
+    pub created_at: String,
+}
+
+/// Creation (`id` = None) or update of a provider.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderInput {
+    pub id: Option<i64>,
+    pub kind: ProviderKind,
+    pub name: String,
+    pub base_url: String,
+    pub enabled: bool,
+}
+
+const COLUMNS: &str = "id, kind, name, base_url, secret_ref, enabled, created_at";
+
+fn from_row(r: &Row<'_>) -> rusqlite::Result<ProviderConfig> {
+    let kind: String = r.get(1)?;
+    let secret_ref: Option<String> = r.get(4)?;
+    Ok(ProviderConfig {
+        id: r.get(0)?,
+        kind: ProviderKind::parse(&kind)?,
+        name: r.get(2)?,
+        base_url: r.get(3)?,
+        has_secret: secret_ref.is_some(),
+        secret_ref,
+        enabled: r.get::<_, i64>(5)? != 0,
+        created_at: r.get(6)?,
+    })
+}
+
+/// Validates and normalizes an endpoint: http(s) URL with a host, no trailing slash.
+pub fn normalize_base_url(input: &str) -> Result<String> {
+    let s = input.trim().trim_end_matches('/');
+    // The url crate's messages are in English and technical: give a usable hint instead.
+    let url = reqwest::Url::parse(s).map_err(|_| {
+        CoreError::InvalidInput(format!(
+            "Invalid address “{s}”: a full URL is expected, for example http://127.0.0.1:11434."
+        ))
+    })?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        return Err(CoreError::InvalidInput(format!(
+            "Invalid address “{s}”: an http:// or https:// URL is expected."
+        )));
+    }
+    if url.query().is_some() || url.fragment().is_some() {
+        return Err(CoreError::InvalidInput(format!(
+            "Invalid address “{s}”: no parameters (?…) nor anchor (#…)."
+        )));
+    }
+    Ok(s.to_owned())
+}
+
+pub fn list(db: &Db) -> Result<Vec<ProviderConfig>> {
+    let conn = db.conn()?;
+    let mut st = conn.prepare(&format!("SELECT {COLUMNS} FROM providers ORDER BY id"))?;
+    let rows = st.query_map([], from_row)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn get(db: &Db, id: i64) -> Result<ProviderConfig> {
+    let conn = db.conn()?;
+    conn.query_row(&format!("SELECT {COLUMNS} FROM providers WHERE id = ?1"), [id], from_row)
+        .optional()?
+        .ok_or_else(|| CoreError::NotFound(format!("Provider {id} not found.")))
+}
+
+/// Nothing is sent to a provider the user turned off.
+pub fn check_enabled(p: &ProviderConfig) -> Result<()> {
+    if p.enabled {
+        return Ok(());
+    }
+    Err(CoreError::InvalidInput(format!(
+        "The provider “{}” is turned off: turn it on in Providers or choose another model.",
+        p.name
+    )))
+}
+
+/// Creates or updates a provider. Names are unique (case-insensitive).
+pub fn upsert(db: &Db, input: &ProviderInput) -> Result<ProviderConfig> {
+    let name = input.name.trim();
+    if name.is_empty() {
+        return Err(CoreError::InvalidInput("The name is required.".into()));
+    }
+    let base_url = normalize_base_url(&input.base_url)?;
+    let conn = db.conn()?;
+
+    let clash: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM providers WHERE name = ?1 AND id IS NOT ?2",
+            (name, input.id),
+            |r| r.get(0),
+        )
+        .optional()?;
+    if clash.is_some() {
+        return Err(CoreError::AlreadyExists(format!(
+            "A provider is already named “{name}”."
+        )));
+    }
+
+    let kind = input.kind.as_str();
+    let enabled = i64::from(input.enabled);
+    let row = match input.id {
+        None => conn.query_row(
+            &format!(
+                "INSERT INTO providers (kind, name, base_url, enabled) VALUES (?1, ?2, ?3, ?4)
+                 RETURNING {COLUMNS}"
+            ),
+            (kind, name, &base_url, enabled),
+            from_row,
+        )?,
+        Some(id) => conn
+            .query_row(
+                &format!(
+                    "UPDATE providers SET kind = ?1, name = ?2, base_url = ?3, enabled = ?4
+                     WHERE id = ?5 RETURNING {COLUMNS}"
+                ),
+                (kind, name, &base_url, enabled, id),
+                from_row,
+            )
+            .optional()?
+            .ok_or_else(|| CoreError::NotFound(format!("Provider {id} not found.")))?,
+    };
+    Ok(row)
+}
+
+/// Records (or clears) the Credential Manager reference of a provider.
+pub fn set_secret_ref(db: &Db, id: i64, secret_ref: Option<&str>) -> Result<ProviderConfig> {
+    let conn = db.conn()?;
+    conn.query_row(
+        &format!("UPDATE providers SET secret_ref = ?1 WHERE id = ?2 RETURNING {COLUMNS}"),
+        (secret_ref, id),
+        from_row,
+    )
+    .optional()?
+    .ok_or_else(|| CoreError::NotFound(format!("Provider {id} not found.")))
+}
+
+/// Deletes the row and returns it (the caller removes the stored secret).
+pub fn delete(db: &Db, id: i64) -> Result<ProviderConfig> {
+    let conn = db.conn()?;
+    conn.query_row(&format!("DELETE FROM providers WHERE id = ?1 RETURNING {COLUMNS}"), [id], from_row)
+        .optional()?
+        .ok_or_else(|| CoreError::NotFound(format!("Provider {id} not found.")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::Storage;
+
+    fn setup() -> (tempfile::TempDir, Storage) {
+        let tmp = tempfile::tempdir().unwrap();
+        let st = Storage::open(tmp.path()).unwrap();
+        (tmp, st)
+    }
+
+    fn input(name: &str, url: &str) -> ProviderInput {
+        ProviderInput {
+            id: None,
+            kind: ProviderKind::Ollama,
+            name: name.into(),
+            base_url: url.into(),
+            enabled: true,
+        }
+    }
+
+    #[test]
+    fn url_normalization() {
+        assert_eq!(normalize_base_url(" http://127.0.0.1:11434/ ").unwrap(), "http://127.0.0.1:11434");
+        assert_eq!(normalize_base_url("http://localhost:1234/v1").unwrap(), "http://localhost:1234/v1");
+        assert_eq!(normalize_base_url("https://api.example.com/v1/").unwrap(), "https://api.example.com/v1");
+        for bad in ["", "localhost:1234", "ftp://x", "http://", "http://h/v1?x=1", "not a url"] {
+            assert_eq!(normalize_base_url(bad).unwrap_err().code(), "invalid_input", "{bad}");
+        }
+    }
+
+    #[test]
+    fn create_update_list_delete() {
+        let (_t, st) = setup();
+        let a = upsert(&st.config, &input("Ollama local", "http://127.0.0.1:11434/")).unwrap();
+        assert_eq!(a.base_url, "http://127.0.0.1:11434");
+        assert!(a.enabled && !a.has_secret);
+
+        let mut upd = input("Ollama", "http://127.0.0.1:11435");
+        upd.id = Some(a.id);
+        upd.enabled = false;
+        let a2 = upsert(&st.config, &upd).unwrap();
+        assert_eq!((a2.id, a2.name.as_str(), a2.enabled), (a.id, "Ollama", false));
+        assert!(check_enabled(&a).is_ok());
+        assert_eq!(check_enabled(&a2).unwrap_err().code(), "invalid_input");
+
+        let mut b = input("LM Studio", "http://127.0.0.1:1234/v1");
+        b.kind = ProviderKind::Openai;
+        let b = upsert(&st.config, &b).unwrap();
+        assert_eq!(list(&st.config).unwrap().iter().map(|p| p.id).collect::<Vec<_>>(), [a.id, b.id]);
+
+        assert_eq!(delete(&st.config, a.id).unwrap().name, "Ollama");
+        assert_eq!(get(&st.config, a.id).unwrap_err().code(), "not_found");
+        assert_eq!(delete(&st.config, a.id).unwrap_err().code(), "not_found");
+    }
+
+    #[test]
+    fn names_are_unique_case_insensitive_and_required() {
+        let (_t, st) = setup();
+        let a = upsert(&st.config, &input("Ollama", "http://h:1")).unwrap();
+        assert_eq!(upsert(&st.config, &input("OLLAMA", "http://h:2")).unwrap_err().code(), "already_exists");
+        assert_eq!(upsert(&st.config, &input("  ", "http://h:2")).unwrap_err().code(), "invalid_input");
+        // Re-saving a provider under its own name is fine.
+        let mut same = input("ollama", "http://h:1");
+        same.id = Some(a.id);
+        assert_eq!(upsert(&st.config, &same).unwrap().name, "ollama");
+    }
+
+    #[test]
+    fn update_of_missing_provider_is_not_found() {
+        let (_t, st) = setup();
+        let mut i = input("x", "http://h:1");
+        i.id = Some(42);
+        assert_eq!(upsert(&st.config, &i).unwrap_err().code(), "not_found");
+    }
+
+    #[test]
+    fn secret_ref_is_tracked_but_never_serialized() {
+        let (_t, st) = setup();
+        let a = upsert(&st.config, &input("x", "http://h:1")).unwrap();
+        let a = set_secret_ref(&st.config, a.id, Some("provider:1")).unwrap();
+        assert!(a.has_secret);
+        let json = serde_json::to_string(&a).unwrap();
+        assert!(!json.contains("provider:1") && !json.contains("secret_ref"), "{json}");
+        assert!(!set_secret_ref(&st.config, a.id, None).unwrap().has_secret);
+    }
+}

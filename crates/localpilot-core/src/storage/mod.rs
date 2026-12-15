@@ -1,0 +1,166 @@
+//! Persistence: two separate SQLite files (docs/DESIGN.md D3).
+//!
+//! - `config.db`: global configuration (settings, providers, agents…)
+//! - `data.db`: user data (projects, sessions, messages, events…)
+//!
+//! There are no foreign keys across the two files. Deleting `data.db` wipes user data
+//! while keeping the configuration.
+//!
+//! Concurrency: one connection per file behind a `Mutex`. Operations are short; callers
+//! in async contexts must run them on a blocking thread (`spawn_blocking`).
+
+pub mod events;
+pub mod migrate;
+pub mod settings;
+
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
+
+use rusqlite::Connection;
+
+use crate::error::{CoreError, Result};
+
+pub const CONFIG_MIGRATIONS: &[&str] = &[
+    include_str!("../../migrations/config/0001_init.sql"),
+    include_str!("../../migrations/config/0002_providers.sql"),
+    include_str!("../../migrations/config/0003_model_params.sql"),
+];
+pub const DATA_MIGRATIONS: &[&str] = &[
+    include_str!("../../migrations/data/0001_init.sql"),
+    include_str!("../../migrations/data/0002_projects.sql"),
+    include_str!("../../migrations/data/0003_sessions.sql"),
+    include_str!("../../migrations/data/0004_tool_calls.sql"),
+    include_str!("../../migrations/data/0005_tool_confirmations.sql"),
+    include_str!("../../migrations/data/0006_tool_destination.sql"),
+    include_str!("../../migrations/data/0007_file_changes.sql"),
+    include_str!("../../migrations/data/0008_reasoning_details.sql"),
+    include_str!("../../migrations/data/0009_default_title.sql"),
+];
+
+pub const CONFIG_FILE: &str = "config.db";
+pub const DATA_FILE: &str = "data.db";
+
+/// One SQLite database file with its migrated connection.
+pub struct Db {
+    conn: Mutex<Connection>,
+    path: PathBuf,
+}
+
+impl Db {
+    fn open(path: PathBuf, name: &'static str, migrations: &[&str]) -> Result<Self> {
+        let mut conn = Connection::open(&path)?;
+        configure(&conn)?;
+        migrate::migrate(&mut conn, name, migrations)?;
+        Ok(Self { conn: Mutex::new(conn), path })
+    }
+
+    /// Locks the connection. A poisoned lock (panic while holding it) is reported as an
+    /// error instead of propagating the panic.
+    pub fn conn(&self) -> Result<MutexGuard<'_, Connection>> {
+        self.conn
+            .lock()
+            .map_err(|_| CoreError::Internal("database lock poisoned".into()))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+fn configure(conn: &Connection) -> Result<()> {
+    // WAL: readers do not block the writer; better crash resilience.
+    let mode: String =
+        conn.pragma_update_and_check(None, "journal_mode", "wal", |r| r.get(0))?;
+    if !mode.eq_ignore_ascii_case("wal") {
+        return Err(CoreError::Internal(format!("could not enable WAL (got {mode})")));
+    }
+    conn.pragma_update(None, "foreign_keys", true)?;
+    conn.pragma_update(None, "synchronous", "NORMAL")?;
+    conn.busy_timeout(Duration::from_secs(5))?;
+    Ok(())
+}
+
+/// Both databases of the application.
+pub struct Storage {
+    pub config: Db,
+    pub data: Db,
+}
+
+impl Storage {
+    /// Opens (creating if needed) and migrates `config.db` and `data.db` in `dir`.
+    pub fn open(dir: &Path) -> Result<Self> {
+        std::fs::create_dir_all(dir)?;
+        Ok(Self {
+            config: Db::open(dir.join(CONFIG_FILE), "config", CONFIG_MIGRATIONS)?,
+            data: Db::open(dir.join(DATA_FILE), "data", DATA_MIGRATIONS)?,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_creates_two_separate_migrated_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("nested").join("LocalPilot");
+        let st = Storage::open(&root).unwrap();
+
+        assert!(root.join(CONFIG_FILE).is_file());
+        assert!(root.join(DATA_FILE).is_file());
+
+        let c = st.config.conn().unwrap();
+        let d = st.data.conn().unwrap();
+        assert_eq!(migrate::user_version(&c).unwrap(), CONFIG_MIGRATIONS.len() as u32);
+        assert_eq!(migrate::user_version(&d).unwrap(), DATA_MIGRATIONS.len() as u32);
+
+        // Separation: config tables are not in data.db and vice versa.
+        let has = |c: &Connection, t: &str| -> bool {
+            c.query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?1",
+                [t],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap()
+                == 1
+        };
+        assert!(has(&c, "settings") && !has(&d, "settings"));
+        assert!(has(&d, "events") && !has(&c, "events"));
+    }
+
+    #[test]
+    fn pragmas_are_applied() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = Storage::open(dir.path()).unwrap();
+        let c = st.data.conn().unwrap();
+        let mode: String = c.pragma_query_value(None, "journal_mode", |r| r.get(0)).unwrap();
+        let fk: bool = c.pragma_query_value(None, "foreign_keys", |r| r.get(0)).unwrap();
+        assert_eq!(mode, "wal");
+        assert!(fk);
+    }
+
+    #[test]
+    fn reopen_keeps_data_and_does_not_remigrate() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let st = Storage::open(dir.path()).unwrap();
+            settings::set(&st.config, "k", &serde_json::json!(1)).unwrap();
+        }
+        let st = Storage::open(dir.path()).unwrap();
+        assert_eq!(settings::get(&st.config, "k").unwrap(), Some(serde_json::json!(1)));
+    }
+
+    #[test]
+    fn refuses_to_open_newer_database() {
+        let dir = tempfile::tempdir().unwrap();
+        drop(Storage::open(dir.path()).unwrap());
+        {
+            let c = Connection::open(dir.path().join(DATA_FILE)).unwrap();
+            c.pragma_update(None, "user_version", 999).unwrap();
+        }
+        let err = Storage::open(dir.path()).err().expect("must refuse");
+        assert_eq!(err.code(), "schema_too_new");
+    }
+}

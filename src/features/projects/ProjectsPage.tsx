@@ -1,0 +1,242 @@
+import {
+  FolderGit2,
+  FolderOpen,
+  FolderPlus,
+  GitBranch,
+  Play,
+  RefreshCw,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useEffect, useState } from "react";
+import { SectionCard } from "@/components/layout/SectionCard";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import { StatusPill } from "@/components/ui/status-pill";
+import { t } from "@/i18n";
+import { translateMessage } from "@/i18n/messages";
+import { Rich } from "@/i18n/Rich";
+import { gitSummary, relativeTime } from "@/lib/format";
+import type { Project } from "@/lib/ipc";
+import { cn } from "@/lib/utils";
+import { useProjects } from "@/stores/projects";
+
+function GitCell({ id }: { id: number }) {
+  const entry = useProjects((s) => s.git[id]);
+  if (!entry || entry.loading) return <span className="text-muted-foreground">…</span>;
+  if ("error" in entry) return <span className="text-destructive">{entry.error}</span>;
+  const g = entry.status;
+  return (
+    <span className={cn(g.state !== "repo" && "text-muted-foreground")} title={gitSummary(g)}>
+      {g.state === "repo" && <GitBranch className="mr-1 inline size-3.5 align-[-2px]" />}
+      {gitSummary(g)}
+    </span>
+  );
+}
+
+function ProjectDetail({ project, onRemove }: { project: Project; onRemove(): void }) {
+  const { currentId, open, openFolder, refreshGit } = useProjects();
+  const entry = useProjects((s) => s.git[project.id]);
+  const status = entry && !entry.loading && "status" in entry ? entry.status : null;
+  const isCurrent = currentId === project.id;
+
+  return (
+    <SectionCard
+      icon={FolderGit2}
+      title={project.name}
+      actions={
+        <>
+          {isCurrent ? (
+            <StatusPill tone="ok" label={t("projects.current")} />
+          ) : (
+            <Button size="sm" onClick={() => open(project.id)}>
+              <Play /> {t("common.open")}
+            </Button>
+          )}
+          <Button size="sm" variant="outline" onClick={() => openFolder(project.id)}>
+            <FolderOpen /> {t("projects.folder")}
+          </Button>
+          <Button size="sm" variant="destructive" onClick={onRemove}>
+            <Trash2 /> {t("projects.removeEllipsis")}
+          </Button>
+        </>
+      }
+    >
+      <dl className="grid grid-cols-[160px_1fr] gap-x-4 gap-y-2 px-3 py-3">
+        <dt className="text-muted-foreground">{t("projects.path")}</dt>
+        <dd className="font-mono text-xs break-all select-text">{project.path}</dd>
+        <dt className="text-muted-foreground">Git</dt>
+        <dd className="flex items-center gap-2">
+          <GitCell id={project.id} />
+          <button
+            type="button"
+            title={t("projects.refreshGit")}
+            onClick={() => refreshGit(project.id)}
+            className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            <RefreshCw className="size-3.5" />
+          </button>
+        </dd>
+        {status?.state === "repo" && (
+          <>
+            <dt className="text-muted-foreground">{t("projects.repository")}</dt>
+            <dd className="font-mono text-xs break-all select-text">
+              {status.toplevel}
+              {status.toplevel.toLowerCase() !== project.path.toLowerCase() && (
+                <span className="ml-2 font-sans text-warn">
+                  {t("projects.parentRepository")}
+                </span>
+              )}
+            </dd>
+            {status.upstream && (
+              <>
+                <dt className="text-muted-foreground">{t("projects.upstream")}</dt>
+                <dd>
+                  {status.upstream}
+                  {status.ahead !== null && ` · +${status.ahead} / -${status.behind ?? 0}`}
+                </dd>
+              </>
+            )}
+          </>
+        )}
+        {status?.state === "unavailable" && (
+          <>
+            <dt className="text-muted-foreground">{t("projects.gitError")}</dt>
+            <dd className="text-destructive">{translateMessage(status.reason)}</dd>
+          </>
+        )}
+        <dt className="text-muted-foreground">{t("projects.added")}</dt>
+        <dd>{relativeTime(project.createdAt)}</dd>
+        <dt className="text-muted-foreground">{t("projects.lastOpened")}</dt>
+        <dd>{relativeTime(project.lastOpenedAt)}</dd>
+      </dl>
+    </SectionCard>
+  );
+}
+
+export function ProjectsPage() {
+  const { projects, currentId, error, pickAndAdd, remove, refreshGit, clearError } =
+    useProjects();
+  const [selectedId, setSelectedId] = useState<number | null>(currentId);
+  const [confirmRemove, setConfirmRemove] = useState<Project | null>(null);
+  const selected = projects.find((p) => p.id === selectedId) ?? null;
+
+  // Git state of every listed project, fetched lazily (can be slow on big repositories).
+  const git = useProjects((s) => s.git);
+  useEffect(() => {
+    for (const p of projects) if (!git[p.id]) void refreshGit(p.id);
+  }, [projects, git, refreshGit]);
+
+  const add = async () => {
+    const p = await pickAndAdd();
+    if (p) setSelectedId(p.id);
+  };
+
+  return (
+    <div className="flex flex-col gap-4 p-4">
+      <div className="flex items-center gap-3">
+        <p className="text-muted-foreground">
+          {t("projects.intro")}
+        </p>
+        <Button className="ml-auto" onClick={add}>
+          <FolderPlus /> {t("projects.addFolder")}
+        </Button>
+      </div>
+
+      {error && (
+        <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-destructive">
+          <span className="flex-1 select-text">{error}</span>
+          <button type="button" onClick={clearError} title={t("common.close")}>
+            <X className="size-4" />
+          </button>
+        </div>
+      )}
+
+      <SectionCard icon={FolderGit2} title={t("projects.title", { n: projects.length })}>
+        {projects.length === 0 ? (
+          <p className="px-3 py-3 text-muted-foreground">
+            {t("projects.empty")}
+          </p>
+        ) : (
+          <table className="w-full table-fixed text-left">
+            <thead className="text-xs text-muted-foreground">
+              <tr className="border-b border-border">
+                <th className="w-[22%] px-3 py-1.5 font-medium">{t("projects.name")}</th>
+                <th className="w-[38%] px-3 py-1.5 font-medium">{t("projects.path")}</th>
+                <th className="w-[25%] px-3 py-1.5 font-medium">Git</th>
+                <th className="w-[15%] px-3 py-1.5 font-medium">{t("projects.lastOpened")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {projects.map((p) => (
+                <tr
+                  key={p.id}
+                  onClick={() => setSelectedId(p.id)}
+                  onDoubleClick={() => useProjects.getState().open(p.id)}
+                  className={cn(
+                    "cursor-default border-b border-border last:border-0 hover:bg-accent/60",
+                    selectedId === p.id && "bg-primary/10",
+                  )}
+                >
+                  <td className="truncate px-3 py-1.5 font-medium">
+                    {p.id === currentId && (
+                      <span className="mr-1.5 inline-block size-1.5 rounded-full bg-ok align-middle" title={t("projects.current")} />
+                    )}
+                    {p.name}
+                  </td>
+                  <td className="truncate px-3 py-1.5 font-mono text-xs text-muted-foreground" title={p.path}>
+                    {p.path}
+                  </td>
+                  <td className="truncate px-3 py-1.5 text-xs">
+                    <GitCell id={p.id} />
+                  </td>
+                  <td className="px-3 py-1.5 text-xs text-muted-foreground">
+                    {relativeTime(p.lastOpenedAt)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </SectionCard>
+
+      {selected && <ProjectDetail project={selected} onRemove={() => setConfirmRemove(selected)} />}
+
+      <AlertDialog open={confirmRemove !== null} onOpenChange={(o) => !o && setConfirmRemove(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("projects.removeTitle", { name: confirmRemove?.name ?? "" })}</AlertDialogTitle>
+            <AlertDialogDescription>
+              <Rich
+                text={t("projects.removeText")}
+                parts={{ path: <code className="font-mono text-xs">{confirmRemove?.path}</code> }}
+              />
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => {
+                if (confirmRemove) void remove(confirmRemove.id);
+                if (confirmRemove?.id === selectedId) setSelectedId(null);
+                setConfirmRemove(null);
+              }}
+            >
+              {t("common.remove")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}

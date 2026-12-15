@@ -1,0 +1,32 @@
+//! LocalPilot core. Contains all business logic and never depends on Tauri,
+//! so it can be tested with `cargo test` without a WebView (see docs/DESIGN.md, D1).
+
+pub mod diff;
+pub mod error;
+pub mod git;
+pub mod llm;
+pub mod model_params;
+pub mod paths;
+pub mod permissions;
+pub mod projects;
+pub mod providers;
+pub mod secrets;
+pub mod sensitive;
+pub mod session_export;
+pub mod sessions;
+pub mod storage;
+pub mod tool_calls;
+pub mod tools;
+
+pub use error::{CoreError, Result};
+
+/// Application version, taken from the workspace manifest.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn version_is_semver_like() {
+        assert_eq!(super::VERSION.split('.').count(), 3);
+    }
+}

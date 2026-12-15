@@ -1,0 +1,80 @@
+use std::path::PathBuf;
+
+use localpilot_core::git::{self, GitStatus};
+use localpilot_core::projects::{self, Project};
+use localpilot_core::sessions;
+use localpilot_core::{CoreError, Result};
+use tauri::{AppHandle, State};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
+
+use crate::state::{with_storage, AppState};
+
+#[tauri::command]
+pub async fn projects_list(state: State<'_, AppState>) -> Result<Vec<Project>> {
+    with_storage(&state, |s| projects::list(&s.data)).await
+}
+
+/// Native folder picker, run on a blocking thread (it must not run on the main thread).
+/// Returns `None` when the user cancels.
+#[tauri::command]
+pub async fn projects_pick_folder(app: AppHandle, title: String) -> Result<Option<String>> {
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog().file().set_title(title).blocking_pick_folder()
+    })
+    .await
+    .map_err(|e| CoreError::Internal(format!("dialog task failed: {e}")))?;
+    match picked {
+        None => Ok(None),
+        Some(fp) => fp
+            .into_path()
+            .map(|p| Some(p.to_string_lossy().into_owned()))
+            .map_err(|e| CoreError::InvalidInput(format!("Unsupported path: {e}"))),
+    }
+}
+
+/// Registers a folder. The path is validated by the core (exists, is a directory).
+#[tauri::command]
+pub async fn projects_add(state: State<'_, AppState>, path: String) -> Result<Project> {
+    with_storage(&state, move |s| projects::add(&s.data, &PathBuf::from(path))).await
+}
+
+/// Removes a project from the list. Files on disk are never touched.
+#[tauri::command]
+pub async fn projects_remove(state: State<'_, AppState>, id: i64) -> Result<()> {
+    // Its sessions go with it: stop their answers first (one may be waiting for the user).
+    let sessions = with_storage(&state, move |s| sessions::list(&s.data, id)).await?;
+    for s in sessions {
+        if let Some(t) = state.runs()?.get(&s.id) {
+            t.cancel();
+        }
+    }
+    with_storage(&state, move |s| projects::remove(&s.data, id)).await
+}
+
+#[tauri::command]
+pub async fn projects_mark_opened(state: State<'_, AppState>, id: i64) -> Result<Project> {
+    with_storage(&state, move |s| projects::mark_opened(&s.data, id)).await
+}
+
+/// Opens the project folder in the system file manager.
+#[tauri::command]
+pub async fn projects_open_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+) -> Result<()> {
+    let project = with_storage(&state, move |s| projects::get(&s.data, id)).await?;
+    app.opener()
+        .open_path(&project.path, None::<&str>)
+        .map_err(|e| CoreError::Internal(format!("could not open {}: {e}", project.path)))
+}
+
+/// Git state of a project folder (may take a while on large repositories).
+#[tauri::command]
+pub async fn projects_git_status(state: State<'_, AppState>, id: i64) -> Result<GitStatus> {
+    let project = with_storage(&state, move |s| projects::get(&s.data, id)).await?;
+    tauri::async_runtime::spawn_blocking(move || git::status(&PathBuf::from(project.path)))
+        .await
+        .map_err(|e| CoreError::Internal(format!("git task failed: {e}")))
+}

@@ -1,0 +1,237 @@
+//! Native Ollama API: `/api/version`, `/api/tags`, `/api/show`, `/api/ps`.
+
+use std::collections::HashMap;
+
+use serde::Deserialize;
+use serde_json::json;
+
+use super::http::{get_json, post_json};
+use super::{Endpoint, LoadedModel, ModelInfo, ModelKind};
+use crate::error::Result;
+
+#[derive(Deserialize)]
+struct Version {
+    version: String,
+}
+
+#[derive(Deserialize)]
+struct Tags {
+    models: Vec<TagModel>,
+}
+
+#[derive(Deserialize)]
+struct TagModel {
+    name: String,
+    size: Option<u64>,
+    details: Option<TagDetails>,
+}
+
+#[derive(Deserialize)]
+struct TagDetails {
+    parameter_size: Option<String>,
+    quantization_level: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Show {
+    capabilities: Option<Vec<String>>,
+    model_info: Option<HashMap<String, serde_json::Value>>,
+}
+
+#[derive(Deserialize)]
+struct Ps {
+    models: Vec<PsModel>,
+}
+
+#[derive(Deserialize)]
+struct PsModel {
+    name: String,
+    size: Option<u64>,
+    size_vram: Option<u64>,
+    context_length: Option<u64>,
+}
+
+fn url(ep: &Endpoint, path: &str) -> String {
+    format!("{}{path}", ep.base_url)
+}
+
+pub async fn health(client: &reqwest::Client, ep: &Endpoint) -> Result<(Option<String>, usize)> {
+    let key = ep.api_key.as_deref();
+    let v: Version = get_json(client, &url(ep, "/api/version"), key).await?;
+    let tags: Tags = get_json(client, &url(ep, "/api/tags"), key).await?;
+    Ok((Some(v.version), tags.models.len()))
+}
+
+pub async fn loaded_models(client: &reqwest::Client, ep: &Endpoint) -> Result<Vec<LoadedModel>> {
+    let ps: Ps = get_json(client, &url(ep, "/api/ps"), ep.api_key.as_deref()).await?;
+    Ok(ps
+        .models
+        .into_iter()
+        .map(|m| LoadedModel { id: m.name, size_bytes: m.size, vram_bytes: m.size_vram, context_length: m.context_length })
+        .collect())
+}
+
+/// Models from `/api/tags`, described by `/api/show` (capabilities, context length)
+/// and `/api/ps` (loaded). A model that `/api/show` refuses to describe is still
+/// listed, with a note.
+pub async fn list_models(client: &reqwest::Client, ep: &Endpoint) -> Result<Vec<ModelInfo>> {
+    let key = ep.api_key.as_deref();
+    let tags: Tags = get_json(client, &url(ep, "/api/tags"), key).await?;
+    let loaded: Vec<String> = loaded_models(client, ep).await?.into_iter().map(|m| m.id).collect();
+
+    let mut out = Vec::with_capacity(tags.models.len());
+    for m in tags.models {
+        let show: Result<Show> =
+            post_json(client, &url(ep, "/api/show"), key, &json!({ "model": m.name })).await;
+        let details = m.details.as_ref().and_then(|d| {
+            let parts: Vec<&str> = [d.parameter_size.as_deref(), d.quantization_level.as_deref()]
+                .into_iter()
+                .flatten()
+                .filter(|s| !s.is_empty())
+                .collect();
+            (!parts.is_empty()).then(|| parts.join(" · "))
+        });
+        let mut info = ModelInfo {
+            loaded: Some(loaded.contains(&m.name)),
+            id: m.name,
+            display_name: None,
+            kind: ModelKind::Unknown,
+            context_length: None,
+            supports_tools: None,
+            tools_setting: None,
+            supports_vision: None,
+            size_bytes: m.size,
+            details,
+            note: None,
+        };
+        match show {
+            Ok(s) => {
+                if let Some(caps) = &s.capabilities {
+                    let has = |c: &str| caps.iter().any(|x| x == c);
+                    info.kind = if has("completion") {
+                        ModelKind::Chat
+                    } else if has("embedding") {
+                        ModelKind::Embedding
+                    } else {
+                        ModelKind::Other
+                    };
+                    info.supports_tools = Some(has("tools"));
+                    info.supports_vision = Some(has("vision"));
+                }
+                info.context_length = s.model_info.as_ref().and_then(|mi| {
+                    mi.iter()
+                        .find(|(k, _)| k.ends_with(".context_length"))
+                        .and_then(|(_, v)| v.as_u64())
+                });
+            }
+            Err(e) => info.note = Some(e.to_string()),
+        }
+        out.push(info);
+    }
+    Ok(out)
+}
+
+pub async fn supports_tools(client: &reqwest::Client, ep: &Endpoint, model: &str) -> Option<bool> {
+    let show: Show =
+        post_json(client, &url(ep, "/api/show"), ep.api_key.as_deref(), &json!({ "model": model })).await.ok()?;
+    Some(show.capabilities?.iter().any(|c| c == "tools"))
+}
+
+#[cfg(test)]
+mod tests {
+    use wiremock::matchers::{body_json, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::*;
+    use crate::llm::{self, http_client};
+    use crate::providers::ProviderKind;
+
+    fn ep(server: &MockServer) -> Endpoint {
+        Endpoint { kind: ProviderKind::Ollama, base_url: server.uri(), api_key: None }
+    }
+
+    async fn mount_common(server: &MockServer) {
+        Mock::given(method("GET")).and(path("/api/version"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"version": "0.40.22"})))
+            .mount(server).await;
+        Mock::given(method("GET")).and(path("/api/tags"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"models": [
+                {"name": "qwen2.5-coder:7b", "size": 4683087332u64,
+                 "details": {"parameter_size": "7.6B", "quantization_level": "Q4_K_M"}},
+                {"name": "nomic-embed-text:latest", "size": 274302450, "details": {}},
+                {"name": "old:cloud", "size": 0}
+            ]})))
+            .mount(server).await;
+        Mock::given(method("GET")).and(path("/api/ps"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"models": [
+                {"name": "qwen2.5-coder:7b", "size": 6000000000u64, "size_vram": 5000000000u64, "context_length": 32768}
+            ]})))
+            .mount(server).await;
+        // Real /api/show shapes, trimmed.
+        Mock::given(method("POST")).and(path("/api/show")).and(body_json(json!({"model": "qwen2.5-coder:7b"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "capabilities": ["completion", "tools", "insert"],
+                "model_info": {"general.architecture": "qwen2", "qwen2.context_length": 32768}
+            })))
+            .mount(server).await;
+        Mock::given(method("POST")).and(path("/api/show")).and(body_json(json!({"model": "nomic-embed-text:latest"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "capabilities": ["embedding"], "model_info": {"nomic-bert.context_length": 2048}
+            })))
+            .mount(server).await;
+        Mock::given(method("POST")).and(path("/api/show")).and(body_json(json!({"model": "old:cloud"})))
+            .respond_with(ResponseTemplate::new(404).set_body_json(json!({"error": "old was retired"})))
+            .mount(server).await;
+    }
+
+    #[tokio::test]
+    async fn health_reports_version_and_count() {
+        let server = MockServer::start().await;
+        mount_common(&server).await;
+        let h = llm::health(&http_client(), &ep(&server)).await;
+        assert!(h.ok, "{h:?}");
+        assert_eq!(h.version.as_deref(), Some("0.40.22"));
+        assert_eq!(h.model_count, Some(3));
+    }
+
+    #[tokio::test]
+    async fn models_are_described_and_failures_are_kept_with_a_note() {
+        let server = MockServer::start().await;
+        mount_common(&server).await;
+        let models = list_models(&http_client(), &ep(&server)).await.unwrap();
+        assert_eq!(models.len(), 3);
+
+        let q = &models[0];
+        assert_eq!(q.kind, ModelKind::Chat);
+        assert_eq!((q.context_length, q.supports_tools, q.supports_vision), (Some(32768), Some(true), Some(false)));
+        assert_eq!(q.loaded, Some(true));
+        assert_eq!(q.details.as_deref(), Some("7.6B · Q4_K_M"));
+
+        let e = &models[1];
+        assert_eq!((e.kind, e.context_length, e.loaded), (ModelKind::Embedding, Some(2048), Some(false)));
+        assert_eq!(e.details, None);
+
+        let c = &models[2];
+        assert_eq!(c.kind, ModelKind::Unknown);
+        assert_eq!(c.supports_tools, None);
+        assert!(c.note.as_deref().unwrap().contains("old was retired"), "{:?}", c.note);
+    }
+
+    #[tokio::test]
+    async fn loaded_models_include_vram() {
+        let server = MockServer::start().await;
+        mount_common(&server).await;
+        let l = loaded_models(&http_client(), &ep(&server)).await.unwrap();
+        assert_eq!(l, vec![LoadedModel { id: "qwen2.5-coder:7b".into(), size_bytes: Some(6000000000), vram_bytes: Some(5000000000), context_length: Some(32768) }]);
+    }
+
+    #[tokio::test]
+    async fn unreachable_server_gives_a_readable_error() {
+        // Port 9 (discard) is closed on a normal machine: connection refused.
+        let ep = Endpoint { kind: ProviderKind::Ollama, base_url: "http://127.0.0.1:9".into(), api_key: None };
+        let h = llm::health(&http_client(), &ep).await;
+        assert!(!h.ok);
+        let err = h.error.unwrap();
+        assert!(err.contains("Could not connect"), "{err}");
+    }
+}

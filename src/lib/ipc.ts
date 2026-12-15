@@ -1,0 +1,313 @@
+// Typed wrappers around Tauri commands. One function per backend command
+// (docs/DESIGN.md §4.8). Never call `invoke` directly from components.
+import { invoke } from "@tauri-apps/api/core";
+import { t } from "@/i18n";
+import { translateMessage } from "@/i18n/messages";
+
+/** Error shape returned by every failing command (CoreError serialization). */
+export interface AppError {
+  code: string;
+  message: string;
+}
+
+export function errorMessage(e: unknown): string {
+  if (e && typeof e === "object" && "message" in e) return translateMessage(String((e as AppError).message));
+  return String(e);
+}
+
+export interface AppStatus {
+  version: string;
+  dataDir: string;
+  storageError: string | null;
+}
+
+export interface EventRecord {
+  id: number;
+  ts: string;
+  session_id: string | null;
+  kind: string;
+  payload: unknown;
+}
+
+export interface Project {
+  id: number;
+  name: string;
+  path: string;
+  createdAt: string;
+  lastOpenedAt: string | null;
+}
+
+export interface RepoStatus {
+  toplevel: string;
+  branch: string | null;
+  head: string | null;
+  upstream: string | null;
+  ahead: number | null;
+  behind: number | null;
+  changed: number;
+  conflicted: number;
+  untracked: number;
+}
+
+export type GitStatus =
+  | { state: "unavailable"; reason: string }
+  | { state: "notARepo" }
+  | ({ state: "repo" } & RepoStatus);
+
+export type ProviderKind = "ollama" | "openai";
+
+export interface ProviderConfig {
+  id: number;
+  kind: ProviderKind;
+  name: string;
+  baseUrl: string;
+  hasSecret: boolean;
+  enabled: boolean;
+  createdAt: string;
+}
+
+export interface ProviderInput {
+  id: number | null;
+  kind: ProviderKind;
+  name: string;
+  baseUrl: string;
+  enabled: boolean;
+}
+
+export interface Health {
+  ok: boolean;
+  version: string | null;
+  modelCount: number | null;
+  latencyMs: number;
+  error: string | null;
+}
+
+export type ModelKind = "chat" | "embedding" | "other" | "unknown";
+
+export interface ModelInfo {
+  id: string;
+  displayName: string | null;
+  kind: ModelKind;
+  contextLength: number | null;
+  supportsTools: boolean | null;
+  /** Choice of the user, which prevails over what the server declares. */
+  toolsSetting: boolean | null;
+  supportsVision: boolean | null;
+  loaded: boolean | null;
+  sizeBytes: number | null;
+  details: string | null;
+  note: string | null;
+}
+
+export interface LoadedModel {
+  id: string;
+  sizeBytes: number | null;
+  vramBytes: number | null;
+  contextLength: number | null;
+}
+
+export interface ProviderRuntime {
+  id: number;
+  name: string;
+  reachable: boolean;
+  error: string | null;
+  loaded: LoadedModel[] | null;
+}
+
+export interface Session {
+  id: number;
+  projectId: number;
+  title: string;
+  providerId: number;
+  providerName: string;
+  model: string;
+  status: "idle" | "running" | "error" | "cancelled" | "interrupted";
+  createdAt: string;
+  updatedAt: string;
+  /** Running, but a tool call waits for the user's decision. */
+  awaiting: boolean;
+  permissionLevel: PermissionLevel;
+}
+
+/** What the agent may do in a session. */
+export type PermissionLevel = "readonly" | "confirm";
+
+export interface DiffLine {
+  kind: "add" | "del" | "context" | "gap";
+  old: number | null;
+  new: number | null;
+  /** For a gap: the number of unchanged lines not shown. */
+  text: string;
+  ending: "lf" | "crlf" | "cr" | "none";
+}
+
+export interface FileDiff {
+  path: string;
+  created: boolean;
+  added: number;
+  removed: number;
+  /** Line endings are mixed or unusual: show them. */
+  endingsMatter: boolean;
+  lines: DiffLine[];
+}
+
+export interface AttachmentMeta {
+  name: string;
+  path: string;
+  size: number;
+}
+
+/** Generation parameters of a model. Absent field = not sent, the server's default applies. */
+export interface ModelParams {
+  temperature?: number;
+  topP?: number;
+  maxTokens?: number;
+  /** Ollama only. */
+  numCtx?: number;
+  /** Client-side idle timeout (s); 300 when absent. */
+  timeoutSecs?: number;
+  /** Offer tools to the model, whatever the server declares. */
+  tools?: boolean;
+}
+
+export type ExportFormat = "markdown" | "json";
+
+export interface Metrics {
+  promptTokens: number | null;
+  completionTokens: number | null;
+  firstTokenMs: number | null;
+  totalMs: number;
+  loadMs: number | null;
+  tokensPerSecond: number | null;
+  throughputSource: "server" | "measured" | null;
+  finishReason: string | null;
+  /** Parameters sent for this answer (absent: none set). */
+  params?: ModelParams;
+}
+
+export interface ToolCall {
+  id: number;
+  messageId: number;
+  callId: string;
+  tool: string;
+  /** As written by the model; a string if it was not valid JSON. */
+  args: unknown;
+  /** `null` when the call was invalid. */
+  risk: "read" | "write" | "execute" | "critical" | null;
+  decision: "allow" | "deny" | null;
+  status: "pending" | "awaiting" | "running" | "done" | "error" | "denied" | "cancelled" | "interrupted";
+  result: string | null;
+  startedAt: string | null;
+  endedAt: string | null;
+  /** Path relative to the project. */
+  target: string | null;
+  /** Why the user was asked. */
+  reason: string | null;
+  scope: "once" | "session" | "masked" | null;
+  /** Address of the server the user was asked about. */
+  destination: string | null;
+  /** The values can be hidden (environment file). */
+  maskable: boolean;
+}
+
+export type ToolAnswer = "once" | "session" | "masked" | "deny";
+
+export interface Message {
+  id: number;
+  sessionId: number;
+  role: "user" | "assistant";
+  content: string;
+  reasoning: string | null;
+  attachments: AttachmentMeta[];
+  status: "streaming" | "done" | "cancelled" | "error" | "interrupted";
+  error: string | null;
+  providerName: string | null;
+  model: string | null;
+  metrics: Metrics | null;
+  createdAt: string;
+  finishedAt: string | null;
+  toolCalls: ToolCall[];
+}
+
+export type SessionEvent =
+  | { type: "status"; sessionId: number; status: Session["status"] }
+  | { type: "message"; sessionId: number; message: Message }
+  | {
+      type: "delta";
+      sessionId: number;
+      messageId: number;
+      textOffset: number;
+      text: string;
+      reasoningOffset: number;
+      reasoning: string;
+    }
+  | { type: "failed"; sessionId: number; error: string };
+
+export interface ProjectInstructions {
+  path: string;
+  exists: boolean;
+  content: string | null;
+  truncated: boolean;
+}
+
+export interface PickedAttachments {
+  files: AttachmentMeta[];
+  errors: string[];
+}
+
+export const ipc = {
+  appStatus: () => invoke<AppStatus>("app_status"),
+  settingsGet: <T = unknown>(key: string) => invoke<T | null>("settings_get", { key }),
+  settingsSet: (key: string, value: unknown) => invoke<void>("settings_set", { key, value }),
+  settingsDelete: (key: string) => invoke<boolean>("settings_delete", { key }),
+  settingsList: (prefix: string) =>
+    invoke<Record<string, unknown>>("settings_list", { prefix }),
+  eventsRecent: (limit: number) => invoke<EventRecord[]>("events_recent", { limit }),
+  projectsList: () => invoke<Project[]>("projects_list"),
+  projectsPickFolder: () => invoke<string | null>("projects_pick_folder", { title: t("dialogs.addProject") }),
+  projectsAdd: (path: string) => invoke<Project>("projects_add", { path }),
+  projectsRemove: (id: number) => invoke<void>("projects_remove", { id }),
+  projectsMarkOpened: (id: number) => invoke<Project>("projects_mark_opened", { id }),
+  projectsOpenFolder: (id: number) => invoke<void>("projects_open_folder", { id }),
+  projectsGitStatus: (id: number) => invoke<GitStatus>("projects_git_status", { id }),
+  providersList: () => invoke<ProviderConfig[]>("providers_list"),
+  providersUpsert: (input: ProviderInput) => invoke<ProviderConfig>("providers_upsert", { input }),
+  providersDelete: (id: number) => invoke<void>("providers_delete", { id }),
+  /** `null` removes the key. The key is never returned by the backend. */
+  providersSetSecret: (id: number, value: string | null) =>
+    invoke<ProviderConfig>("providers_set_secret", { id, value }),
+  providersTest: (id: number) => invoke<Health>("providers_test", { id }),
+  providersModels: (id: number) => invoke<ModelInfo[]>("providers_models", { id }),
+  runtimeStatus: (force: boolean) => invoke<ProviderRuntime[]>("runtime_status", { force }),
+  sessionsList: (projectId: number) => invoke<Session[]>("sessions_list", { projectId }),
+  sessionsCreate: (projectId: number, providerId: number, model: string) =>
+    invoke<Session>("sessions_create", { projectId, providerId, model }),
+  sessionsMessages: (id: number) => invoke<Message[]>("sessions_messages", { id }),
+  sessionsActive: () => invoke<Session[]>("sessions_active"),
+  /** Native save dialog; resolves to the written path, or null if cancelled. */
+  sessionsExport: (id: number, format: ExportFormat) =>
+    invoke<string | null>("sessions_export", { id, format, title: t("dialogs.exportSession") }),
+  modelParamsGet: (providerId: number, model: string) => invoke<ModelParams>("model_params_get", { providerId, model }),
+  modelParamsSet: (providerId: number, model: string, params: ModelParams) =>
+    invoke<ModelParams>("model_params_set", { providerId, model, params }),
+  sessionsRename: (id: number, title: string) => invoke<Session>("sessions_rename", { id, title }),
+  sessionsSetModel: (id: number, providerId: number, model: string) =>
+    invoke<Session>("sessions_set_model", { id, providerId, model }),
+  sessionsDelete: (id: number) => invoke<void>("sessions_delete", { id }),
+  sessionsCancel: (id: number) => invoke<void>("sessions_cancel", { id }),
+  /** Returns once the turn has started; the answer arrives as `lp://session` events. */
+  sessionsSend: (id: number, text: string, attachments: string[]) =>
+    invoke<void>("sessions_send", { id, text, attachments }),
+  sessionsSetPermissionLevel: (id: number, level: PermissionLevel) =>
+    invoke<Session>("sessions_set_permission_level", { id, level }),
+  toolCallsAnswer: (id: number, answer: ToolAnswer, note: string | null = null) =>
+    invoke<void>("tool_calls_answer", { id, answer, note }),
+  toolCallsDiff: (id: number) => invoke<FileDiff>("tool_calls_diff", { id }),
+  sessionsPickAttachments: (startDir: string | null) =>
+    invoke<PickedAttachments>("sessions_pick_attachments", { startDir, title: t("dialogs.attachFiles") }),
+  projectInstructions: (projectId: number) =>
+    invoke<ProjectInstructions>("project_instructions", { projectId }),
+  projectInstructionsEdit: (projectId: number) =>
+    invoke<ProjectInstructions>("project_instructions_edit", { projectId }),
+  openExternal: (url: string) => invoke<void>("open_external", { url }),
+};

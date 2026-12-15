@@ -1,0 +1,91 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Instant;
+
+use localpilot_core::llm::{self, HttpClient, ProviderRuntime};
+use localpilot_core::sessions::{self, CancellationToken};
+use localpilot_core::storage::Storage;
+use localpilot_core::tool_calls::Confirmations;
+use localpilot_core::{CoreError, Result};
+
+#[derive(Default)]
+pub struct RemoteRuntime {
+    pub known: HashMap<i64, (Instant, ProviderRuntime)>,
+    /// Incremented when a provider changes: what was asked before no longer applies.
+    pub generation: u64,
+}
+
+impl RemoteRuntime {
+    /// To call once the change is stored.
+    pub fn forget(&mut self) {
+        self.known.clear();
+        self.generation += 1;
+    }
+}
+
+/// Shared application state.
+///
+/// If the databases cannot be opened (e.g. schema from a newer version), the app still
+/// starts and reports the error through `app_status` instead of crashing silently
+/// (release builds have no console).
+pub struct AppState {
+    pub data_dir: PathBuf,
+    storage: std::result::Result<Arc<Storage>, String>,
+    /// Shared HTTP client (connection pool) for model servers.
+    pub http: HttpClient,
+    /// Generations in progress, by session id (one at a time per session).
+    runs: Mutex<HashMap<i64, CancellationToken>>,
+    /// Last known state of the remote providers, by id (see `runtime_status`).
+    remote_runtime: Mutex<RemoteRuntime>,
+    /// Tool calls waiting for the user's decision.
+    pub confirmations: Arc<Confirmations>,
+}
+
+impl AppState {
+    pub fn init(dir: &Path) -> Self {
+        let storage = Storage::open(dir).and_then(|s| {
+            // What was generating when the app stopped is marked interrupted, never resumed.
+            sessions::recover_interrupted(&s.data)?;
+            Ok(s)
+        });
+        Self {
+            data_dir: dir.to_path_buf(),
+            storage: storage.map(Arc::new).map_err(|e| e.to_string()),
+            http: llm::http_client(),
+            runs: Mutex::new(HashMap::new()),
+            remote_runtime: Mutex::default(),
+            confirmations: Arc::default(),
+        }
+    }
+
+    pub fn storage(&self) -> Result<Arc<Storage>> {
+        self.storage
+            .clone()
+            .map_err(|e| CoreError::Internal(format!("storage unavailable: {e}")))
+    }
+
+    pub fn runs(&self) -> Result<MutexGuard<'_, HashMap<i64, CancellationToken>>> {
+        self.runs.lock().map_err(|_| CoreError::Internal("runs lock poisoned".into()))
+    }
+
+    pub fn remote_runtime(&self) -> Result<MutexGuard<'_, RemoteRuntime>> {
+        self.remote_runtime.lock().map_err(|_| CoreError::Internal("runtime lock poisoned".into()))
+    }
+
+    pub fn storage_error(&self) -> Option<&str> {
+        self.storage.as_ref().err().map(String::as_str)
+    }
+}
+
+/// Runs a blocking storage operation off the async runtime threads.
+pub async fn with_storage<T, F>(state: &AppState, f: F) -> Result<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&Storage) -> Result<T> + Send + 'static,
+{
+    let storage = state.storage()?;
+    tauri::async_runtime::spawn_blocking(move || f(&storage))
+        .await
+        .map_err(|e| CoreError::Internal(format!("storage task failed: {e}")))?
+}

@@ -1,0 +1,73 @@
+import { useEffect, useState } from "react";
+import { AppShell } from "@/components/layout/AppShell";
+import { isLanguage, setLanguage, systemLanguage, t } from "@/i18n";
+import { errorMessage, ipc } from "@/lib/ipc";
+import { KEYS, settings } from "@/lib/settings";
+import { useProjects } from "@/stores/projects";
+import { listen } from "@tauri-apps/api/event";
+import type { SessionEvent } from "@/lib/ipc";
+import { RUNTIME_REFRESH_MS, useProviders } from "@/stores/providers";
+import { useSessions } from "@/stores/sessions";
+import { useUi, type Density } from "@/stores/ui";
+
+/** Loads backend status and persisted UI settings before rendering the shell. */
+export default function App() {
+  const [ready, setReady] = useState(false);
+  const [fatal, setFatal] = useState<string | null>(null);
+  const density = useUi((s) => s.density);
+  const language = useUi((s) => s.language);
+
+  useEffect(() => {
+    setLanguage(systemLanguage());
+    (async () => {
+      const status = await ipc.appStatus();
+      useUi.getState().setStatus(status);
+      // Without storage there are no settings to load: start with defaults,
+      // the top bar shows the storage error.
+      if (!status.storageError) {
+        await settings.load("ui.");
+        await settings.load("models.");
+        const language = settings.get<unknown>(KEYS.language, null);
+        if (isLanguage(language)) {
+          setLanguage(language);
+          useUi.getState().setLanguage(language);
+        }
+        useUi.getState().setDensity(settings.get<Density>(KEYS.density, "compact"));
+        await useProjects.getState().load();
+        await useProviders.getState().load();
+      }
+      setReady(true);
+    })().catch((e) => setFatal(errorMessage(e)));
+  }, []);
+
+  // Runtime state of the providers (sidebar), refreshed periodically once started.
+  // Streamed answers and session state changes from the backend.
+  useEffect(() => {
+    const off = listen<SessionEvent>("lp://session", (e) => {
+      useSessions.getState().apply(e.payload);
+      // A turn may load or swap a model: refresh the runtime panel when it ends.
+      if (e.payload.type === "status" && e.payload.status !== "running") void useProviders.getState().refreshRuntime();
+    });
+    return () => void off.then((f) => f());
+  }, []);
+
+  useEffect(() => {
+    if (!ready) return;
+    const t = window.setInterval(() => void useProviders.getState().refreshRuntime(), RUNTIME_REFRESH_MS);
+    return () => window.clearInterval(t);
+  }, [ready]);
+
+  useEffect(() => {
+    document.documentElement.dataset.density = density;
+  }, [density]);
+
+  if (fatal) {
+    return (
+      <div className="flex h-full items-center justify-center p-6 font-mono text-xs text-destructive">
+        {t("app.startupError", { error: fatal })}
+      </div>
+    );
+  }
+  // Texts are read when a component renders: another language starts the screens again.
+  return ready ? <AppShell key={language} /> : null;
+}

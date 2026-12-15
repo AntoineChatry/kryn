@@ -1,0 +1,32 @@
+import { describe, expect, it } from "vitest";
+import { fieldsFor, fromForm, toForm } from "./model-params";
+
+const empty = { temperature: "", topP: "", maxTokens: "", numCtx: "", timeoutSecs: "", tools: "" };
+
+describe("model params form", () => {
+  it("empty fields are not sent", () => {
+    expect(fromForm(empty, "ollama")).toEqual({ params: {} });
+  });
+
+  it("parses numbers, decimal comma included", () => {
+    expect(fromForm({ ...empty, temperature: "0,2", maxTokens: " 512 ", numCtx: "8192" }, "ollama")).toEqual({
+      params: { temperature: 0.2, maxTokens: 512, numCtx: 8192 },
+    });
+  });
+
+  it("rejects text and non-integers where an integer is expected", () => {
+    expect(fromForm({ ...empty, topP: "abc" }, "ollama")).toHaveProperty("error");
+    expect(fromForm({ ...empty, maxTokens: "1.5" }, "ollama")).toHaveProperty("error");
+  });
+
+  it("num_ctx only exists for Ollama", () => {
+    expect(fieldsFor("openai").map((f) => f.key)).not.toContain("numCtx");
+    expect(fromForm({ ...empty, numCtx: "4096" }, "openai")).toEqual({ params: {} });
+  });
+
+  it("round-trips", () => {
+    const p = { temperature: 0.7, topP: 0.9, timeoutSecs: 120 };
+    expect(fromForm(toForm(p), "openai")).toEqual({ params: p });
+    for (const tools of [true, false]) expect(fromForm(toForm({ tools }), "openai")).toEqual({ params: { tools } });
+  });
+});

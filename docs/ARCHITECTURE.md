@@ -1,0 +1,314 @@
+# LocalPilot: architecture (current state)
+
+This document describes **what is implemented**. The target and the reasons are in
+[DESIGN.md](DESIGN.md). Updated at every step.
+
+**Last finished step: MVP 2, step 2.3 (file changes proposed by the agent, accepted or refused on a diff).**
+
+## Frontend
+
+| File | Role |
+|---|---|
+| `src/App.tsx` | Startup: `app_status`, loading of the `ui.*` settings, projects and providers, then the shell; listens to `lp://session` events; refreshes the runtime state every 30 s and at the end of each answer |
+| `src/components/layout/AppShell.tsx` | Horizontal `Group` (`react-resizable-panels` v4): sidebar in pixels (240 by default, 180–360, 48 when collapsed) + central area. Shortcuts |
+| `src/components/layout/Sidebar.tsx`, `TopBar.tsx` | Navigation, state of the providers turned on (reachable, loaded models, VRAM) and "Current project" card at the bottom of the sidebar, top bar (current project and branch) |
+| `src/features/dashboard/DashboardPage.tsx` | Active sessions (generating an answer, all projects; live duration; click = open the session), recent projects (last 5 opened), model servers (reachable, loaded models, VRAM, loaded context), recent activity (`events` journal) |
+| `src/features/projects/ProjectsPage.tsx` | Project list (name, path, git state, last opening), details and actions, confirmation before removal |
+| `src/stores/projects.ts` | Project state (zustand): list, current project, git state per project, last error |
+| `src/features/providers/ProvidersPage.tsx` | Provider list with a switch to turn each one on or off, form (type, name, address; presets only fill the form), API key, connection test, model table (click = model parameters, star = default model), confirmed deletion |
+| `src/features/providers/ModelParamsPanel.tsx`, `src/lib/model-params.ts` | Generation parameters of a model: empty fields = value of the server, decimal comma accepted, `num_ctx` shown for Ollama only, back to the server values |
+| `src/stores/providers.ts` | Provider state (zustand): configuration, test result, models, runtime state |
+| `src/features/sessions/SessionsPage.tsx` | Agent workspace: nested `Group` (session list 230 px, conversation, inspector 300 px; layout kept in `ui.layout.workspace`), session creation (model choice, last choice kept in `ui.lastModel`), confirmed deletion |
+| `src/features/sessions/Conversation.tsx` | Header (title that can be renamed, status, model picker), messages (Markdown, collapsible reasoning, tool calls, errors, stops, metrics), input area (Enter sends, Shift+Enter adds a line, attached files, Stop) |
+| `src/features/sessions/ToolCallView.tsx`, `DiffView.tsx` | A tool call: state, arguments, result, question to the user; diff of a proposed change |
+| `src/features/sessions/Inspector.tsx` | Context tab (project instructions, attached files, maximum and loaded context) and Details tab (model, provider, duration, tokens, throughput and its source, VRAM), which says when the server does not give a value |
+| `src/features/sessions/ModelPicker.tsx`, `useChatModels.ts` | Model picker grouped by provider turned on (chat or unknown models, loaded models marked) |
+| `src/stores/sessions.ts`, `session-messages.ts` | Session state (zustand): list of the current project, messages per session, deltas applied with a check of positions (reload from the database on a gap) |
+| `src/components/Markdown.tsx`, `src/lib/highlight.ts` | Markdown (`react-markdown` + `remark-gfm`, **no raw HTML**, images not loaded, links opened in the system browser through `open_external`, http(s) only); Shiki highlighting (`shiki/core` + JavaScript regular expression engine, no WebAssembly; languages loaded on demand; no highlighting while streaming) |
+| `src/i18n/` | Translations, see "Languages" |
+| `src/lib/format.ts` | Event labels, relative time, git summary, sizes, context (k tokens) |
+| `src/features/settings/SettingsPage.tsx` | Language, density, layout reset, shortcuts, data folder |
+| `src/lib/settings-cache.ts` | Settings cache: synchronous reads, writes grouped by key (300 ms), errors reported |
+| `src/lib/settings.ts` | The cache connected to the IPC; `KEYS`; pending writes sent when the window closes |
+| `src/lib/shortcuts.ts` | Single list of shortcuts (handler and display in Settings) |
+| `src/stores/ui.ts` | UI state (zustand): view, density, language, sidebar, errors |
+| `src/components/ui/` | shadcn/ui components (Radix, `radix-nova` style), theme in `globals.css`; `status-pill.tsx` (DESIGN §5.0), `switch.tsx` |
+| `src/components/layout/SectionCard.tsx` | Bordered panel with an icon + title header (DESIGN §5.0) |
+
+Existing screens: **Dashboard**, **Projects**, **Sessions**, **Providers** and **Settings**. The other sidebar entries come with their feature (DESIGN I9). There is no separate "Models" screen: the model list, parameters and default model are in Providers.
+
+Top bar: current project and branch (or "No project open"), title of the view, real state (ready, storage unavailable or failed save), access to Settings. The model of a session is shown in the conversation header.
+
+### Languages
+
+- `i18next`, with one file of texts per language (`src/i18n/en.json`, `fr.json`), bundled. `t()` is typed: an unknown key does not compile.
+- Language: that of the system if available, English otherwise, unless chosen in Settings (`ui.language`). The shell is mounted again when it changes, so texts must be read while rendering, never when a module loads.
+- **The Rust side only writes English**: errors, reasons of the permission questions, exports. The same text goes to the model and to the history. `translateMessage` (`src/i18n/messages.ts`) recognises the known messages when they are displayed and translates them with `fr.messages.json`, whose keys are the texts of the sources; an unknown message stays in English.
+- Tool results are shown as they were sent to the model, in English.
+- Tests check that all languages have the same texts, variables and plurals, that the messages written directly in a `CoreError` or a permission decision are translated, and that no translation is outdated. A message built elsewhere (`git.rs`, `llm/http.rs`) must be added to the catalogue by hand.
+
+### What is remembered
+
+| Data | Where |
+|---|---|
+| Density | `config.db` → `ui.density` (`compact` \| `comfortable`) |
+| Language | `config.db` → `ui.language` (absent: that of the system) |
+| Panel proportions | `config.db` → `ui.layout.main` (`{ panelId: % }`, `requestedLayout` of the library) |
+| Current project | `config.db` → `ui.currentProject` (id; ignored at startup if the project is gone) |
+| Last open width of the sidebar | `config.db` → `ui.sidebar.width` (px): the library only remembers the size before collapsing in memory |
+| Size, position, maximised state of the window | `.window-state.json` in the data folder (official plugin `tauri-plugin-window-state`, saved on close) |
+
+Density only changes the Tailwind spacing variable (`--spacing`: 0.2 rem in compact, 0.25 rem in comfortable).
+
+### Shortcuts
+
+`Ctrl+B`: show or hide the sidebar · `Ctrl+1`: Dashboard · `Ctrl+2`: Projects · `Ctrl+3`: Sessions · `Ctrl+4`: Providers · `Ctrl+,`: Settings.
+
+## Crates
+
+| Crate | Role |
+|---|---|
+| `crates/localpilot-core` | Business logic, no Tauri dependency. Modules: `error`, `storage`, `projects`, `git`, `providers` (configuration), `secrets` (Credential Manager), `llm` (Ollama and OpenAI-compatible clients, streaming chat), `sessions` (sessions, messages, turn, project instructions), `model_params` (generation parameters per model), `session_export` (Markdown, JSON), `paths` (checks of the paths given by a model), `permissions` (`decide`), `sensitive` (secret files, masking of `.env`), `tools`, `tool_calls` (decision, execution and journal of calls), `diff` |
+| `src-tauri` | Shell: `state.rs` (shared state), `commands/*` (IPC) |
+
+## Storage (`localpilot-core::storage`)
+
+- Folder: `%APPDATA%\dev.localpilot.app\`, with two files, `config.db` and `data.db`.
+- Opening (`Storage::open`): creates the folder, then for each database: `journal_mode=WAL` (checked), `foreign_keys=ON`, `synchronous=NORMAL`, `busy_timeout=5s`, and the migrations.
+- Migrations (`storage/migrate.rs`):
+  - files `migrations/{config,data}/NNNN_*.sql`, embedded at compile time and listed in `CONFIG_MIGRATIONS` and `DATA_MIGRATIONS`;
+  - version kept in `PRAGMA user_version`;
+  - one transaction per migration, version included: a failure leaves the database at the previous version;
+  - a database newer than the build is **refused** (`schema_too_new`);
+  - append-only: never change a published migration.
+- Concurrency: one connection per database behind a `Mutex`. Tauri commands use it through `state::with_storage`, which runs on `spawn_blocking`.
+
+### Current schema
+
+| Database | Version | Tables |
+|---|---|---|
+| config.db | 3 | `settings(key, value JSON, updated_at)` (keys `ui.*` and `models.default`); `providers(id, kind ollama\|openai, name UNIQUE COLLATE NOCASE, base_url, secret_ref, enabled, extra JSON, created_at)`; `model_params(provider_id → providers ON DELETE CASCADE, model, params JSON, updated_at)`, key (provider_id, model) |
+| data.db | 9 | `events(id, ts, session_id, kind, payload JSON)` + index `events_ts`; `projects(id, name, path UNIQUE COLLATE NOCASE, created_at, last_opened_at)`; `sessions(id, project_id → projects ON DELETE CASCADE, title, provider_id, provider_name, model, status idle\|running\|error\|cancelled\|interrupted, created_at, updated_at, permission_level readonly\|confirm)`; `messages(id, session_id → sessions ON DELETE CASCADE, role user\|assistant, content, reasoning, attachments JSON, status streaming\|done\|cancelled\|error\|interrupted, error, provider_name, model, metrics JSON, created_at, finished_at, reasoning_details)`; `tool_calls(id, session_id → sessions ON DELETE CASCADE, message_id → messages ON DELETE CASCADE, call_id, tool, args JSON, risk, decision allow\|deny, decided_by policy\|user, status pending\|awaiting\|running\|done\|error\|denied\|cancelled\|interrupted, result, started_at, ended_at, target, reason, scope once\|session\|masked, destination)`; `file_changes(tool_call_id PK → tool_calls ON DELETE CASCADE, path, before_text, after_text)` |
+
+JSON columns have a `CHECK (json_valid(...))` constraint, except `reasoning_details`. Tables are `STRICT`.
+
+## Errors
+
+`CoreError` is serialized to the frontend as `{ code, message }`. Codes: `db`, `io`, `json`, `schema_too_new`, `migration`, `invalid_input`, `already_exists`, `not_found`, `provider` (model server unreachable or in error, readable message), `internal`.
+
+If the storage cannot be opened, the application still starts: `app_status.storageError` is set and shown, and storage commands return `internal: storage unavailable`.
+
+## IPC commands
+
+| Command | Input | Output |
+|---|---|---|
+| `app_status` | — | `{ version, dataDir, storageError }` |
+| `settings_get` | `key` | `JSON \| null` |
+| `settings_set` | `key, value` | — |
+| `settings_delete` | `key` | `bool` (the key existed) |
+| `settings_list` | `prefix` | `{ key: JSON }` (exact prefix, no wildcards) |
+| `events_recent` | `limit` (≤ 500) | `EventRecord[]`, most recent first |
+| `projects_list` | — | `Project[]`, last opened first, then never opened (newest first) |
+| `projects_pick_folder` | `title` | `string \| null`: native folder picker (`null` if cancelled) |
+| `projects_add` | `path` | `Project`; `invalid_input` if the folder does not exist, `already_exists` if already registered |
+| `projects_remove` | `id` | — (removed from the list, **no file touched**) |
+| `projects_mark_opened` | `id` | `Project` (updates `last_opened_at`) |
+| `projects_open_folder` | `id` | — (opens the folder in Explorer) |
+| `projects_git_status` | `id` | `GitStatus`: `unavailable{reason}` \| `notARepo` \| `repo{toplevel, branch, head, upstream, ahead, behind, changed, conflicted, untracked}` |
+| `providers_list` | — | `ProviderConfig[]` (`hasSecret` tells whether a key is stored; the key is never sent back) |
+| `providers_upsert` | `input {id\|null, kind, name, baseUrl, enabled}` | `ProviderConfig`; http(s) address checked and without final `/`, unique name |
+| `providers_delete` | `id` | — (also deletes the key from the Credential Manager) |
+| `providers_set_secret` | `id, value \| null` | `ProviderConfig` (`null` deletes the key) |
+| `providers_test` | `id` | `Health {ok, version, modelCount, latencyMs, error}` (a failure is not an IPC error) |
+| `providers_models` | `id` | `ModelInfo[]`, with `toolsSetting` (choice of the user); `provider` error if the server does not answer |
+| `runtime_status` | `force` | `ProviderRuntime[]` of the providers turned on, asked in parallel (loaded models: size, VRAM, loaded context). The state of a reachable remote server is kept 10 minutes, unless `force` (Dashboard button) |
+| `sessions_list` | `projectId` | `Session[]`, last activity first |
+| `sessions_create` | `projectId, providerId, model` | `Session` |
+| `sessions_messages` | `id` | `Message[]` (attachments: name, path, size; their content stays on the Rust side) |
+| `sessions_active` | — | `Session[]` generating an answer, all projects (Dashboard) |
+| `sessions_export` | `id, format: markdown\|json, title` | `string \| null`: path written after the native "Save as" dialog (`null` if cancelled) |
+| `model_params_get` | `providerId, model` | `ModelParams` (empty if never set) |
+| `model_params_set` | `providerId, model, params` | `ModelParams`; ranges checked, `numCtx` refused for an OpenAI-compatible provider; empty parameters delete the row |
+| `sessions_rename`, `sessions_set_model` | `id, title` / `id, providerId, model` | `Session` |
+| `sessions_set_permission_level` | `id, level: "readonly" \| "confirm"` | `Session`; refused during an answer |
+| `tool_calls_diff` | `id` | `FileDiff`: the change proposed by a call |
+| `tool_calls_answer` | `id, answer: "once" \| "session" \| "masked" \| "deny", note` (reason of a refusal, 500 characters) | —; answers a waiting call. Refused if it no longer waits, or if the choice does not apply |
+| `sessions_send` | `id, text, attachments: string[]` | —; the answer arrives through `lp://session` events. Refused if an answer is already in progress in the session, if an attached file is not UTF-8 text or exceeds 256 KB, if the provider was deleted or is turned off |
+| `sessions_cancel` | `id` | — (the partial answer is kept) |
+| `sessions_delete` | `id` | — (stops the generation in progress, deletes the messages) |
+| `sessions_pick_attachments` | `startDir, title` | `{ files: AttachmentMeta[], errors: string[] }` (native multiple picker, files checked) |
+| `project_instructions` | `projectId` | `{ path, exists, content, truncated }` |
+| `project_instructions_edit` | `projectId` | same; creates `.localpilot/INSTRUCTIONS.md` from a template if missing (**never overwrites**), then opens it in the default editor |
+| `open_external` | `url` | — (system browser; http(s) only) |
+
+Events `lp://session` (`SessionEvent`, field `type`): `status {sessionId, status}`, `message {sessionId, message}` (message created or finished, or tool call changed; the message holds its `toolCalls`), `delta {sessionId, messageId, textOffset, text, reasoningOffset, reasoning}` (positions in UTF-16 units, those of JavaScript strings), `failed {sessionId, error}` (storage error during a turn).
+
+Native dialogs and Explorer go through `tauri-plugin-dialog` and `tauri-plugin-opener` **on the Rust side**: the WebView gets no permission of these plugins (capabilities: `core:default` only).
+
+## Projects and Git
+
+- A project = a local folder. The path is canonicalised (`\\?\` prefix removed); duplicates are found whatever the letter case.
+- Journal: `project.added` and `project.removed` (payload `{ id, name, path }`), `project.opened` (`{ id, name }`).
+- Git through the `git` command line (DESIGN D2): `rev-parse --show-toplevel` then `status --porcelain=v2 --branch -- .`.
+  - `-- .` limits the counts to the project folder, even inside a larger repository; `toplevel` is shown, with a warning if it is not the project folder;
+  - `GIT_OPTIONAL_LOCKS=0` (does not lock the index), `GIT_TERMINAL_PROMPT=0`, `LC_ALL=C` (untranslated messages), no console window, 10 s at most;
+  - git missing or in error: `unavailable` state shown as is, the application goes on.
+
+## Model providers
+
+- Two API families (`ProviderKind`): `ollama` (native API) and `openai` (OpenAI-compatible: LM Studio, llama.cpp, vLLM, OpenRouter…). No provider is created automatically.
+- **On or off**: all providers stay registered, only those turned on are contacted and offered in sessions. A message to a provider turned off is refused. Its test and model list are only asked if the user clicks.
+- API keys: Windows Credential Manager through `keyring-core` + `windows-native-keyring-store` (entry `provider:<id>.dev.localpilot.app`). `config.db` only holds the reference; the key is never sent to the frontend. It is sent to the server as `Authorization: Bearer`.
+- HTTP: `reqwest` 0.13 with `native-tls` (SChannel, Windows certificate store; the default rustls would compile aws-lc), no system proxy. 3 s to connect, 10 s per metadata request.
+- **Ollama**: test = `/api/version` + `/api/tags`; models = `/api/tags`, then `/api/show` per model (capabilities `completion`/`tools`/`vision`/`embedding`, `*.context_length`) and `/api/ps` (loaded, `size_vram`). A model refused by `/api/show` (for example a retired cloud model) stays listed with a note.
+- **OpenAI-compatible**: the list is that of `{base}/models` (ids accepted by the API). If `{root}/api/v1/models` answers (LM Studio), it adds type (`llm`/`embedding`), context, capabilities (`vision`, `trained_for_tool_use`), size, loaded state. OpenRouter and DeepInfra describe their models in `/models`. Otherwise only ids are known and the interface shows "—".
+- Models that cannot chat (embedding, image…) are hidden by default, with a count and a button to show them.
+
+## Chat sessions
+
+- A session belongs to a project; removing the project deletes its sessions (cascade). Journal: `session.created`, `session.deleted`.
+- A turn (`sessions::run_turn`):
+  1. stores the user message (the automatic title comes from its first line, 60 characters), sets the session to `running`;
+  2. asks the server whether the model can call tools, creates the `streaming` assistant message and sends the context;
+  3. groups the deltas every 30 ms for the interface and saves the partial answer every 2 s;
+  4. ends the message as `done`, `cancelled` or `error` with its metrics;
+  5. if the answer has tool calls, runs them and goes back to 2 (see "Tools and permissions").
+- Context sent:
+  - a system prompt (project, path, with or without tools, Markdown), followed by `.localpilot/INSTRUCTIONS.md` if it exists (cut at 64 KB);
+  - then the history: failed or empty answers left out, stopped answers kept;
+  - attached files come first in the user message (`<attached_file name path>`), with their content at the time of sending.
+- Streaming:
+  - Ollama: `POST /api/chat` in NDJSON; reasoning read from `message.thinking`;
+  - OpenAI-compatible: `POST {base}/chat/completions` in SSE with `stream_options.include_usage`; reasoning read from `reasoning_content` or `reasoning`;
+  - a stream that ends without an end mark is an error;
+  - if nothing arrives during the idle timeout (300 s by default, set per model), the request fails.
+- Stop: one `CancellationToken` per session, in `AppState`, interrupts the HTTP request. If the model is loading, Ollama gives up loading too.
+- Startup: messages left `streaming` (application closed during an answer) become `interrupted`, and `running` sessions too. The answer is never restarted automatically.
+- Generation parameters (`model_params`), read at each sending for the provider and model of the session:
+  - only the fields set are sent; otherwise the server value applies (Ollama Modelfile, LM Studio preset);
+  - Ollama: `options.temperature`, `options.top_p`, `options.num_predict` (max output tokens), `options.num_ctx`;
+  - OpenAI-compatible: `temperature`, `top_p`, `max_tokens`; no context (LM Studio sets it when loading the model);
+  - the idle timeout stays on the client side;
+  - the parameters sent are stored in the metrics of the answer (`metrics.params`) and shown in Details.
+- Default model: setting `models.default` (`{ providerId, model }`), preselected when creating a session; otherwise the last model used (`ui.lastModel`).
+- Export (`session_export`), always in English:
+  - Markdown: header (project, model, dates in UTC), messages with attached files (`<details>`, code block with a fence longer than any run of backticks in the file), reasoning, tool calls, stops and errors, metrics and parameters;
+  - JSON (`format: "localpilot.session"`, `version: 1`): everything, content of attached files included;
+  - project instructions are not exported: they are read again at each turn and may have changed;
+  - proposed file name: title without the characters forbidden by Windows, 60 characters at most, never a reserved name (`CON`, `COM1`…).
+- Metrics:
+  - input and output tokens given by the server; time to first token and total time measured by LocalPilot;
+  - throughput: `server` if the server gives its generation time (Ollama `eval_duration`), otherwise `measured` (tokens of the server divided by the time after the first token).
+
+## Tools and permissions
+
+Five tools. Commands and Git come in steps 2.4 to 2.6.
+
+| Tool | Effect | Limits (always told to the model) |
+|---|---|---|
+| `list_dir(path)` | direct content of a folder | 500 entries |
+| `read_file(path, start_line?, line_count?)` | UTF-8 text file, by parts; the first line tells which lines are shown and how to go on | 400 lines or 24 KB per call; 10 MB file |
+| `search_code(pattern, path?, regex?)` | matching lines (`path:line: text`); case ignored unless the pattern has an uppercase letter | 100 results, 200 characters per line, 2 MB files, 20 s; the project `.gitignore` is respected; `.git`, installed packages (`node_modules`, `.venv`, `__pycache__`, unless asked), binary files, links and secret files skipped; first 20 KB of each line |
+| `edit_file(path, old_text, new_text)` | replaces a unique excerpt of an existing file | 256 KB before and after; UTF-8 |
+| `write_file(path, content)` | creates a file (and its folders) or replaces its whole content | same; refused on an existing secret file |
+
+### Reasoning and tool calls
+
+OpenRouter asks to give back the `reasoning_details` blocks with the tool call they produced (signatures, encrypted data). They are kept as is in `messages.reasoning_details`, with the address of the server, and only sent back to that server and model: they may quote a secret that was read.
+
+### File changes
+
+- **Propose** (`Change`, `tools/write.rs`): the complete new content is computed before the question. The diff compares the exact texts and is never cut: a change of line ending or BOM shows, and characters that are invisible or reverse the reading direction are spelled out (`⟨U+202E⟩`). "Accept" is only active once the diff is displayed.
+- **Excerpt** (`tools/text_edit.rs`, derived from Codex, Apache-2.0): exact text, otherwise whole lines ignoring spaces at the end. It must designate a single place. Another indentation is an error that gives the line: guessing could change the meaning of the code.
+- **File format**: line endings, BOM and final line break are kept. New file: UTF-8, LF (CRLF for `.bat` and `.cmd`).
+- **Decide**: one question per change, no agreement "for the session". The reason of a refusal is given to the model.
+- **Write**: the path is resolved again and the content compared; at the slightest difference nothing is written. Then a temporary file in the same folder, and a rename.
+- **Read-only**: refused before any access to the file. Likewise, errors about a secret file say nothing of its content: they would let it be guessed without asking the user.
+- **Stop**: a write that has started is finished and recorded as `done`. After a crash at that moment, the model is told that the file may have changed.
+- **Critical**: `.git`, `.localpilot`, any `HEAD` file, and the files of a repository without a `.git` folder.
+- **Kept**: both versions in `file_changes`, deleted with the session. Nothing for a secret file: its diff only exists in memory during the question, and the content written by the model is not sent to another server. Nor are the arguments of a call that failed before its path was known.
+
+### Secret files
+
+- Recognised **by their name** (`sensitive::is_sensitive`, on the real path): `.env*` and `*.env` (except `.env.example`, `.sample`, `.template`, `.dist`), `.envrc`, keys and certificates (`*.pem`, `*.key`, `id_rsa*`…), credential files (`.npmrc`, `credentials*.json`, `secrets*.yaml`, `.docker/config.json`…), `*.tfvars`, `*.tfstate`, their copies (`.bak`, `~`…), and all the content of `.git`, `.ssh` and `.gnupg`.
+- `read_file` on such a file needs the agreement of the user, whatever the permission level. Choices: names only, once, this file for the session, refuse.
+- **Names only** (`mask_env`, `.env` files only): the model gets `DB_PASSWORD=<masked>`. Comments, multi-line values and lines not recognised are masked too. A hash was rejected: it tells the model nothing, and that of a short secret can be found by brute force.
+- **For the session**: remembered in `tool_calls` (same session, tool, real path and server), so still valid after a restart.
+- **Agreement bound to the server** (`destination`): if the session moves to another server, the question is asked again and the content already read is replaced by "Not available" in the history sent.
+- The waiting (`Confirmations`) is in memory, without a time limit. "Stop", deleting the session or removing the project cancels it; after a restart the call is `interrupted`. Meanwhile the session stays `running` with `awaiting: true` (computed), shown in the list, the header and the Dashboard.
+
+### How it works
+
+- **Loop** (`sessions::run_turn`): each answer of the model is a message; its tool calls run in order, their results are added to the context, and the model is called again. After 25 answers with calls (`MAX_ROUNDS`), the turn ends in error. At most 20 calls run per answer (`MAX_CALLS`).
+- **Models concerned**: tools are only offered if the server declares the model able to use them (Ollama `/api/show` → `capabilities`; LM Studio `/api/v1/models` → `trained_for_tool_use`; OpenRouter `/models` → `supported_parameters`), or if the user decided so for this model (`tools` in its parameters, which prevails: DeepInfra and others declare nothing). Otherwise the session is a plain chat, and the interface says so.
+- **Three steps per call** (`tool_calls::run`): `tools::prepare` (known tool, arguments of the right type, valid paths) → `permissions::decide` → `Action::execute` on a blocking thread. An invalid call is never repaired: the error is shown and sent to the model.
+- **`decide(level, policy, risk, target)`** is a pure function, tested on all combinations. Writing in `.git` or `.localpilot` is raised to *Critical*: these folders hold hooks run by git and the permissions of the project.
+- **Level per session**: *ReadOnly* (write tools not offered, and refused) or *Confirm* (default). *Autonomous* is refused until worktrees exist (3.2): without them a mistake could not be undone.
+- **Paths** (`paths::resolve_existing`): relative to the root, or absolute inside the project. Refused before any disk access: UNC, `\\?\`, `\\.\`, paths relative to a drive (`C:x`, `\x`), streams (`a:b`), reserved names (`CON`, `nul.txt`…), final dot or space, forbidden characters. Windows then resolves the path (`..`, links, junctions, short names) and the result must be under the root. An outside path is refused without reading the disk, so as not to reveal whether a file exists outside the project.
+- **Journal**: each state is written to `tool_calls` before it is shown. An answer and its calls are stored in the same transaction. At startup, unfinished calls become `interrupted`. If a database write fails during a turn, the session ends in `error` instead of staying `running` (at best: if the database answers again).
+- **History**: each call is sent back to the server with a result, even refused, cancelled or interrupted (servers refuse a call without a result). If the model chosen next has no tools, past calls are told to it as text (`<past_tool_call>`).
+- **Protocols**: Ollama sends each call whole (`message.tool_calls`, result as `role: tool` + `tool_name`); OpenAI-compatible sends the arguments in pieces marked by `index` (result as `role: tool` + `tool_call_id`).
+- **Prompt injection**: the system prompt asks to treat results as data. This is a mitigation; the barrier is `decide`, which does not depend on the text of the model.
+
+## Tests
+
+`npm run check` = TypeScript check + `vitest run` + `cargo clippy -D warnings` + `cargo test`.
+
+Frontend tests (vitest, 38): translations (see "Languages"); summary of tool arguments; parameter form (empty fields, decimal comma, integers, `num_ctx` for Ollama only, round trip); durations; settings cache (loading by prefix, grouped writes, immediate sending, deletion of a pending write, errors reported); event labels, relative time, git summary, sizes and contexts; application of deltas (UTF-16 positions, gap detected, input not modified).
+
+Core tests (127):
+- migrations: empty database, idempotence and increment, rollback of a failure, refusal of a future version;
+- opening: two separate files, pragmas, reopening; settings and events;
+- projects: adding, duplicate (case ignored), missing folder or file refused, order, removal without touching the disk, journal;
+- git: porcelain v2 format, folder outside a repository, real repository, folder in a parent repository, no lock on the index, no command run from the configuration of a trapped folder;
+- providers: addresses normalised and refused, creation, update, turned off, deletion, unique name, key reference never serialized;
+- secrets: real round trip in the Credential Manager (test entry deleted);
+- HTTP clients against a simulated server (`wiremock`) with real answers: Ollama, OpenAI-compatible, LM Studio, OpenRouter, DeepInfra, key sent, 401 explained, answer that is not JSON, unreachable server;
+- streaming chat: real recorded streams (Ollama NDJSON, LM Studio SSE) cut byte by byte, CRLF, reasoning, errors in the stream, cut stream, HTTP error, stop in less than 3 s, request body;
+- sessions: creation, list, renaming, deletion and cascade; attachments; instructions; context; titles; recovery of interrupted answers; complete turn, provider error, stop;
+- model parameters: ranges, `num_ctx` refused outside Ollama, cascade, names in each API, nothing sent when nothing is set, idle timeout;
+- export: Markdown, complete JSON, tool calls, safe file names on Windows;
+- paths: inside and outside the project, neighbour folder with the same prefix, UNC, `\\?\`, streams, reserved names, real junctions;
+- permissions: complete table level × risk × target, command list compared word by word;
+- tools: invalid calls refused with a reason, declared schema matching the implementation, limits, encodings, line endings, regular expressions, junctions;
+- secret files: names recognised and not recognised, masking without any value;
+- confirmations: each answer, memory limited to the file and the session, impossible choice refused, double answer, stop while waiting;
+- tool calls: real recorded streams assembled, cut arguments, format of each API, complete loop, stop after 25 answers, stop by the user, failure of a database write.
+
+Each step is also checked **in the running application**, driven with real keyboard and mouse events through the DevTools protocol of WebView2 (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`), with real Ollama and LM Studio servers. Checked this way so far: migrations on an existing database, streaming, stop, restart during an answer, parameters applied, export, tool calls, secret files, accepted and refused changes, switch of language, provider turned off. Choosing a file or folder in the native picker is not automated.
+
+## Known limitations
+
+- No bottom panel: it comes with the terminal (step 2.4).
+- Dark theme only. Shortcuts cannot be configured yet.
+- Interface in English and French. Tool results and exports are in English; errors stored by earlier versions stay in French. An error already displayed keeps its language until the next refresh.
+- The git state is computed on demand (opening of the page, of the project, refresh button): the disk is not watched. On a very large repository, `git status` may exceed 10 s: the state is then `unavailable`.
+- Project instructions are edited in the default editor, not in LocalPilot. `.localpilot/project.toml` (preferred model, rules) does not exist yet.
+- Parameters are set per model, not per session nor per project. Only temperature, top_p, max output tokens, `num_ctx` (Ollama) and idle timeout are offered (no seed, top_k, penalties, stop sequences).
+- The Dashboard has no "Running tasks" (orchestration: MVP 3), system RAM or GPU % (monitoring: MVP 4).
+- The export holds neither the system prompt nor the project instructions in force at each answer.
+- The history is not cut: beyond the loaded context, the server cuts (Ollama keeps the end, LM Studio may refuse).
+- A single agent, "Assistant", which reads and changes files but runs nothing (step 2.4). It can neither delete nor rename a file.
+- No button to undo an accepted change (step 2.7): use Git or the editor.
+- Replacing a file loses its own permissions (those of the folder apply), its NTFS streams and its hard links. A race of a few milliseconds remains between the last comparison and the rename.
+- What the model writes in a secret file stays in the arguments of the call, so in `data.db` and the exports.
+- If the address of a provider is changed, its API key is kept and sent to the new address.
+- OpenRouter, DeepInfra and Refuseless were never tried with a real key: only the public model lists of OpenRouter and DeepInfra were read, conversations were tried on simulated servers. Without a key, `/models` of Refuseless answers with a Cloudflare check.
+- With a remote provider, everything the agent reads in the project is sent to it (secret files still need an agreement).
+- `reasoning_content` is not sent back to servers that do not use `reasoning_details`: a reasoning model that requires it would refuse to go on after a tool call.
+- The model list of OpenRouter (900 KB) is read again at each message in automatic mode. The "online" state of a remote provider may be 10 minutes old.
+- Secrets are only recognised by file name: a key written in an ordinary code file is read, and found by the search, without a question. Configuration files that are often ordinary (`appsettings.json`, `application.properties`, `database.yml`…) are not protected. A secret read with agreement stays in clear in `data.db` and the exports. If the model quotes it in an answer, that answer is sent to any server chosen next in the session.
+- A hard link to a secret file is not recognised (the current tools cannot create one).
+- `search_code` stops after 20 s: on a very large folder never read before, the result may be incomplete (the model is told).
+- `read_file` only reads UTF-8 (neither Windows-1252 nor UTF-16).
+- OpenAI-compatible server that declares nothing (DeepInfra, llama.cpp, vLLM…): no tool is offered until the user sets it for the model.
+- Permissions are control points, not isolation: another program could replace a folder by a junction between the check of a path and its use.
+- If an OpenAI-compatible server does not answer whether the model can use tools (`/models` fails), the turn ends in error; setting "offer" or "do not offer" avoids the question. With Ollama (`/api/show` fails), the turn goes on without tools, while the interface may still announce them.
+- `git status` neutralises `core.fsmonitor` and repositories without `.git`, but not the filters (`filter.*.clean`) of a trapped `.git/config`: do not open a folder that holds a `.git` of unknown origin (downloaded archive). `git clone` does not carry this configuration.
+- Tool results stay in the history sent at each turn: a short context fills up quickly. Small models sometimes choose the wrong tool or arguments.
+- A sent message can be neither generated again nor edited.
+- The text is stored as it comes (every 2 s): a sudden end loses the last 2 seconds at most.
+- The model answers according to the chat template applied by the server. Seen: `meta-llama-3.1-8b-instruct` in LM Studio answers with a fake JSON tool call even without a system prompt. The same happens with `curl`, without LocalPilot.
+- The Ollama model list asks `/api/show` for each model, one after the other: fast locally (≈ 100 ms for 14 models), slower on a remote server.
+- OpenAI-compatible server other than LM Studio, OpenRouter and DeepInfra: only the ids are known (context, tools, vision: "—"). LM Studio with on-demand loading (JIT) off only lists loaded models in `/v1/models`.
+- The runtime state is refreshed every 30 s and after each change: a model loaded in between appears with that delay.

@@ -1,0 +1,66 @@
+# LocalPilot
+
+Open source, local-first desktop application to run and orchestrate AI agents
+(local models first: Ollama, LM Studio, OpenAI-compatible servers).
+
+> **Status: in development. MVP 1 done, MVP 2 in progress (step 2.3).**
+>
+> What works today:
+> - local projects with their git state;
+> - Ollama and OpenAI-compatible providers, turned on and off one by one: connection test, model list, runtime state;
+> - chat sessions per project: streaming, stop, history, Markdown, attached text files, project
+>   instructions (`.localpilot/INSTRUCTIONS.md`), Markdown and JSON export;
+> - generation parameters per model, default model, dashboard;
+> - if the model can call tools, the agent lists, reads and searches the project. Reading a file that
+>   holds secrets (`.env`, keys…) needs your agreement. File changes are proposed as a diff that you accept or refuse;
+> - interface in English and French.
+>
+> OpenRouter, DeepInfra and Refuseless can be set up with your own API key (not tried with a real key yet).
+> Commands and Git come next in MVP 2. See [docs/DESIGN.md](docs/DESIGN.md) for the design and
+> [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for what is really implemented.
+
+Data is stored in `%APPDATA%\dev.localpilot.app\` (`config.db`, `data.db`).
+
+## Requirements (Windows 10/11, 64-bit)
+
+| Tool | Tested version |
+|---|---|
+| Rust (MSVC toolchain) | ≥ 1.94 (pinned in `rust-toolchain.toml`: 1.98.1) |
+| Visual Studio Build Tools (C++) | 2022 |
+| Node.js / npm | 24 / 11 |
+| Git | ≥ 2.40 (tested with 2.53): required, LocalPilot runs the `git` command line |
+| WebView2 Runtime | installed by default; otherwise the installer adds it |
+
+Optional: [Ollama](https://ollama.com) and/or [LM Studio](https://lmstudio.ai) for local models.
+
+## Development
+
+```powershell
+npm install
+npm run tauri dev     # starts the application (Vite + Tauri)
+npm run check         # TypeScript check + frontend tests + clippy + Rust tests
+```
+
+## Structure
+
+- `src/`: React/TypeScript frontend (no direct access to the disk, the network or processes)
+- `src-tauri/`: Tauri shell (IPC commands, no business logic)
+- `crates/localpilot-core/`: all the logic, testable without a WebView
+- `docs/`: design (`DESIGN.md`) and current state (`ARCHITECTURE.md`)
+
+## Adding a language
+
+1. Copy `src/i18n/en.json`, translate it, and add it to `LANGUAGES` in `src/i18n/index.ts`.
+2. Copy `src/i18n/fr.messages.json` (errors and messages of the Rust side), translate its values, and
+   add it to `MESSAGES` in `src/i18n/messages.ts`.
+3. Run `npm run check`: the tests list missing texts and variables.
+
+## Known limitations
+
+- Windows 10 no longer gets security fixes for consumers. WebView2 is still updated until at least October 2028.
+- No system isolation of what agents run: Windows 10 Home has neither Windows Sandbox nor Hyper-V. Permissions are control points, not a sandbox.
+
+## License
+
+Either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option, except for the parts taken from
+other projects, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

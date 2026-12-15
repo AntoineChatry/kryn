@@ -1,0 +1,133 @@
+use std::time::{Duration, Instant};
+
+use localpilot_core::llm::{self, Endpoint, Health, ModelInfo, ProviderRuntime};
+use localpilot_core::providers::{self, ProviderConfig, ProviderInput};
+use localpilot_core::{model_params, secrets, CoreError, Result};
+use tauri::State;
+
+use crate::state::{with_storage, AppState};
+
+#[tauri::command]
+pub async fn providers_list(state: State<'_, AppState>) -> Result<Vec<ProviderConfig>> {
+    with_storage(&state, |s| providers::list(&s.config)).await
+}
+
+#[tauri::command]
+pub async fn providers_upsert(
+    state: State<'_, AppState>,
+    input: ProviderInput,
+) -> Result<ProviderConfig> {
+    let saved = with_storage(&state, move |s| providers::upsert(&s.config, &input)).await?;
+    state.remote_runtime()?.forget();
+    Ok(saved)
+}
+
+/// Deletes the provider and its API key from the Credential Manager.
+#[tauri::command]
+pub async fn providers_delete(state: State<'_, AppState>, id: i64) -> Result<()> {
+    with_storage(&state, move |s| {
+        let p = providers::delete(&s.config, id)?;
+        if let Some(r) = p.secret_ref {
+            secrets::delete(&r)?;
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// Stores (`Some`) or removes (`None`) the API key. The key is never sent back.
+#[tauri::command]
+pub async fn providers_set_secret(
+    state: State<'_, AppState>,
+    id: i64,
+    value: Option<String>,
+) -> Result<ProviderConfig> {
+    let saved = with_storage(&state, move |s| {
+        providers::get(&s.config, id)?;
+        let r = secrets::provider_ref(id);
+        match value {
+            Some(v) => {
+                secrets::set(&r, &v)?;
+                providers::set_secret_ref(&s.config, id, Some(&r))
+            }
+            None => {
+                secrets::delete(&r)?;
+                providers::set_secret_ref(&s.config, id, None)
+            }
+        }
+    })
+    .await?;
+    state.remote_runtime()?.forget();
+    Ok(saved)
+}
+
+/// Configuration and endpoint (with the API key read from the Credential Manager).
+async fn endpoint(state: &AppState, id: i64) -> Result<(ProviderConfig, Endpoint)> {
+    with_storage(state, move |s| {
+        let cfg = providers::get(&s.config, id)?;
+        let key = match &cfg.secret_ref {
+            Some(r) => secrets::get(r)?,
+            None => None,
+        };
+        let ep = Endpoint::new(&cfg, key);
+        Ok((cfg, ep))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn providers_test(state: State<'_, AppState>, id: i64) -> Result<Health> {
+    let (_, ep) = endpoint(&state, id).await?;
+    Ok(llm::health(&state.http, &ep).await)
+}
+
+#[tauri::command]
+pub async fn providers_models(state: State<'_, AppState>, id: i64) -> Result<Vec<ModelInfo>> {
+    let (_, ep) = endpoint(&state, id).await?;
+    let mut models = llm::list_models(&state.http, &ep).await?;
+    let mut settings = with_storage(&state, move |s| model_params::tools_settings(&s.config, id)).await?;
+    for m in &mut models {
+        m.tools_setting = settings.remove(&m.id);
+    }
+    Ok(models)
+}
+
+/// How long the state of a remote provider is kept: it loads no model to be watched, and
+/// its model list can be large (900 KB for OpenRouter).
+const REMOTE_RUNTIME: Duration = Duration::from_secs(600);
+
+/// Runtime state of every enabled provider, queried in parallel. `force`: ask the remote
+/// ones again too.
+#[tauri::command]
+pub async fn runtime_status(state: State<'_, AppState>, force: bool) -> Result<Vec<ProviderRuntime>> {
+    let generation = state.remote_runtime()?.generation;
+    let configs = with_storage(&state, |s| providers::list(&s.config)).await?;
+    let mut tasks = Vec::new();
+    let mut out = Vec::new();
+    for cfg in configs.into_iter().filter(|c| c.enabled) {
+        let (cfg, ep) = endpoint(&state, cfg.id).await?;
+        let known = state.remote_runtime()?.known.get(&cfg.id).filter(|(at, _)| !force && at.elapsed() < REMOTE_RUNTIME).cloned();
+        if let Some((_, r)) = known {
+            out.push(r);
+            continue;
+        }
+        let local = llm::is_local(&ep.base_url);
+        let http = state.http.clone();
+        tasks.push(tauri::async_runtime::spawn(async move { (local, llm::runtime(&http, &cfg, &ep).await) }));
+    }
+    for t in tasks {
+        let (local, r) = t.await.map_err(|e| CoreError::Internal(format!("runtime task failed: {e}")))?;
+        let mut cache = state.remote_runtime()?;
+        if cache.generation == generation {
+            if !local && r.reachable && r.loaded.is_none() {
+                cache.known.insert(r.id, (Instant::now(), r.clone()));
+            } else {
+                cache.known.remove(&r.id);
+            }
+        }
+        drop(cache);
+        out.push(r);
+    }
+    out.sort_by_key(|r| r.id);
+    Ok(out)
+}

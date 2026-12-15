@@ -1,0 +1,300 @@
+use std::path::PathBuf;
+
+use localpilot_core::llm::Endpoint;
+use localpilot_core::sessions::{
+    self, AttachmentMeta, CancellationToken, Message, ProjectInstructions, Session, SessionEvent,
+};
+use localpilot_core::model_params::{self, ModelParams};
+use localpilot_core::session_export::{self, ExportFormat};
+use localpilot_core::diff::FileDiff;
+use localpilot_core::permissions::PermissionLevel;
+use localpilot_core::tool_calls::{self, Answer};
+use localpilot_core::{projects, providers, secrets, CoreError, Result};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, State};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
+
+use crate::state::{with_storage, AppState};
+
+/// Event channel listened to by the frontend.
+pub const SESSION_EVENT: &str = "lp://session";
+
+#[tauri::command]
+pub async fn sessions_list(state: State<'_, AppState>, project_id: i64) -> Result<Vec<Session>> {
+    with_storage(&state, move |s| sessions::list(&s.data, project_id)).await
+}
+
+#[tauri::command]
+pub async fn sessions_create(
+    state: State<'_, AppState>,
+    project_id: i64,
+    provider_id: i64,
+    model: String,
+) -> Result<Session> {
+    with_storage(&state, move |s| {
+        projects::get(&s.data, project_id)?;
+        let p = providers::get(&s.config, provider_id)?;
+        sessions::create(&s.data, project_id, provider_id, &p.name, &model)
+    })
+    .await
+}
+
+/// Sessions generating an answer, all projects (Dashboard).
+#[tauri::command]
+pub async fn sessions_active(state: State<'_, AppState>) -> Result<Vec<Session>> {
+    with_storage(&state, |s| sessions::active(&s.data)).await
+}
+
+/// Exports a session to a file chosen in the native save dialog. Returns the path
+/// written, or `None` if the dialog was cancelled.
+#[tauri::command]
+pub async fn sessions_export(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+    format: ExportFormat,
+    title: String,
+) -> Result<Option<String>> {
+    let (export, project_dir) = with_storage(&state, move |s| {
+        let now: String =
+            s.data.conn()?.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", [], |r| r.get(0))?;
+        let e = session_export::export(&s.data, id, format, &now)?;
+        let dir = projects::get(&s.data, sessions::get(&s.data, id)?.project_id)?.path;
+        Ok((e, dir))
+    })
+    .await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let (filter, ext) = match format {
+            ExportFormat::Markdown => ("Markdown", "md"),
+            ExportFormat::Json => ("JSON", "json"),
+        };
+        let picked = app
+            .dialog()
+            .file()
+            .set_title(title)
+            .set_directory(project_dir)
+            .set_file_name(&export.file_name)
+            .add_filter(filter, &[ext])
+            .blocking_save_file();
+        let Some(fp) = picked else { return Ok(None) };
+        let path = fp.into_path().map_err(|e| CoreError::InvalidInput(format!("Unsupported path: {e}")))?;
+        std::fs::write(&path, export.content.as_bytes())?;
+        Ok(Some(path.display().to_string()))
+    })
+    .await
+    .map_err(|e| CoreError::Internal(format!("export task failed: {e}")))?
+}
+
+#[tauri::command]
+pub async fn model_params_get(state: State<'_, AppState>, provider_id: i64, model: String) -> Result<ModelParams> {
+    with_storage(&state, move |s| model_params::get(&s.config, provider_id, &model)).await
+}
+
+#[tauri::command]
+pub async fn model_params_set(
+    state: State<'_, AppState>,
+    provider_id: i64,
+    model: String,
+    params: ModelParams,
+) -> Result<ModelParams> {
+    with_storage(&state, move |s| model_params::set(&s.config, provider_id, &model, &params)).await
+}
+
+#[tauri::command]
+pub async fn sessions_messages(state: State<'_, AppState>, id: i64) -> Result<Vec<Message>> {
+    with_storage(&state, move |s| sessions::messages(&s.data, id)).await
+}
+
+#[tauri::command]
+pub async fn sessions_rename(state: State<'_, AppState>, id: i64, title: String) -> Result<Session> {
+    with_storage(&state, move |s| sessions::rename(&s.data, id, &title)).await
+}
+
+#[tauri::command]
+pub async fn sessions_set_model(
+    state: State<'_, AppState>,
+    id: i64,
+    provider_id: i64,
+    model: String,
+) -> Result<Session> {
+    with_storage(&state, move |s| {
+        let p = providers::get(&s.config, provider_id)?;
+        sessions::set_model(&s.data, id, provider_id, &p.name, &model)
+    })
+    .await
+}
+
+/// Deletes a session (stops its generation first).
+#[tauri::command]
+pub async fn sessions_delete(state: State<'_, AppState>, id: i64) -> Result<()> {
+    if let Some(t) = state.runs()?.remove(&id) {
+        t.cancel();
+    }
+    with_storage(&state, move |s| sessions::delete(&s.data, id)).await
+}
+
+/// Stops the running generation. The partial answer is kept.
+#[tauri::command]
+pub async fn sessions_cancel(state: State<'_, AppState>, id: i64) -> Result<()> {
+    if let Some(t) = state.runs()?.get(&id) {
+        t.cancel();
+    }
+    Ok(())
+}
+
+/// Answers a tool call that waits for the user.
+#[tauri::command]
+pub async fn tool_calls_answer(
+    state: State<'_, AppState>,
+    id: i64,
+    answer: Answer,
+    note: Option<String>,
+) -> Result<()> {
+    state.confirmations.answer(id, answer, note)
+}
+
+/// The file change proposed by a tool call.
+#[tauri::command]
+pub async fn tool_calls_diff(state: State<'_, AppState>, id: i64) -> Result<FileDiff> {
+    let confirmations = state.confirmations.clone();
+    with_storage(&state, move |s| tool_calls::diff(&s.data, &confirmations, id)).await
+}
+
+/// What the agent may do in the session.
+#[tauri::command]
+pub async fn sessions_set_permission_level(
+    state: State<'_, AppState>,
+    id: i64,
+    level: PermissionLevel,
+) -> Result<Session> {
+    with_storage(&state, move |s| sessions::set_permission_level(&s.data, id, level)).await
+}
+
+/// Sends a message. Validation errors (busy session, unreadable attachment, missing
+/// provider) are returned; the answer then arrives through `lp://session` events.
+#[tauri::command]
+pub async fn sessions_send(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+    text: String,
+    attachments: Vec<String>,
+) -> Result<()> {
+    let (project, ep, params, atts) = with_storage(&state, move |s| {
+        let session = sessions::get(&s.data, id)?;
+        let project = projects::get(&s.data, session.project_id)?;
+        let cfg = providers::get(&s.config, session.provider_id).map_err(|_| {
+            CoreError::InvalidInput(format!(
+                "The provider “{}” no longer exists: choose another model for this session.",
+                session.provider_name
+            ))
+        })?;
+        providers::check_enabled(&cfg)?;
+        let key = match &cfg.secret_ref {
+            Some(r) => secrets::get(r)?,
+            None => None,
+        };
+        let atts = attachments
+            .iter()
+            .map(|p| sessions::read_attachment(&PathBuf::from(p)))
+            .collect::<Result<Vec<_>>>()?;
+        let params = model_params::get(&s.config, session.provider_id, &session.model)?;
+        Ok((project, Endpoint::new(&cfg, key), params, atts))
+    })
+    .await?;
+
+    let token = CancellationToken::new();
+    {
+        let mut runs = state.runs()?;
+        if runs.contains_key(&id) {
+            return Err(CoreError::InvalidInput("An answer is already in progress in this session.".into()));
+        }
+        runs.insert(id, token.clone());
+    }
+
+    let storage = state.storage()?;
+    let http = state.http.clone();
+    let confirmations = state.confirmations.clone();
+    tauri::async_runtime::spawn(async move {
+        let emit_app = app.clone();
+        let emit = move |ev: SessionEvent| {
+            let _ = emit_app.emit(SESSION_EVENT, ev);
+        };
+        let res = sessions::run_turn(
+            &storage.data, &http, &ep, &params, &project, id, &text, atts, &confirmations, &token, &emit,
+        )
+        .await;
+        if let Err(e) = res {
+            emit(SessionEvent::Failed { session_id: id, error: e.to_string() });
+        }
+        let state = tauri::Manager::state::<AppState>(&app);
+        if let Ok(mut runs) = state.runs() {
+            runs.remove(&id);
+        }
+    });
+    Ok(())
+}
+
+#[derive(Serialize)]
+pub struct PickedAttachments {
+    files: Vec<AttachmentMeta>,
+    /// Files refused (too large, binary…), with the reason.
+    errors: Vec<String>,
+}
+
+/// Native file picker for text attachments. Files are checked now and read again
+/// when the message is sent.
+#[tauri::command]
+pub async fn sessions_pick_attachments(
+    app: AppHandle,
+    start_dir: Option<String>,
+    title: String,
+) -> Result<PickedAttachments> {
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        let mut d = app.dialog().file().set_title(title);
+        if let Some(dir) = start_dir {
+            d = d.set_directory(dir);
+        }
+        d.blocking_pick_files()
+    })
+    .await
+    .map_err(|e| CoreError::Internal(format!("dialog task failed: {e}")))?;
+
+    let mut out = PickedAttachments { files: vec![], errors: vec![] };
+    for fp in picked.unwrap_or_default() {
+        match fp.into_path() {
+            Ok(p) => match sessions::read_attachment(&p) {
+                Ok(a) => out.files.push(AttachmentMeta { name: a.name, path: a.path, size: a.size }),
+                Err(e) => out.errors.push(e.to_string()),
+            },
+            Err(e) => out.errors.push(format!("Unsupported path: {e}")),
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub async fn project_instructions(state: State<'_, AppState>, project_id: i64) -> Result<ProjectInstructions> {
+    with_storage(&state, move |s| sessions::instructions(&projects::get(&s.data, project_id)?)).await
+}
+
+/// Creates `.localpilot/INSTRUCTIONS.md` if missing (never overwrites) and opens it in
+/// the default editor.
+#[tauri::command]
+pub async fn project_instructions_edit(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    project_id: i64,
+) -> Result<ProjectInstructions> {
+    let (path, instr) = with_storage(&state, move |s| {
+        let project = projects::get(&s.data, project_id)?;
+        let path = sessions::create_instructions(&project)?;
+        Ok((path, sessions::instructions(&project)?))
+    })
+    .await?;
+    app.opener()
+        .open_path(&path, None::<&str>)
+        .map_err(|e| CoreError::Internal(format!("could not open {path}: {e}")))?;
+    Ok(instr)
+}

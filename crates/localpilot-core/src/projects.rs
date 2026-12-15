@@ -1,0 +1,249 @@
+//! Projects: local folders registered in `data.db`.
+//! Removing a project only deletes the database row, never the folder.
+
+use std::path::{Path, PathBuf};
+
+use rusqlite::{OptionalExtension, Row};
+use serde::Serialize;
+use serde_json::json;
+
+use crate::error::{CoreError, Result};
+use crate::storage::{events, Db};
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Project {
+    pub id: i64,
+    pub name: String,
+    pub path: String,
+    pub created_at: String,
+    pub last_opened_at: Option<String>,
+}
+
+fn from_row(r: &Row<'_>) -> rusqlite::Result<Project> {
+    Ok(Project {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        path: r.get(2)?,
+        created_at: r.get(3)?,
+        last_opened_at: r.get(4)?,
+    })
+}
+
+const COLUMNS: &str = "id, name, path, created_at, last_opened_at";
+
+/// Canonical, user-readable form of a folder path.
+///
+/// `canonicalize` resolves `..`, symlinks/junctions and letter case, but on Windows it
+/// returns a verbatim path (`\\?\C:\…`, `\\?\UNC\server\share\…`), which we turn back
+/// into the usual form so it can be displayed and compared.
+pub fn normalize_dir(input: &Path) -> Result<PathBuf> {
+    if input.as_os_str().is_empty() {
+        return Err(CoreError::InvalidInput("Empty path.".into()));
+    }
+    let canon = std::fs::canonicalize(input).map_err(|e| {
+        CoreError::InvalidInput(format!("Folder not found: {} ({e})", input.display()))
+    })?;
+    if !canon.is_dir() {
+        return Err(CoreError::InvalidInput(format!(
+            "Not a folder: {}",
+            input.display()
+        )));
+    }
+    Ok(strip_verbatim(canon))
+}
+
+pub(crate) fn strip_verbatim(p: PathBuf) -> PathBuf {
+    let s = p.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        p
+    }
+}
+
+fn folder_name(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        // A drive root ("D:\") has no file name.
+        .unwrap_or_else(|| p.to_string_lossy().into_owned())
+}
+
+pub fn add(db: &Db, path: &Path) -> Result<Project> {
+    let dir = normalize_dir(path)?;
+    let path_str = dir.to_string_lossy().into_owned();
+    let name = folder_name(&dir);
+
+    let project = {
+        let conn = db.conn()?;
+        let existing: Option<String> = conn
+            .query_row("SELECT name FROM projects WHERE path = ?1", [&path_str], |r| r.get(0))
+            .optional()?;
+        if let Some(n) = existing {
+            return Err(CoreError::AlreadyExists(format!(
+                "This folder is already registered (project “{n}”)."
+            )));
+        }
+        conn.query_row(
+            &format!("INSERT INTO projects (name, path) VALUES (?1, ?2) RETURNING {COLUMNS}"),
+            (&name, &path_str),
+            from_row,
+        )?
+    };
+    events::append(db, None, "project.added", &json!({ "id": project.id, "name": name, "path": path_str }))?;
+    Ok(project)
+}
+
+/// Most recently opened first, then most recently added.
+pub fn list(db: &Db) -> Result<Vec<Project>> {
+    let conn = db.conn()?;
+    let mut st = conn.prepare(&format!(
+        "SELECT {COLUMNS} FROM projects
+         ORDER BY last_opened_at IS NULL, last_opened_at DESC, id DESC"
+    ))?;
+    let rows = st.query_map([], from_row)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn get(db: &Db, id: i64) -> Result<Project> {
+    let conn = db.conn()?;
+    conn.query_row(&format!("SELECT {COLUMNS} FROM projects WHERE id = ?1"), [id], from_row)
+        .optional()?
+        .ok_or_else(|| CoreError::NotFound(format!("Project {id} not found.")))
+}
+
+/// Removes the project from the list. The folder and its files are left untouched.
+pub fn remove(db: &Db, id: i64) -> Result<()> {
+    let project = get(db, id)?;
+    db.conn()?.execute("DELETE FROM projects WHERE id = ?1", [id])?;
+    events::append(
+        db,
+        None,
+        "project.removed",
+        &json!({ "id": id, "name": project.name, "path": project.path }),
+    )?;
+    Ok(())
+}
+
+/// Marks the project as opened now.
+pub fn mark_opened(db: &Db, id: i64) -> Result<Project> {
+    let project = {
+        let conn = db.conn()?;
+        conn.query_row(
+            &format!(
+                "UPDATE projects SET last_opened_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                 WHERE id = ?1 RETURNING {COLUMNS}"
+            ),
+            [id],
+            from_row,
+        )
+        .optional()?
+        .ok_or_else(|| CoreError::NotFound(format!("Project {id} not found.")))?
+    };
+    events::append(db, None, "project.opened", &json!({ "id": id, "name": project.name }))?;
+    Ok(project)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::Storage;
+
+    fn setup() -> (tempfile::TempDir, Storage, PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let st = Storage::open(&tmp.path().join("appdata")).unwrap();
+        let proj = tmp.path().join("My Project");
+        std::fs::create_dir(&proj).unwrap();
+        (tmp, st, proj)
+    }
+
+    #[test]
+    fn add_normalizes_path_and_uses_folder_name() {
+        let (_t, st, proj) = setup();
+        // Non-canonical input: trailing component and "..".
+        let messy = proj.join("sub").join("..");
+        std::fs::create_dir(proj.join("sub")).unwrap();
+        let p = add(&st.data, &messy).unwrap();
+        assert_eq!(p.name, "My Project");
+        assert!(!p.path.starts_with(r"\\?\"), "verbatim prefix must be stripped: {}", p.path);
+        assert!(!p.path.contains(".."));
+        assert!(Path::new(&p.path).is_dir());
+        assert!(p.last_opened_at.is_none());
+    }
+
+    #[test]
+    fn rejects_missing_path_file_and_empty() {
+        let (_t, st, proj) = setup();
+        let file = proj.join("a.txt");
+        std::fs::write(&file, "x").unwrap();
+        for bad in [proj.join("nope"), file, PathBuf::new()] {
+            let err = add(&st.data, &bad).unwrap_err();
+            assert_eq!(err.code(), "invalid_input", "{bad:?}: {err}");
+        }
+        assert!(list(&st.data).unwrap().is_empty());
+    }
+
+    #[test]
+    fn rejects_duplicates_even_with_different_case() {
+        let (_t, st, proj) = setup();
+        add(&st.data, &proj).unwrap();
+        let upper = PathBuf::from(proj.to_string_lossy().to_uppercase());
+        // On Windows the upper-case path resolves to the same folder.
+        if upper.is_dir() {
+            assert_eq!(add(&st.data, &upper).unwrap_err().code(), "already_exists");
+        }
+        assert_eq!(add(&st.data, &proj).unwrap_err().code(), "already_exists");
+        assert_eq!(list(&st.data).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn remove_keeps_files_on_disk() {
+        let (_t, st, proj) = setup();
+        std::fs::write(proj.join("keep.txt"), "important").unwrap();
+        let p = add(&st.data, &proj).unwrap();
+        remove(&st.data, p.id).unwrap();
+        assert!(list(&st.data).unwrap().is_empty());
+        assert_eq!(std::fs::read_to_string(proj.join("keep.txt")).unwrap(), "important");
+        assert_eq!(remove(&st.data, p.id).unwrap_err().code(), "not_found");
+    }
+
+    #[test]
+    fn list_orders_by_last_opened_then_newest() {
+        let (t, st, a) = setup();
+        let b = t.path().join("B");
+        let c = t.path().join("C");
+        std::fs::create_dir(&b).unwrap();
+        std::fs::create_dir(&c).unwrap();
+        let pa = add(&st.data, &a).unwrap();
+        let pb = add(&st.data, &b).unwrap();
+        let pc = add(&st.data, &c).unwrap();
+        mark_opened(&st.data, pa.id).unwrap();
+        let names: Vec<_> = list(&st.data).unwrap().into_iter().map(|p| p.id).collect();
+        // Opened first, then never-opened by newest id.
+        assert_eq!(names, [pa.id, pc.id, pb.id]);
+        assert!(get(&st.data, pa.id).unwrap().last_opened_at.is_some());
+        assert_eq!(mark_opened(&st.data, 999).unwrap_err().code(), "not_found");
+    }
+
+    #[test]
+    fn actions_are_journaled() {
+        let (_t, st, proj) = setup();
+        let p = add(&st.data, &proj).unwrap();
+        mark_opened(&st.data, p.id).unwrap();
+        remove(&st.data, p.id).unwrap();
+        let kinds: Vec<_> = events::recent(&st.data, 10).unwrap().into_iter().map(|e| e.kind).collect();
+        assert_eq!(kinds, ["project.removed", "project.opened", "project.added"]);
+    }
+
+    #[test]
+    fn strip_verbatim_handles_disk_and_unc() {
+        assert_eq!(strip_verbatim(PathBuf::from(r"\\?\C:\a\b")), PathBuf::from(r"C:\a\b"));
+        assert_eq!(
+            strip_verbatim(PathBuf::from(r"\\?\UNC\srv\share\x")),
+            PathBuf::from(r"\\srv\share\x")
+        );
+        assert_eq!(strip_verbatim(PathBuf::from(r"D:\x")), PathBuf::from(r"D:\x"));
+    }
+}

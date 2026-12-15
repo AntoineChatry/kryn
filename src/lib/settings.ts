@@ -1,0 +1,34 @@
+// Application-wide settings cache backed by config.db.
+import { errorMessage, ipc } from "@/lib/ipc";
+import { createSettingsCache } from "@/lib/settings-cache";
+import { useUi } from "@/stores/ui";
+
+export const settings = createSettingsCache(
+  {
+    list: ipc.settingsList,
+    set: ipc.settingsSet,
+    delete: ipc.settingsDelete,
+  },
+  (key, e) => useUi.getState().setPersistError(`${key}: ${errorMessage(e)}`),
+);
+
+/** Keys used by the UI. All UI settings live under the "ui." prefix. */
+export const KEYS = {
+  density: "ui.density",
+  /** Absent: language of the system. */
+  language: "ui.language",
+  mainLayout: "ui.layout.main",
+  /** Last expanded sidebar width (px), restored when expanding after a restart. */
+  sidebarWidth: "ui.sidebar.width",
+  /** Id of the project opened last (restored at startup if it still exists). */
+  currentProject: "ui.currentProject",
+  /** Provider and model of the last session created or switched: default for new ones. */
+  lastModel: "ui.lastModel",
+  /** Proportions of the Sessions workspace panels (list, conversation, inspector). */
+  workspaceLayout: "ui.layout.workspace",
+  /** Model preselected for new sessions ({ providerId, model }). Not a UI setting. */
+  defaultModel: "models.default",
+} as const;
+
+// Do not lose a pending write when the window closes.
+window.addEventListener("beforeunload", () => void settings.flush());

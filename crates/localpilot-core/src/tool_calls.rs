@@ -1,0 +1,462 @@
+//! Tool calls of a session: storage, decision and execution (docs/DESIGN.md §4.7).
+//!
+//! Every state is stored before it is shown, so the history says what really happened
+//! even after a crash.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use rusqlite::{Connection, OptionalExtension, Row};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
+
+use crate::diff::{file_diff, FileDiff};
+use crate::error::{CoreError, Result};
+use crate::llm::chat::ToolCall;
+use crate::paths::display_rel;
+use crate::permissions::{decide, effective_risk, Decision, PermissionLevel, ProjectPolicy, Risk, Target};
+use crate::sensitive::{is_env_file, is_sensitive};
+use crate::storage::Db;
+use crate::tools;
+
+/// The user's answer to a call that needs a confirmation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Answer {
+    Once,
+    /// This tool on this target with this server, until the end of the session.
+    Session,
+    /// This call, with the values hidden (environment files).
+    Masked,
+    Deny,
+}
+
+/// Characters of the reason given with a refusal.
+const MAX_NOTE: usize = 500;
+
+struct Pending {
+    sender: oneshot::Sender<(Answer, Option<String>)>,
+    maskable: bool,
+    /// Only reading can be allowed for the whole session.
+    rememberable: bool,
+    /// Change of a secret file, only kept here.
+    secret_diff: Option<FileDiff>,
+}
+
+/// Calls waiting for the user, by id. They only live in memory: after a restart the call
+/// is `interrupted`, and nothing can be answered.
+#[derive(Default)]
+pub struct Confirmations {
+    pending: Mutex<HashMap<i64, Pending>>,
+}
+
+impl Confirmations {
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, HashMap<i64, Pending>>> {
+        self.pending.lock().map_err(|_| CoreError::Internal("confirmations lock poisoned".into()))
+    }
+
+    /// `note`: why the user refuses, for the model.
+    pub fn answer(&self, call_id: i64, answer: Answer, note: Option<String>) -> Result<()> {
+        let note = note.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
+        if note.as_ref().is_some_and(|n| n.chars().count() > MAX_NOTE) {
+            return Err(CoreError::InvalidInput(format!("Reason too long (maximum {MAX_NOTE} characters).")));
+        }
+        let mut pending = self.lock()?;
+        let gone = || CoreError::NotFound("This request no longer waits for an answer.".into());
+        let p = pending.get(&call_id).ok_or_else(gone)?;
+        if (answer == Answer::Masked && !p.maskable) || (answer == Answer::Session && !p.rememberable) {
+            return Err(CoreError::InvalidInput("This choice is not possible for this action.".into()));
+        }
+        let p = pending.remove(&call_id).ok_or_else(gone)?;
+        p.sender.send((answer, note)).map_err(|_| gone())
+    }
+
+    fn secret_diff(&self, call_id: i64) -> Result<Option<FileDiff>> {
+        Ok(self.lock()?.get(&call_id).and_then(|p| p.secret_diff.clone()))
+    }
+}
+
+/// The change proposed by a call.
+pub fn diff(db: &Db, confirmations: &Confirmations, call_id: i64) -> Result<FileDiff> {
+    if let Some(d) = confirmations.secret_diff(call_id)? {
+        return Ok(d);
+    }
+    let row: Option<(String, Option<String>, String)> = db
+        .conn()?
+        .query_row("SELECT path, before_text, after_text FROM file_changes WHERE tool_call_id = ?1", [call_id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .optional()?;
+    let (path, before, after) =
+        row.ok_or_else(|| CoreError::NotFound("This change was not kept.".into()))?;
+    Ok(file_diff(&path, before.as_deref(), &after))
+}
+
+/// What a call needs to run, shared by the calls of a turn.
+pub(crate) struct Runner<'a> {
+    pub db: &'a Db,
+    pub session_id: i64,
+    /// Address of the server the results are sent to.
+    pub destination: &'a str,
+    pub root: &'a Path,
+    pub level: PermissionLevel,
+    pub policy: ProjectPolicy,
+    pub confirmations: &'a Confirmations,
+    pub cancel: &'a CancellationToken,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolCallRecord {
+    pub id: i64,
+    pub message_id: i64,
+    pub call_id: String,
+    pub tool: String,
+    pub args: Value,
+    /// read | write | execute | critical; `None` if the call was invalid.
+    pub risk: Option<String>,
+    /// allow | deny; `None` if the call was invalid or never examined.
+    pub decision: Option<String>,
+    /// pending | awaiting | running | done | error | denied | cancelled | interrupted
+    pub status: String,
+    pub result: Option<String>,
+    pub started_at: Option<String>,
+    pub ended_at: Option<String>,
+    pub target: Option<String>,
+    /// Why the user was asked.
+    pub reason: Option<String>,
+    /// What the user allowed: once | session | masked.
+    pub scope: Option<String>,
+    /// Whether the values can be hidden.
+    pub maskable: bool,
+    /// Server the user was asked about.
+    pub destination: Option<String>,
+}
+
+const COLUMNS: &str = "id, message_id, call_id, tool, args, risk, decision, status, result, started_at, ended_at, target, reason, scope, destination";
+const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+
+fn from_row(r: &Row<'_>) -> rusqlite::Result<ToolCallRecord> {
+    let tool: String = r.get(3)?;
+    let target: Option<String> = r.get(11)?;
+    Ok(ToolCallRecord {
+        id: r.get(0)?,
+        message_id: r.get(1)?,
+        call_id: r.get(2)?,
+        maskable: tool == "read_file" && target.as_deref().is_some_and(|t| is_env_file(Path::new(t))),
+        tool,
+        target,
+        reason: r.get(12)?,
+        scope: r.get(13)?,
+        destination: r.get(14)?,
+        args: crate::sessions::json_col(4, &r.get::<_, String>(4)?)?,
+        risk: r.get(5)?,
+        decision: r.get(6)?,
+        status: r.get(7)?,
+        result: r.get(8)?,
+        started_at: r.get(9)?,
+        ended_at: r.get(10)?,
+    })
+}
+
+impl ToolCallRecord {
+    /// Whether the call may hold the content of a secret file, for a server that is not the
+    /// one it was written on. A call that failed early has no target: it is not trusted,
+    /// since its path may be anything (other argument name, unknown tool…).
+    fn is_withheld(&self, destination: &str) -> bool {
+        let reads = tools::spec(&self.tool).is_some_and(|s| s.risk == Risk::Read);
+        let ordinary = self.target.as_deref().is_some_and(|t| !is_sensitive(Path::new(t)));
+        self.destination.as_deref() != Some(destination) && !reads && !ordinary
+    }
+
+    pub(crate) fn args_for_model(&self, destination: &str) -> Value {
+        match (self.is_withheld(destination), &self.target) {
+            (false, _) => self.args.clone(),
+            (true, Some(path)) => serde_json::json!({ "path": path }),
+            (true, None) => serde_json::json!({}),
+        }
+    }
+
+    /// The call, to rebuild the conversation.
+    pub(crate) fn request(&self, destination: &str) -> ToolCall {
+        ToolCall {
+            id: Some(self.call_id.clone()),
+            name: self.tool.clone(),
+            arguments: self.args_for_model(destination),
+        }
+    }
+
+    /// Stopped after a change had started, by a crash or a storage error.
+    fn may_have_written(&self) -> bool {
+        self.status == "interrupted"
+            && self.started_at.is_some()
+            && matches!(self.risk.as_deref(), Some("write" | "critical"))
+    }
+
+    /// What the model is told. Every call gets a result, or servers refuse the history.
+    ///
+    /// The content of a secret file is only sent to the server the user agreed to, even
+    /// later when the session has moved to another one.
+    pub(crate) fn result_for_model(&self, destination: &str) -> String {
+        let r = self.result.as_deref().unwrap_or_default();
+        let agreed_content =
+            self.risk.as_deref() == Some("read") && matches!(self.scope.as_deref(), Some("once" | "session"));
+        if agreed_content && self.status == "done" && self.destination.as_deref() != Some(destination) {
+            return "Not available: the user allowed this file for another model server only.".into();
+        }
+        match self.status.as_str() {
+            "done" => r.to_owned(),
+            "error" if self.is_withheld(destination) => "Error: the call failed.".into(),
+            "error" => format!("Error: {r}"),
+            "denied" => format!("Denied, the tool was not executed: {r}"),
+            _ if self.may_have_written() => {
+                "Interrupted: the file may have been changed or not, read it again.".into()
+            }
+            _ => "Not completed: the session was stopped.".into(),
+        }
+    }
+}
+
+pub(crate) fn of_session(conn: &Connection, session_id: i64) -> Result<HashMap<i64, Vec<ToolCallRecord>>> {
+    let mut st = conn.prepare(&format!("SELECT {COLUMNS} FROM tool_calls WHERE session_id = ?1 ORDER BY id"))?;
+    let mut out: HashMap<i64, Vec<ToolCallRecord>> = HashMap::new();
+    for c in st.query_map([session_id], from_row)? {
+        let c = c?;
+        out.entry(c.message_id).or_default().push(c);
+    }
+    Ok(out)
+}
+
+pub(crate) fn of_message(conn: &Connection, message_id: i64) -> Result<Vec<ToolCallRecord>> {
+    let mut st = conn.prepare(&format!("SELECT {COLUMNS} FROM tool_calls WHERE message_id = ?1 ORDER BY id"))?;
+    let rows = st.query_map([message_id], from_row)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub(crate) fn insert(conn: &Connection, session_id: i64, message_id: i64, calls: &[ToolCall]) -> Result<()> {
+    for (i, c) in calls.iter().enumerate() {
+        conn.execute(
+            "INSERT INTO tool_calls (session_id, message_id, call_id, tool, args) VALUES (?1, ?2, ?3, ?4, ?5)",
+            (
+                session_id,
+                message_id,
+                c.id.clone().unwrap_or_else(|| format!("call_{message_id}_{i}")),
+                &c.name,
+                c.arguments.to_string(),
+            ),
+        )?;
+    }
+    Ok(())
+}
+
+/// Calls of a message that have not ended are marked cancelled.
+pub(crate) fn cancel_unfinished(db: &Db, message_id: i64) -> Result<()> {
+    db.conn()?.execute(
+        &format!(
+            "UPDATE tool_calls SET status = 'cancelled', ended_at = {NOW}
+             WHERE message_id = ?1 AND status IN ('pending', 'awaiting', 'running')"
+        ),
+        [message_id],
+    )?;
+    Ok(())
+}
+
+/// Startup recovery, see `sessions::recover_interrupted`.
+pub(crate) fn recover_interrupted(conn: &Connection) -> Result<()> {
+    conn.execute(
+        &format!(
+            "UPDATE tool_calls SET status = 'interrupted', ended_at = {NOW}
+             WHERE status IN ('pending', 'awaiting', 'running')"
+        ),
+        [],
+    )?;
+    Ok(())
+}
+
+/// The session stopped on an error: its unfinished calls will not end.
+pub(crate) fn interrupt_session(conn: &Connection, session_id: i64) -> Result<()> {
+    conn.execute(
+        &format!(
+            "UPDATE tool_calls SET status = 'interrupted', ended_at = {NOW}
+             WHERE session_id = ?1 AND status IN ('pending', 'awaiting', 'running')"
+        ),
+        [session_id],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn finish(db: &Db, id: i64, status: &str, result: &str) -> Result<()> {
+    db.conn()?.execute(
+        &format!("UPDATE tool_calls SET status = ?1, result = ?2, ended_at = {NOW} WHERE id = ?3"),
+        (status, result, id),
+    )?;
+    Ok(())
+}
+
+/// Whether the user allowed this tool on this target, with this server, for the rest of
+/// the session.
+fn allowed_for_session(conn: &Connection, cx: &Runner<'_>, tool: &str, target: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM tool_calls WHERE session_id = ?1 AND tool = ?2 AND target = ?3
+                        AND destination = ?4 AND decision = 'allow' AND decided_by = 'user' AND scope = 'session')",
+        (cx.session_id, tool, target, cx.destination),
+        |r| r.get(0),
+    )?)
+}
+
+/// Validates, decides and runs one pending call. Only storage failures are returned as
+/// `Err`: the rest is the outcome of the call. `changed` is called when the call waits
+/// for the user or starts, with whether the session started or stopped waiting; the
+/// caller shows the final state. If the turn is cancelled, the call is left unfinished.
+pub(crate) async fn run(
+    cx: &Runner<'_>,
+    call: &ToolCallRecord,
+    changed: &(dyn Fn(bool) -> Result<()> + Send + Sync),
+) -> Result<()> {
+    let db = cx.db;
+    db.conn()?.execute("UPDATE tool_calls SET destination = ?1 WHERE id = ?2", (cx.destination, call.id))?;
+    // Before looking at the files: the answer must not depend on their content.
+    if let Some(spec) = tools::spec(&call.tool).filter(|s| s.risk != Risk::Read)
+        && let Decision::Deny { reason } = decide(cx.level, &cx.policy, spec.risk, Target::Other)
+    {
+        db.conn()?.execute(
+            "UPDATE tool_calls SET risk = ?1, decision = 'deny', decided_by = 'policy' WHERE id = ?2",
+            (spec.risk.as_str(), call.id),
+        )?;
+        return finish(db, call.id, "denied", &reason);
+    }
+    let prepared = {
+        let (name, args, root) = (call.tool.clone(), call.args.clone(), PathBuf::from(cx.root));
+        tokio::select! {
+            _ = cx.cancel.cancelled() => return Ok(()),
+            r = blocking(move || {
+                let p = tools::prepare(&name, &args, &root)?;
+                let secret = matches!(p.action.target(), Target::Secret(_));
+                let diff = p.action.change().filter(|_| secret).map(|c| c.diff());
+                Ok((p, diff))
+            }) => r,
+        }
+    };
+    let (prepared, secret_diff) = match prepared {
+        Ok(p) => p,
+        Err(e) => return finish(db, call.id, "error", &e.to_string()),
+    };
+
+    let action = prepared.action;
+    let target = action.target();
+    let risk = effective_risk(prepared.risk, target);
+    let target_name = match target {
+        Target::Path(p) | Target::Secret(p) => Some(display_rel(p)),
+        _ => None,
+    };
+    let decision = decide(cx.level, &cx.policy, prepared.risk, target);
+    db.conn()?.execute(
+        "UPDATE tool_calls SET risk = ?1, target = ?2 WHERE id = ?3",
+        (risk.as_str(), &target_name, call.id),
+    )?;
+    if let Some(c) = action.change().filter(|_| secret_diff.is_none()) {
+        db.conn()?.execute(
+            "INSERT INTO file_changes (tool_call_id, path, before_text, after_text) VALUES (?1, ?2, ?3, ?4)",
+            (call.id, &target_name, &c.before, &c.after),
+        )?;
+    }
+
+    // (decided by, answer, reason of a refusal)
+    let (by, answer, refusal) = match decision {
+        Decision::Allow => ("policy", None, None),
+        Decision::Deny { reason } => ("policy", Some(Answer::Deny), Some(reason)),
+        Decision::Ask { reason } => {
+            let rememberable = risk == Risk::Read && target_name.is_some();
+            let known = match &target_name {
+                Some(t) if rememberable => allowed_for_session(&*db.conn()?, cx, &call.tool, t)?,
+                _ => false,
+            };
+            let (answer, note) = if known {
+                (Answer::Session, None)
+            } else {
+                db.conn()?.execute(
+                    "UPDATE tool_calls SET status = 'awaiting', reason = ?1 WHERE id = ?2",
+                    (&reason, call.id),
+                )?;
+                let (sender, receiver) = oneshot::channel();
+                let pending = Pending {
+                    sender,
+                    maskable: action.maskable(),
+                    rememberable,
+                    secret_diff,
+                };
+                cx.confirmations.lock()?.insert(call.id, pending);
+                changed(true)?;
+                let answer = tokio::select! {
+                    _ = cx.cancel.cancelled() => None,
+                    a = receiver => a.ok(),
+                };
+                let Some(answer) = answer else {
+                    cx.confirmations.lock()?.remove(&call.id);
+                    return Ok(());
+                };
+                answer
+            };
+            let refusal = (answer == Answer::Deny).then(|| match note {
+                Some(n) => format!("Refused by the user. Reason: {n}"),
+                None => "Refused by the user.".to_owned(),
+            });
+            ("user", Some(answer), refusal)
+        }
+    };
+
+    if cx.cancel.is_cancelled() {
+        return Ok(());
+    }
+    let scope = match answer {
+        Some(Answer::Once) => Some("once"),
+        Some(Answer::Session) => Some("session"),
+        Some(Answer::Masked) => Some("masked"),
+        Some(Answer::Deny) | None => None,
+    };
+    db.conn()?.execute(
+        &format!(
+            "UPDATE tool_calls SET decision = ?1, decided_by = ?2, scope = ?3, status = ?4, started_at = {NOW}
+             WHERE id = ?5"
+        ),
+        (
+            if refusal.is_none() { "allow" } else { "deny" },
+            by,
+            scope,
+            if refusal.is_none() { "running" } else { "denied" },
+            call.id,
+        ),
+    )?;
+    if let Some(reason) = refusal {
+        finish(db, call.id, "denied", &reason)?;
+        return changed(by == "user");
+    }
+    changed(by == "user")?;
+
+    let masked = answer == Some(Answer::Masked);
+    let stop = cx.cancel.clone();
+    let writes = action.change().is_some();
+    let execution = blocking(move || action.execute(masked, &stop));
+    let outcome = if writes {
+        // Not abandoned when the user stops: the history must say whether the file changed.
+        execution.await
+    } else {
+        tokio::select! {
+            _ = cx.cancel.cancelled() => return Ok(()),
+            r = execution => r,
+        }
+    };
+    match outcome {
+        Ok(text) => finish(db, call.id, "done", &text),
+        Err(e) => finish(db, call.id, "error", &e.to_string()),
+    }
+}
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .unwrap_or_else(|e| Err(CoreError::Internal(format!("tool task failed: {e}"))))
+}

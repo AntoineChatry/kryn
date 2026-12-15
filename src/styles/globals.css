@@ -1,0 +1,195 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/jetbrains-mono";
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * Palette measured on the reference concepts (docs/concept.jpg, docs/concept2.jpg) and
+ * blended: navy base and blue accent from concept2, neutral panes from concept.
+ * See docs/DESIGN.md §5.0. Status colours are only used for real states.
+ */
+:root {
+  --background: #08111d;
+  --foreground: #e6ebf2;
+  --card: #0d1828;
+  --card-foreground: #e6ebf2;
+  --popover: #0f1b2d;
+  --popover-foreground: #e6ebf2;
+  --primary: #2f74f0;
+  --primary-foreground: #ffffff;
+  --secondary: #0d1828;
+  --secondary-foreground: #e6ebf2;
+  --muted: #0d1828;
+  --muted-foreground: #8b98af;
+  /* shadcn "accent" = hover/selected background, not the brand accent. */
+  --accent: #14223a;
+  --accent-foreground: #e6ebf2;
+  --destructive: #ef5a6f;
+  --border: #1b2638;
+  --input: #1b2638;
+  --ring: #2f74f0;
+  /* 8px panels (rounded-lg), ~6px controls (rounded-md): DESIGN §5.0. */
+  --radius: 0.5rem;
+
+  --sidebar: #0a1424;
+  --sidebar-foreground: #e6ebf2;
+  --sidebar-primary: #2f74f0;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #12203a;
+  --sidebar-accent-foreground: #e6ebf2;
+  --sidebar-border: #1b2638;
+  --sidebar-ring: #2f74f0;
+
+  /* Status (DESIGN §5.0) */
+  --ok: #22c08e;
+  --warn: #f2c744;
+  --paused: #f59e0b;
+  --info: #4a9df0;
+
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: "Inter Variable", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-paused: var(--paused);
+  --color-info: var(--info);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+}
+
+/* Display density (Settings → Interface). Only spacing changes, not text size. */
+html[data-density="compact"] {
+  --spacing: 0.2rem;
+}
+html[data-density="comfortable"] {
+  --spacing: 0.25rem;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  html {
+    @apply font-sans;
+  }
+  body {
+    @apply bg-background text-foreground;
+    margin: 0;
+    font-size: 13px;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+    overflow: hidden;
+  }
+}
+
+/* Conversation Markdown (model output). Kept compact: desktop density, 13px base. */
+@layer components {
+  .markdown {
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+  }
+  .markdown > :first-child {
+    margin-top: 0;
+  }
+  .markdown > :last-child {
+    margin-bottom: 0;
+  }
+  .markdown p,
+  .markdown ul,
+  .markdown ol,
+  .markdown blockquote,
+  .markdown table {
+    margin: 0.5em 0;
+  }
+  .markdown ul {
+    list-style: disc;
+    padding-left: 1.4em;
+  }
+  .markdown ol {
+    list-style: decimal;
+    padding-left: 1.4em;
+  }
+  .markdown li + li {
+    margin-top: 0.15em;
+  }
+  .markdown h1,
+  .markdown h2,
+  .markdown h3,
+  .markdown h4 {
+    font-weight: 600;
+    margin: 0.9em 0 0.4em;
+  }
+  .markdown h1 {
+    font-size: 1.25em;
+  }
+  .markdown h2 {
+    font-size: 1.15em;
+  }
+  .markdown h3,
+  .markdown h4 {
+    font-size: 1.05em;
+  }
+  .markdown blockquote {
+    border-left: 2px solid var(--border);
+    padding-left: 0.8em;
+    color: var(--muted-foreground);
+  }
+  .markdown table {
+    border-collapse: collapse;
+    font-size: 0.95em;
+  }
+  .markdown th,
+  .markdown td {
+    border: 1px solid var(--border);
+    padding: 0.25em 0.6em;
+    text-align: left;
+  }
+  .markdown hr {
+    margin: 0.8em 0;
+  }
+  /* Shiki sets its theme background inline: use the block's own. */
+  .shiki-block pre.shiki {
+    background-color: transparent !important;
+    margin: 0;
+  }
+}

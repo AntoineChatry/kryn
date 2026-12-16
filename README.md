@@ -1,7 +1,9 @@
 # Kryn
 
 Open source, local-first desktop application to run and orchestrate AI agents
-(local models first: Ollama, LM Studio, OpenAI-compatible servers).
+(local models first: Ollama, LM Studio, OpenAI-compatible servers). Windows only for now.
+
+![The agent proposes a change to a file and waits for your decision](docs/screenshot.png)
 
 > **Status: in development. MVP 1 and MVP 2 done.**
 >
@@ -47,6 +49,7 @@ Optional: [Ollama](https://ollama.com) and/or [LM Studio](https://lmstudio.ai) f
 npm install
 npm run tauri dev     # starts the application (Vite + Tauri)
 npm run check         # TypeScript check + frontend tests + clippy + Rust tests
+npm run tauri build   # installer in target/release/bundle/nsis/
 ```
 
 ## Structure
@@ -65,6 +68,8 @@ npm run check         # TypeScript check + frontend tests + clippy + Rust tests
 
 ## Known limitations
 
+- Windows only: commands, terminals and API key storage are not written for macOS and Linux, where the application was never built.
+- The installer is not signed: Windows SmartScreen warns before running it.
 - Windows 10 no longer gets security fixes for consumers. WebView2 is still updated until at least October 2028.
 - No system isolation of what agents run: Windows 10 Home has neither Windows Sandbox nor Hyper-V. Permissions are control points, not a sandbox.
 

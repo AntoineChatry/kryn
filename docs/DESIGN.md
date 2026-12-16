@@ -262,7 +262,7 @@ pub fn decide(level: PermissionLevel, policy: &ProjectPolicy, risk: Risk,
 
 - **Revised in step 2.1**: `decide` gets the target already validated rather than the raw arguments. Resolving a path reads the disk, which would have prevented it from being pure. Consequence: a path outside the project is refused before the decision, whatever the level. Writing in `.git` or `.localpilot` is always *Critical*.
 - **Path validation (`paths.rs`)**: canonical resolution under the allowed root. Refused: `..` leading outside, links and junctions that leave the root, `\\?\` and UNC prefixes, reserved names (`CON`, `NUL`, `COM1`…) and ADS streams (`file:stream`).
-- **Built-in tools (MVP 2)**: `read_file`, `list_dir`, `search_code`, `write_file`, `edit_file` (replacement of an exact and unique excerpt), `run_command`, `git_status`, `git_diff`, `git_commit` (Critical).
+- **Built-in tools (MVP 2)**: `read_file`, `list_dir`, `search_code`, `write_file`, `edit_file` (replacement of an exact and unique excerpt), `run_command`, `git_diff`, `git_commit` (Critical). **Revised in step 2.6**: no `git_status`, `git_diff` without a path gives the list. Each declared tool is sent with every request.
 - **Prompt injection**: tool results and files are inserted as delimited *data*, with a system instruction. It is a **mitigation, not a protection**. The real barrier is the permission decision, which does not depend on the text of the model.
 - **Secrets**: the environment variables of agent processes are filtered (no `*_API_KEY`). Payloads of the journal never hold secrets.
 
@@ -548,14 +548,14 @@ Each step ends with: green tests, manual check, update of `ARCHITECTURE.md` and 
 | 1.5 | Chat sessions: streaming, stop, persistence, history, Markdown + Shiki, text attachments |
 | 1.6 | Model parameters, default model, Dashboard (only sections with real data), export and deletion of a session |
 
-**MVP 2: coding agent**: 2.1 tool framework + `decide()` (done); 2.2 file tools + search (done); 2.3 proposed writes + diff + accept/refuse (done); remote providers and translations (done, added on 2026-12-15); 2.4 `run_command` (Job Object, timeout) + "agent" terminal (done); external agents (paused, see §11); 2.5 user PTY terminal with tabs (done); 2.6 Git (status, diff, log, branch, confirmed commit); 2.7 Context, Files, Changes, Tools and Details tabs.
+**MVP 2: coding agent**: 2.1 tool framework + `decide()` (done); 2.2 file tools + search (done); 2.3 proposed writes + diff + accept/refuse (done); remote providers and translations (done, added on 2026-12-15); 2.4 `run_command` (Job Object, timeout) + "agent" terminal (done); external agents (paused, see §11); 2.5 user PTY terminal with tabs (done); 2.6 Git (status, diff, log, branches, confirmed commit) (done); 2.7 Context, Files, Changes, Tools and Details tabs.
 
 Points raised by impact analysis:
 - **2.2**: done. Reading a secret file needs the agreement of the user at every level (once, for the session, names of the variables only, refusal). The confirmation mechanism, planned for 2.3, was therefore built here.
 - **2.3**: done (see ARCHITECTURE). Decisions: two tools (`edit_file`, `write_file`), waiting at each change, whole file, no agreement "for the session"; ReadOnly or Confirm level per session, Autonomous postponed to 3.2; versions before and after kept, undo button in 2.7; diff computed in Rust (`similar`). Deletion and renaming: not planned.
 - **2.4**: done (see ARCHITECTURE). Decisions: no shell; agreement once or for the session, compared whole (`decide` too: allowing "cargo test" by prefix would allow `cargo test --config …`, which runs anything). The list of allowed commands per project (§5.4, §5.6) only serves the Autonomous level: postponed to 3.2, and not to be read from the `project.toml` of a cloned repository.
 - **2.5**: done (see ARCHITECTURE). Decisions: one shell, PowerShell 7 or the one of Windows; tabs not restored after a restart; one bottom panel, on all screens, shared with the commands of the agent.
-- **2.6**: `git diff` may run `diff.external` and `textconv`: disable them.
+- **2.6**: done (see ARCHITECTURE). `git diff` may run `diff.external` and `textconv`: disabled. Decisions: a commit takes whole files as they are on the disk, without a staging area to manage; hooks run as in a terminal; merges, partial commits, push and pull stay in the terminal.
 - **3.2**: `decide` allows Autonomous writes on any ordinary file: require a worktree.
 
 **MVP 3: multi-agent**: 3.1 agents CRUD + 6 presets; 3.2 worktrees per session; 3.3 parallel sessions + concurrency limit per provider; 3.4 plans and tasks (DAG, human approval); 3.5 Reviewer on worktree diffs, comparison per agent, confirmed merge.

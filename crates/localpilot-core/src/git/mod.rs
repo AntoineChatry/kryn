@@ -1,6 +1,10 @@
 //! Git integration through the `git` CLI (docs/DESIGN.md D2).
 //!
-//! Read-only for now: repository detection, branch and change counts.
+//! Here: repository detection, branch and change counts. `read`: changes, differences,
+//! history, branches. `write`: commit and branches, only when the user asks.
+
+pub mod read;
+pub mod write;
 
 use std::io::Read;
 use std::path::Path;
@@ -10,6 +14,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_OUTPUT: u64 = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", tag = "state")]
@@ -42,11 +47,19 @@ pub struct RepoStatus {
 
 struct Output {
     status: std::process::ExitStatus,
-    stdout: String,
+    stdout: Vec<u8>,
     stderr: String,
+    /// The output was longer than the limit: it is cut, and git was stopped.
+    too_long: bool,
 }
 
-/// Runs `git` with a timeout, without a console window, without optional locks.
+impl Output {
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.stdout).into_owned()
+    }
+}
+
+/// Runs `git` to read: with a timeout, without a console window, without optional locks.
 fn run_git_env(
     dir: &Path,
     args: &[&str],
@@ -63,6 +76,9 @@ fn run_git_env(
         .args(args)
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
+        // In a partial clone, what is missing would be asked to the server with the
+        // command of its configuration.
+        .env("GIT_NO_LAZY_FETCH", "1")
         // Untranslated messages: error detection must not depend on the system language.
         .env("LC_ALL", "C")
         .env("LANGUAGE", "C")
@@ -79,18 +95,16 @@ fn run_git_env(
 
     let mut child = cmd.spawn().map_err(|e| format!("could not run git: {e}"))?;
     // Drain pipes in threads so a large output cannot block the child.
-    let mut out_pipe = child.stdout.take().expect("piped");
-    let mut err_pipe = child.stderr.take().expect("piped");
-    let out_t = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = out_pipe.read_to_string(&mut s);
-        s
-    });
-    let err_t = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = err_pipe.read_to_string(&mut s);
-        s
-    });
+    let read = |pipe: Box<dyn Read + Send>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            // Past the limit the pipe is closed, which ends git.
+            let _ = pipe.take(MAX_OUTPUT + 1).read_to_end(&mut bytes);
+            bytes
+        })
+    };
+    let out_t = read(Box::new(child.stdout.take().expect("piped")));
+    let err_t = read(Box::new(child.stderr.take().expect("piped")));
 
     let start = Instant::now();
     let status = loop {
@@ -105,10 +119,13 @@ fn run_git_env(
             Err(e) => return Err(format!("error while waiting for git: {e}")),
         }
     };
+    let stdout = out_t.join().unwrap_or_default();
+    let stderr = err_t.join().unwrap_or_default();
     Ok(Output {
         status,
-        stdout: out_t.join().unwrap_or_default(),
-        stderr: err_t.join().unwrap_or_default(),
+        too_long: stdout.len() as u64 > MAX_OUTPUT,
+        stdout,
+        stderr: String::from_utf8_lossy(&stderr).into_owned(),
     })
 }
 
@@ -136,9 +153,9 @@ fn status_env(dir: &Path, env: &[(&str, &str)]) -> GitStatus {
     if !out.status.success() {
         return GitStatus::Unavailable { reason: out.stderr.trim().to_owned() };
     }
-    let mut r = parse_porcelain_v2(&out.stdout);
+    let mut r = parse_porcelain_v2(&out.text());
     // git prints forward slashes on Windows; show the native form.
-    r.toplevel = top.stdout.trim().replace('/', std::path::MAIN_SEPARATOR_STR);
+    r.toplevel = top.text().trim().replace('/', std::path::MAIN_SEPARATOR_STR);
     GitStatus::Repo(r)
 }
 
@@ -168,7 +185,9 @@ pub fn parse_porcelain_v2(s: &str) -> RepoStatus {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     #[test]
@@ -204,12 +223,29 @@ u UU N... 100644 100644 100644 100644 e f g conflict.rs
 
     // --- Integration tests with the real git CLI (required by the project, D2). ---
 
-    fn git(dir: &Path, args: &[&str]) {
+    pub(crate) fn git(dir: &Path, args: &[&str]) {
         let out = run_git_env(dir, args, &[]).expect("git runs");
         assert!(out.status.success(), "git {args:?} failed: {}", out.stderr);
     }
 
-    fn commit(dir: &Path, msg: &str) {
+    pub(crate) fn repo() -> (tempfile::TempDir, PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path().to_path_buf();
+        git(&d, &["init", "-q", "-b", "main"]);
+        // Nothing here may depend on the settings of the machine.
+        for (key, value) in [("core.autocrlf", "false"), ("user.name", "t"), ("user.email", "t@t"), ("commit.gpgsign", "false")] {
+            git(&d, &["config", key, value]);
+        }
+        (tmp, d)
+    }
+
+    pub(crate) fn write(d: &Path, name: &str, text: &str) {
+        let p = d.join(name);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+
+    pub(crate) fn commit(dir: &Path, msg: &str) {
         git(dir, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", msg]);
     }
 

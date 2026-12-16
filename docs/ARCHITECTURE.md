@@ -15,6 +15,7 @@ This document describes **what is implemented**. The target and the reasons are 
 | `src/features/dashboard/DashboardPage.tsx` | Active sessions (generating an answer, all projects; live duration; click = open the session), recent projects (last 5 opened), model servers (reachable, loaded models, VRAM, loaded context), recent activity (`events` journal) |
 | `src/features/projects/ProjectsPage.tsx` | Project list (name, path, git state, last opening), details and actions, confirmation before removal |
 | `src/stores/projects.ts` | Project state (zustand): list, current project, git state per project, last error |
+| `src/features/git/GitPage.tsx`, `files.tsx` | Git screen of the current project: changes and commit, history, branches; file name and diff, also used by the question before a commit of the agent |
 | `src/features/providers/ProvidersPage.tsx` | Provider list with a switch to turn each one on or off, form (type, name, address; presets only fill the form), API key, connection test, model table (click = model parameters, star = default model), confirmed deletion |
 | `src/features/providers/ModelParamsPanel.tsx`, `src/lib/model-params.ts` | Generation parameters of a model: empty fields = value of the server, decimal comma accepted, `num_ctx` shown for Ollama only, back to the server values |
 | `src/stores/providers.ts` | Provider state (zustand): configuration, test result, models, runtime state |
@@ -38,7 +39,7 @@ This document describes **what is implemented**. The target and the reasons are 
 | `src/components/ui/` | shadcn/ui components (Radix, `radix-nova` style), theme in `globals.css`; `status-pill.tsx` (DESIGN §5.0), `switch.tsx` |
 | `src/components/layout/SectionCard.tsx` | Bordered panel with an icon + title header (DESIGN §5.0) |
 
-Existing screens: **Dashboard**, **Projects**, **Sessions**, **Providers** and **Settings**. The other sidebar entries come with their feature (DESIGN I9). There is no separate "Models" screen: the model list, parameters and default model are in Providers.
+Existing screens: **Dashboard**, **Projects**, **Sessions**, **Git**, **Providers** and **Settings**. The other sidebar entries come with their feature (DESIGN I9). There is no separate "Models" screen: the model list, parameters and default model are in Providers.
 
 Top bar: current project and branch (or "No project open"), title of the view, real state (ready, storage unavailable or failed save), access to Settings. The model of a session is shown in the conversation header.
 
@@ -66,7 +67,7 @@ Density only changes the Tailwind spacing variable (`--spacing`: 0.2 rem in comp
 
 ### Shortcuts
 
-`Ctrl+\`` (the key left of `1`, `Ctrl+²` on a French keyboard): show or hide the bottom panel · `Ctrl+B`: show or hide the sidebar · `Ctrl+1`: Dashboard · `Ctrl+2`: Projects · `Ctrl+3`: Sessions · `Ctrl+4`: Providers · `Ctrl+,`: Settings. While typing in a terminal, only the first one is for LocalPilot.
+`Ctrl+\`` (the key left of `1`, `Ctrl+²` on a French keyboard): show or hide the bottom panel · `Ctrl+B`: show or hide the sidebar · `Ctrl+1`: Dashboard · `Ctrl+2`: Projects · `Ctrl+3`: Sessions · `Ctrl+4`: Git · `Ctrl+5`: Providers · `Ctrl+,`: Settings. While typing in a terminal, only the first one is for LocalPilot.
 
 ## Crates
 
@@ -119,6 +120,13 @@ If the storage cannot be opened, the application still starts: `app_status.stora
 | `projects_mark_opened` | `id` | `Project` (updates `last_opened_at`) |
 | `projects_open_folder` | `id` | — (opens the folder in Explorer) |
 | `projects_git_status` | `id` | `GitStatus`: `unavailable{reason}` \| `notARepo` \| `repo{toplevel, branch, head, upstream, ahead, behind, changed, conflicted, untracked}` |
+| `git_changes` | `project` | `{ files: [{ path, oldPath, kind, sensitive }], total }` |
+| `git_diff` | `project, query {path, oldPath, untracked, commit}` | `{ diff, deleted, binary, mode }` |
+| `git_log` | `project, skip` | 50 commits |
+| `git_commit_detail` | `project, hash` | `{ message, files, total }` |
+| `git_branches` | `project` | `[{ name, current, upstream, date, subject }]` |
+| `git_commit` | `project, paths, message` | `{ head, files }` |
+| `git_create_branch`, `git_switch_branch` | `project, name` | — |
 | `providers_list` | — | `ProviderConfig[]` (`hasSecret` tells whether a key is stored; the key is never sent back) |
 | `providers_upsert` | `input {id\|null, kind, name, baseUrl, enabled}` | `ProviderConfig`; http(s) address checked and without final `/`, unique name |
 | `providers_delete` | `id` | — (also deletes the key from the Credential Manager) |
@@ -161,6 +169,17 @@ Native dialogs and Explorer go through `tauri-plugin-dialog` and `tauri-plugin-o
   - `-- .` limits the counts to the project folder, even inside a larger repository; `toplevel` is shown, with a warning if it is not the project folder;
   - `GIT_OPTIONAL_LOCKS=0` (does not lock the index), `GIT_TERMINAL_PROMPT=0`, `LC_ALL=C` (untranslated messages), no console window, 10 s at most;
   - git missing or in error: `unavailable` state shown as is, the application goes on.
+
+### Git screen
+
+- **Reading** (`git/read.rs`): `status --porcelain=v2 -z`, `diff`, `log`, `for-each-ref`. External diff, text conversion and signature check are disabled: a repository cannot run a program by being read. Limited to the project folder; 10 s and 8 MB per command; 1000 files shown, 50 commits at a time.
+- **Diff shown**: last commit against the file on the disk, so exactly what a commit would take, whatever is staged. Line endings are compared as git does (`core.autocrlf`).
+- **Commit** (`git/write.rs`): only the chosen files, whole, as they are on the disk (`git commit --only`); what is staged for other files stays staged. Paths are never patterns. The question lists the files, warns about secret files and about a commit on no branch.
+- **Hooks, filters and signature** run as in a terminal, for 10 minutes at most, except that variables with the name of a secret are removed and that what they leave in the background is stopped. If a hook refuses, its output is shown and the new files become untracked again.
+- **Branches**: creation from the current commit, and switch. Git refuses a switch that would lose changes, files ignored here but known to the other branch included (`--no-overwrite-ignore`); its message is shown.
+- **What is shown is what is committed**: git takes what is on the disk under the names it is given. The cases where this would be something else are refused: former name of a renamed file used again, file out of the index but still on the disk and ignored, rename that only changes the case. A file that replaces a folder must be chosen with the files of this folder.
+- Also refused, to be done in a terminal: commit during a merge, a cherry-pick or a revert, files in conflict, repositories inside the project. A repository whose configuration designates the files of another folder is not read.
+- Journal: `git.committed` (`{ id, name, head }`).
 
 ## Model providers
 
@@ -210,7 +229,7 @@ Native dialogs and Explorer go through `tauri-plugin-dialog` and `tauri-plugin-o
 
 ## Tools and permissions
 
-Six tools. Git comes in step 2.6.
+Eight tools. The two Git ones are only declared if the project is in a repository: what is declared is sent with every request.
 
 | Tool | Effect | Limits (always told to the model) |
 |---|---|---|
@@ -219,6 +238,8 @@ Six tools. Git comes in step 2.6.
 | `search_code(pattern, path?, regex?)` | matching lines (`path:line: text`); case ignored unless the pattern has an uppercase letter | 100 results, 200 characters per line, 2 MB files, 20 s; the project `.gitignore` is respected; `.git`, installed packages (`node_modules`, `.venv`, `__pycache__`, unless asked), binary files, links and secret files skipped; first 20 KB of each line |
 | `edit_file(path, old_text, new_text)` | replaces a unique excerpt of an existing file | 256 KB before and after; UTF-8 |
 | `write_file(path, content)` | creates a file (and its folders) or replaces its whole content | same; refused on an existing secret file |
+| `git_diff(path?)` | changed files since the last commit, or the changes of one of them | 200 files; 24 KB |
+| `git_commit(message, paths)` | commits whole changed files | 4000 characters of message |
 | `run_command(program, args?, cwd?, timeout_s?)` | runs a program and gives its exit code and output | 120 s by default, 1800 at most; 8000 characters of arguments; output: first 6 KB and last 14 KB |
 
 ### Reasoning and tool calls
@@ -246,6 +267,13 @@ OpenRouter asks to give back the `reasoning_details` blocks with the tool call t
 - **Environment**: variables with the name of a secret (`*_KEY`, `*TOKEN*`, `*PASSWORD*`…), or whose value holds a password or an address with a user, are removed. `NoDefaultCurrentDirectoryInExePath` is set: without it, an installed tool such as `tsc.cmd` would run a `node.cmd` placed in the project. `PYTHONIOENCODING=utf-8` is set unless the user chose another value.
 - **Output**: errors and standard output in their order, without colours; each line is read as UTF-8, otherwise in the OEM code page. An exit code other than 0 is a result, not an error of the tool.
 - **Other server**: if the session moves to another model server, neither the arguments nor the output of past commands are sent to it.
+
+### Commits
+
+- `git_commit` is *Critical*: refused in a read-only session, asked every time otherwise, never "for the session". The question shows the branch, the message and the files; a click on a file shows its changes.
+- If a file or the branch changes between the question and the answer, nothing is committed.
+- `git_diff` only accepts a path that git lists as changed. The changes of a secret file are asked for like its reading, and links to a folder outside the project are refused.
+- The message of a hook that refused a commit is not sent to another model server.
 
 ### Secret files
 
@@ -286,11 +314,13 @@ OpenRouter asks to give back the `reasoning_details` blocks with the tool call t
 
 Frontend tests (vitest, 43): calls sent in order, one at a time; keys typed while a terminal starts; commands shown with their arguments clearly separated, exit code; translations (see "Languages"); summary of tool arguments; parameter form (empty fields, decimal comma, integers, `num_ctx` for Ollama only, round trip); durations; settings cache (loading by prefix, grouped writes, immediate sending, deletion of a pending write, errors reported); event labels, relative time, git summary, sizes and contexts; application of deltas (UTF-16 positions, gap detected, input not modified).
 
-Core tests (144):
+Core tests (162):
 - migrations: empty database, idempotence and increment, rollback of a failure, refusal of a future version;
 - opening: two separate files, pragmas, reopening; settings and events;
 - projects: adding, duplicate (case ignored), missing folder or file refused, order, removal without touching the disk, journal;
 - git: porcelain v2 format, folder outside a repository, real repository, folder in a parent repository, no lock on the index, no command run from the configuration of a trapped folder;
+- Git screen: every kind of change, sub-folder of a repository, diffs (hunks, binary, encodings, lines that look like headers, size limit), history, traps in the configuration, commit of the chosen files only, refusal by a hook, missing identity, merge, branches;
+- Git tools: paths, secret files, content changed after the question, commit asked every time;
 - providers: addresses normalised and refused, creation, update, turned off, deletion, unique name, key reference never serialized;
 - secrets: real round trip in the Credential Manager (test entry deleted);
 - HTTP clients against a simulated server (`wiremock`) with real answers: Ollama, OpenAI-compatible, LM Studio, OpenRouter, DeepInfra, key sent, 401 explained, answer that is not JSON, unreachable server;
@@ -318,6 +348,8 @@ Each step is also checked **in the running application**, driven with real keybo
 - Secret variables are recognised by usual names and forms only. A tool that needs one of them fails.
 - Dark theme only. Shortcuts cannot be configured yet.
 - Interface in English and French. Tool results and exports are in English; errors stored by earlier versions stay in French. An error already displayed keeps its language until the next refresh.
+- Partial clones (`--filter`): old changes whose content was not downloaded are not shown, since reading never contacts a server.
+- Git: no push, pull, merge, partial commit, staging area or worktree in the interface. A file changed on the disk between the display of its diff and your own commit is committed as it is then (the commits of the agent check it). Stopping LocalPilot during a commit may leave `.git/index.lock`.
 - The git state is computed on demand (opening of the page, of the project, refresh button): the disk is not watched. On a very large repository, `git status` may exceed 10 s: the state is then `unavailable`.
 - Project instructions are edited in the default editor, not in LocalPilot. `.localpilot/project.toml` (preferred model, rules) does not exist yet.
 - Parameters are set per model, not per session nor per project. Only temperature, top_p, max output tokens, `num_ctx` (Ollama) and idle timeout are offered (no seed, top_k, penalties, stop sequences).
@@ -339,7 +371,7 @@ Each step is also checked **in the running application**, driven with real keybo
 - OpenAI-compatible server that declares nothing (DeepInfra, llama.cpp, vLLM…): no tool is offered until the user sets it for the model.
 - Permissions are control points, not isolation: another program could replace a folder by a junction between the check of a path and its use.
 - If an OpenAI-compatible server does not answer whether the model can use tools (`/models` fails), the turn ends in error; setting "offer" or "do not offer" avoids the question. With Ollama (`/api/show` fails), the turn goes on without tools, while the interface may still announce them.
-- `git status` neutralises `core.fsmonitor` and repositories without `.git`, but not the filters (`filter.*.clean`) of a trapped `.git/config`: do not open a folder that holds a `.git` of unknown origin (downloaded archive). `git clone` does not carry this configuration.
+- Reading a repository neutralises `core.fsmonitor` and repositories without `.git`, but not the filters (`filter.*.clean`) of a trapped `.git/config`: do not open a folder that holds a `.git` of unknown origin (downloaded archive). `git clone` does not carry this configuration.
 - Tool results stay in the history sent at each turn: a short context fills up quickly. Small models sometimes choose the wrong tool or arguments.
 - A sent message can be neither generated again nor edited.
 - The text is stored as it comes (every 2 s): a sudden end loses the last 2 seconds at most.

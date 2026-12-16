@@ -1,3 +1,5 @@
+import type { GitChange } from "./ipc";
+
 /** Tool arguments on one line: the values alone, or the raw text if it was not an object. */
 export function summarizeArgs(args: unknown): string {
   if (typeof args === "string") return args;
@@ -22,6 +24,19 @@ export const isCommand = (call: { tool: string }) => call.tool === "run_command"
 /** `null`: the call was invalid, there is no command. */
 export function parseCommand(call: { tool: string; target: string | null }): Command | null {
   return isCommand(call) && call.target !== null ? (JSON.parse(call.target) as Command) : null;
+}
+
+/** A commit proposed by the agent. */
+export interface ProposedCommit {
+  message: string;
+  /** `null`: on no branch. */
+  branch: string | null;
+  files: GitChange[];
+}
+
+/** `null`: another tool, or the call was invalid. */
+export function parseCommit(call: { tool: string; target: string | null }): ProposedCommit | null {
+  return call.tool === "git_commit" && call.target !== null ? (JSON.parse(call.target) as ProposedCommit) : null;
 }
 
 /** For reading only: an argument with anything else than usual characters is shown in quotes. */

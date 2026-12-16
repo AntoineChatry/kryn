@@ -2,6 +2,7 @@ import {
   Bot,
   FolderGit2,
   GitBranch,
+  GitCommitHorizontal,
   LayoutDashboard,
   MessagesSquare,
   PanelLeftClose,
@@ -28,6 +29,7 @@ const PRIMARY: NavItem[] = [
   { view: "dashboard", icon: LayoutDashboard },
   { view: "projects", icon: FolderGit2 },
   { view: "sessions", icon: MessagesSquare },
+  { view: "git", icon: GitCommitHorizontal },
   { view: "providers", icon: Server },
 ];
 

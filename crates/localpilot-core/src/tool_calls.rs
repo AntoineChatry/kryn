@@ -127,7 +127,7 @@ pub struct ToolCallRecord {
     pub result: Option<String>,
     pub started_at: Option<String>,
     pub ended_at: Option<String>,
-    /// Path relative to the project, or command as JSON (see `RunCommand::target`).
+    /// Path relative to the project, or JSON (see `Action::description`).
     pub target: Option<String>,
     /// Why the user was asked.
     pub reason: Option<String>,
@@ -175,14 +175,15 @@ impl ToolCallRecord {
     /// since its path may be anything (other argument name, unknown tool…).
     fn is_withheld(&self, destination: &str) -> bool {
         let reads = tools::spec(&self.tool).is_some_and(|s| s.risk == Risk::Read);
-        let ordinary = !self.is_command() && self.target.as_deref().is_some_and(|t| !is_sensitive(Path::new(t)));
+        // A commit only holds a message and names, unless a hook refused it: its output.
+        let ordinary = (self.tool == "git_commit" && self.status != "error") || !self.is_command() && self.target.as_deref().is_some_and(|t| !is_sensitive(Path::new(t)));
         self.destination.as_deref() != Some(destination) && !reads && !ordinary
     }
 
     pub(crate) fn args_for_model(&self, destination: &str) -> Value {
         match (self.is_withheld(destination), &self.target) {
             (false, _) => self.args.clone(),
-            (true, Some(path)) if !self.is_command() => serde_json::json!({ "path": path }),
+            (true, Some(path)) if !self.is_command() && self.tool != "git_commit" => serde_json::json!({ "path": path }),
             (true, _) => serde_json::json!({}),
         }
     }
@@ -228,6 +229,9 @@ impl ToolCallRecord {
             "error" => format!("Error: {r}"),
             "denied" => format!("Denied, the tool was not executed: {r}"),
             _ if self.command_stopped() => format!("The command was stopped before its end, it may have had effects. {r}"),
+            _ if self.tool == "git_commit" && self.may_have_written() => {
+                "Interrupted: the commit may have been made or not, check with git_diff.".into()
+            }
             _ if self.may_have_written() => {
                 "Interrupted: the file may have been changed or not, read it again.".into()
             }
@@ -366,7 +370,7 @@ pub(crate) async fn run(
     let risk = effective_risk(prepared.risk, target);
     let target_name = match target {
         Target::Path(p) | Target::Secret(p) => Some(display_rel(p)),
-        _ => action.command().map(|c| c.target()),
+        _ => action.description(),
     };
     let decision = decide(cx.level, &cx.policy, prepared.risk, target);
     db.conn()?.execute(
@@ -457,7 +461,7 @@ pub(crate) async fn run(
     let command = action.command().is_some();
     // Not abandoned when the user stops: the history must say whether the file changed, and
     // what a command did.
-    let must_end = command || action.change().is_some();
+    let must_end = action.must_end();
     let (live, mut output) = mpsc::unbounded_channel();
     let execution = blocking(move || {
         action.execute(masked, &stop, &|text| {

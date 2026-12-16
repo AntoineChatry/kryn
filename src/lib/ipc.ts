@@ -151,6 +151,52 @@ export interface FileDiff {
   lines: DiffLine[];
 }
 
+export interface GitChange {
+  /** Relative to the root of the repository. */
+  path: string;
+  /** Name before a rename. */
+  oldPath: string | null;
+  kind: "added" | "modified" | "deleted" | "renamed" | "untracked" | "conflicted";
+  /** Probably holds secrets. */
+  sensitive: boolean;
+}
+
+/** `total`: more than `files` when there are too many to show. */
+export interface GitChanges {
+  files: GitChange[];
+  total: number;
+}
+
+export interface GitCommit {
+  hash: string;
+  short: string;
+  author: string;
+  date: string;
+  /** "HEAD -> main", "tag: v1"… */
+  refs: string[];
+  subject: string;
+}
+
+export interface GitCommitDetail extends GitChanges {
+  message: string;
+}
+
+export interface GitBranch {
+  name: string;
+  current: boolean;
+  upstream: string | null;
+  date: string;
+  subject: string;
+}
+
+export interface GitDiff {
+  diff: FileDiff;
+  deleted: boolean;
+  binary: boolean;
+  /** "100644 → 100755" */
+  mode: string | null;
+}
+
 export interface AttachmentMeta {
   name: string;
   path: string;
@@ -280,6 +326,22 @@ export const ipc = {
   projectsMarkOpened: (id: number) => invoke<Project>("projects_mark_opened", { id }),
   projectsOpenFolder: (id: number) => invoke<void>("projects_open_folder", { id }),
   projectsGitStatus: (id: number) => invoke<GitStatus>("projects_git_status", { id }),
+  gitChanges: (project: number) => invoke<GitChanges>("git_changes", { project }),
+  /** `commit`: what this commit changed, instead of what changed since the last one. */
+  gitDiff: (project: number, file: GitChange, commit: string | null) =>
+    invoke<GitDiff>("git_diff", {
+      project,
+      query: { path: file.path, oldPath: file.oldPath, untracked: file.kind === "untracked", commit },
+    }),
+  gitLog: (project: number, skip: number) => invoke<GitCommit[]>("git_log", { project, skip }),
+  gitCommitDetail: (project: number, hash: string) =>
+    invoke<GitCommitDetail>("git_commit_detail", { project, hash }),
+  gitBranches: (project: number) => invoke<GitBranch[]>("git_branches", { project }),
+  /** The whole content of these files, as it is on the disk. */
+  gitCommit: (project: number, paths: string[], message: string) =>
+    invoke<{ head: string; files: number }>("git_commit", { project, paths, message }),
+  gitCreateBranch: (project: number, name: string) => invoke<void>("git_create_branch", { project, name }),
+  gitSwitchBranch: (project: number, name: string) => invoke<void>("git_switch_branch", { project, name }),
   providersList: () => invoke<ProviderConfig[]>("providers_list"),
   providersUpsert: (input: ProviderInput) => invoke<ProviderConfig>("providers_upsert", { input }),
   providersDelete: (id: number) => invoke<void>("providers_delete", { id }),

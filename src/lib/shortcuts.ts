@@ -46,8 +46,13 @@ export const SHORTCUTS: Shortcut[] = [
   },
   {
     keys: "Ctrl+4",
-    action: { type: "go", view: "providers" },
+    action: { type: "go", view: "git" },
     match: ctrl("4"),
+  },
+  {
+    keys: "Ctrl+5",
+    action: { type: "go", view: "providers" },
+    match: ctrl("5"),
   },
   {
     keys: "Ctrl+,",

@@ -1,4 +1,4 @@
-import { FilePen, ShieldAlert, SquareTerminal, Wrench } from "lucide-react";
+import { FilePen, GitCommitHorizontal, ShieldAlert, SquareTerminal, Wrench } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { StatusPill, type StatusTone } from "@/components/ui/status-pill";
@@ -7,7 +7,9 @@ import { translateMessage } from "@/i18n/messages";
 import { Rich } from "@/i18n/Rich";
 import { formatElapsed } from "@/lib/format";
 import { errorMessage, ipc, type ToolAnswer, type ToolCall } from "@/lib/ipc";
-import { commandLine, exitCode, isCommand, parseCommand, summarizeArgs, visibleText } from "@/lib/tool-calls";
+import { commandLine, exitCode, isCommand, parseCommand, parseCommit, summarizeArgs, visibleText } from "@/lib/tool-calls";
+import { FileChanges, FileName } from "@/features/git/files";
+import { useProjects } from "@/stores/projects";
 import { useSessions } from "@/stores/sessions";
 import { DiffView } from "./DiffView";
 
@@ -175,6 +177,90 @@ function CommandConfirmation({ call }: { call: ToolCall }) {
   );
 }
 
+/** The question asked before a commit. */
+function CommitConfirmation({ call }: { call: ToolCall }) {
+  const { busy, error, answer } = useAnswer(call);
+  const [note, setNote] = useState("");
+  const [ready, setReady] = useState(false);
+  const [shown, setShown] = useState<string | null>(null);
+  const project = useProjects((s) => s.currentId);
+  const box = useRef<HTMLDivElement>(null);
+  const commit = parseCommit(call);
+
+  useEffect(() => {
+    box.current?.scrollIntoView({ block: "nearest" });
+    // The delay absorbs a double click on the previous question.
+    const timer = setTimeout(() => setReady(true), 400);
+    return () => clearTimeout(timer);
+  }, []);
+  if (!commit) return null;
+
+  return (
+    <div ref={box} className="flex flex-col gap-2 rounded-md border border-warn/40 bg-warn/8 px-3 py-2 text-xs">
+      <div className="flex items-center gap-2 font-medium">
+        <GitCommitHorizontal className="size-4 shrink-0 text-warn" />
+        {t("git.confirmTitle", { count: commit.files.length, branch: visibleText(commit.branch ?? t("git.detached")) })}
+      </div>
+      <p className="text-muted-foreground">{t("git.confirmText")}</p>
+      {commit.branch === null && <p className="text-warn">{t("git.confirmDetached")}</p>}
+      {commit.files.some((f) => f.sensitive) && (
+        <div className="text-warn">
+          {t("git.confirmSensitive")}
+          {commit.files.filter((f) => f.sensitive).map((f) => (
+            <div key={f.path} className="font-mono break-all">{visibleText(f.path)}</div>
+          ))}
+        </div>
+      )}
+      <div className="overflow-hidden rounded-md border border-border">
+        {commit.files.map((f) => (
+          <div key={f.path}>
+            <button
+              type="button"
+              aria-expanded={shown === f.path}
+              title={t("tools.showChanges")}
+              onClick={() => setShown(shown === f.path ? null : f.path)}
+              className="flex w-full items-center gap-2 px-2 py-0.5 text-left hover:bg-accent/60"
+            >
+              <FileName file={f} />
+            </button>
+            {shown === f.path && project !== null && (
+              <div className="flex max-h-96 flex-col">
+                <FileChanges project={project} file={f} commit={null} epoch={0} />
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+      <pre className="rounded-md bg-accent/40 p-2 font-mono break-words whitespace-pre-wrap select-text">
+        {commit.message.split("\n").map(visibleText).join("\n")}
+      </pre>
+      <form
+        className="flex flex-wrap items-center gap-1.5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void answer("deny", note);
+        }}
+      >
+        <Button type="button" size="xs" disabled={busy || !ready} onClick={() => answer("once")}>
+          {t("git.confirm")}
+        </Button>
+        <Button type="submit" size="xs" variant="destructive" disabled={busy}>
+          {t("tools.refuse")}
+        </Button>
+        <input
+          value={note}
+          maxLength={500}
+          disabled={busy}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder={t("tools.refusalNote")}
+          className="h-6 min-w-40 flex-1 rounded-md border border-input bg-input/20 px-2 outline-none select-text placeholder:text-muted-foreground focus:border-ring"
+        />
+      </form>
+      {error && <p className="text-destructive">{error}</p>}
+    </div>
+  );
+}
+
 /** The question asked before reading a file that holds secrets. */
 function ReadConfirmation({ call }: { call: ToolCall }) {
   const { busy, error, answer } = useAnswer(call);
@@ -220,6 +306,7 @@ export function ToolCallView({ call }: { call: ToolCall }) {
   const output = useSessions((s) => s.outputs[call.id]);
   if (call.status === "awaiting") {
     if (change) return <ChangeConfirmation call={call} />;
+    if (parseCommit(call)) return <CommitConfirmation call={call} />;
     return isCommand(call) ? <CommandConfirmation call={call} /> : <ReadConfirmation call={call} />;
   }
   const command = parseCommand(call);

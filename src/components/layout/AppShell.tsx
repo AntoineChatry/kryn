@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 import { Group, Panel, Separator, usePanelRef, type Layout } from "react-resizable-panels";
 import { DashboardPage } from "@/features/dashboard/DashboardPage";
+import { GitPage } from "@/features/git/GitPage";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
 import { ProvidersPage } from "@/features/providers/ProvidersPage";
 import { SessionsPage } from "@/features/sessions/SessionsPage";
@@ -89,6 +90,7 @@ export function AppShell() {
                 {view === "dashboard" && <DashboardPage />}
                 {view === "projects" && <ProjectsPage />}
                 {view === "sessions" && <SessionsPage />}
+                {view === "git" && <GitPage />}
                 {view === "providers" && <ProvidersPage />}
                 {view === "settings" && <SettingsPage />}
               </main>

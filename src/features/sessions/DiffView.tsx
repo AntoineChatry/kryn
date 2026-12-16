@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 
 /** Height of a line (h-5), to draw only the visible ones: a diff can have 250,000 lines. */
 const LINE_HEIGHT = 20;
-const VISIBLE = 60;
+const VISIBLE = 100;
 const ending = (e: DiffLine["ending"]) => (e === "none" ? t("diff.noFinalNewline") : e.toUpperCase());
 
 const LINE: Record<DiffLine["kind"], { sign: string; className: string }> = {
@@ -20,7 +20,6 @@ const LINE: Record<DiffLine["kind"], { sign: string; className: string }> = {
 export function DiffView({ callId, onLoaded }: { callId: number; onLoaded?: () => void }) {
   const [diff, setDiff] = useState<FileDiff | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [first, setFirst] = useState(0);
   const loaded = useRef(onLoaded);
   loaded.current = onLoaded;
 
@@ -41,8 +40,14 @@ export function DiffView({ callId, onLoaded }: { callId: number; onLoaded?: () =
 
   if (error) return <p className="text-muted-foreground">{error}</p>;
   if (!diff) return <p className="text-muted-foreground">{t("diff.loading")}</p>;
+  return <FileDiffView diff={diff} className="max-h-96" />;
+}
+
+/** `className`: height of the lines. */
+export function FileDiffView({ diff, className }: { diff: FileDiff; className?: string }) {
+  const [first, setFirst] = useState(0);
   return (
-    <div className="overflow-hidden rounded-md border border-border bg-background/60">
+    <div className="flex min-h-0 flex-col overflow-hidden rounded-md border border-border bg-background/60">
       <div className="flex items-center gap-2 border-b border-border px-2 py-1 text-[11px]">
         <span className="min-w-0 truncate font-mono select-text" title={diff.path}>
           {visibleText(diff.path)}
@@ -61,7 +66,7 @@ export function DiffView({ callId, onLoaded }: { callId: number; onLoaded?: () =
         <p className="px-2 py-1 text-[11px] text-muted-foreground">{t("diff.empty")}</p>
       ) : (
         <div
-          className="max-h-96 overflow-auto font-mono text-[11px]"
+          className={cn("overflow-auto font-mono text-[11px]", className)}
           onScroll={(e) => setFirst(Math.max(0, Math.floor(e.currentTarget.scrollTop / LINE_HEIGHT) - 20))}
         >
           <div

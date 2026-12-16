@@ -29,7 +29,7 @@ use crate::permissions::{PermissionLevel, ProjectPolicy, Risk};
 use crate::projects::Project;
 use crate::storage::{events, Db};
 use crate::tool_calls::{self, Confirmations, Runner, ToolCallRecord};
-use crate::tools::{ToolSpec, SPECS};
+use crate::tools::{self, ToolSpec};
 
 pub const DEFAULT_TITLE: &str = "New session";
 pub const DELTA_BATCH: Duration = Duration::from_millis(30);
@@ -673,8 +673,7 @@ async fn turn(
     };
     let level = session.permission_level;
     let output = |call_id: i64, text: String| emit(SessionEvent::Output { session_id, call_id, text });
-    let declarations: Vec<_> = SPECS
-        .iter()
+    let declarations: Vec<_> = tools::offered(Path::new(&project.path))
         .filter(|s| with_tools && (level != PermissionLevel::ReadOnly || s.risk == Risk::Read))
         .map(ToolSpec::declaration)
         .collect();
@@ -1095,7 +1094,9 @@ mod tests {
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 2);
         let offered: Vec<_> = seen[0]["tools"].as_array().unwrap().iter().map(|t| t["function"]["name"].clone()).collect();
-        assert_eq!(offered, ["list_dir", "read_file", "search_code", "edit_file", "write_file", "run_command"]);
+        // The temporary folder may itself be in a repository.
+        assert_eq!(offered[..6], ["list_dir", "read_file", "search_code", "edit_file", "write_file", "run_command"]);
+        assert_eq!(offered.len(), tools::offered(Path::new(&e.project.path)).count());
         let m = seen[1]["messages"].as_array().unwrap();
         assert_eq!(m.len(), 5);
         assert_eq!(m[2]["tool_calls"][1]["function"]["arguments"], json!({"path": "docs"}));
@@ -1503,7 +1504,7 @@ mod tests {
         let last = messages(&e.st.data, id).unwrap().pop().unwrap();
         assert_eq!((last.content.as_str(), last.status.as_str()), ("ok", "done"));
         let sent = seen.lock().unwrap().clone();
-        assert_eq!(sent[0]["tools"].as_array().unwrap().len(), SPECS.len());
+        assert_eq!(sent[0]["tools"].as_array().unwrap().len(), tools::offered(Path::new(&e.project.path)).count());
         assert_eq!(sent[1]["messages"][2]["reasoning_details"], json!([block]));
         assert_eq!(sent[1]["messages"][3]["tool_call_id"], "c1");
         assert!(sent[1]["messages"][3]["content"].as_str().unwrap().contains("hello"));
@@ -1590,6 +1591,47 @@ mod tests {
         let (calls, _) = writing_turn(&e, &server, id, &[("write_file", json!({"path": "b.txt", "content": "b"}))], &cancel, &|_, _| cancel.cancel()).await;
         assert_eq!(calls[0].status, "cancelled");
         assert!(!file.with_file_name("b.txt").exists());
+    }
+
+    /// Asked whatever was answered before, with what will be committed.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_commit_is_always_asked() {
+        use crate::git::tests::{git, write};
+        let e = env();
+        let root = Path::new(&e.project.path);
+        git(root, &["init", "-q", "-b", "main"]);
+        git(root, &["config", "user.name", "t"]);
+        git(root, &["config", "user.email", "t@t"]);
+        git(root, &["config", "commit.gpgsign", "false"]);
+        write(root, "x.txt", "1\n");
+        let id = create(&e.st.data, e.project.id, 1, "Ollama", "m").unwrap().id;
+        let commit = |message: &str| call_stream("git_commit", json!({"message": message, "paths": ["x.txt"]}));
+        let server = MockServer::start().await;
+        mount_tools(&server, json!(["tools"]), vec![commit("no"), commit("yes"), STREAM.into()]).await;
+        let conf = Confirmations::default();
+        let asked = Mutex::new(vec![]);
+        let emit = |ev: SessionEvent| {
+            let SessionEvent::Message { message, .. } = ev else { return };
+            for c in message.tool_calls.iter().filter(|c| c.status == "awaiting") {
+                assert_eq!(c.risk.as_deref(), Some("critical"));
+                assert!(conf.answer(c.id, Answer::Session, None).is_err());
+                let target: serde_json::Value = serde_json::from_str(c.target.as_deref().unwrap()).unwrap();
+                assert_eq!((&target["branch"], &target["files"][0]["path"]), (&json!("main"), &json!("x.txt")));
+                let yes = target["message"] == "yes";
+                asked.lock().unwrap().push(yes);
+                conf.answer(c.id, if yes { Answer::Once } else { Answer::Deny }, None).unwrap();
+            }
+        };
+        let ep = Endpoint { kind: ProviderKind::Ollama, base_url: server.uri(), api_key: None };
+        run_turn(&e.st.data, &http_client(), &ep, &ModelParams::default(), &e.project, id, "x", vec![], &conf, &CancellationToken::new(), &emit)
+            .await
+            .unwrap();
+        assert_eq!(*asked.lock().unwrap(), [false, true]);
+        let calls: Vec<_> = messages(&e.st.data, id).unwrap().into_iter().flat_map(|m| m.tool_calls).collect();
+        assert_eq!(calls.iter().map(|c| c.status.as_str()).collect::<Vec<_>>(), ["denied", "done"], "{calls:?}");
+        let log = crate::git::read::Repo::open(root).unwrap().log(0, 10).unwrap();
+        assert_eq!(log.iter().map(|c| c.subject.as_str()).collect::<Vec<_>>(), ["yes"]);
     }
 
     /// The history never says "cancelled" for a change that was applied.

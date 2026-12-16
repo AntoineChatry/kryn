@@ -10,6 +10,7 @@
 
 mod command;
 mod fs;
+mod git;
 mod search;
 mod text_edit;
 mod write;
@@ -33,7 +34,13 @@ pub struct ToolSpec {
     pub parameters: fn() -> Value,
 }
 
-pub const SPECS: &[ToolSpec] = &[fs::LIST_DIR, fs::READ_FILE, search::SEARCH_CODE, write::EDIT_FILE, write::WRITE_FILE, command::RUN_COMMAND];
+pub const SPECS: &[ToolSpec] = &[fs::LIST_DIR, fs::READ_FILE, search::SEARCH_CODE, write::EDIT_FILE, write::WRITE_FILE, command::RUN_COMMAND, git::GIT_DIFF, git::GIT_COMMIT];
+
+/// Tools worth declaring for a project: each one takes room in every request.
+pub fn offered(root: &Path) -> impl Iterator<Item = &'static ToolSpec> {
+    let repository = root.ancestors().any(|d| d.join(".git").exists());
+    SPECS.iter().filter(move |s| repository || !matches!(s.name, "git_diff" | "git_commit"))
+}
 
 impl ToolSpec {
     /// Declaration in the format shared by Ollama and OpenAI-compatible servers.
@@ -59,6 +66,8 @@ pub enum Action {
     SearchCode(search::SearchCode),
     Change(write::Change),
     Command(command::RunCommand),
+    GitDiff(git::Diff),
+    GitCommit(git::Commit),
 }
 
 impl Action {
@@ -72,6 +81,9 @@ impl Action {
             Self::Change(c) if is_sensitive(&c.file.rel) => Target::Secret(&c.file.rel),
             Self::Change(c) => Target::Path(&c.file.rel),
             Self::Command(c) => Target::Command(&c.argv),
+            Self::GitDiff(d) if d.secret => Target::Secret(&d.rel),
+            Self::GitDiff(d) => Target::Path(&d.rel),
+            Self::GitCommit(_) => Target::Other,
         }
     }
 
@@ -80,6 +92,20 @@ impl Action {
             Self::Command(c) => Some(c),
             _ => None,
         }
+    }
+
+    /// What identifies an action that is not about one file, as JSON.
+    pub fn description(&self) -> Option<String> {
+        match self {
+            Self::Command(c) => Some(c.target()),
+            Self::GitCommit(c) => Some(c.target()),
+            _ => None,
+        }
+    }
+
+    /// Whether the history must say how it ended, even when the user stops.
+    pub fn must_end(&self) -> bool {
+        matches!(self, Self::Change(_) | Self::Command(_) | Self::GitCommit(_))
     }
 
     pub fn change(&self) -> Option<&write::Change> {
@@ -106,6 +132,8 @@ impl Action {
             Self::SearchCode(a) => a.execute(stop),
             Self::Change(c) => c.execute(),
             Self::Command(c) => c.execute(stop, live),
+            Self::GitDiff(d) => d.execute(),
+            Self::GitCommit(c) => c.execute(),
         }
     }
 }
@@ -129,6 +157,8 @@ pub fn prepare(name: &str, args: &Value, root: &Path) -> Result<Prepared> {
         "edit_file" => Action::Change(write::Change::edit(parse(args)?, root)?),
         "write_file" => Action::Change(write::Change::write(parse(args)?, root)?),
         "run_command" => Action::Command(command::RunCommand::prepare(parse(args)?, root)?),
+        "git_diff" => Action::GitDiff(git::Diff::prepare(parse(args)?, root)?),
+        "git_commit" => Action::GitCommit(git::Commit::prepare(parse(args)?, root)?),
         other => return Err(CoreError::Internal(format!("tool {other} has no implementation"))),
     };
     let risk = match &action {
@@ -168,6 +198,8 @@ mod tests {
     /// ones it accepts.
     #[test]
     fn schemas_match_implementations() {
+        let (_tmp, repo) = crate::git::tests::repo();
+        crate::git::tests::write(&repo, "Cargo.toml", "x");
         for s in SPECS {
             let schema = (s.parameters)();
             assert_eq!(schema["additionalProperties"], false, "{}", s.name);
@@ -179,6 +211,7 @@ mod tests {
                         "string" if k == "old_text" => json!("[package]"),
                         "string" if k == "program" => json!("git"),
                         "string" if k == "cwd" => json!("."),
+                        "array" if k == "paths" => json!(["Cargo.toml"]),
                         "array" => json!(["--version"]),
                         "string" => json!("Cargo.toml"),
                         "integer" => json!(1),
@@ -189,7 +222,8 @@ mod tests {
                 })
                 .collect::<serde_json::Map<_, _>>()
                 .into();
-            prepare(s.name, &args, Path::new(".")).unwrap_or_else(|e| panic!("{}: {e}", s.name));
+            let root = if s.name.starts_with("git_") { &repo } else { Path::new(".") };
+            prepare(s.name, &args, root).unwrap_or_else(|e| panic!("{}: {e}", s.name));
             for r in schema["required"].as_array().unwrap() {
                 let mut without = args.clone();
                 without.as_object_mut().unwrap().remove(r.as_str().unwrap());

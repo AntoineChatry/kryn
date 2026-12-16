@@ -3,6 +3,7 @@ import {
   FolderOpen,
   FolderPlus,
   GitBranch,
+  GitCommitHorizontal,
   Play,
   RefreshCw,
   Trash2,
@@ -29,6 +30,7 @@ import { gitSummary, relativeTime } from "@/lib/format";
 import type { Project } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
 import { useProjects } from "@/stores/projects";
+import { useUi } from "@/stores/ui";
 
 function GitCell({ id }: { id: number }) {
   const entry = useProjects((s) => s.git[id]);
@@ -65,6 +67,18 @@ function ProjectDetail({ project, onRemove }: { project: Project; onRemove(): vo
           <Button size="sm" variant="outline" onClick={() => openFolder(project.id)}>
             <FolderOpen /> {t("projects.folder")}
           </Button>
+          {status?.state === "repo" && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={async () => {
+                if (!isCurrent) await open(project.id);
+                if (useProjects.getState().currentId === project.id) useUi.getState().setView("git");
+              }}
+            >
+              <GitCommitHorizontal /> Git
+            </Button>
+          )}
           <Button size="sm" variant="destructive" onClick={onRemove}>
             <Trash2 /> {t("projects.removeEllipsis")}
           </Button>

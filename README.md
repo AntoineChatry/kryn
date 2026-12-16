@@ -3,7 +3,7 @@
 Open source, local-first desktop application to run and orchestrate AI agents
 (local models first: Ollama, LM Studio, OpenAI-compatible servers).
 
-> **Status: in development. MVP 1 done, MVP 2 in progress (step 2.4).**
+> **Status: in development. MVP 1 done, MVP 2 in progress (step 2.6).**
 >
 > What works today:
 > - local projects with their git state;
@@ -15,10 +15,12 @@ Open source, local-first desktop application to run and orchestrate AI agents
 >   holds secrets (`.env`, keys…) needs your agreement. File changes are proposed as a diff that you accept or refuse;
 > - the agent runs commands, each one with your agreement; "Stop" ends them with everything they started;
 > - your own terminals (PowerShell) in tabs, in the folder of the project. The agent has no access to them;
+> - Git screen: changes, history, branches (create, switch), commit of the files you choose, after a
+>   confirmation. The agent can look at the changes and propose a commit, always confirmed by you;
 > - interface in English and French.
 >
 > OpenRouter, DeepInfra and Refuseless can be set up with your own API key (not tried with a real key yet).
-> Git comes next. See [docs/DESIGN.md](docs/DESIGN.md) for the design and
+> See [docs/DESIGN.md](docs/DESIGN.md) for the design and
 > [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for what is really implemented.
 
 Data is stored in `%APPDATA%\dev.localpilot.app\` (`config.db`, `data.db`).

@@ -16,6 +16,8 @@ export function describeEvent(ev: Pick<EventRecord, "kind" | "payload">): string
       return t("events.sessionCreated", { model: typeof p.model === "string" ? p.model : "?" });
     case "session.deleted":
       return t("events.sessionDeleted", { title: typeof p.title === "string" ? sessionTitle(p.title) : "?" });
+    case "git.committed":
+      return t("events.gitCommitted", { name, head: typeof p.head === "string" ? p.head : "?" });
     default:
       return ev.kind;
   }

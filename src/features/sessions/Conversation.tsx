@@ -163,7 +163,7 @@ function Composer({ session }: { session: Session }) {
 
   const attach = async () => {
     try {
-      const r = await ipc.sessionsPickAttachments(project?.path ?? null);
+      const r = await ipc.sessionsPickAttachments(session.worktree?.path ?? project?.path ?? null);
       setAttachments((cur) => [...cur, ...r.files.filter((f) => !cur.some((c) => c.path === f.path))]);
       setNotice(r.errors.length ? r.errors.map((e) => translateMessage(e)).join("\n") : null);
     } catch (e) {
@@ -219,11 +219,12 @@ function Composer({ session }: { session: Session }) {
               disabled={running}
               onChange={(e) => setPermissionLevel(session.id, e.target.value as PermissionLevel)}
               aria-label={t("chat.permissionLevel")}
-              title={session.permissionLevel === "readonly" ? t("chat.readonlyHint") : t("chat.confirmHint")}
+              title={t(`chat.${session.permissionLevel}Hint`)}
               className="h-6 rounded-md border border-input bg-popover px-1.5 text-[11px] text-foreground outline-none focus:border-ring disabled:opacity-50"
             >
               <option value="readonly">{t("chat.readonly")}</option>
               <option value="confirm">{t("chat.confirm")}</option>
+              {session.worktree && <option value="autonomous">{t("chat.autonomous")}</option>}
             </select>
           )}
           <div className="ml-auto">

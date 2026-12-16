@@ -1,5 +1,5 @@
 import { RefreshCw, X } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -13,7 +13,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { t } from "@/i18n";
-import { relativeTime } from "@/lib/format";
+import { relativeTime, sessionTitle } from "@/lib/format";
 import {
   errorMessage,
   ipc,
@@ -22,10 +22,13 @@ import {
   type GitChanges,
   type GitCommit,
   type GitCommitDetail,
+  type GitPlace,
 } from "@/lib/ipc";
 import { visibleText } from "@/lib/tool-calls";
 import { cn } from "@/lib/utils";
 import { useCurrentProject, useProjects } from "@/stores/projects";
+import { useSessions } from "@/stores/sessions";
+import { useUi } from "@/stores/ui";
 import { FileChanges, FileName, Hint, useRequest } from "./files";
 
 type Tab = "changes" | "history" | "branches";
@@ -35,10 +38,11 @@ const TABS: Tab[] = ["changes", "history", "branches"];
 const canCommit = (f: GitChange) => f.kind !== "conflicted" && !f.path.endsWith("/");
 
 /** Drafts survive a change of screen. */
-const drafts = new Map<number, string>();
+const drafts = new Map<string, string>();
+const keyOf = (p: GitPlace) => `${p.project} ${p.session}`;
 
-function ChangesTab({ project, branch, changes, selected, onSelect, onDone }: {
-  project: number;
+function ChangesTab({ place, branch, changes, selected, onSelect, onDone }: {
+  place: GitPlace;
   /** `null`: on no branch; `undefined`: not read yet. */
   branch: string | null | undefined;
   changes: GitChanges;
@@ -47,14 +51,14 @@ function ChangesTab({ project, branch, changes, selected, onSelect, onDone }: {
   onDone(): void;
 }) {
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
-  const [text, setTextState] = useState(drafts.get(project) ?? "");
+  const [text, setTextState] = useState(drafts.get(keyOf(place)) ?? "");
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const setText = (v: string) => {
-    drafts.set(project, v);
+    drafts.set(keyOf(place), v);
     setTextState(v);
   };
   const possible = changes.files.filter(canCommit);
@@ -72,7 +76,7 @@ function ChangesTab({ project, branch, changes, selected, onSelect, onDone }: {
     setError(null);
     setDone(null);
     try {
-      const { head } = await ipc.gitCommit(project, chosen.map((f) => f.path), text);
+      const { head } = await ipc.gitCommit(place, chosen.map((f) => f.path), text);
       setText("");
       setChecked(new Set());
       setDone(t("git.committed", { head }));
@@ -188,13 +192,13 @@ function ChangesTab({ project, branch, changes, selected, onSelect, onDone }: {
   );
 }
 
-function HistoryTab({ project, epoch, selected, onSelect }: {
-  project: number;
+function HistoryTab({ place, epoch, selected, onSelect }: {
+  place: GitPlace;
   epoch: number;
   selected: string | null;
   onSelect(hash: string): void;
 }) {
-  const { data, error } = useRequest<GitCommit[]>(() => ipc.gitLog(project, 0), [project, epoch]);
+  const { data, error } = useRequest<GitCommit[]>(() => ipc.gitLog(place, 0), [place, epoch]);
   const [more, setMore] = useState<{ of: GitCommit[]; commits: GitCommit[]; end: boolean; error: string | null } | null>(null);
   if (error) return <Hint>{error}</Hint>;
   if (!data) return <Hint>…</Hint>;
@@ -205,7 +209,7 @@ function HistoryTab({ project, epoch, selected, onSelect }: {
 
   const loadMore = async () => {
     try {
-      const page = await ipc.gitLog(project, commits.length);
+      const page = await ipc.gitLog(place, commits.length);
       setMore({ of: data, commits: [...next.commits, ...page], end: page.length === 0, error: null });
     } catch (e) {
       setMore({ ...next, error: errorMessage(e) });
@@ -247,8 +251,8 @@ function HistoryTab({ project, epoch, selected, onSelect }: {
   );
 }
 
-function CommitView({ project, hash }: { project: number; hash: string }) {
-  const { data, error } = useRequest<GitCommitDetail>(() => ipc.gitCommitDetail(project, hash), [project, hash]);
+function CommitView({ place, hash }: { place: GitPlace; hash: string }) {
+  const { data, error } = useRequest<GitCommitDetail>(() => ipc.gitCommitDetail(place, hash), [place, hash]);
   const [file, setFile] = useState<GitChange | null>(null);
   if (error) return <Hint>{error}</Hint>;
   if (!data) return <Hint>…</Hint>;
@@ -274,15 +278,15 @@ function CommitView({ project, hash }: { project: number; hash: string }) {
           <Hint>{t("git.shownOnly", { shown: data.files.length, total: data.total })}</Hint>
         )}
       </div>
-      {shown && <FileChanges project={project} file={shown} commit={hash} epoch={0} />}
+      {shown && <FileChanges place={place} file={shown} commit={hash} epoch={0} />}
     </>
   );
 }
 
 const visibleMessage = (text: string) => text.split("\n").map(visibleText).join("\n");
 
-function BranchesTab({ project, epoch, onDone }: { project: number; epoch: number; onDone(): void }) {
-  const { data, error } = useRequest<GitBranch[]>(() => ipc.gitBranches(project), [project, epoch]);
+function BranchesTab({ place, epoch, onDone }: { place: GitPlace; epoch: number; onDone(): void }) {
+  const { data, error } = useRequest<GitBranch[]>(() => ipc.gitBranches(place), [place, epoch]);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -306,7 +310,7 @@ function BranchesTab({ project, epoch, onDone }: { project: number; epoch: numbe
         className="flex items-center gap-2 border-b border-border p-3"
         onSubmit={(e) => {
           e.preventDefault();
-          if (name.trim()) void run(() => ipc.gitCreateBranch(project, name.trim()));
+          if (name.trim()) void run(() => ipc.gitCreateBranch(place, name.trim()));
         }}
       >
         <Input value={name} disabled={busy} onChange={(e) => setName(e.target.value)} placeholder={t("git.newBranch")} aria-label={t("git.newBranch")} />
@@ -339,7 +343,7 @@ function BranchesTab({ project, epoch, onDone }: { project: number; epoch: numbe
                 variant="outline"
                 disabled={busy}
                 title={t("git.switchHint")}
-                onClick={() => run(() => ipc.gitSwitchBranch(project, b.name))}
+                onClick={() => run(() => ipc.gitSwitchBranch(place, b.name))}
               >
                 {t("git.switch")}
               </Button>
@@ -351,20 +355,28 @@ function BranchesTab({ project, epoch, onDone }: { project: number; epoch: numbe
   );
 }
 
-function Repository({ project }: { project: number }) {
+function Repository({ place }: { place: GitPlace }) {
   const [tab, setTab] = useState<Tab>("changes");
   /** Incremented to read everything again. */
   const [epoch, setEpoch] = useState(0);
   const [file, setFile] = useState<GitChange | null>(null);
   const [commit, setCommit] = useState<string | null>(null);
-  const { data: changes, error } = useRequest<GitChanges>(() => ipc.gitChanges(project), [project, epoch]);
+  const { data: changes, error } = useRequest<GitChanges>(() => ipc.gitChanges(place), [place, epoch]);
+  const { project, session } = place;
   const git = useProjects((s) => s.git[project]);
   const status = git && !git.loading && "status" in git && git.status.state === "repo" ? git.status : null;
   // Kept while the state is read again.
   const [branch, setBranch] = useState<string | null>();
   useEffect(() => {
-    if (status) setBranch(status.branch);
-  }, [status]);
+    if (status && session === null) setBranch(status.branch);
+  }, [status, session]);
+  useEffect(() => {
+    if (session === null) return;
+    let stale = false;
+    // If it fails, so does the list of changes, which shows why.
+    ipc.gitBranches(place).then((b) => !stale && setBranch(b.find((x) => x.current)?.name ?? null), () => undefined);
+    return () => void (stale = true);
+  }, [place, session, epoch]);
 
   const refresh = useCallback(() => {
     setEpoch((e) => e + 1);
@@ -377,7 +389,7 @@ function Repository({ project }: { project: number }) {
   const shown = changes?.files.find((f) => f.path === file?.path) ?? null;
 
   return (
-    <div className="flex h-full">
+    <div className="flex min-h-0 flex-1">
       <section className="flex w-[360px] shrink-0 flex-col border-r border-border">
         <div className="flex h-10 shrink-0 items-center gap-1 border-b border-border px-2">
           {TABS.map((x) => (
@@ -408,24 +420,56 @@ function Repository({ project }: { project: number }) {
           <Hint>{error}</Hint>
         ) : tab === "changes" ? (
           changes && (
-            <ChangesTab project={project} branch={branch} changes={changes} selected={shown} onSelect={setFile} onDone={refresh} />
+            <ChangesTab place={place} branch={branch} changes={changes} selected={shown} onSelect={setFile} onDone={refresh} />
           )
         ) : tab === "history" ? (
-          <HistoryTab project={project} epoch={epoch} selected={commit} onSelect={setCommit} />
+          <HistoryTab place={place} epoch={epoch} selected={commit} onSelect={setCommit} />
         ) : (
-          <BranchesTab project={project} epoch={epoch} onDone={refresh} />
+          <BranchesTab place={place} epoch={epoch} onDone={refresh} />
         )}
       </section>
       <section className="flex min-w-0 flex-1 flex-col">
         {tab === "changes" &&
           (shown ? (
-            <FileChanges project={project} file={shown} commit={null} epoch={epoch} />
+            <FileChanges place={place} file={shown} commit={null} epoch={epoch} />
           ) : (
             changes !== null && changes.files.length > 0 && <Hint>{t("git.selectFile")}</Hint>
           ))}
         {tab === "history" &&
-          (commit ? <CommitView key={commit} project={project} hash={commit} /> : !error && <Hint>{t("git.selectCommit")}</Hint>)}
+          (commit ? <CommitView key={commit} place={place} hash={commit} /> : !error && <Hint>{t("git.selectCommit")}</Hint>)}
       </section>
+    </div>
+  );
+}
+
+/** The folder of the project and the copies of its sessions. */
+function Places({ project }: { project: number }) {
+  const { sessions, projectId, loadProject } = useSessions();
+  const { gitSession, setGitSession } = useUi();
+  useEffect(() => void loadProject(project), [project, loadProject]);
+  const copies = projectId === project ? sessions.filter((s) => s.worktree) : [];
+  const session = copies.some((s) => s.id === gitSession) ? gitSession : null;
+  const place = useMemo(() => ({ project, session }), [project, session]);
+  return (
+    <div className="flex h-full flex-col">
+      {copies.length > 0 && (
+        <label className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3 text-xs text-muted-foreground">
+          {t("git.place")}
+          <select
+            value={session ?? ""}
+            onChange={(e) => setGitSession(e.target.value ? Number(e.target.value) : null)}
+            className="h-7 max-w-[480px] min-w-0 truncate rounded-md border border-input bg-popover px-2 text-foreground outline-none focus-visible:border-ring"
+          >
+            <option value="">{t("git.projectFolder")}</option>
+            {copies.map((s) => (
+              <option key={s.id} value={s.id}>
+                {t("git.copyOf", { title: sessionTitle(s.title), branch: s.worktree?.branch ?? "" })}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <Repository key={session ?? 0} place={place} />
     </div>
   );
 }
@@ -433,5 +477,5 @@ function Repository({ project }: { project: number }) {
 export function GitPage() {
   const project = useCurrentProject();
   if (!project) return <Hint>{t("git.noProject")}</Hint>;
-  return <Repository key={project.id} project={project.id} />;
+  return <Places key={project.id} project={project.id} />;
 }

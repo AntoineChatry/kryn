@@ -2,7 +2,7 @@ import { ShieldAlert } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { FileDiffView } from "@/features/sessions/DiffView";
 import { t } from "@/i18n";
-import { errorMessage, ipc, type GitChange, type GitDiff } from "@/lib/ipc";
+import { errorMessage, ipc, type GitChange, type GitDiff, type GitPlace } from "@/lib/ipc";
 import { visibleText } from "@/lib/tool-calls";
 import { cn } from "@/lib/utils";
 
@@ -58,10 +58,10 @@ export function FileName({ file }: { file: GitChange }) {
 }
 
 /** Changes of one file, since the last commit or in a given one. */
-export function FileChanges({ project, file, commit, epoch }: { project: number; file: GitChange; commit: string | null; epoch: number }) {
+export function FileChanges({ place, file, commit, epoch }: { place: GitPlace; file: GitChange; commit: string | null; epoch: number }) {
   const { data, error } = useRequest<GitDiff>(
-    () => ipc.gitDiff(project, file, commit),
-    [project, file.path, file.oldPath, file.kind, commit, epoch],
+    () => ipc.gitDiff(place, file, commit),
+    [place, file.path, file.oldPath, file.kind, commit, epoch],
   );
   if (error) return <Hint>{error}</Hint>;
   if (!data) return <Hint>{t("diff.loading")}</Hint>;

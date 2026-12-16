@@ -110,6 +110,8 @@ impl Action {
             Self::SearchCode(a) => Target::Path(&a.start.rel),
             Self::Change(c) if is_sensitive(&c.file.rel) => Target::Secret(&c.file.rel),
             Self::Change(c) => Target::Path(&c.file.rel),
+            // The list of the project is for its root: elsewhere the same words may run something else.
+            Self::Command(c) if !c.at_root() => Target::Other,
             Self::Command(c) => Target::Command(&c.argv),
             Self::GitDiff(d) if d.secret => Target::Secret(&d.rel),
             Self::GitDiff(d) => Target::Path(&d.rel),

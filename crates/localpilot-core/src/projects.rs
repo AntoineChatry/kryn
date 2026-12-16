@@ -117,6 +117,16 @@ pub fn get(db: &Db, id: i64) -> Result<Project> {
 /// Removes the project from the list. The folder and its files are left untouched.
 pub fn remove(db: &Db, id: i64) -> Result<()> {
     let project = get(db, id)?;
+    let copies: bool = db.conn()?.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sessions WHERE project_id = ?1 AND worktree IS NOT NULL)",
+        [id],
+        |r| r.get(0),
+    )?;
+    if copies {
+        return Err(CoreError::InvalidInput(
+            "Sessions of this project have their own copy of it: delete these sessions first.".into(),
+        ));
+    }
     db.conn()?.execute("DELETE FROM projects WHERE id = ?1", [id])?;
     events::append(
         db,

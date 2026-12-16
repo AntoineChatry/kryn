@@ -53,7 +53,7 @@ export function parseCommit(call: { tool: string; target: string | null }): Prop
 }
 
 /** For reading only: an argument with anything else than usual characters is shown in quotes. */
-export function commandLine({ program, args }: Command): string {
+export function commandLine({ program, args }: Pick<Command, "program" | "args">): string {
   const name = program.split("\\").pop()!.replace(/\.(exe|com|bat|cmd)$/i, "");
   const quote = (a: string) => (/^[\w./:=@%+,~^\\-]+$/.test(a) ? a : JSON.stringify(a));
   return visibleText([name, ...args].map(quote).join(" "));

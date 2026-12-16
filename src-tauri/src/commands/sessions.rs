@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use localpilot_core::git::worktree::WorktreeState;
 use localpilot_core::llm::Endpoint;
 use localpilot_core::sessions::{
     self, AttachmentMeta, CancellationToken, Message, ProjectInstructions, Session, SessionEvent,
@@ -33,12 +34,14 @@ pub async fn sessions_create(
     provider_id: i64,
     model: String,
     agent_id: Option<i64>,
+    own_copy: bool,
 ) -> Result<Session> {
     with_storage(&state, move |s| {
         projects::get(&s.data, project_id)?;
         let p = providers::get(&s.config, provider_id)?;
         let agent = agent_id.map(|id| agents::get(&s.config, id)).transpose()?;
-        sessions::create(&s.data, project_id, provider_id, &p.name, &model, agent.as_ref())
+        let session = sessions::create(&s.data, project_id, provider_id, &p.name, &model, agent.as_ref())?;
+        if own_copy { sessions::give_copy(&s.data, &session) } else { Ok(session) }
     })
     .await
 }
@@ -128,13 +131,36 @@ pub async fn sessions_set_model(
     .await
 }
 
-/// Deletes a session (stops its generation first).
+/// Deletes a session and its copy of the project (stops its generation first).
 #[tauri::command]
-pub async fn sessions_delete(state: State<'_, AppState>, id: i64) -> Result<()> {
-    if let Some(t) = state.runs()?.remove(&id) {
+pub async fn sessions_delete(state: State<'_, AppState>, id: i64, lose_changes: bool) -> Result<()> {
+    if let Some(t) = state.runs()?.get(&id) {
         t.cancel();
     }
-    with_storage(&state, move |s| sessions::delete(&s.data, id)).await
+    // A command being stopped still uses the folder of the copy.
+    for _ in 0..100 {
+        if !state.runs()?.contains_key(&id) {
+            break;
+        }
+        let pause = || std::thread::sleep(std::time::Duration::from_millis(100));
+        let _ = tauri::async_runtime::spawn_blocking(pause).await;
+    }
+    with_storage(&state, move |s| sessions::delete(&s.data, id, lose_changes)).await
+}
+
+/// State of the copy of the project of a session, `null` if it has none.
+#[tauri::command]
+pub async fn sessions_worktree(state: State<'_, AppState>, id: i64) -> Result<Option<WorktreeState>> {
+    with_storage(&state, move |s| sessions::worktree_state(&s.data, id)).await
+}
+
+/// Opens the folder a session works in.
+#[tauri::command]
+pub async fn sessions_open_folder(app: AppHandle, state: State<'_, AppState>, id: i64) -> Result<()> {
+    let dir = with_storage(&state, move |s| sessions::folder(&s.data, sessions::get(&s.data, id)?.project_id, Some(id))).await?;
+    app.opener()
+        .open_path(dir.to_string_lossy(), None::<&str>)
+        .map_err(|e| CoreError::Internal(format!("could not open {}: {e}", dir.display())))
 }
 
 /// Stops the running generation. The partial answer is kept.
@@ -206,6 +232,8 @@ pub async fn sessions_send(
             ))
         })?;
         providers::check_enabled(&cfg)?;
+        // Before the message leaves the input: the copy may be missing.
+        sessions::folder(&s.data, project.id, Some(id))?;
         let key = match &cfg.secret_ref {
             Some(r) => secrets::get(r)?,
             None => None,

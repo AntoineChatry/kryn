@@ -26,10 +26,11 @@ interface SessionsState {
 
   loadProject(projectId: number | null): Promise<void>;
   select(id: number | null): Promise<void>;
-  create(providerId: number, model: string, agentId: number | null): Promise<Session | null>;
+  create(providerId: number, model: string, agentId: number | null, ownCopy: boolean): Promise<Session | null>;
   send(text: string, attachments: AttachmentMeta[]): Promise<boolean>;
   cancel(id: number): Promise<void>;
-  remove(id: number): Promise<void>;
+  /** `loseChanges`: what is not committed in its copy of the project. */
+  remove(id: number, loseChanges: boolean): Promise<void>;
   rename(id: number, title: string): Promise<void>;
   setModel(id: number, providerId: number, model: string): Promise<void>;
   setPermissionLevel(id: number, level: PermissionLevel): Promise<void>;
@@ -86,11 +87,11 @@ export const useSessions = create<SessionsState>((set, get) => {
       }
     },
 
-    async create(providerId, model, agentId) {
+    async create(providerId, model, agentId, ownCopy) {
       const pid = get().projectId;
       if (pid === null) return null;
       try {
-        const s = await ipc.sessionsCreate(pid, providerId, model, agentId);
+        const s = await ipc.sessionsCreate(pid, providerId, model, agentId, ownCopy);
         // The model of an agent is not a choice for the other sessions.
         const agent = useAgents.getState().agents.find((a) => a.id === agentId);
         if (agent?.providerId !== providerId || agent.model !== model)
@@ -125,9 +126,9 @@ export const useSessions = create<SessionsState>((set, get) => {
       }
     },
 
-    async remove(id) {
+    async remove(id, loseChanges) {
       try {
-        await ipc.sessionsDelete(id);
+        await ipc.sessionsDelete(id, loseChanges);
         set((s) => {
           const { [id]: _gone, ...messages } = s.messages;
           return { sessions: s.sessions.filter((x) => x.id !== id), messages };

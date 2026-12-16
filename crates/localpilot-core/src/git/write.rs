@@ -14,6 +14,7 @@ use super::read::{bad, pathspec, read, refusal, Change, ChangeKind, Repo};
 use crate::error::Result;
 use crate::process::{self, End};
 use crate::projects;
+use crate::sessions::folder;
 use crate::storage::{events, Db};
 
 /// Hooks may run the tests of the project.
@@ -29,8 +30,8 @@ pub struct Committed {
 }
 
 /// What git and the hooks wrote, if it succeeded.
-fn run(repo: &Repo, args: &[&str]) -> Result<()> {
-    let args: Vec<String> = args.iter().map(|&a| a.to_owned()).collect();
+pub(super) fn run(repo: &Repo, args: &[&str]) -> Result<()> {
+    let args: Vec<String> = ["-c", "core.longpaths=true"].iter().chain(args).map(|&a| a.to_owned()).collect();
     let o = process::run(Path::new("git"), &args, &repo.top, TIMEOUT, &CancellationToken::new(), &|_| {})
         .map_err(|e| bad(format!("could not run git: {e}")))?;
     match o.end {
@@ -152,9 +153,11 @@ fn check_exact(repo: &Repo, changes: &[Change], files: &[&Change]) -> Result<()>
 }
 
 /// Commit asked by the user for a project, with its trace in the journal.
-pub fn commit_project(db: &Db, project_id: i64, paths: &[String], message: &str) -> Result<Committed> {
+///
+/// `session`: commits in the copy of this session.
+pub fn commit_project(db: &Db, project_id: i64, session: Option<i64>, paths: &[String], message: &str) -> Result<Committed> {
     let project = projects::get(db, project_id)?;
-    let done = commit(&Repo::open(Path::new(&project.path))?, paths, message)?;
+    let done = commit(&Repo::open(&folder(db, project_id, session)?)?, paths, message)?;
     events::append(db, None, "git.committed", &json!({ "id": project.id, "name": project.name, "head": done.head }))?;
     Ok(done)
 }

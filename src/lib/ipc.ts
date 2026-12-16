@@ -129,6 +129,8 @@ export interface Session {
   permissionLevel: PermissionLevel;
   /** Copy made at the creation; `null`: the general assistant, with every tool. */
   agent: SessionAgent | null;
+  /** Its own copy of the project; `null`: it works in the project folder. */
+  worktree: Worktree | null;
 }
 
 export type AgentRole = "planner" | "coder" | "reviewer" | "debugger" | "researcher" | "tester" | "custom";
@@ -155,7 +157,42 @@ export interface Agent extends AgentSpec {
 export type SessionAgent = Pick<Agent, "id" | "name" | "role" | "systemPrompt" | "tools">;
 
 /** What the agent may do in a session. */
-export type PermissionLevel = "readonly" | "confirm";
+export type PermissionLevel = "readonly" | "confirm" | "autonomous";
+
+/** Copy of the project of a session: a Git worktree. */
+export interface Worktree {
+  path: string;
+  top: string;
+  branch: string;
+  base: string;
+}
+
+export interface WorktreeState {
+  missing: boolean;
+  /** Files not committed. */
+  changes: number;
+  /** Files and folders ignored by Git. */
+  ignored: string[];
+  /** Commits that only its branch has. */
+  commits: number;
+  /** Commits on no branch. */
+  loose: number;
+  submodules: boolean;
+  /** The repository of the project cannot be read: the files stay where they are. */
+  unreachable: boolean;
+}
+
+/** The folder of a project, or the copy of one of its sessions. */
+export interface GitPlace {
+  project: number;
+  session: number | null;
+}
+
+export interface AllowedCommand {
+  id: number;
+  /** Program, then its arguments. */
+  command: string[];
+}
 
 export interface DiffLine {
   kind: "add" | "del" | "context" | "gap";
@@ -293,7 +330,7 @@ export interface ToolInfo {
   risk: "read" | "write" | "execute" | "critical";
 }
 
-export type ToolAnswer = "once" | "session" | "masked" | "deny";
+export type ToolAnswer = "once" | "session" | "project" | "masked" | "deny";
 
 export interface Message {
   id: number;
@@ -363,22 +400,22 @@ export const ipc = {
   projectsMarkOpened: (id: number) => invoke<Project>("projects_mark_opened", { id }),
   projectsOpenFolder: (id: number) => invoke<void>("projects_open_folder", { id }),
   projectsGitStatus: (id: number) => invoke<GitStatus>("projects_git_status", { id }),
-  gitChanges: (project: number) => invoke<GitChanges>("git_changes", { project }),
+  gitChanges: (place: GitPlace) => invoke<GitChanges>("git_changes", { ...place }),
   /** `commit`: what this commit changed, instead of what changed since the last one. */
-  gitDiff: (project: number, file: GitChange, commit: string | null) =>
+  gitDiff: (place: GitPlace, file: GitChange, commit: string | null) =>
     invoke<GitDiff>("git_diff", {
-      project,
+      ...place,
       query: { path: file.path, oldPath: file.oldPath, untracked: file.kind === "untracked", commit },
     }),
-  gitLog: (project: number, skip: number) => invoke<GitCommit[]>("git_log", { project, skip }),
-  gitCommitDetail: (project: number, hash: string) =>
-    invoke<GitCommitDetail>("git_commit_detail", { project, hash }),
-  gitBranches: (project: number) => invoke<GitBranch[]>("git_branches", { project }),
+  gitLog: (place: GitPlace, skip: number) => invoke<GitCommit[]>("git_log", { ...place, skip }),
+  gitCommitDetail: (place: GitPlace, hash: string) =>
+    invoke<GitCommitDetail>("git_commit_detail", { ...place, hash }),
+  gitBranches: (place: GitPlace) => invoke<GitBranch[]>("git_branches", { ...place }),
   /** The whole content of these files, as it is on the disk. */
-  gitCommit: (project: number, paths: string[], message: string) =>
-    invoke<{ head: string; files: number }>("git_commit", { project, paths, message }),
-  gitCreateBranch: (project: number, name: string) => invoke<void>("git_create_branch", { project, name }),
-  gitSwitchBranch: (project: number, name: string) => invoke<void>("git_switch_branch", { project, name }),
+  gitCommit: (place: GitPlace, paths: string[], message: string) =>
+    invoke<{ head: string; files: number }>("git_commit", { ...place, paths, message }),
+  gitCreateBranch: (place: GitPlace, name: string) => invoke<void>("git_create_branch", { ...place, name }),
+  gitSwitchBranch: (place: GitPlace, name: string) => invoke<void>("git_switch_branch", { ...place, name }),
   providersList: () => invoke<ProviderConfig[]>("providers_list"),
   providersUpsert: (input: ProviderInput) => invoke<ProviderConfig>("providers_upsert", { input }),
   providersDelete: (id: number) => invoke<void>("providers_delete", { id }),
@@ -394,8 +431,8 @@ export const ipc = {
   agentsTools: () => invoke<ToolInfo[]>("agents_tools"),
   agentsSave: (id: number | null, spec: AgentSpec) => invoke<Agent>("agents_save", { id, spec }),
   agentsDelete: (id: number) => invoke<void>("agents_delete", { id }),
-  sessionsCreate: (projectId: number, providerId: number, model: string, agentId: number | null) =>
-    invoke<Session>("sessions_create", { projectId, providerId, model, agentId }),
+  sessionsCreate: (projectId: number, providerId: number, model: string, agentId: number | null, ownCopy: boolean) =>
+    invoke<Session>("sessions_create", { projectId, providerId, model, agentId, ownCopy }),
   sessionsMessages: (id: number) => invoke<Message[]>("sessions_messages", { id }),
   sessionsActive: () => invoke<Session[]>("sessions_active"),
   /** Native save dialog; resolves to the written path, or null if cancelled. */
@@ -407,7 +444,11 @@ export const ipc = {
   sessionsRename: (id: number, title: string) => invoke<Session>("sessions_rename", { id, title }),
   sessionsSetModel: (id: number, providerId: number, model: string) =>
     invoke<Session>("sessions_set_model", { id, providerId, model }),
-  sessionsDelete: (id: number) => invoke<void>("sessions_delete", { id }),
+  sessionsDelete: (id: number, loseChanges: boolean) => invoke<void>("sessions_delete", { id, loseChanges }),
+  sessionsWorktree: (id: number) => invoke<WorktreeState | null>("sessions_worktree", { id }),
+  sessionsOpenFolder: (id: number) => invoke<void>("sessions_open_folder", { id }),
+  allowedCommandsList: (project: number) => invoke<AllowedCommand[]>("allowed_commands_list", { project }),
+  allowedCommandsRemove: (id: number) => invoke<void>("allowed_commands_remove", { id }),
   sessionsCancel: (id: number) => invoke<void>("sessions_cancel", { id }),
   /** Returns once the turn has started; the answer arrives as `lp://session` events. */
   sessionsSend: (id: number, text: string, attachments: string[]) =>

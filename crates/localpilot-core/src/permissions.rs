@@ -7,11 +7,13 @@
 //! These are control points, not isolation: an allowed command runs with the user's
 //! rights.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::{CoreError, Result};
+use crate::error::Result;
+use crate::sessions::json_col;
+use crate::storage::Db;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -43,12 +45,12 @@ pub enum PermissionLevel {
 }
 
 impl PermissionLevel {
-    /// As kept in the databases, for the levels that can be chosen.
-    pub fn stored(self) -> Result<&'static str> {
+    /// As kept in the databases.
+    pub fn as_str(self) -> &'static str {
         match self {
-            Self::ReadOnly => Ok("readonly"),
-            Self::Confirm => Ok("confirm"),
-            Self::Autonomous => Err(CoreError::InvalidInput("The Autonomous level is not available yet.".into())),
+            Self::ReadOnly => "readonly",
+            Self::Confirm => "confirm",
+            Self::Autonomous => "autonomous",
         }
     }
 
@@ -56,6 +58,7 @@ impl PermissionLevel {
     pub fn parse(s: &str) -> Self {
         match s {
             "confirm" => Self::Confirm,
+            "autonomous" => Self::Autonomous,
             _ => Self::ReadOnly,
         }
     }
@@ -67,6 +70,45 @@ pub struct ProjectPolicy {
     /// Allowed commands, split into words. The whole command must be the same: allowing
     /// `cargo test` by its beginning would allow `cargo test --config …`, which runs anything.
     pub allowed_commands: Vec<Vec<String>>,
+    /// Folder of the Git hooks, if the repository keeps them among its files.
+    pub hooks: Option<PathBuf>,
+}
+
+impl ProjectPolicy {
+    /// `root`: folder the session works in.
+    pub fn load(db: &Db, project_id: i64, root: &Path) -> Result<Self> {
+        Ok(Self {
+            allowed_commands: allowed_commands(db, project_id)?.into_iter().map(|c| c.command).collect(),
+            hooks: crate::git::hooks_folder(root),
+        })
+    }
+}
+
+/// A command the agents run without asking, at the Autonomous level only.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AllowedCommand {
+    pub id: i64,
+    pub command: Vec<String>,
+}
+
+pub fn allowed_commands(db: &Db, project_id: i64) -> Result<Vec<AllowedCommand>> {
+    let conn = db.conn()?;
+    let mut st = conn.prepare("SELECT id, command FROM allowed_commands WHERE project_id = ?1 ORDER BY id")?;
+    let rows = st.query_map([project_id], |r| Ok(AllowedCommand { id: r.get(0)?, command: json_col(1, &r.get::<_, String>(1)?)? }))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub(crate) fn allow_command(db: &Db, project_id: i64, argv: &[String]) -> Result<()> {
+    db.conn()?.execute(
+        "INSERT OR IGNORE INTO allowed_commands (project_id, command) VALUES (?1, ?2)",
+        (project_id, serde_json::to_string(argv)?),
+    )?;
+    Ok(())
+}
+
+pub fn forget_command(db: &Db, id: i64) -> Result<()> {
+    db.conn()?.execute("DELETE FROM allowed_commands WHERE id = ?1", [id])?;
+    Ok(())
 }
 
 /// What the action acts on.
@@ -89,18 +131,21 @@ pub enum Decision {
 }
 
 /// Writing in these folders gives more than a file change: `.git` holds hooks that git
-/// executes, `.localpilot` holds the project's own permissions and instructions.
-fn is_protected(rel: &Path) -> bool {
-    rel.components().any(|c| {
-        let n = c.as_os_str();
-        n.eq_ignore_ascii_case(".git") || n.eq_ignore_ascii_case(".localpilot")
-    })
+/// executes, `.localpilot` holds the project's own permissions and instructions. Some
+/// repositories keep their hooks among their files: the usual names, or `hooks`.
+fn is_protected(rel: &Path, hooks: Option<&Path>) -> bool {
+    const NAMES: &[&str] = &[".git", ".localpilot", ".husky", ".githooks"];
+    let in_hooks = hooks.is_some_and(|h| {
+        let mut parts = rel.components();
+        h.components().all(|a| parts.next().is_some_and(|b| a.as_os_str().eq_ignore_ascii_case(b.as_os_str())))
+    });
+    in_hooks || rel.components().any(|c| NAMES.iter().any(|n| c.as_os_str().eq_ignore_ascii_case(n)))
 }
 
 /// Risk of an action on its target: writing in a protected folder is critical.
-pub fn effective_risk(risk: Risk, target: Target<'_>) -> Risk {
+pub fn effective_risk(policy: &ProjectPolicy, risk: Risk, target: Target<'_>) -> Risk {
     match (risk, target) {
-        (Risk::Write, Target::Path(p) | Target::Secret(p)) if is_protected(p) => Risk::Critical,
+        (Risk::Write, Target::Path(p) | Target::Secret(p)) if is_protected(p, policy.hooks.as_deref()) => Risk::Critical,
         _ => risk,
     }
 }
@@ -108,7 +153,7 @@ pub fn effective_risk(risk: Risk, target: Target<'_>) -> Risk {
 pub fn decide(level: PermissionLevel, policy: &ProjectPolicy, risk: Risk, target: Target<'_>) -> Decision {
     use PermissionLevel::*;
     let ask = |r: &str| Decision::Ask { reason: r.into() };
-    match (level, effective_risk(risk, target)) {
+    match (level, effective_risk(policy, risk, target)) {
         (_, Risk::Read) if matches!(target, Target::Secret(_)) => {
             ask("This file probably contains secrets.")
         }
@@ -149,7 +194,7 @@ mod tests {
     use D::*;
 
     fn run(level: PermissionLevel, risk: Risk, target: Target<'_>) -> D {
-        let policy = ProjectPolicy { allowed_commands: vec![vec!["cargo".into(), "test".into()], vec![]] };
+        let policy = ProjectPolicy { allowed_commands: vec![vec!["cargo".into(), "test".into()], vec![]], hooks: Some("my/Hooks".into()) };
         match decide(level, &policy, risk, target) {
             Decision::Allow => Allow,
             Decision::Ask { .. } => Ask,
@@ -220,6 +265,13 @@ mod tests {
             for (level, want) in [ReadOnly, Confirm, Autonomous].into_iter().zip(expected) {
                 assert_eq!(run(level, risk, target), want, "{level:?} {risk:?} {target:?}");
             }
+        }
+    }
+
+    #[test]
+    fn hooks_among_the_files_are_protected() {
+        for (p, want) in [("my/hooks/pre-commit", Ask), ("my/hooks2/x", Allow), ("my/x", Allow), (".husky/pre-commit", Ask), ("a/.githooks/x", Ask)] {
+            assert_eq!(run(Autonomous, Risk::Write, Target::Path(Path::new(p))), want, "{p}");
         }
     }
 

@@ -1,5 +1,5 @@
 import { FilePen, GitCommitHorizontal, ShieldAlert, SquareTerminal, Wrench } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { StatusPill, type StatusTone } from "@/components/ui/status-pill";
 import { t } from "@/i18n";
@@ -9,7 +9,6 @@ import { formatElapsed } from "@/lib/format";
 import { errorMessage, ipc, type ToolAnswer, type ToolCall } from "@/lib/ipc";
 import { commandLine, exitCode, isChange, isCommand, parseCommand, parseCommit, summarizeArgs, visibleText } from "@/lib/tool-calls";
 import { FileChanges, FileName } from "@/features/git/files";
-import { useProjects } from "@/stores/projects";
 import { useSessions } from "@/stores/sessions";
 import { DiffView } from "./DiffView";
 import { UndoChange } from "./UndoChange";
@@ -24,6 +23,9 @@ export const TOOL_TONE: Record<ToolCall["status"], StatusTone> = {
   cancelled: "paused",
   interrupted: "warn",
 };
+
+/** The session shown, that of every call displayed. */
+const useSession = () => useSessions((s) => s.sessions.find((x) => x.id === s.selectedId));
 
 function useAnswer(call: ToolCall) {
   const [busy, setBusy] = useState(false);
@@ -108,6 +110,7 @@ function CommandConfirmation({ call }: { call: ToolCall }) {
   const box = useRef<HTMLDivElement>(null);
   const command = parseCommand(call);
   const critical = call.risk === "critical";
+  const session = useSession();
 
   useEffect(() => {
     box.current?.scrollIntoView({ block: "nearest" });
@@ -124,12 +127,13 @@ function CommandConfirmation({ call }: { call: ToolCall }) {
         {t("tools.commandQuestion")}
       </div>
       {critical && <p className="text-warn">{t("tools.commandCritical")}</p>}
+      {!critical && session?.permissionLevel === "autonomous" && <p className="text-warn">{t("tools.commandAutonomous")}</p>}
       <p className="text-muted-foreground">{t("tools.commandConsequence", { destination: call.destination ?? "?" })}</p>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
         <dt>{t("tools.commandProgram")}</dt>
         <dd className="font-mono break-all select-text">{visibleText(command.program)}</dd>
         <dt>{t("tools.commandFolder")}</dt>
-        <dd className="font-mono break-all select-text">{command.cwd === "." ? t("tools.projectRoot") : visibleText(command.cwd)}</dd>
+        <dd className="font-mono break-all select-text">{command.cwd === "." ? (session?.worktree?.path ?? t("tools.projectRoot")) : visibleText(command.cwd)}</dd>
         <dt>{t("tools.commandTimeout")}</dt>
         <dd>{formatElapsed(command.timeout * 1000)}</dd>
       </dl>
@@ -159,6 +163,18 @@ function CommandConfirmation({ call }: { call: ToolCall }) {
             {t("tools.allowCommandSession")}
           </Button>
         )}
+        {!critical && command.cwd === "." && session?.permissionLevel === "autonomous" && (
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            disabled={busy || !ready}
+            onClick={() => answer("project")}
+            title={t("tools.allowCommandProjectHint")}
+          >
+            {t("tools.allowCommandProject")}
+          </Button>
+        )}
         <Button type="submit" size="xs" variant="destructive" disabled={busy}>
           {t("tools.refuse")}
         </Button>
@@ -182,7 +198,11 @@ function CommitConfirmation({ call }: { call: ToolCall }) {
   const [note, setNote] = useState("");
   const [ready, setReady] = useState(false);
   const [shown, setShown] = useState<string | null>(null);
-  const project = useProjects((s) => s.currentId);
+  const session = useSession();
+  const place = useMemo(
+    () => session && { project: session.projectId, session: session.worktree ? session.id : null },
+    [session?.projectId, session?.id, session?.worktree === null],
+  );
   const box = useRef<HTMLDivElement>(null);
   const commit = parseCommit(call);
 
@@ -222,9 +242,9 @@ function CommitConfirmation({ call }: { call: ToolCall }) {
             >
               <FileName file={f} />
             </button>
-            {shown === f.path && project !== null && (
+            {shown === f.path && place && (
               <div className="flex max-h-96 flex-col">
-                <FileChanges project={project} file={f} commit={null} epoch={0} />
+                <FileChanges place={place} file={f} commit={null} epoch={0} />
               </div>
             )}
           </div>

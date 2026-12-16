@@ -27,7 +27,9 @@ import { t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
 import { Rich } from "@/i18n/Rich";
 import { gitSummary, relativeTime } from "@/lib/format";
-import type { Project } from "@/lib/ipc";
+import { errorMessage, ipc, type Project } from "@/lib/ipc";
+import { commandLine } from "@/lib/tool-calls";
+import { useRequest } from "@/features/git/files";
 import { cn } from "@/lib/utils";
 import { useProjects } from "@/stores/projects";
 import { useUi } from "@/stores/ui";
@@ -133,7 +135,39 @@ function ProjectDetail({ project, onRemove }: { project: Project; onRemove(): vo
         <dt className="text-muted-foreground">{t("projects.lastOpened")}</dt>
         <dd>{relativeTime(project.lastOpenedAt)}</dd>
       </dl>
+      <AllowedCommands key={project.id} project={project.id} />
     </SectionCard>
+  );
+}
+
+/** Commands run without asking at the Autonomous level. They are added when answering a question. */
+function AllowedCommands({ project }: { project: number }) {
+  const [epoch, setEpoch] = useState(0);
+  const [failure, setFailure] = useState<string | null>(null);
+  const { data, error } = useRequest(() => ipc.allowedCommandsList(project), [project, epoch]);
+  if (!error && !data?.length) return null;
+  const remove = (id: number) =>
+    ipc.allowedCommandsRemove(id).then(() => setEpoch((e) => e + 1), (e) => setFailure(errorMessage(e)));
+  return (
+    <div className="border-t border-border px-3 py-3">
+      <p className="text-muted-foreground">{t("projects.allowedCommands")}</p>
+      <ul className="mt-1.5 flex flex-col gap-1">
+        {data?.map(({ id, command: [program, ...args] }) => (
+          <li key={id} className="flex items-center gap-2">
+            <span className="min-w-0 font-mono text-xs break-all select-text">{commandLine({ program, args })}</span>
+            <button
+              type="button"
+              title={t("projects.forgetCommand")}
+              onClick={() => void remove(id)}
+              className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-destructive"
+            >
+              <X className="size-3.5" />
+            </button>
+          </li>
+        ))}
+      </ul>
+      {(error || failure) && <p className="mt-1 text-destructive">{error ?? failure}</p>}
+    </div>
   );
 }
 

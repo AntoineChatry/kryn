@@ -72,6 +72,9 @@
     "gitCommitted": "Commit {{head}} in {{name}}"
   },
   "git": {
+    "place": "Folder",
+    "projectFolder": "Project folder",
+    "copyOf": "Copy of “{{title}}” ({{branch}})",
     "unavailable": "git unavailable",
     "notARepo": "not a git repository",
     "detached": "detached",
@@ -156,6 +159,8 @@
     "noActivity": "No recorded activity."
   },
   "projects": {
+    "allowedCommands": "Commands run without asking at the Autonomous level",
+    "forgetCommand": "Ask again",
     "intro": "Each project is a local folder. Removing it from the list deletes no file.",
     "addFolder": "Add a folder",
     "title": "Projects ({{n}})",
@@ -343,6 +348,20 @@
     }
   },
   "sessions": {
+    "ownCopy": "Work in its own copy of the project",
+    "ownCopyHint": "A Git worktree on its own branch: your files do not change. Needed for the Autonomous level.",
+    "copying": "Copying…",
+    "notInCopy_one": "The copy starts from the last commit: {{count}} file not committed will not be in it.",
+    "notInCopy_other": "The copy starts from the last commit: {{count}} files not committed will not be in it.",
+    "inCopy": "Works in its own copy, branch {{branch}}",
+    "deleteLoses_one": "Its copy of the project is deleted, with {{count}} file not committed: this cannot be undone.",
+    "deleteLoses_other": "Its copy of the project is deleted, with {{count}} files not committed: this cannot be undone.",
+    "deleteKeeps_one": "The branch {{branch}} is kept, with {{count}} commit.",
+    "deleteKeeps_other": "The branch {{branch}} is kept, with {{count}} commits.",
+    "deleteIgnored": "Files ignored by Git are deleted too: {{files}}",
+    "deleteSubmodules": "It has submodules: commits made in them are deleted too.",
+    "deleteUnreachable": "The Git repository of the project cannot be read. Only the session is deleted; its copy stays on the disk: {{path}}",
+    "deleteCopy": "Its copy of the project is deleted too. It has nothing that is not in the project.",
     "title": "Sessions",
     "new": "New session",
     "newShort": "New",
@@ -365,6 +384,8 @@
     }
   },
   "chat": {
+    "autonomous": "Autonomous",
+    "autonomousHint": "Files of the copy change without asking you. Only the commands you allowed run without asking; they run with your rights, outside of any sandbox. You are always asked about secrets, deletions and commits.",
     "you": "YOU",
     "reasoning": "Reasoning",
     "waiting": "Waiting for the model… (the first call may load it into memory)",
@@ -400,6 +421,9 @@
     "empty": "Empty session. The model receives the project instructions (Context tab), then your messages and the attached files."
   },
   "tools": {
+    "allowCommandProject": "Always allow in this project",
+    "allowCommandProjectHint": "At the Autonomous level, every session of this project runs this program with these arguments without asking. Can be removed in Projects.",
+    "commandAutonomous": "The agent changed files without showing you: a command such as a test or a script may run what it wrote.",
     "status": {
       "awaiting": "your decision",
       "pending": "waiting",
@@ -471,6 +495,18 @@
     "undone": "undone"
   },
   "inspector": {
+    "copy": "Copy of the project",
+    "copyBranch": "Branch",
+    "copyFolder": "Folder",
+    "copyState": "State",
+    "copyMissing": "The folder is no longer there.",
+    "copyChanges_one": "{{count}} file not committed",
+    "copyChanges_other": "{{count}} files not committed",
+    "copyCommits_one": "{{count}} commit to take back",
+    "copyCommits_other": "{{count}} commits to take back",
+    "copySee": "See in Git",
+    "copyOpen": "Open the folder",
+    "copyMerge": "To take its work back: commit it in the Git screen, then run “git merge {{branch}}” in a terminal.",
     "context": "Context",
     "details": "Details",
     "files": "Files",

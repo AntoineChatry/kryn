@@ -13,7 +13,7 @@
 //! turn, not per token: they take well under a millisecond with WAL and are not worth a
 //! thread hop. Token deltas are only sent to the UI, grouped every `DELTA_BATCH`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use rusqlite::{OptionalExtension, Row};
@@ -25,7 +25,8 @@ use crate::error::{CoreError, Result};
 use crate::llm::chat::{chat_stream, ChatMessage, ChatRequest, Delta, Finish};
 use crate::llm::{self, Endpoint, HttpClient};
 use crate::model_params::ModelParams;
-use crate::permissions::{PermissionLevel, ProjectPolicy, Risk};
+use crate::git::worktree::{self, Worktree, WorktreeState};
+use crate::permissions::{PermissionLevel, Risk};
 use crate::projects::Project;
 use crate::storage::{events, Db};
 use crate::agents::{Agent, SessionAgent};
@@ -63,6 +64,8 @@ pub struct Session {
     pub permission_level: PermissionLevel,
     /// `None`: the general assistant, with every tool.
     pub agent: Option<SessionAgent>,
+    /// Its own copy of the project; `None`: it works in the project folder.
+    pub worktree: Option<Worktree>,
 }
 
 impl Session {
@@ -161,7 +164,7 @@ pub enum SessionEvent {
 const SESSION_COLUMNS: &str =
     "id, project_id, title, provider_id, provider_name, model, status, created_at, updated_at, \
      EXISTS (SELECT 1 FROM tool_calls t WHERE t.session_id = sessions.id AND t.status = 'awaiting'), \
-     permission_level, agent";
+     permission_level, agent, worktree";
 const MESSAGE_COLUMNS: &str = "id, session_id, role, content, reasoning, attachments, status, error, \
      provider_name, model, metrics, created_at, finished_at, reasoning_details";
 
@@ -179,6 +182,7 @@ fn session_from_row(r: &Row<'_>) -> rusqlite::Result<Session> {
         awaiting: r.get(9)?,
         permission_level: PermissionLevel::parse(&r.get::<_, String>(10)?),
         agent: r.get::<_, Option<String>>(11)?.map(|s| json_col(11, &s)).transpose()?,
+        worktree: r.get::<_, Option<String>>(12)?.map(|s| json_col(12, &s)).transpose()?,
     })
 }
 
@@ -248,7 +252,7 @@ pub fn create(
     if model.trim().is_empty() {
         return Err(CoreError::InvalidInput("Choose a model.".into()));
     }
-    let level = agent.map_or(PermissionLevel::Confirm, |a| a.spec.permission_level).stored()?;
+    let level = agent.map_or(PermissionLevel::Confirm, |a| a.spec.permission_level).as_str();
     let agent = agent.map(|a| serde_json::to_string(&SessionAgent::from(a))).transpose()?;
     let s = db.conn()?.query_row(
         &format!(
@@ -260,6 +264,55 @@ pub fn create(
     )?;
     events::append(db, None, "session.created", &json!({ "id": s.id, "projectId": project_id, "model": model }))?;
     Ok(s)
+}
+
+/// Gives a new session its own copy of the project, or deletes the session if it cannot.
+pub fn give_copy(db: &Db, session: &Session) -> Result<Session> {
+    let project = crate::projects::get(db, session.project_id)?;
+    let store = |w: &Worktree| -> Result<()> {
+        db.conn()?.execute("UPDATE sessions SET worktree = ?1 WHERE id = ?2", (serde_json::to_string(w)?, session.id))?;
+        Ok(())
+    };
+    let made = worktree::plan(Path::new(&project.path), session.id).and_then(|planned| {
+        store(&planned)?;
+        store(&worktree::create(Path::new(&project.path), &planned)?)?;
+        get(db, session.id)
+    });
+    if made.is_err() {
+        forget_unfinished(db, session.id, &project.path)?;
+    }
+    made
+}
+
+/// Deletes a session whose copy was not finished: it has no message yet.
+fn forget_unfinished(db: &Db, id: i64, project: &str) -> Result<()> {
+    if let Some(w) = get(db, id)?.worktree {
+        worktree::abandon(Path::new(project), &w);
+    }
+    db.conn()?.execute("DELETE FROM sessions WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+/// Where a session works, or the project when there is none.
+pub fn folder(db: &Db, project_id: i64, session: Option<i64>) -> Result<PathBuf> {
+    let project = crate::projects::get(db, project_id)?.path;
+    let Some(id) = session else { return Ok(project.into()) };
+    let s = get(db, id)?;
+    if s.project_id != project_id {
+        return Err(not_found(id));
+    }
+    match s.worktree {
+        None => Ok(project.into()),
+        Some(w) if Path::new(&w.path).is_dir() && worktree::is_linked(&w) => Ok(w.path.into()),
+        Some(w) => Err(CoreError::InvalidInput(format!("The copy of this session is no longer there: {}", w.path))),
+    }
+}
+
+/// State of the copy of a session, `None` if it has none.
+pub fn worktree_state(db: &Db, id: i64) -> Result<Option<WorktreeState>> {
+    let s = get(db, id)?;
+    let project = crate::projects::get(db, s.project_id)?;
+    s.worktree.map(|w| worktree::state(Path::new(&project.path), &w)).transpose()
 }
 
 pub fn get(db: &Db, id: i64) -> Result<Session> {
@@ -326,17 +379,27 @@ pub fn set_model(db: &Db, id: i64, provider_id: i64, provider_name: &str, model:
 /// What the agent may do in this session. Not during an answer, which has started with
 /// the previous level.
 pub fn set_permission_level(db: &Db, id: i64, level: PermissionLevel) -> Result<Session> {
-    let value = level.stored()?;
-    if get(db, id)?.status == "running" {
+    let session = get(db, id)?;
+    if session.status == "running" {
         return Err(CoreError::InvalidInput("Wait for the end of the answer to change the level.".into()));
     }
-    db.conn()?.execute("UPDATE sessions SET permission_level = ?1 WHERE id = ?2", (value, id))?;
+    if level == PermissionLevel::Autonomous && session.worktree.is_none() {
+        return Err(CoreError::InvalidInput(
+            "The Autonomous level needs a session with its own copy of the project.".into(),
+        ));
+    }
+    db.conn()?.execute("UPDATE sessions SET permission_level = ?1 WHERE id = ?2", (level.as_str(), id))?;
     get(db, id)
 }
 
-/// Deletes the session and its messages.
-pub fn delete(db: &Db, id: i64) -> Result<()> {
+/// Deletes the session, its messages and its copy of the project. `lose_changes`: the user
+/// agreed to lose what is not committed in this copy.
+pub fn delete(db: &Db, id: i64, lose_changes: bool) -> Result<()> {
     let s = get(db, id)?;
+    if let Some(w) = &s.worktree {
+        let project = crate::projects::get(db, s.project_id)?;
+        worktree::remove(Path::new(&project.path), w, lose_changes)?;
+    }
     db.conn()?.execute("DELETE FROM sessions WHERE id = ?1", [id])?;
     events::append(db, None, "session.deleted", &json!({ "id": id, "title": s.title }))?;
     Ok(())
@@ -362,8 +425,8 @@ pub(crate) fn stored(db: &Db, session_id: i64) -> Result<Vec<Stored>> {
 /// Tools of the session, if its model can use them.
 pub fn tools(db: &Db, id: i64) -> Result<Vec<ToolInfo>> {
     let session = get(db, id)?;
-    let project = crate::projects::get(db, session.project_id)?;
-    Ok(tools::offered(Path::new(&project.path), session.permission_level, session.allowed_tools())
+    let root = folder(db, session.project_id, Some(id))?;
+    Ok(tools::offered(&root, session.permission_level, session.allowed_tools())
         .map(ToolSpec::info)
         .collect())
 }
@@ -387,6 +450,18 @@ fn set_status(db: &Db, id: i64, status: &str) -> Result<()> {
 /// Startup recovery: what was running when the app stopped is marked `interrupted`.
 /// Returns the number of sessions concerned.
 pub fn recover_interrupted(db: &Db) -> Result<usize> {
+    let unfinished: Vec<(i64, String)> = {
+        let conn = db.conn()?;
+        let mut st = conn.prepare(
+            "SELECT s.id, p.path FROM sessions s JOIN projects p ON p.id = s.project_id
+             WHERE s.worktree ->> 'path' = ''",
+        )?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    for (id, project) in unfinished {
+        forget_unfinished(db, id, &project)?;
+    }
     let conn = db.conn()?;
     conn.execute(
         "UPDATE messages SET status = 'interrupted', finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
@@ -476,9 +551,10 @@ pub fn create_instructions(project: &Project) -> Result<String> {
 fn system_prompt(
     project: &Project,
     instr: Option<&ProjectInstructions>,
-    agent: Option<&SessionAgent>,
+    session: &Session,
     tools: Option<PermissionLevel>,
 ) -> String {
+    let agent = session.agent.as_ref();
     let only_reads = agent.is_some_and(|a| {
         a.tools.iter().filter_map(|t| tools::spec(t)).all(|t| t.risk == Risk::Read)
     });
@@ -490,6 +566,9 @@ fn system_prompt(
             } else if level == PermissionLevel::ReadOnly {
                 "This session is read-only: you cannot change files nor run commands. If a change is asked, show it in \
                  your answer and say that the user must apply it or allow changes."
+            } else if level == PermissionLevel::Autonomous {
+                "Your changes of files are made at once: the user reviews them later. They may refuse a command. \
+                 Read a file before changing it, and never run a command only to read, search or change files."
             } else if agent.is_some_and(|a| !a.tools.iter().any(|t| t == "read_file")) {
                 "The user reviews each change and each command and may refuse it."
             } else {
@@ -515,8 +594,16 @@ fn system_prompt(
         "You are {identity} of LocalPilot, a local development environment. The user is \
          working on the project \"{}\" located at {}. {abilities} Answer in the \
          user's language. Use Markdown, and put code in fenced blocks with a language tag.",
-        project.name, project.path
+        project.name,
+        session.worktree.as_ref().map_or(&project.path, |w| &w.path),
     );
+    if let Some(w) = &session.worktree {
+        s.push_str(&format!(
+            " This folder is a copy of the project made for this session (a Git worktree, branch {}): what Git ignores, \
+             such as installed packages, build results and .env files, is not in it.",
+            w.branch
+        ));
+    }
     if let Some(a) = agent.filter(|a| !a.system_prompt.is_empty()) {
         s.push_str("\n\nYour role, as the user set it:\n<role>\n");
         s.push_str(&a.system_prompt);
@@ -553,13 +640,13 @@ fn user_content(text: &str, attachments: &[Attachment]) -> String {
 fn build_context(
     project: &Project,
     instr: Option<&ProjectInstructions>,
-    agent: Option<&SessionAgent>,
+    session: &Session,
     history: &[Stored],
     tools: Option<PermissionLevel>,
     destination: &str,
     model: &str,
 ) -> Vec<ChatMessage> {
-    let mut out = vec![ChatMessage::System(system_prompt(project, instr, agent, tools))];
+    let mut out = vec![ChatMessage::System(system_prompt(project, instr, session, tools))];
     // Told where it happened, between two turns: what was read before is out of date. Past
     // messages stay the same, so the prompt cache of the provider still serves.
     let mut undone: Vec<(&str, &str)> = history
@@ -704,6 +791,7 @@ async fn turn(
         return Err(CoreError::InvalidInput("Empty message.".into()));
     }
     let session = get(db, session_id)?;
+    let root = folder(db, project.id, Some(session_id))?;
     let instr = instructions(project).ok();
 
     // 1. User message (stored before being shown).
@@ -722,7 +810,7 @@ async fn turn(
 
     // 2. Answers and tools.
     let level = session.permission_level;
-    let specs: Vec<_> = tools::offered(Path::new(&project.path), level, session.allowed_tools()).collect();
+    let specs: Vec<_> = tools::offered(&root, level, session.allowed_tools()).collect();
     let with_tools = match params.tools {
         // Nothing to offer: no need to ask the server.
         _ if specs.is_empty() => false,
@@ -753,10 +841,10 @@ async fn turn(
         db,
         session_id,
         destination: &ep.base_url,
-        root: Path::new(&project.path),
+        root: &root,
         level,
         allowed: session.allowed_tools(),
-        policy: ProjectPolicy::default(),
+        project_id: project.id,
         confirmations,
         cancel,
         output: &output,
@@ -769,7 +857,7 @@ async fn turn(
     for round in 1..=MAX_ROUNDS {
         let req = ChatRequest {
             model: session.model.clone(),
-            messages: build_context(project, instr.as_ref(), session.agent.as_ref(), &stored(db, session_id)?, with_tools.then_some(level), &ep.base_url, &session.model),
+            messages: build_context(project, instr.as_ref(), &session, &stored(db, session_id)?, with_tools.then_some(level), &ep.base_url, &session.model),
             params: params.clone(),
             tools: declarations.clone(),
         };
@@ -1006,6 +1094,11 @@ mod tests {
         Env { _tmp: tmp, st, project }
     }
 
+    /// Without an agent, in the project folder.
+    fn plain(e: &Env) -> Session {
+        create(&e.st.data, e.project.id, 1, "Ollama", "m", None).unwrap()
+    }
+
     fn ollama_ep(server: &MockServer) -> Endpoint {
         Endpoint { kind: ProviderKind::Ollama, base_url: server.uri(), api_key: None }
     }
@@ -1083,7 +1176,7 @@ mod tests {
             mk("assistant", "partial", "cancelled", vec![]),
             mk("user", "q3", "done", vec![]),
         ];
-        let ctx = build_context(&e.project, Some(&instr), None, &history, None, "", "m");
+        let ctx = build_context(&e.project, Some(&instr), &plain(&e), &history, None, "", "m");
         let ChatMessage::System(sys) = &ctx[0] else { panic!("{ctx:?}") };
         assert!(sys.contains("<project_instructions>\nUse tabs.\n</project_instructions>"));
         assert!(sys.contains(&e.project.path) && sys.contains("You cannot read files"));
@@ -1227,11 +1320,11 @@ mod tests {
         assert_eq!(get(&e.st.data, id).unwrap().status, "cancelled");
         let h = stored(&e.st.data, id).unwrap();
         assert_eq!(h[1].msg.tool_calls[0].status, "cancelled");
-        let ctx = build_context(&e.project, None, None, &h, Some(PermissionLevel::Confirm), "", "m");
+        let ctx = build_context(&e.project, None, &plain(&e), &h, Some(PermissionLevel::Confirm), "", "m");
         assert!(matches!(&ctx[3], ChatMessage::Tool { content, .. } if content.starts_with("Not completed")), "{ctx:?}");
 
         // With a model that has no tools, the same history holds no call.
-        let ctx = build_context(&e.project, None, None, &h, None, "", "m");
+        let ctx = build_context(&e.project, None, &plain(&e), &h, None, "", "m");
         assert_eq!(ctx.len(), 3);
         let ChatMessage::Assistant { content, tool_calls, .. } = &ctx[2] else { panic!("{ctx:?}") };
         assert!(tool_calls.is_empty());
@@ -1759,7 +1852,7 @@ mod tests {
             tool_calls::undo(db, c.id).unwrap();
         }
         assert!(!root.join("c.txt").exists());
-        delete(db, id).unwrap();
+        delete(db, id, false).unwrap();
         let left: i64 = db.conn().unwrap().query_row("SELECT count(*) FROM file_changes", [], |r| r.get(0)).unwrap();
         assert_eq!(left, 0);
     }
@@ -1981,7 +2074,7 @@ mod tests {
         let sent = sent.to_string();
         assert!(!sent.contains("MARK") && !sent.contains("48151623") && sent.contains(".env changed"), "{sent}");
         let history = stored(db, id).unwrap();
-        let as_text = format!("{:?}", build_context(&e.project, None, None, &history, None, "http://third", "m"));
+        let as_text = format!("{:?}", build_context(&e.project, None, &plain(&e), &history, None, "http://third", "m"));
         assert!(!as_text.contains("MARK") && !as_text.contains("48151623") && as_text.contains("past_tool_call"), "{as_text}");
     }
 
@@ -2014,10 +2107,11 @@ mod tests {
     /// The start of every request: any change makes the prompt caches useless.
     #[test]
     fn the_prompt_without_an_agent_does_not_change() {
-        let mut project = env().project;
+        let e = env();
+        let mut project = e.project.clone();
         (project.name, project.path) = ("P".into(), "C:\\p".into());
         assert_eq!(
-            system_prompt(&project, None, None, Some(PermissionLevel::Confirm)),
+            system_prompt(&project, None, &plain(&e), Some(PermissionLevel::Confirm)),
             "You are the assistant of LocalPilot, a local development environment. The user is working on the project \
              \"P\" located at C:\\p. You can only act through the tools provided: call them when you need information about \
              the project, with paths relative to its root. Read a file before changing it; the user reviews each change \
@@ -2084,5 +2178,118 @@ mod tests {
         let (_, sent) = writing_turn(&e, &server, m.id, &[], &CancellationToken::new(), &|_, _| panic!()).await;
         assert!(sent.get("tools").is_none_or(|t| t.as_array().unwrap().is_empty()));
         assert!(sent["messages"][0]["content"].as_str().unwrap().contains("You cannot read files"));
+    }
+
+    /// Autonomous: files change without a question, but only in the copy of the session.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn autonomous_sessions_work_in_their_copy() {
+        use crate::git::tests::{commit, git, write};
+        use crate::permissions::{allowed_commands, forget_command};
+        let e = env();
+        let db = &e.st.data;
+        let dir = PathBuf::from(&e.project.path);
+        assert!(give_copy(db, &plain(&e)).is_err());
+        assert!(list(db, e.project.id).unwrap().is_empty());
+        git(&dir, &["init", "-q", "-b", "main"]);
+        for (k, v) in [("core.autocrlf", "false"), ("user.name", "t"), ("user.email", "t@t")] {
+            git(&dir, &["config", k, v]);
+        }
+        write(&dir, "a.txt", "one\n");
+        git(&dir, &["add", "."]);
+        commit(&dir, "init");
+
+        let shared = plain(&e);
+        let refused = set_permission_level(db, shared.id, PermissionLevel::Autonomous).unwrap_err();
+        assert!(refused.to_string().contains("own copy"));
+        let s = give_copy(db, &plain(&e)).unwrap();
+        let copy = PathBuf::from(&s.worktree.as_ref().unwrap().path);
+        assert_eq!(set_permission_level(db, s.id, PermissionLevel::Autonomous).unwrap().permission_level, PermissionLevel::Autonomous);
+
+        let server = MockServer::start().await;
+        let cancel = CancellationToken::new();
+        let edit = ("edit_file", json!({"path": "a.txt", "old_text": "one", "new_text": "two"}));
+        let run = |args: &[&str]| ("run_command", json!({"program": "where", "args": args}));
+        let asked = Mutex::new(Vec::new());
+        let decide = |conf: &Confirmations, c: &ToolCallRecord| {
+            asked.lock().unwrap().push(c.target.clone().unwrap_or_default());
+            let answer = if c.tool == "run_command" { Answer::Project } else { Answer::Deny };
+            if c.tool != "run_command" {
+                assert_eq!(conf.answer(c.id, Answer::Project, None).unwrap_err().code(), "invalid_input");
+            }
+            conf.answer(c.id, answer, None).unwrap();
+        };
+        let calls = [
+            edit.clone(),
+            ("write_file", json!({"path": ".env", "content": "K=1"})),
+            ("write_file", json!({"path": ".localpilot/x", "content": "x"})),
+            ("write_file", json!({"path": dir.join("a.txt").to_str().unwrap(), "content": "outside"})),
+            run(&["cmd"]),
+            run(&["cmd"]),
+            ("git_commit", json!({"message": "m", "paths": ["a.txt"]})),
+            ("write_file", json!({"path": "my-hooks/pre-commit", "content": "x"})),
+        ];
+        git(&dir, &["config", "core.hooksPath", "my-hooks"]);
+        let (done, sent) = writing_turn(&e, &server, s.id, &calls, &cancel, &decide).await;
+        let status: Vec<_> = done.iter().map(|c| c.status.as_str()).collect();
+        assert_eq!(status, ["done", "denied", "denied", "error", "done", "done", "denied", "denied"], "{done:?}");
+        assert_eq!(asked.lock().unwrap().len(), 5, "{asked:?}");
+        assert_eq!(std::fs::read_to_string(copy.join("a.txt")).unwrap(), "two\n");
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\n");
+        let system = sent["messages"][0]["content"].as_str().unwrap();
+        assert!(system.contains(copy.to_str().unwrap()) && system.contains("branch agent/s") && system.contains("at once"), "{system}");
+
+        // Allowed for the project: another Autonomous session does not ask, a Confirm one does.
+        let other = give_copy(db, &plain(&e)).unwrap();
+        set_permission_level(db, other.id, PermissionLevel::Autonomous).unwrap();
+        let (done, _) = writing_turn(&e, &server, other.id, &[run(&["cmd"])], &cancel, &|_, _| panic!("no question")).await;
+        assert_eq!(done[0].status, "done");
+        // Not in another folder, where the same words may run something else.
+        std::fs::create_dir(PathBuf::from(&other.worktree.as_ref().unwrap().path).join("sub")).unwrap();
+        let elsewhere = ("run_command", json!({"program": "where", "args": ["cmd"], "cwd": "sub"}));
+        let refuse = |conf: &Confirmations, c: &ToolCallRecord| {
+            assert_eq!(conf.answer(c.id, Answer::Project, None).unwrap_err().code(), "invalid_input");
+            conf.answer(c.id, Answer::Deny, None).unwrap();
+        };
+        let (done, _) = writing_turn(&e, &server, other.id, &[elsewhere], &cancel, &refuse).await;
+        assert_eq!(done[0].status, "denied");
+        let (done, _) = writing_turn(&e, &server, shared.id, &[run(&["cmd"])], &cancel, &refuse).await;
+        assert_eq!(done[0].status, "denied");
+        let allowed = allowed_commands(db, e.project.id).unwrap();
+        assert_eq!(allowed.iter().map(|c| c.command.clone()).collect::<Vec<_>>(), [["where", "cmd"]]);
+        forget_command(db, allowed[0].id).unwrap();
+        assert!(allowed_commands(db, e.project.id).unwrap().is_empty());
+
+        // Undone in the copy, whatever runs in the project folder.
+        set_status(db, shared.id, "running").unwrap();
+        let first = messages(db, s.id).unwrap().into_iter().flat_map(|m| m.tool_calls).next().unwrap();
+        tool_calls::undo(db, first.id).unwrap();
+        assert_eq!(std::fs::read_to_string(copy.join("a.txt")).unwrap(), "one\n");
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\n");
+        set_status(db, shared.id, "idle").unwrap();
+
+        // LocalPilot stopped while a copy was being made.
+        let half = plain(&e);
+        let planned = worktree::plan(&dir, half.id).unwrap();
+        db.conn().unwrap().execute("UPDATE sessions SET worktree = ?1 WHERE id = ?2", (serde_json::to_string(&planned).unwrap(), half.id)).unwrap();
+        assert!(folder(db, e.project.id, Some(half.id)).is_err());
+        worktree::create(&dir, &planned).unwrap();
+        recover_interrupted(db).unwrap();
+        assert!(get(db, half.id).is_err() && !Path::new(&planned.top).exists());
+
+        // What the copy holds is not lost without saying it.
+        write(&copy, "new.txt", "x");
+        assert_eq!(worktree_state(db, s.id).unwrap().unwrap().changes, 1);
+        assert_eq!(worktree_state(db, shared.id).unwrap(), None);
+        assert!(projects::remove(db, e.project.id).unwrap_err().to_string().contains("delete these sessions first"));
+        assert!(delete(db, s.id, false).is_err());
+        assert!(get(db, s.id).is_ok() && copy.join("new.txt").exists());
+        delete(db, s.id, true).unwrap();
+        assert!(!copy.exists());
+        std::fs::remove_dir_all(&other.worktree.as_ref().unwrap().top).unwrap();
+        let lost = folder(db, e.project.id, Some(other.id)).unwrap_err();
+        assert!(lost.to_string().contains("no longer there"));
+        delete(db, other.id, false).unwrap();
+        projects::remove(db, e.project.id).unwrap();
     }
 }

@@ -307,14 +307,27 @@ OpenRouter asks to give back the `reasoning_details` blocks with the tool call t
 - **Loop** (`sessions::run_turn`): each answer of the model is a message; its tool calls run in order, their results are added to the context, and the model is called again. After 25 answers with calls (`MAX_ROUNDS`), the turn ends in error. At most 20 calls run per answer (`MAX_CALLS`).
 - **Models concerned**: tools are only offered if the server declares the model able to use them (Ollama `/api/show` → `capabilities`; LM Studio `/api/v1/models` → `trained_for_tool_use`; OpenRouter `/models` → `supported_parameters`), or if the user decided so for this model (`tools` in its parameters, which prevails: DeepInfra and others declare nothing). Otherwise the session is a plain chat, and the interface says so.
 - **Three steps per call** (`tool_calls::run`): `tools::prepare` (known tool, arguments of the right type, valid paths) → `permissions::decide` → `Action::execute` on a blocking thread. An invalid call is never repaired: the error is shown and sent to the model.
-- **`decide(level, policy, risk, target)`** is a pure function, tested on all combinations. Writing in `.git` or `.localpilot` is raised to *Critical*: these folders hold hooks run by git and the permissions of the project.
-- **Level per session**: *ReadOnly* (write tools not offered, and refused) or *Confirm* (default). *Autonomous* is refused until worktrees exist (3.2): without them a mistake could not be undone.
+- **`decide(level, policy, risk, target)`** is a pure function, tested on all combinations. Writing in `.git`, `.localpilot` or a folder of Git hooks kept among the files (`.husky`, `.githooks`, `core.hooksPath`) is raised to *Critical*: they hold programs run by git and the permissions of the project.
+- **Level per session**: *ReadOnly* (write tools not offered, and refused) or *Confirm* (default). *Autonomous* is refused outside a session with its own copy (see "Copies of the project"), and to the agents as a starting level.
 - **Undoing a change** (`tool_calls::undo`): the file goes back to the version before (deleted if the change had created it), only when no answer is in progress in the project, if it still holds exactly what was written and no later change of this file remains. The call keeps its result and gets `undone_at`; the model is told by a note at the beginning of the next message of the user, where it happened. The file is restored before this is stored: after a crash in between, undoing again only records it.
 - **Paths** (`paths::resolve_existing`): relative to the root, or absolute inside the project. Refused before any disk access: UNC, `\\?\`, `\\.\`, paths relative to a drive (`C:x`, `\x`), streams (`a:b`), reserved names (`CON`, `nul.txt`…), final dot or space, forbidden characters. Windows then resolves the path (`..`, links, junctions, short names) and the result must be under the root. An outside path is refused without reading the disk, so as not to reveal whether a file exists outside the project.
 - **Journal**: each state is written to `tool_calls` before it is shown. An answer and its calls are stored in the same transaction. At startup, unfinished calls become `interrupted`. If a database write fails during a turn, the session ends in `error` instead of staying `running` (at best: if the database answers again).
 - **History**: each call is sent back to the server with a result, even refused, cancelled or interrupted (servers refuse a call without a result). If the model chosen next has no tools, past calls are told to it as text (`<past_tool_call>`).
 - **Protocols**: Ollama sends each call whole (`message.tool_calls`, result as `role: tool` + `tool_name`); OpenAI-compatible sends the arguments in pieces marked by `index` (result as `role: tool` + `tool_call_id`).
 - **Prompt injection**: the system prompt asks to treat results as data. This is a mitigation; the barrier is `decide`, which does not depend on the text of the model.
+
+## Copies of the project
+
+`git/worktree.rs`: a session can be created with its own copy of the project, a Git worktree.
+
+- **Place**: `<top of the repository>\.lp-wt\s<session>`, on the branch `agent/s<session>` made from the last commit. `.lp-wt` holds a `.gitignore` with `*`, so the project does not see it; it goes away with the last copy. Short names and `core.longpaths` for the long paths of Windows.
+- **Not in the copy**: what is not committed and what Git ignores (installed packages, build results, `.env`). The interface and the system prompt say so.
+- **`sessions::folder`** gives the folder a session works in: tools, commands, undo, diffs, Git screen. The project instructions are still read in the project folder. If the copy was deleted by hand, the session says so and never falls back on the project folder.
+- **Autonomous**: ordinary files are written without asking. Commands are asked, except those of the list of the project (`allowed_commands`, compared whole: program and arguments, only at the root of the project), filled by "Always allow in this project" and emptied in Projects. Secret files, protected folders, critical commands and commits are always asked.
+- **A copy isolates changes, not processes**: an allowed command may run code the agent has just written, with the rights of the user. The question about a command says it.
+- **Creation** is stored before it starts: if LocalPilot stops in the middle, the next start deletes the unfinished copy and its empty session.
+- **Deletion** with the session: files in no commit (changed, ignored by Git, submodules) need an explicit agreement; commits on no branch, or a copy locked by the user, block it; the branch is kept if no other branch has its commits. If the repository of the project cannot be read, or git answers for another one, only the session is deleted and the files stay. The folder is renamed before being deleted: if a program uses it, nothing is lost. A project whose sessions have copies cannot be removed from the list.
+- **Taking the work back**: commit it in the Git screen (choice of the folder at the top), then `git merge agent/s<session>` in a terminal. A confirmed merge in the interface is step 3.5.
 
 ## Terminals
 
@@ -333,13 +346,14 @@ OpenRouter asks to give back the `reasoning_details` blocks with the tool call t
 
 Frontend tests (vitest, 45): calls sent in order, one at a time; keys typed while a terminal starts; commands shown with their arguments clearly separated, exit code; translations (see "Languages"); summary of tool arguments; parameter form (empty fields, decimal comma, integers, `num_ctx` for Ollama only, round trip); durations; settings cache (loading by prefix, grouped writes, immediate sending, deletion of a pending write, errors reported); event labels, relative time, git summary, sizes and contexts; application of deltas (UTF-16 positions, gap detected, input not modified).
 
-Core tests (175):
+Core tests (184):
 - migrations: empty database, idempotence and increment, rollback of a failure, refusal of a future version;
 - opening: two separate files, pragmas, reopening; settings and events;
 - projects: adding, duplicate (case ignored), missing folder or file refused, order, removal without touching the disk, journal;
 - git: porcelain v2 format, folder outside a repository, real repository, folder in a parent repository, no lock on the index, no command run from the configuration of a trapped folder;
 - Git screen: every kind of change, sub-folder of a repository, diffs (hunks, binary, encodings, lines that look like headers, size limit), history, traps in the configuration, commit of the chosen files only, refusal by a hook, missing identity, merge, branches;
 - Git tools: paths, secret files, content changed after the question, commit asked every time;
+- copies of a project (real repositories): creation, nothing seen from the project, deletion refused or accepted, commits kept, file in use, ignored files, branch shown in the project, copy locked, moved, unfinished or deleted by hand, repository gone, sub-folder of a repository; Autonomous session: what is asked and what is not, undo in the copy;
 - providers: addresses normalised and refused, creation, update, turned off, deletion, unique name, key reference never serialized;
 - secrets: real round trip in the Credential Manager (test entry deleted);
 - HTTP clients against a simulated server (`wiremock`) with real answers: Ollama, OpenAI-compatible, LM Studio, OpenRouter, DeepInfra, key sent, 401 explained, answer that is not JSON, unreachable server;
@@ -369,7 +383,7 @@ Each step is also checked **in the running application**, driven with real keybo
 - Dark theme only. Shortcuts cannot be configured yet.
 - Interface in English and French. Tool results and exports are in English; errors stored by earlier versions stay in French. An error already displayed keeps its language until the next refresh.
 - Partial clones (`--filter`): old changes whose content was not downloaded are not shown, since reading never contacts a server.
-- Git: no push, pull, merge, partial commit, staging area or worktree in the interface. A file changed on the disk between the display of its diff and your own commit is committed as it is then (the commits of the agent check it). Stopping LocalPilot during a commit may leave `.git/index.lock`.
+- Git: no push, pull, merge, partial commit, staging area in the interface. Terminals open in the project folder, not in the copy of a session. `git clean -ffdx` in the project deletes the copies. A file changed on the disk between the display of its diff and your own commit is committed as it is then (the commits of the agent check it). Stopping LocalPilot during a commit may leave `.git/index.lock`.
 - The git state is computed on demand (opening of the page, of the project, refresh button): the disk is not watched. On a very large repository, `git status` may exceed 10 s: the state is then `unavailable`.
 - Project instructions are edited in the default editor, not in LocalPilot. `.localpilot/project.toml` (preferred model, rules) does not exist yet.
 - Parameters are set per model, not per session nor per project. Only temperature, top_p, max output tokens, `num_ctx` (Ollama) and idle timeout are offered (no seed, top_k, penalties, stop sequences).

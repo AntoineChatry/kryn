@@ -9,6 +9,8 @@ export type Density = "compact" | "comfortable";
 interface UiState {
   status: AppStatus | null;
   view: View;
+  /** Git screen: session whose copy is shown, `null` for the project folder. */
+  gitSession: number | null;
   density: Density;
   /** `null`: the one of the system. */
   language: Language | null;
@@ -20,6 +22,7 @@ interface UiState {
 
   setStatus(s: AppStatus): void;
   setView(v: View): void;
+  setGitSession(id: number | null): void;
   setDensity(d: Density): void;
   setLanguage(l: Language | null): void;
   setSidebarCollapsed(c: boolean): void;
@@ -30,6 +33,7 @@ interface UiState {
 export const useUi = create<UiState>((set) => ({
   status: null,
   view: "dashboard",
+  gitSession: null,
   density: "compact",
   language: null,
   sidebarCollapsed: false,
@@ -38,6 +42,7 @@ export const useUi = create<UiState>((set) => ({
 
   setStatus: (status) => set({ status }),
   setView: (view) => set({ view }),
+  setGitSession: (gitSession) => set({ gitSession }),
   setDensity: (density) => set({ density }),
   setLanguage: (language) => set({ language }),
   setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),

@@ -4,10 +4,11 @@
 //! history, branches. `write`: commit and branches, only when the user asks.
 
 pub mod read;
+pub mod worktree;
 pub mod write;
 
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -68,7 +69,7 @@ fn run_git_env(
     let mut cmd = Command::new("git");
     cmd.arg("-C")
         .arg(dir)
-        .args(["-c", "core.quotepath=off"])
+        .args(["-c", "core.quotepath=off", "-c", "core.longpaths=true"])
         // A folder from elsewhere must not run commands when its status is read: no
         // fsmonitor from its configuration, and no repository made of plain files
         // (`HEAD`, `config`…) at its root.
@@ -127,6 +128,17 @@ fn run_git_env(
         stdout,
         stderr: String::from_utf8_lossy(&stderr).into_owned(),
     })
+}
+
+/// Folder of the hooks (`core.hooksPath`) relative to `root`, if it is inside.
+pub(crate) fn hooks_folder(root: &Path) -> Option<PathBuf> {
+    let out = run_git_env(root, &["rev-parse", "--git-path", "hooks"], &[]).ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let folder = std::path::absolute(root.join(out.text().trim())).ok()?;
+    let root = std::path::absolute(root).ok()?;
+    Some(folder.strip_prefix(root).ok()?.to_owned()).filter(|p| !p.as_os_str().is_empty())
 }
 
 pub fn status(dir: &Path) -> GitStatus {

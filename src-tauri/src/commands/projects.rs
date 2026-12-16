@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use localpilot_core::git::{self, GitStatus};
+use localpilot_core::permissions::{self, AllowedCommand};
 use localpilot_core::projects::{self, Project};
 use localpilot_core::sessions;
 use localpilot_core::{CoreError, Result};
@@ -44,7 +45,9 @@ pub async fn projects_add(state: State<'_, AppState>, path: String) -> Result<Pr
 pub async fn projects_remove(state: State<'_, AppState>, id: i64) -> Result<()> {
     // Its sessions go with it: stop their answers first (one may be waiting for the user).
     let sessions = with_storage(&state, move |s| sessions::list(&s.data, id)).await?;
-    for s in sessions {
+    // Removal will be refused: nothing to stop.
+    let refused = sessions.iter().any(|s| s.worktree.is_some());
+    for s in sessions.iter().filter(|_| !refused) {
         if let Some(t) = state.runs()?.get(&s.id) {
             t.cancel();
         }
@@ -77,4 +80,15 @@ pub async fn projects_git_status(state: State<'_, AppState>, id: i64) -> Result<
     tauri::async_runtime::spawn_blocking(move || git::status(&PathBuf::from(project.path)))
         .await
         .map_err(|e| CoreError::Internal(format!("git task failed: {e}")))
+}
+
+/// Commands the agents run without asking in this project, at the Autonomous level.
+#[tauri::command]
+pub async fn allowed_commands_list(state: State<'_, AppState>, project: i64) -> Result<Vec<AllowedCommand>> {
+    with_storage(&state, move |s| permissions::allowed_commands(&s.data, project)).await
+}
+
+#[tauri::command]
+pub async fn allowed_commands_remove(state: State<'_, AppState>, id: i64) -> Result<()> {
+    with_storage(&state, move |s| permissions::forget_command(&s.data, id)).await
 }

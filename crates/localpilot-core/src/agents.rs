@@ -227,7 +227,7 @@ pub fn add_presets(db: &Db) -> Result<()> {
                 &p.description,
                 &p.system_prompt,
                 serde_json::to_string(&p.tools)?,
-                p.permission_level.stored()?,
+                p.permission_level.as_str(),
             ),
         )?;
     }
@@ -274,6 +274,10 @@ fn validated(db: &Db, spec: &AgentSpec) -> Result<AgentSpec> {
         (Some(id), Some(_)) => drop(providers::get(db, id)?),
         _ => return bad("Choose a model."),
     }
+    // Its sessions may work in the project folder: the user raises them one by one.
+    if s.permission_level == PermissionLevel::Autonomous {
+        return bad("An agent cannot start its sessions at the Autonomous level.");
+    }
     if let Some(unknown) = s.tools.iter().find(|t| tools::spec(t).is_none()) {
         return Err(CoreError::InvalidInput(format!("Unknown tool: {unknown}.")));
     }
@@ -285,7 +289,7 @@ fn validated(db: &Db, spec: &AgentSpec) -> Result<AgentSpec> {
 /// Creates (`id` = `None`) or changes an agent. Names are unique (case-insensitive).
 pub fn save(db: &Db, id: Option<i64>, spec: &AgentSpec) -> Result<Agent> {
     let s = validated(db, spec)?;
-    let level = s.permission_level.stored()?;
+    let level = s.permission_level.as_str();
     let conn = db.conn()?;
     let clash: bool = conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM agents WHERE name = ?1 AND id IS NOT ?2)",

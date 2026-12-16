@@ -72,6 +72,9 @@
     "gitCommitted": "Commit {{head}} dans {{name}}"
   },
   "git": {
+    "place": "Dossier",
+    "projectFolder": "Dossier du projet",
+    "copyOf": "Copie de « {{title}} » ({{branch}})",
     "unavailable": "git indisponible",
     "notARepo": "pas un dépôt git",
     "detached": "détaché",
@@ -156,6 +159,8 @@
     "noActivity": "Aucune activité enregistrée."
   },
   "projects": {
+    "allowedCommands": "Commandes lancées sans demander au niveau Autonome",
+    "forgetCommand": "Redemander",
     "intro": "Chaque projet est un dossier local. Le retirer de la liste ne supprime aucun fichier.",
     "addFolder": "Ajouter un dossier",
     "title": "Projets ({{n}})",
@@ -343,6 +348,20 @@
     }
   },
   "sessions": {
+    "ownCopy": "Travailler dans sa propre copie du projet",
+    "ownCopyHint": "Un worktree Git sur sa propre branche : vos fichiers ne changent pas. Nécessaire pour le niveau Autonome.",
+    "copying": "Copie en cours…",
+    "notInCopy_one": "La copie part du dernier commit : {{count}} fichier non commité n'y sera pas.",
+    "notInCopy_other": "La copie part du dernier commit : {{count}} fichiers non commités n'y seront pas.",
+    "inCopy": "Travaille dans sa propre copie, branche {{branch}}",
+    "deleteLoses_one": "Sa copie du projet est supprimée, avec {{count}} fichier non commité : c'est définitif.",
+    "deleteLoses_other": "Sa copie du projet est supprimée, avec {{count}} fichiers non commités : c'est définitif.",
+    "deleteKeeps_one": "La branche {{branch}} est gardée, avec {{count}} commit.",
+    "deleteKeeps_other": "La branche {{branch}} est gardée, avec {{count}} commits.",
+    "deleteIgnored": "Les fichiers ignorés par Git sont supprimés aussi : {{files}}",
+    "deleteSubmodules": "Elle a des sous-modules : les commits faits dedans sont supprimés aussi.",
+    "deleteUnreachable": "Le dépôt Git du projet est illisible. Seule la session est supprimée ; sa copie reste sur le disque : {{path}}",
+    "deleteCopy": "Sa copie du projet est supprimée aussi. Elle ne contient rien qui ne soit pas dans le projet.",
     "title": "Sessions",
     "new": "Nouvelle session",
     "newShort": "Nouvelle",
@@ -365,6 +384,8 @@
     }
   },
   "chat": {
+    "autonomous": "Autonome",
+    "autonomousHint": "Les fichiers de la copie changent sans vous demander. Seules les commandes que vous avez autorisées se lancent sans demander ; elles ont vos droits, sans bac à sable. Les secrets, suppressions et commits sont toujours demandés.",
     "you": "VOUS",
     "reasoning": "Raisonnement",
     "waiting": "En attente du modèle… (le premier appel peut le charger en mémoire)",
@@ -400,6 +421,9 @@
     "empty": "Session vide. Le modèle reçoit les instructions du projet (onglet Contexte) puis vos messages et les fichiers joints."
   },
   "tools": {
+    "allowCommandProject": "Toujours autoriser dans ce projet",
+    "allowCommandProjectHint": "Au niveau Autonome, toutes les sessions de ce projet lancent ce programme avec ces arguments sans demander. À retirer dans Projets.",
+    "commandAutonomous": "L'agent a changé des fichiers sans vous les montrer : une commande comme un test ou un script peut lancer ce qu'il a écrit.",
     "status": {
       "awaiting": "votre décision",
       "pending": "en attente",
@@ -471,6 +495,18 @@
     "undone": "annulée"
   },
   "inspector": {
+    "copy": "Copie du projet",
+    "copyBranch": "Branche",
+    "copyFolder": "Dossier",
+    "copyState": "État",
+    "copyMissing": "Le dossier n'est plus là.",
+    "copyChanges_one": "{{count}} fichier non commité",
+    "copyChanges_other": "{{count}} fichiers non commités",
+    "copyCommits_one": "{{count}} commit à reprendre",
+    "copyCommits_other": "{{count}} commits à reprendre",
+    "copySee": "Voir dans Git",
+    "copyOpen": "Ouvrir le dossier",
+    "copyMerge": "Pour reprendre son travail : commitez-le dans l'écran Git, puis lancez « git merge {{branch}} » dans un terminal.",
     "context": "Contexte",
     "details": "Détails",
     "files": "Fichiers",

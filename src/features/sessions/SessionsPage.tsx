@@ -1,4 +1,4 @@
-import { MessageSquarePlus, Trash2 } from "lucide-react";
+import { GitBranch, MessageSquarePlus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Group, Panel, Separator, type Layout } from "react-resizable-panels";
 import {
@@ -15,10 +15,11 @@ import { Button } from "@/components/ui/button";
 import { agentDescription, agentName, AgentTile, roleColor } from "@/features/agents/identity";
 import { t } from "@/i18n";
 import { relativeTime, sessionTitle } from "@/lib/format";
-import type { Agent, Session } from "@/lib/ipc";
+import { useRequest } from "@/features/git/files";
+import { ipc, type Agent, type Session, type Worktree, type WorktreeState } from "@/lib/ipc";
 import { KEYS, settings } from "@/lib/settings";
 import { cn } from "@/lib/utils";
-import { useCurrentProject } from "@/stores/projects";
+import { useCurrentProject, useProjects } from "@/stores/projects";
 import { type LastModel, useSessions } from "@/stores/sessions";
 import { useAgents } from "@/stores/agents";
 import { useUi } from "@/stores/ui";
@@ -46,6 +47,18 @@ function NewSession({ onCancel }: { onCancel?: () => void }) {
   );
   const own = agent && agent.providerId !== null && agent.model !== null ? { providerId: agent.providerId, model: agent.model } : null;
   const choice = picked ?? own ?? usual;
+  const git = useProjects((s) => (s.currentId === null ? undefined : s.git[s.currentId]));
+  const repo = git && !git.loading && "status" in git && git.status.state === "repo" && git.status.head !== null ? git.status : null;
+  const [ownCopy, setOwnCopy] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const error = useSessions((s) => s.error);
+  const notCommitted = repo ? repo.changed + repo.conflicted + repo.untracked : 0;
+  const submit = async () => {
+    if (!choice) return;
+    setBusy(true);
+    await create(choice.providerId, choice.model, agent?.id ?? null, ownCopy && repo !== null);
+    setBusy(false);
+  };
   return (
     <div className="flex h-full flex-col gap-3 p-6">
       <h2 className="text-[15px] font-semibold">{t("sessions.new")}</h2>
@@ -76,13 +89,23 @@ function NewSession({ onCancel }: { onCancel?: () => void }) {
           );
         })}
       </div>
-      <p className="text-muted-foreground">
-        {t("sessions.chooseModel")}
-      </p>
+      {repo && (
+        <label className="flex items-start gap-2">
+          <input type="checkbox" checked={ownCopy} onChange={(e) => setOwnCopy(e.target.checked)} className="mt-0.5 accent-primary" />
+          <span>
+            {t("sessions.ownCopy")}
+            <span className="block text-xs text-muted-foreground">{t("sessions.ownCopyHint")}</span>
+            {ownCopy && notCommitted > 0 && (
+              <span className="block text-xs text-warn">{t("sessions.notInCopy", { count: notCommitted })}</span>
+            )}
+          </span>
+        </label>
+      )}
+      <p className="text-muted-foreground">{t("sessions.chooseModel")}</p>
       <div className="flex items-center gap-2">
         <ModelPicker value={choice} onChange={setPicked} className="h-8 max-w-[420px] text-[13px]" />
-        <Button disabled={!choice} onClick={() => choice && create(choice.providerId, choice.model, agent?.id ?? null)}>
-          {t("common.create")}
+        <Button disabled={!choice || busy} onClick={() => void submit()}>
+          {t(busy && ownCopy ? "sessions.copying" : "common.create")}
         </Button>
         {onCancel && (
           <Button variant="ghost" onClick={onCancel}>
@@ -90,6 +113,25 @@ function NewSession({ onCancel }: { onCancel?: () => void }) {
           </Button>
         )}
       </div>
+      {error && <p className="text-xs text-destructive select-text">{error}</p>}
+    </div>
+  );
+}
+
+const losesFiles = (s: WorktreeState) => s.changes > 0 || s.ignored.length > 0 || s.submodules;
+
+/** What deleting the session does to its copy of the project. */
+function CopyWarning({ state, copy }: { state: WorktreeState; copy: Worktree }) {
+  const { branch } = copy;
+  if (state.unreachable) return <p className="text-xs break-words text-warn">{t("sessions.deleteUnreachable", { path: copy.top })}</p>;
+  const shown = state.ignored.slice(0, 5).join(", ") + (state.ignored.length > 5 ? "…" : "");
+  return (
+    <div className="flex flex-col gap-1 text-xs">
+      {state.changes > 0 && <p className="text-warn">{t("sessions.deleteLoses", { count: state.changes })}</p>}
+      {state.ignored.length > 0 && <p className="break-words text-warn">{t("sessions.deleteIgnored", { files: shown })}</p>}
+      {state.submodules && <p className="text-warn">{t("sessions.deleteSubmodules")}</p>}
+      {state.commits > 0 && <p className="text-muted-foreground">{t("sessions.deleteKeeps", { count: state.commits, branch })}</p>}
+      {!losesFiles(state) && state.commits === 0 && <p className="text-muted-foreground">{t("sessions.deleteCopy")}</p>}
     </div>
   );
 }
@@ -97,6 +139,7 @@ function NewSession({ onCancel }: { onCancel?: () => void }) {
 function SessionList({ onNew }: { onNew(): void }) {
   const { sessions, selectedId, select, remove } = useSessions();
   const [confirm, setConfirm] = useState<Session | null>(null);
+  const copy = useRequest(confirm?.worktree ? () => ipc.sessionsWorktree(confirm.id) : null, [confirm?.id]);
   return (
     <div className="flex h-full flex-col">
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
@@ -120,6 +163,11 @@ function SessionList({ onNew }: { onNew(): void }) {
               <span className="flex items-center gap-2">
                 <span className={cn("size-1.5 shrink-0 rounded-full", s.awaiting ? "bg-warn animate-pulse" : STATUS_DOT[s.status])} />
                 <span className="truncate pr-5">{sessionTitle(s.title)}</span>
+                {s.worktree && (
+                  <span className="mr-5 ml-auto shrink-0 text-muted-foreground" title={t("sessions.inCopy", { branch: s.worktree.branch })}>
+                    <GitBranch className="size-3.5" />
+                  </span>
+                )}
               </span>
               <span className="truncate pl-3.5 text-[11px] text-muted-foreground">
                 {s.awaiting ? (
@@ -151,12 +199,15 @@ function SessionList({ onNew }: { onNew(): void }) {
               {confirm?.status === "running" && ` ${t("sessions.deleteRunning")}`}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {confirm?.worktree && copy.data && <CopyWarning state={copy.data} copy={confirm.worktree} />}
+          {confirm?.worktree && copy.error && <p className="text-xs text-destructive">{copy.error}</p>}
           <AlertDialogFooter>
             <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
+              disabled={Boolean(confirm?.worktree) && !copy.data}
               onClick={() => {
-                if (confirm) void remove(confirm.id);
+                if (confirm) void remove(confirm.id, copy.data ? losesFiles(copy.data) : false);
                 setConfirm(null);
               }}
             >

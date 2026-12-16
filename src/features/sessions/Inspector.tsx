@@ -1,13 +1,15 @@
 import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { useRequest } from "@/features/git/files";
 import { agentName } from "@/features/agents/identity";
 import { formatNumber, t } from "@/i18n";
 import { formatBytes, formatContext, formatShare, relativeTime } from "@/lib/format";
-import { errorMessage, ipc, type ModelParams, type ProjectInstructions, type Session } from "@/lib/ipc";
+import { errorMessage, ipc, type ModelParams, type ProjectInstructions, type Session, type Worktree } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
 import { useCurrentProject } from "@/stores/projects";
 import { useProviders } from "@/stores/providers";
+import { useUi } from "@/stores/ui";
 import { useSessions } from "@/stores/sessions";
 import { formatMs, sessionStatus } from "./Conversation";
 import { NA, Row, Section } from "./inspector-parts";
@@ -106,6 +108,49 @@ function ContextTab({ session }: { session: Session }) {
   );
 }
 
+/** The copy of the project the session works in. */
+function CopySection({ session, worktree }: { session: Session; worktree: Worktree }) {
+  const { setView, setGitSession } = useUi();
+  const [failure, setFailure] = useState<string | null>(null);
+  const { data, error } = useRequest(() => ipc.sessionsWorktree(session.id), [session.id, session.status]);
+  return (
+    <Section title={t("inspector.copy")}>
+      <dl className="grid grid-cols-[120px_1fr] gap-x-3 gap-y-1.5 text-xs">
+        <Row label={t("inspector.copyBranch")}><span className="font-mono break-all">{worktree.branch}</span></Row>
+        <Row label={t("inspector.copyFolder")}><span className="font-mono break-all">{worktree.path}</span></Row>
+        <Row label={t("inspector.copyState")}>
+          {error ? (
+            <span className="text-destructive">{error}</span>
+          ) : !data ? (
+            "…"
+          ) : data.missing ? (
+            <span className="text-destructive">{t("inspector.copyMissing")}</span>
+          ) : (
+            `${t("inspector.copyChanges", { count: data.changes })} · ${t("inspector.copyCommits", { count: data.commits })}`
+          )}
+        </Row>
+      </dl>
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        <Button
+          size="xs"
+          variant="outline"
+          onClick={() => {
+            setGitSession(session.id);
+            setView("git");
+          }}
+        >
+          {t("inspector.copySee")}
+        </Button>
+        <Button size="xs" variant="outline" onClick={() => ipc.sessionsOpenFolder(session.id).catch((e) => setFailure(errorMessage(e)))}>
+          {t("inspector.copyOpen")}
+        </Button>
+      </div>
+      {failure && <p className="mt-2 text-xs text-destructive">{failure}</p>}
+      <p className="mt-2 text-[11px] text-muted-foreground select-text">{t("inspector.copyMerge", { branch: worktree.branch })}</p>
+    </Section>
+  );
+}
+
 function DetailsTab({ session }: { session: Session }) {
   const messages = useSessions((s) => s.messages[session.id]) ?? [];
   const provider = useProviders((s) => s.providers.find((p) => p.id === session.providerId));
@@ -136,6 +181,7 @@ function DetailsTab({ session }: { session: Session }) {
           </Row>
         </dl>
       </Section>
+      {session.worktree && <CopySection session={session} worktree={session.worktree} />}
       <Section title={t("inspector.lastAnswer")}>
         {!x ? (
           <p className="text-xs text-muted-foreground">{t("inspector.noAnswer")}</p>

@@ -19,7 +19,10 @@ import { useSessions } from "@/stores/sessions";
 /** Puts back the file as it was before an accepted change. */
 export function UndoChange({ call }: { call: ToolCall }) {
   const session = useSessions((s) => s.sessions.find((x) => x.id === s.selectedId));
-  const running = useSessions((s) => s.sessions.some((x) => x.status === "running"));
+  // Only the sessions that work in the same folder.
+  const running = useSessions((s) =>
+    s.sessions.some((x) => x.status === "running" && (session?.worktree ? x.id === session.id : !x.worktree)),
+  );
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

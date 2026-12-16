@@ -48,7 +48,6 @@
   "Stopped after {MAX_ROUNDS} answers in a row with tool calls, without a conclusion from the model.": "Arrêt après {MAX_ROUNDS} réponses successives avec des appels d'outils, sans conclusion du modèle.",
   "{} is not a UTF-8 text file: only text files can be attached.": "{} n'est pas un fichier texte UTF-8 : seuls les fichiers texte peuvent être joints.",
   "Wait for the end of the answer to change the level.": "Attendez la fin de la réponse pour changer le niveau.",
-  "The Autonomous level is not available yet.": "Le niveau Autonomous n'est pas encore disponible.",
   "{} is too large ({} KB, maximum {} KB).": "{} est trop gros ({} Ko, maximum {} Ko).",
   "Unreadable file: {} ({e})": "Fichier illisible : {} ({e})",
   "Not a file: {}": "Ce n'est pas un fichier : {}",
@@ -96,5 +95,18 @@
   "The instructions of an agent have at most 20,000 characters.": "Les instructions d'un agent ont 20 000 caractères au plus.",
   "Unknown tool: {unknown}.": "Outil inconnu : {unknown}.",
   "An agent is already named “{}”.": "Un agent s'appelle déjà « {} ».",
-  "A preset agent cannot be deleted, only changed.": "Un agent prédéfini ne peut pas être supprimé, seulement modifié."
+  "A preset agent cannot be deleted, only changed.": "Un agent prédéfini ne peut pas être supprimé, seulement modifié.",
+  "The Autonomous level needs a session with its own copy of the project.": "Le niveau Autonome demande une session avec sa propre copie du projet.",
+  "An agent cannot start its sessions at the Autonomous level.": "Un agent ne peut pas démarrer ses sessions au niveau Autonome.",
+  "The copy of this session is no longer there: {}": "La copie de cette session n'est plus là : {}",
+  "Sessions of this project have their own copy of it: delete these sessions first.": "Des sessions de ce projet en ont leur propre copie : supprimez d'abord ces sessions.",
+  "This repository has no commit yet: make one first, the copy starts from it.": "Ce dépôt n'a pas encore de commit : faites-en un d'abord, la copie part de lui.",
+  "This is not an ordinary folder: {}": "Ce n'est pas un dossier ordinaire : {}",
+  "The folder of the project is not in the last commit of its repository.": "Le dossier du projet n'est pas dans le dernier commit de son dépôt.",
+  "This folder is no longer a Git worktree: {}": "Ce dossier n'est plus un worktree Git : {}",
+  "The copy of this session has commits that are on no branch: create a branch for them first.": "La copie de cette session a des commits qui ne sont sur aucune branche : créez d'abord une branche pour eux.",
+  "The copy of this session has files that are in no commit.": "La copie de cette session a des fichiers qui ne sont dans aucun commit.",
+  "The copy of this session is locked: run “git worktree unlock” first.": "La copie de cette session est verrouillée : lancez d'abord « git worktree unlock ».",
+  "A program uses the copy of this session, close it and try again: {} ({e})": "Un programme utilise la copie de cette session, fermez-le et réessayez : {} ({e})",
+  "Git gave an unexpected answer.": "Git a donné une réponse inattendue."
 }

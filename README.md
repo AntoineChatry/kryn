@@ -19,6 +19,8 @@ Open source, local-first desktop application to run and orchestrate AI agents
 >   confirmation. The agent can look at the changes and propose a commit, always confirmed by you;
 > - agents: six presets (Planner, Coder, Reviewer, Debugger, Researcher, Tester) that you can change, and
 >   your own, each with its instructions, the tools it may use and, if you want, its model;
+> - a session can work in its own copy of the project (Git worktree, its own branch). Only there, the
+>   Autonomous level lets it change files without asking; commands still ask, except those you allowed;
 > - interface in English and French.
 >
 > OpenRouter, DeepSeek, DeepInfra and Refuseless can be set up with your own API key (not tried with a real key yet).

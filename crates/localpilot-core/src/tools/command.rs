@@ -172,6 +172,10 @@ impl RunCommand {
         if special || is_critical(&self.argv) { Risk::Critical } else { Risk::Execute }
     }
 
+    pub fn at_root(&self) -> bool {
+        self.cwd.rel.as_os_str().is_empty()
+    }
+
     /// Everything that identifies the command, shown to the user and compared when they
     /// agreed for the session.
     pub fn target(&self) -> String {

@@ -17,7 +17,7 @@ use crate::diff::{file_diff, FileDiff};
 use crate::error::{CoreError, Result};
 use crate::llm::chat::ToolCall;
 use crate::paths::display_rel;
-use crate::permissions::{decide, effective_risk, Decision, PermissionLevel, ProjectPolicy, Risk, Target};
+use crate::permissions::{allow_command, decide, effective_risk, Decision, PermissionLevel, ProjectPolicy, Risk, Target};
 use crate::sessions::{message, Message};
 use crate::sensitive::{is_env_file, is_sensitive};
 use crate::storage::Db;
@@ -30,6 +30,9 @@ pub enum Answer {
     Once,
     /// This tool on this target with this server, until the end of the session.
     Session,
+    /// Same, and this command without asking at the Autonomous level, in every session of
+    /// the project.
+    Project,
     /// This call, with the values hidden (environment files).
     Masked,
     Deny,
@@ -43,6 +46,8 @@ struct Pending {
     maskable: bool,
     /// Only reading and ordinary commands can be allowed for the whole session.
     rememberable: bool,
+    /// Ordinary commands of an Autonomous session.
+    for_project: bool,
     /// Change of a secret file, only kept here.
     secret_diff: Option<FileDiff>,
 }
@@ -68,7 +73,13 @@ impl Confirmations {
         let mut pending = self.lock()?;
         let gone = || CoreError::NotFound("This request no longer waits for an answer.".into());
         let p = pending.get(&call_id).ok_or_else(gone)?;
-        if (answer == Answer::Masked && !p.maskable) || (answer == Answer::Session && !p.rememberable) {
+        let possible = match answer {
+            Answer::Masked => p.maskable,
+            Answer::Session => p.rememberable,
+            Answer::Project => p.for_project,
+            Answer::Once | Answer::Deny => true,
+        };
+        if !possible {
             return Err(CoreError::InvalidInput("This choice is not possible for this action.".into()));
         }
         let p = pending.remove(&call_id).ok_or_else(gone)?;
@@ -102,32 +113,40 @@ fn kept_change(db: &Db, call_id: i64) -> Result<(String, Option<String>, String)
 /// Undoes an accepted change, if the file is still as the change left it. The model is told
 /// at the next message (`sessions::build_context`). Returns the message of the call.
 pub fn undo(db: &Db, call_id: i64) -> Result<Message> {
-    let (call, root, running, later) = {
+    let (call, project, session, copy, running, later) = {
         let conn = db.conn()?;
         let call = conn
             .query_row(&format!("SELECT {COLUMNS} FROM tool_calls WHERE id = ?1"), [call_id], from_row)
             .optional()?
             .filter(|c| c.undoable)
             .ok_or_else(|| CoreError::NotFound("This change cannot be undone.".into()))?;
-        let (project, root, running): (i64, String, bool) = conn.query_row(
-            "SELECT p.id, p.path, EXISTS (SELECT 1 FROM sessions WHERE project_id = p.id AND status = 'running')
-             FROM tool_calls c JOIN sessions s ON s.id = c.session_id JOIN projects p ON p.id = s.project_id
-             WHERE c.id = ?1",
+        let (project, session, copy): (i64, i64, bool) = conn.query_row(
+            "SELECT s.project_id, s.id, s.worktree IS NOT NULL
+             FROM tool_calls c JOIN sessions s ON s.id = c.session_id WHERE c.id = ?1",
             [call_id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
-        // The content is not enough to know: a later change may have given back the same one.
-        let later: bool = conn.query_row(
-            "SELECT EXISTS (
-                 SELECT 1 FROM file_changes f JOIN tool_calls c ON c.id = f.tool_call_id
-                 JOIN sessions s ON s.id = c.session_id
-                 WHERE s.project_id = ?1 AND c.id > ?2 AND f.undone_at IS NULL
-                   AND (c.status = 'done' OR (c.status = 'interrupted' AND c.started_at IS NOT NULL))
-                   AND f.path = (SELECT path FROM file_changes WHERE tool_call_id = ?2) COLLATE NOCASE)",
-            (project, call_id),
+        // The sessions that work in the same folder: this one, or those without a copy.
+        let same_folder = "s.project_id = ?1 AND CASE WHEN ?2 THEN s.id = ?3 ELSE s.worktree IS NULL END";
+        let running: bool = conn.query_row(
+            &format!("SELECT EXISTS (SELECT 1 FROM sessions s WHERE {same_folder} AND s.status = 'running')"),
+            (project, copy, session),
             |r| r.get(0),
         )?;
-        (call, root, running, later)
+        // The content is not enough to know: a later change may have given back the same one.
+        let later: bool = conn.query_row(
+            &format!(
+                "SELECT EXISTS (
+                 SELECT 1 FROM file_changes f JOIN tool_calls c ON c.id = f.tool_call_id
+                 JOIN sessions s ON s.id = c.session_id
+                 WHERE {same_folder} AND c.id > ?4 AND f.undone_at IS NULL
+                   AND (c.status = 'done' OR (c.status = 'interrupted' AND c.started_at IS NOT NULL))
+                   AND f.path = (SELECT path FROM file_changes WHERE tool_call_id = ?4) COLLATE NOCASE)"
+            ),
+            (project, copy, session, call_id),
+            |r| r.get(0),
+        )?;
+        (call, project, session, copy, running, later)
     };
     // A model would go on with a file that is no longer what it was told.
     if running {
@@ -136,7 +155,8 @@ pub fn undo(db: &Db, call_id: i64) -> Result<Message> {
         ));
     }
     let (path, before, after) = kept_change(db, call_id)?;
-    if later || !tools::write::undo(Path::new(&root), &path, before.as_deref(), &after)? {
+    let root = crate::sessions::folder(db, project, copy.then_some(session))?;
+    if later || !tools::write::undo(&root, &path, before.as_deref(), &after)? {
         return Err(CoreError::InvalidInput(format!(
             "“{path}” has changed since: nothing was undone. Undo the later changes of this file first, or use Git or an editor."
         )));
@@ -155,7 +175,7 @@ pub(crate) struct Runner<'a> {
     pub level: PermissionLevel,
     /// Tools of the agent, `None` for all of them.
     pub allowed: Option<&'a [String]>,
-    pub policy: ProjectPolicy,
+    pub project_id: i64,
     pub confirmations: &'a Confirmations,
     pub cancel: &'a CancellationToken,
     /// Output so far of the command of a call.
@@ -403,13 +423,15 @@ pub(crate) async fn run(
     changed: &(dyn Fn(bool) -> Result<()> + Send + Sync),
 ) -> Result<()> {
     let db = cx.db;
+    // Read for each call: the user may have just allowed a command.
+    let policy = ProjectPolicy::load(db, cx.project_id, cx.root)?;
     db.conn()?.execute("UPDATE tool_calls SET destination = ?1 WHERE id = ?2", (cx.destination, call.id))?;
     // Before looking at the files: the answer must not depend on their content.
     let refusal = |spec: &tools::ToolSpec| {
         if !tools::is_allowed(cx.allowed, spec.name) {
             return Some(format!("The agent of this session does not have the tool {}.", spec.name));
         }
-        match decide(cx.level, &cx.policy, spec.risk, Target::Other) {
+        match decide(cx.level, &policy, spec.risk, Target::Other) {
             Decision::Deny { reason } if spec.risk != Risk::Read => Some(reason),
             _ => None,
         }
@@ -442,12 +464,12 @@ pub(crate) async fn run(
 
     let action = prepared.action;
     let target = action.target();
-    let risk = effective_risk(prepared.risk, target);
+    let risk = effective_risk(&policy, prepared.risk, target);
     let target_name = match target {
         Target::Path(p) | Target::Secret(p) => Some(display_rel(p)),
         _ => action.description(),
     };
-    let decision = decide(cx.level, &cx.policy, prepared.risk, target);
+    let decision = decide(cx.level, &policy, prepared.risk, target);
     db.conn()?.execute(
         "UPDATE tool_calls SET risk = ?1, target = ?2 WHERE id = ?3",
         (risk.as_str(), &target_name, call.id),
@@ -481,6 +503,7 @@ pub(crate) async fn run(
                     sender,
                     maskable: action.maskable(),
                     rememberable,
+                    for_project: cx.level == PermissionLevel::Autonomous && rememberable && action.command().is_some_and(|c| c.at_root()),
                     secret_diff,
                 };
                 cx.confirmations.lock()?.insert(call.id, pending);
@@ -506,9 +529,14 @@ pub(crate) async fn run(
     if cx.cancel.is_cancelled() {
         return Ok(());
     }
+    if answer == Some(Answer::Project)
+        && let Some(c) = action.command()
+    {
+        allow_command(db, cx.project_id, &c.argv)?;
+    }
     let scope = match answer {
         Some(Answer::Once) => Some("once"),
-        Some(Answer::Session) => Some("session"),
+        Some(Answer::Session | Answer::Project) => Some("session"),
         Some(Answer::Masked) => Some("masked"),
         Some(Answer::Deny) | None => None,
     };

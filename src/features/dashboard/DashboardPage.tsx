@@ -22,6 +22,7 @@ function ActiveSessions() {
   const [now, setNow] = useState(Date.now());
   const tick = useSessions((s) => s.statusTick);
   const projects = useProjects((s) => s.projects);
+  const queued = useSessions((s) => s.queued);
   const openProject = useProjects((s) => s.open);
   const setView = useUi((s) => s.setView);
 
@@ -74,9 +75,9 @@ function ActiveSessions() {
                 </td>
                 <td className="truncate px-3 py-1.5">{projects.find((p) => p.id === s.projectId)?.name ?? "?"}</td>
                 <td className="px-3 py-1.5">
-                  <span className={cn("inline-flex items-center gap-1.5", s.awaiting ? "text-warn" : "text-ok")}>
+                  <span className={cn("inline-flex items-center gap-1.5", s.awaiting ? "text-warn" : queued.has(s.id) ? "text-muted-foreground" : "text-ok")}>
                     <span className="size-1.5 animate-pulse rounded-full bg-current" />{" "}
-                    {s.awaiting ? t("dashboard.toConfirm") : t("dashboard.generating")}
+                    {s.awaiting ? t("dashboard.toConfirm") : queued.has(s.id) ? t("sessions.queued") : t("dashboard.generating")}
                   </span>
                 </td>
                 <td className="px-3 py-1.5 font-mono" title={t("dashboard.durationHint")}>

@@ -17,19 +17,20 @@ pub async fn providers_upsert(
     state: State<'_, AppState>,
     input: ProviderInput,
 ) -> Result<ProviderConfig> {
-    let saved = with_storage(&state, move |s| {
-        let key = match input.id {
-            Some(id) => providers::get(&s.config, id)?.secret_ref,
-            None => None,
-        };
+    let (before, saved) = with_storage(&state, move |s| {
+        let before = input.id.map(|id| providers::get(&s.config, id)).transpose()?;
         let saved = providers::upsert(&s.config, &input)?;
-        if let Some(r) = key.filter(|_| !saved.has_secret) {
-            secrets::delete(&r)?;
+        if let Some(r) = before.as_ref().and_then(|p| p.secret_ref.as_ref()).filter(|_| !saved.has_secret) {
+            secrets::delete(r)?;
         }
-        Ok(saved)
+        Ok((before, saved))
     })
     .await?;
+    if before.is_some_and(|b| !saved.enabled || (b.kind, &b.base_url) != (saved.kind, &saved.base_url)) {
+        state.slots.provider_changed(saved.id);
+    }
     state.remote_runtime()?.forget();
+    state.slots.set_limit(saved.id, saved.parallel());
     Ok(saved)
 }
 
@@ -43,7 +44,9 @@ pub async fn providers_delete(state: State<'_, AppState>, id: i64) -> Result<()>
         }
         Ok(())
     })
-    .await
+    .await?;
+    state.slots.provider_changed(id);
+    Ok(())
 }
 
 /// Stores (`Some`) or removes (`None`) the API key. The key is never sent back.
@@ -69,6 +72,7 @@ pub async fn providers_set_secret(
     })
     .await?;
     state.remote_runtime()?.forget();
+    state.slots.provider_changed(id);
     Ok(saved)
 }
 

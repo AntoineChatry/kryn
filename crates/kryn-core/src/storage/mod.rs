@@ -26,6 +26,7 @@ pub const CONFIG_MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/config/0002_providers.sql"),
     include_str!("../../migrations/config/0003_model_params.sql"),
     include_str!("../../migrations/config/0004_agents.sql"),
+    include_str!("../../migrations/config/0005_max_parallel.sql"),
 ];
 pub const DATA_MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/data/0001_init.sql"),

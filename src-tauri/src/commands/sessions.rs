@@ -222,7 +222,7 @@ pub async fn sessions_send(
     text: String,
     attachments: Vec<String>,
 ) -> Result<()> {
-    let (project, ep, params, atts) = with_storage(&state, move |s| {
+    let (project, ep, params, atts, provider) = with_storage(&state, move |s| {
         let session = sessions::get(&s.data, id)?;
         let project = projects::get(&s.data, session.project_id)?;
         let cfg = providers::get(&s.config, session.provider_id).map_err(|_| {
@@ -243,7 +243,7 @@ pub async fn sessions_send(
             .map(|p| sessions::read_attachment(&PathBuf::from(p)))
             .collect::<Result<Vec<_>>>()?;
         let params = model_params::get(&s.config, session.provider_id, &session.model)?;
-        Ok((project, Endpoint::new(&cfg, key), params, atts))
+        Ok((project, Endpoint::new(&cfg, key), params, atts, cfg))
     })
     .await?;
 
@@ -259,13 +259,15 @@ pub async fn sessions_send(
     let storage = state.storage()?;
     let http = state.http.clone();
     let confirmations = state.confirmations.clone();
+    let slots = state.slots.clone();
+    slots.set_limit(provider.id, provider.parallel());
     tauri::async_runtime::spawn(async move {
         let emit_app = app.clone();
         let emit = move |ev: SessionEvent| {
             let _ = emit_app.emit(SESSION_EVENT, ev);
         };
         let res = sessions::run_turn(
-            &storage.data, &http, &ep, &params, &project, id, &text, atts, &confirmations, &token, &emit,
+            &storage.data, &http, &ep, &params, &project, id, &text, atts, &confirmations, &slots, &token, &emit,
         )
         .await;
         if let Err(e) = res {

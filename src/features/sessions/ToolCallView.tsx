@@ -6,7 +6,7 @@ import { t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
 import { Rich } from "@/i18n/Rich";
 import { formatElapsed } from "@/lib/format";
-import { errorMessage, ipc, type ToolAnswer, type ToolCall } from "@/lib/ipc";
+import { errorMessage, ipc, type Session, type ToolAnswer, type ToolCall } from "@/lib/ipc";
 import { commandLine, exitCode, isChange, isCommand, parseCommand, parseCommit, summarizeArgs, visibleText } from "@/lib/tool-calls";
 import { FileChanges, FileName } from "@/features/git/files";
 import { useSessions } from "@/stores/sessions";
@@ -23,9 +23,6 @@ export const TOOL_TONE: Record<ToolCall["status"], StatusTone> = {
   cancelled: "paused",
   interrupted: "warn",
 };
-
-/** The session shown, that of every call displayed. */
-const useSession = () => useSessions((s) => s.sessions.find((x) => x.id === s.selectedId));
 
 function useAnswer(call: ToolCall) {
   const [busy, setBusy] = useState(false);
@@ -103,14 +100,13 @@ function ChangeConfirmation({ call }: { call: ToolCall }) {
 }
 
 /** The question asked before running a command. */
-function CommandConfirmation({ call }: { call: ToolCall }) {
+function CommandConfirmation({ call, session }: { call: ToolCall; session: Session }) {
   const { busy, error, answer } = useAnswer(call);
   const [note, setNote] = useState("");
   const [ready, setReady] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const command = parseCommand(call);
   const critical = call.risk === "critical";
-  const session = useSession();
 
   useEffect(() => {
     box.current?.scrollIntoView({ block: "nearest" });
@@ -127,13 +123,13 @@ function CommandConfirmation({ call }: { call: ToolCall }) {
         {t("tools.commandQuestion")}
       </div>
       {critical && <p className="text-warn">{t("tools.commandCritical")}</p>}
-      {!critical && session?.permissionLevel === "autonomous" && <p className="text-warn">{t("tools.commandAutonomous")}</p>}
+      {!critical && session.permissionLevel === "autonomous" && <p className="text-warn">{t("tools.commandAutonomous")}</p>}
       <p className="text-muted-foreground">{t("tools.commandConsequence", { destination: call.destination ?? "?" })}</p>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
         <dt>{t("tools.commandProgram")}</dt>
         <dd className="font-mono break-all select-text">{visibleText(command.program)}</dd>
         <dt>{t("tools.commandFolder")}</dt>
-        <dd className="font-mono break-all select-text">{command.cwd === "." ? (session?.worktree?.path ?? t("tools.projectRoot")) : visibleText(command.cwd)}</dd>
+        <dd className="font-mono break-all select-text">{command.cwd === "." ? (session.worktree?.path ?? t("tools.projectRoot")) : visibleText(command.cwd)}</dd>
         <dt>{t("tools.commandTimeout")}</dt>
         <dd>{formatElapsed(command.timeout * 1000)}</dd>
       </dl>
@@ -163,7 +159,7 @@ function CommandConfirmation({ call }: { call: ToolCall }) {
             {t("tools.allowCommandSession")}
           </Button>
         )}
-        {!critical && command.cwd === "." && session?.permissionLevel === "autonomous" && (
+        {!critical && command.cwd === "." && session.permissionLevel === "autonomous" && (
           <Button
             type="button"
             size="xs"
@@ -193,15 +189,14 @@ function CommandConfirmation({ call }: { call: ToolCall }) {
 }
 
 /** The question asked before a commit. */
-function CommitConfirmation({ call }: { call: ToolCall }) {
+function CommitConfirmation({ call, session }: { call: ToolCall; session: Session }) {
   const { busy, error, answer } = useAnswer(call);
   const [note, setNote] = useState("");
   const [ready, setReady] = useState(false);
   const [shown, setShown] = useState<string | null>(null);
-  const session = useSession();
   const place = useMemo(
-    () => session && { project: session.projectId, session: session.worktree ? session.id : null },
-    [session?.projectId, session?.id, session?.worktree === null],
+    () => ({ project: session.projectId, session: session.worktree ? session.id : null }),
+    [session.projectId, session.id, session.worktree === null],
   );
   const box = useRef<HTMLDivElement>(null);
   const commit = parseCommit(call);
@@ -242,7 +237,7 @@ function CommitConfirmation({ call }: { call: ToolCall }) {
             >
               <FileName file={f} />
             </button>
-            {shown === f.path && place && (
+            {shown === f.path && (
               <div className="flex max-h-96 flex-col">
                 <FileChanges place={place} file={f} commit={null} epoch={0} />
               </div>
@@ -319,14 +314,14 @@ function ReadConfirmation({ call }: { call: ToolCall }) {
   );
 }
 
-export function ToolCallView({ call }: { call: ToolCall }) {
+export function ToolCallView({ call, session }: { call: ToolCall; session: Session }) {
   const [open, setOpen] = useState(false);
   const change = isChange(call);
   const output = useSessions((s) => s.outputs[call.id]);
   if (call.status === "awaiting") {
     if (change) return <ChangeConfirmation call={call} />;
-    if (parseCommit(call)) return <CommitConfirmation call={call} />;
-    return isCommand(call) ? <CommandConfirmation call={call} /> : <ReadConfirmation call={call} />;
+    if (parseCommit(call)) return <CommitConfirmation call={call} session={session} />;
+    return isCommand(call) ? <CommandConfirmation call={call} session={session} /> : <ReadConfirmation call={call} />;
   }
   const command = parseCommand(call);
   const code = exitCode(call);
@@ -364,7 +359,7 @@ export function ToolCallView({ call }: { call: ToolCall }) {
           open && (
             <>
               <DiffView callId={call.id} />
-              <UndoChange call={call} />
+              <UndoChange call={call} session={session} />
             </>
           )
         ) : (

@@ -7,6 +7,7 @@ use rusqlite::{OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, Result};
+use crate::llm;
 use crate::storage::Db;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,7 +54,21 @@ pub struct ProviderConfig {
     pub has_secret: bool,
     pub enabled: bool,
     pub created_at: String,
+    /// Answers generated at the same time, if the user decided (see `parallel`).
+    pub max_parallel: Option<u32>,
 }
+
+impl ProviderConfig {
+    /// Answers generated at the same time. A local server shares one GPU between them:
+    /// one by one unless the user decides otherwise.
+    pub fn parallel(&self) -> u32 {
+        self.max_parallel.unwrap_or(if llm::is_local(&self.base_url) { LOCAL_PARALLEL } else { REMOTE_PARALLEL })
+    }
+}
+
+pub const LOCAL_PARALLEL: u32 = 1;
+pub const REMOTE_PARALLEL: u32 = 4;
+pub const MAX_PARALLEL: u32 = 32;
 
 /// Creation (`id` = None) or update of a provider.
 #[derive(Debug, Clone, Deserialize)]
@@ -64,9 +79,12 @@ pub struct ProviderInput {
     pub name: String,
     pub base_url: String,
     pub enabled: bool,
+    /// `None`: the default.
+    #[serde(default)]
+    pub max_parallel: Option<u32>,
 }
 
-const COLUMNS: &str = "id, kind, name, base_url, secret_ref, enabled, created_at";
+const COLUMNS: &str = "id, kind, name, base_url, secret_ref, enabled, created_at, max_parallel";
 
 fn from_row(r: &Row<'_>) -> rusqlite::Result<ProviderConfig> {
     let kind: String = r.get(1)?;
@@ -80,6 +98,7 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<ProviderConfig> {
         secret_ref,
         enabled: r.get::<_, i64>(5)? != 0,
         created_at: r.get(6)?,
+        max_parallel: r.get(7)?,
     })
 }
 
@@ -148,6 +167,11 @@ pub fn upsert(db: &Db, input: &ProviderInput) -> Result<ProviderConfig> {
         return Err(CoreError::InvalidInput("The name is required.".into()));
     }
     let base_url = normalize_base_url(&input.base_url)?;
+    if input.max_parallel.is_some_and(|n| !(1..=MAX_PARALLEL).contains(&n)) {
+        return Err(CoreError::InvalidInput(format!(
+            "The number of answers at the same time must be between 1 and {MAX_PARALLEL}."
+        )));
+    }
     let conn = db.conn()?;
 
     let clash: Option<i64> = conn
@@ -168,10 +192,10 @@ pub fn upsert(db: &Db, input: &ProviderInput) -> Result<ProviderConfig> {
     let row = match input.id {
         None => conn.query_row(
             &format!(
-                "INSERT INTO providers (kind, name, base_url, enabled) VALUES (?1, ?2, ?3, ?4)
+                "INSERT INTO providers (kind, name, base_url, enabled, max_parallel) VALUES (?1, ?2, ?3, ?4, ?5)
                  RETURNING {COLUMNS}"
             ),
-            (kind, name, &base_url, enabled),
+            (kind, name, &base_url, enabled, input.max_parallel),
             from_row,
         )?,
         Some(id) => {
@@ -182,11 +206,11 @@ pub fn upsert(db: &Db, input: &ProviderInput) -> Result<ProviderConfig> {
                 .ok_or_else(missing)?;
             conn.query_row(
                 &format!(
-                    "UPDATE providers SET kind = ?1, name = ?2, base_url = ?3, enabled = ?4,
+                    "UPDATE providers SET kind = ?1, name = ?2, base_url = ?3, enabled = ?4, max_parallel = ?7,
                             secret_ref = CASE WHEN ?6 THEN secret_ref END
                      WHERE id = ?5 RETURNING {COLUMNS}"
                 ),
-                (kind, name, &base_url, enabled, id, same_server(&current, &base_url)),
+                (kind, name, &base_url, enabled, id, same_server(&current, &base_url), input.max_parallel),
                 from_row,
             )
             .optional()?
@@ -234,6 +258,26 @@ mod tests {
             name: name.into(),
             base_url: url.into(),
             enabled: true,
+            max_parallel: None,
+        }
+    }
+
+    #[test]
+    fn answers_at_the_same_time() {
+        let (_t, st) = setup();
+        let mut i = input("x", "http://127.0.0.1:11434");
+        let local = upsert(&st.config, &i).unwrap();
+        assert_eq!((local.max_parallel, local.parallel()), (None, LOCAL_PARALLEL));
+        i.id = Some(local.id);
+        i.max_parallel = Some(3);
+        upsert(&st.config, &i).unwrap();
+        assert_eq!(get(&st.config, local.id).unwrap().parallel(), 3);
+        i.max_parallel = None;
+        i.base_url = "https://api.example.com/v1".into();
+        assert_eq!(upsert(&st.config, &i).unwrap().parallel(), REMOTE_PARALLEL);
+        for bad in [0, MAX_PARALLEL + 1] {
+            i.max_parallel = Some(bad);
+            assert_eq!(upsert(&st.config, &i).unwrap_err().code(), "invalid_input", "{bad}");
         }
     }
 

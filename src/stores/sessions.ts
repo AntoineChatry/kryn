@@ -4,6 +4,7 @@ import { errorMessage, ipc, type AttachmentMeta, type Message, type PermissionLe
 import { KEYS, settings } from "@/lib/settings";
 import { useAgents } from "./agents";
 import { applyDelta, upsertMessage } from "./session-messages";
+import { closePanel, openPanel } from "./session-panels";
 
 export interface LastModel {
   providerId: number;
@@ -15,19 +16,24 @@ interface SessionsState {
   projectId: number | null;
   sessions: Session[];
   selectedId: number | null;
+  /** Sessions shown side by side, the selected one included. */
+  panels: number[];
+  /** Running sessions that wait for their turn (see `Slots` in the backend). */
+  queued: ReadonlySet<number>;
   /** Messages by session id, loaded on demand. */
   messages: Record<number, Message[]>;
   /** Output of the commands in progress, by tool call id. */
   outputs: Record<number, string>;
-  /** Last error of an action or of a turn, shown above the composer. */
-  error: string | null;
+  /** Last error of an action or of a turn, shown above the composer of its session. */
+  error: { sessionId: number | null; text: string } | null;
   /** Incremented on every session status change, any project (Dashboard refresh). */
   statusTick: number;
 
   loadProject(projectId: number | null): Promise<void>;
   select(id: number | null): Promise<void>;
+  closePanel(id: number): void;
   create(providerId: number, model: string, agentId: number | null, ownCopy: boolean): Promise<Session | null>;
-  send(text: string, attachments: AttachmentMeta[]): Promise<boolean>;
+  send(id: number, text: string, attachments: AttachmentMeta[]): Promise<boolean>;
   cancel(id: number): Promise<void>;
   /** `loseChanges`: what is not committed in its copy of the project. */
   remove(id: number, loseChanges: boolean): Promise<void>;
@@ -35,11 +41,19 @@ interface SessionsState {
   setModel(id: number, providerId: number, model: string): Promise<void>;
   setPermissionLevel(id: number, level: PermissionLevel): Promise<void>;
   apply(ev: SessionEvent): void;
-  clearError(): void;
+  clearError(sessionId: number): void;
 }
 
 export const useSessions = create<SessionsState>((set, get) => {
-  const fail = (e: unknown) => set({ error: errorMessage(e) });
+  const fail = (e: unknown, sessionId: number | null = null) => set({ error: { sessionId, text: errorMessage(e) } });
+
+  const setQueued = (id: number, waits: boolean) => {
+    if (get().queued.has(id) === waits) return;
+    const queued = new Set(get().queued);
+    if (waits) queued.add(id);
+    else queued.delete(id);
+    set({ queued });
+  };
 
   const reloadList = async () => {
     const pid = get().projectId;
@@ -57,6 +71,8 @@ export const useSessions = create<SessionsState>((set, get) => {
     projectId: null,
     sessions: [],
     selectedId: null,
+    panels: [],
+    queued: new Set(),
     messages: {},
     outputs: {},
     error: null,
@@ -64,7 +80,7 @@ export const useSessions = create<SessionsState>((set, get) => {
 
     async loadProject(projectId) {
       if (projectId === get().projectId && get().sessions.length > 0) return;
-      set({ projectId, sessions: [], selectedId: null, error: null });
+      set({ projectId, sessions: [], selectedId: null, panels: [], error: null });
       if (projectId === null) return;
       try {
         const sessions = await ipc.sessionsList(projectId);
@@ -77,14 +93,24 @@ export const useSessions = create<SessionsState>((set, get) => {
     },
 
     async select(id) {
-      set({ selectedId: id, error: null });
+      set((s) => ({
+        selectedId: id,
+        panels: id === null ? s.panels : openPanel(s.panels, id, s.selectedId),
+        error: s.error?.sessionId == null ? null : s.error,
+      }));
       if (id !== null && !get().messages[id]) {
         try {
           await reloadMessages(id);
         } catch (e) {
-          fail(e);
+          fail(e, id);
         }
       }
+    },
+
+    closePanel(id) {
+      const { panels, next } = closePanel(get().panels, id);
+      set({ panels });
+      if (get().selectedId === id) void get().select(next);
     },
 
     async create(providerId, model, agentId, ownCopy) {
@@ -105,15 +131,13 @@ export const useSessions = create<SessionsState>((set, get) => {
       }
     },
 
-    async send(text, attachments) {
-      const id = get().selectedId;
-      if (id === null) return false;
+    async send(id, text, attachments) {
       try {
-        set({ error: null });
+        get().clearError(id);
         await ipc.sessionsSend(id, text, attachments.map((a) => a.path));
         return true;
       } catch (e) {
-        fail(e);
+        fail(e, id);
         return false;
       }
     },
@@ -122,7 +146,7 @@ export const useSessions = create<SessionsState>((set, get) => {
       try {
         await ipc.sessionsCancel(id);
       } catch (e) {
-        fail(e);
+        fail(e, id);
       }
     },
 
@@ -131,9 +155,9 @@ export const useSessions = create<SessionsState>((set, get) => {
         await ipc.sessionsDelete(id, loseChanges);
         set((s) => {
           const { [id]: _gone, ...messages } = s.messages;
-          return { sessions: s.sessions.filter((x) => x.id !== id), messages };
+          return { sessions: s.sessions.filter((x) => x.id !== id), messages, panels: s.panels.filter((x) => x !== id) };
         });
-        if (get().selectedId === id) await get().select(get().sessions[0]?.id ?? null);
+        if (get().selectedId === id) await get().select(get().panels[0] ?? get().sessions[0]?.id ?? null);
       } catch (e) {
         fail(e);
       }
@@ -144,7 +168,7 @@ export const useSessions = create<SessionsState>((set, get) => {
         const s = await ipc.sessionsRename(id, title);
         set((st) => ({ sessions: st.sessions.map((x) => (x.id === id ? s : x)) }));
       } catch (e) {
-        fail(e);
+        fail(e, id);
       }
     },
 
@@ -154,7 +178,7 @@ export const useSessions = create<SessionsState>((set, get) => {
         settings.set(KEYS.lastModel, { providerId, model } satisfies LastModel);
         set((st) => ({ sessions: st.sessions.map((x) => (x.id === id ? s : x)) }));
       } catch (e) {
-        fail(e);
+        fail(e, id);
       }
     },
 
@@ -163,7 +187,7 @@ export const useSessions = create<SessionsState>((set, get) => {
         const s = await ipc.sessionsSetPermissionLevel(id, level);
         set((st) => ({ sessions: st.sessions.map((x) => (x.id === id ? s : x)) }));
       } catch (e) {
-        fail(e);
+        fail(e, id);
       }
     },
 
@@ -187,7 +211,11 @@ export const useSessions = create<SessionsState>((set, get) => {
           else void reloadMessages(ev.sessionId).catch(fail);
           break;
         }
+        case "queued":
+          setQueued(ev.sessionId, ev.queued);
+          break;
         case "status":
+          if (ev.status !== "running") setQueued(ev.sessionId, false);
           set((s) => ({
             statusTick: s.statusTick + 1,
             sessions: s.sessions.map((x) => (x.id === ev.sessionId ? { ...x, status: ev.status } : x)),
@@ -196,13 +224,14 @@ export const useSessions = create<SessionsState>((set, get) => {
           void reloadList().catch(fail);
           break;
         case "failed":
-          set({ error: translateMessage(ev.error) });
+          setQueued(ev.sessionId, false);
+          set({ error: { sessionId: ev.sessionId, text: translateMessage(ev.error) } });
           void reloadList().catch(fail);
           if (msgs) void reloadMessages(ev.sessionId).catch(fail);
           break;
       }
     },
 
-    clearError: () => set({ error: null }),
+    clearError: (id) => set((s) => ({ error: s.error && (s.error.sessionId ?? id) === id ? null : s.error })),
   };
 });

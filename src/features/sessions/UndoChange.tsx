@@ -11,22 +11,21 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { t } from "@/i18n";
-import { errorMessage, ipc, type ToolCall } from "@/lib/ipc";
+import { errorMessage, ipc, type Session, type ToolCall } from "@/lib/ipc";
 import { visibleText } from "@/lib/tool-calls";
 import { useProjects } from "@/stores/projects";
 import { useSessions } from "@/stores/sessions";
 
 /** Puts back the file as it was before an accepted change. */
-export function UndoChange({ call }: { call: ToolCall }) {
-  const session = useSessions((s) => s.sessions.find((x) => x.id === s.selectedId));
+export function UndoChange({ call, session }: { call: ToolCall; session: Session }) {
   // Only the sessions that work in the same folder.
   const running = useSessions((s) =>
-    s.sessions.some((x) => x.status === "running" && (session?.worktree ? x.id === session.id : !x.worktree)),
+    s.sessions.some((x) => x.status === "running" && (session.worktree ? x.id === session.id : !x.worktree)),
   );
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  if (!call.undoable || !session) return null;
+  if (!call.undoable) return null;
 
   const undo = async () => {
     setBusy(true);

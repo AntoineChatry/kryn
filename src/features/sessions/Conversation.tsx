@@ -1,4 +1,4 @@
-import { Brain, Download, FileText, Paperclip, Pencil, Send, Square, SquareTerminal, X } from "lucide-react";
+import { Brain, Download, FileText, Maximize2, Paperclip, Pencil, Send, Square, SquareTerminal, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,7 @@ import { agentName, AgentTile } from "@/features/agents/identity";
 import { formatNumber, formatTime, t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
 import { formatBytes, sessionTitle } from "@/lib/format";
-import { errorMessage, ipc, type AttachmentMeta, type ExportFormat, type Message, type Session, type PermissionLevel, type SessionAgent } from "@/lib/ipc";
+import { errorMessage, ipc, type AttachmentMeta, type ExportFormat, type Message, type Session, type PermissionLevel } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
 import { useAgents } from "@/stores/agents";
 import { useCurrentProject } from "@/stores/projects";
@@ -33,10 +33,12 @@ const SESSION_TONE: Record<Session["status"], StatusTone> = {
 };
 
 /** What to show for a session: waiting for the user wins over "running". */
-export const sessionStatus = (s: Session): { tone: StatusTone; label: string } =>
-  s.awaiting
-    ? { tone: "warn", label: t("sessions.awaiting") }
-    : { tone: SESSION_TONE[s.status], label: t(`sessions.status.${s.status}`) };
+export function useSessionStatus(s: Session): { tone: StatusTone; label: string; title?: string } {
+  const queued = useSessions((x) => x.queued.has(s.id));
+  if (s.awaiting) return { tone: "warn", label: t("sessions.awaiting") };
+  if (queued) return { tone: "idle", label: t("sessions.queued"), title: t("sessions.queuedHint") };
+  return { tone: SESSION_TONE[s.status], label: t(`sessions.status.${s.status}`) };
+}
 
 export function formatMs(ms: number | null): string {
   if (ms === null) return "—";
@@ -80,7 +82,7 @@ function AttachmentChips({ items, onRemove }: { items: AttachmentMeta[]; onRemov
   );
 }
 
-function MessageView({ m, agent }: { m: Message; agent: SessionAgent | null }) {
+function MessageView({ m, session }: { m: Message; session: Session }) {
   if (m.role === "user") {
     return (
       <div className="flex flex-col gap-1.5 rounded-lg bg-accent/40 px-3 py-2">
@@ -96,7 +98,7 @@ function MessageView({ m, agent }: { m: Message; agent: SessionAgent | null }) {
   return (
     <div className="flex flex-col gap-1 px-3 py-1">
       <div className="text-[11px] font-medium text-muted-foreground">
-        <span className="uppercase">{agentName(agent)}</span> · {formatTime(m.createdAt)}
+        <span className="uppercase">{agentName(session.agent)}</span> · {formatTime(m.createdAt)}
         {m.model && <span className="font-normal"> · {m.model}</span>}
         {m.providerName && <span className="font-normal"> ({m.providerName})</span>}
       </div>
@@ -114,7 +116,7 @@ function MessageView({ m, agent }: { m: Message; agent: SessionAgent | null }) {
         live && <div className="text-muted-foreground">{t("chat.waiting")}</div>
       )}
       {m.toolCalls.map((c) => (
-        <ToolCallView key={c.id} call={c} />
+        <ToolCallView key={c.id} call={c} session={session} />
       ))}
       {m.status === "done" && !m.content && m.toolCalls.length === 0 && (
         <div className="text-xs text-muted-foreground">{t("chat.emptyAnswer")}</div>
@@ -134,13 +136,18 @@ function MessageView({ m, agent }: { m: Message; agent: SessionAgent | null }) {
   );
 }
 
-function Composer({ session }: { session: Session }) {
+/** Messages not sent yet, by session: kept while another view is shown. */
+const drafts = new Map<number, { text: string; attachments: AttachmentMeta[] }>();
+
+function Composer({ session, compact }: { session: Session; compact: boolean }) {
   const project = useCurrentProject();
   const { send, cancel, setPermissionLevel } = useSessions();
-  const [text, setText] = useState("");
-  const [attachments, setAttachments] = useState<AttachmentMeta[]>([]);
+  const [text, setText] = useState(() => drafts.get(session.id)?.text ?? "");
+  const [attachments, setAttachments] = useState(() => drafts.get(session.id)?.attachments ?? []);
+  useEffect(() => void drafts.set(session.id, { text, attachments }), [session.id, text, attachments]);
   const [notice, setNotice] = useState<string | null>(null);
   const ref = useRef<HTMLTextAreaElement>(null);
+  const selected = useSessions((s) => s.selectedId === session.id);
   const running = session.status === "running";
   const tools = useSupportsTools(session.providerId, session.model) && session.agent?.tools.length !== 0;
   const catalogue = useAgents((s) => s.tools);
@@ -149,12 +156,14 @@ function Composer({ session }: { session: Session }) {
     !session.agent || catalogue.some((x) => x.risk !== "read" && session.agent?.tools.includes(x.name));
 
   useEffect(() => {
-    ref.current?.focus();
-  }, [session.id]);
+    // Not if the user is already typing elsewhere in this conversation.
+    const here = ref.current?.closest("[data-conversation]")?.contains(document.activeElement);
+    if (selected && !here) ref.current?.focus();
+  }, [selected]);
 
   const submit = async () => {
     if (running || (!text.trim() && attachments.length === 0)) return;
-    if (await send(text, attachments)) {
+    if (await send(session.id, text, attachments)) {
       setText("");
       setAttachments([]);
       setNotice(null);
@@ -172,7 +181,7 @@ function Composer({ session }: { session: Session }) {
   };
 
   return (
-    <div className="border-t border-border p-3">
+    <div className={cn("border-t border-border", compact ? "p-2" : "p-3")}>
       {notice && <p className="mb-2 text-xs whitespace-pre-wrap text-warn select-text">{notice}</p>}
       <div className="rounded-lg border border-input bg-input/20 focus-within:border-ring">
         {attachments.length > 0 && (
@@ -183,8 +192,9 @@ function Composer({ session }: { session: Session }) {
         <textarea
           ref={ref}
           value={text}
-          rows={3}
-          placeholder={t("chat.placeholder")}
+          rows={compact ? 1 : 3}
+          placeholder={t(compact ? "chat.placeholderShort" : "chat.placeholder")}
+          title={compact ? t("chat.placeholder") : undefined}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -192,7 +202,7 @@ function Composer({ session }: { session: Session }) {
               void submit();
             }
           }}
-          className="block max-h-60 min-h-16 w-full resize-y bg-transparent px-3 py-2 outline-none select-text placeholder:text-muted-foreground"
+          className={cn("block max-h-60 w-full resize-y bg-transparent px-3 py-2 outline-none select-text placeholder:text-muted-foreground", compact ? "min-h-9" : "min-h-16")}
         />
         <div className="flex flex-wrap items-center gap-2 px-2 pb-2">
           <Button type="button" size="sm" variant="ghost" onClick={attach} title={t("chat.attachHint")}>
@@ -305,18 +315,22 @@ function ExportMenu({ session, onDone }: { session: Session; onDone(ok: boolean,
   );
 }
 
-export function Conversation({ session }: { session: Session }) {
+/** `panel`: shown next to other sessions, with less around it. */
+export function Conversation({ session, panel }: { session: Session; panel?: { onEnlarge(): void; onClose(): void } }) {
   const hasCommands = useCommands(session.id).length > 0;
   const terminals = useTerminals();
   const commandsShown = terminals.open && terminals.active === AGENT_TAB;
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const messages = useSessions((s) => s.messages[session.id]);
-  const error = useSessions((s) => s.error);
+  const selected = useSessions((s) => s.selectedId === session.id);
+  const select = useSessions((s) => s.select);
+  // An error without a session is shown once, in the selected one.
+  const error = useSessions((s) => (s.error && (s.error.sessionId ?? s.selectedId) === session.id ? s.error.text : null));
   const clearError = useSessions((s) => s.clearError);
   const setModel = useSessions((s) => s.setModel);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
-  const status = sessionStatus(session);
+  const status = useSessionStatus(session);
 
   // Follow the answer while the user is at the bottom; leave them alone if they scrolled up.
   useLayoutEffect(() => {
@@ -325,38 +339,55 @@ export function Conversation({ session }: { session: Session }) {
   }, [messages]);
 
   return (
-    <div className="flex h-full min-w-0 flex-col">
+    <div
+      data-conversation
+      // Not on mouse down: the layout may move with the selection, and the click would miss its button.
+      onClick={() => !selected && void select(session.id)}
+      onFocus={(e) => !selected && e.target.matches(":focus-visible") && void select(session.id)}
+      className={cn("flex h-full min-h-0 min-w-0 flex-col", panel && "bg-background", panel && selected && "shadow-[inset_0_2px_0_var(--color-primary)]")}
+    >
       <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-3 py-1.5">
         <Title session={session} />
         <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground" title={session.agent?.systemPrompt}>
           <AgentTile role={session.agent?.role ?? null} className="size-5 rounded" />
-          {agentName(session.agent)}
+          {!panel && agentName(session.agent)}
         </span>
-        <StatusPill tone={status.tone} label={status.label} className="shrink-0" />
-        <div className="ml-auto flex min-w-0 items-center gap-2">
-          <span className="text-[11px] text-muted-foreground">{t("chat.model")}</span>
-          <ModelPicker
-            value={{ providerId: session.providerId, model: session.model }}
-            disabled={session.status === "running"}
-            onChange={(v) => setModel(session.id, v.providerId, v.model)}
-          />
-          {hasCommands && (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-pressed={commandsShown}
-              title={commandsShown ? t("terminal.hide") : t("terminal.show")}
-              className={cn(commandsShown && "text-primary")}
-              onClick={() => {
-                terminals.select(AGENT_TAB);
-                terminals.setOpen(!commandsShown);
-              }}
-            >
-              <SquareTerminal />
+        <StatusPill {...status} className="shrink-0" />
+        {panel ? (
+          <div className="ml-auto flex shrink-0 items-center">
+            <Button size="icon-sm" variant="ghost" title={t("sessions.enlarge")} onClick={panel.onEnlarge}>
+              <Maximize2 />
             </Button>
-          )}
-          <ExportMenu session={session} onDone={(ok, text) => setNotice({ ok, text })} />
-        </div>
+            <Button size="icon-sm" variant="ghost" title={t("sessions.closePanel")} onClick={(e) => (e.stopPropagation(), panel.onClose())}>
+              <X />
+            </Button>
+          </div>
+        ) : (
+          <div className="ml-auto flex min-w-0 items-center gap-2">
+            <span className="text-[11px] text-muted-foreground">{t("chat.model")}</span>
+            <ModelPicker
+              value={{ providerId: session.providerId, model: session.model }}
+              disabled={session.status === "running"}
+              onChange={(v) => setModel(session.id, v.providerId, v.model)}
+            />
+            {hasCommands && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-pressed={commandsShown}
+                title={commandsShown ? t("terminal.hide") : t("terminal.show")}
+                className={cn(commandsShown && "text-primary")}
+                onClick={() => {
+                  terminals.select(AGENT_TAB);
+                  terminals.setOpen(!commandsShown);
+                }}
+              >
+                <SquareTerminal />
+              </Button>
+            )}
+            <ExportMenu session={session} onDone={(ok, text) => setNotice({ ok, text })} />
+          </div>
+        )}
       </div>
       {notice && (
         <div
@@ -386,18 +417,18 @@ export function Conversation({ session }: { session: Session }) {
               {t("chat.empty")}
             </p>
           )}
-          {messages?.map((m) => <MessageView key={m.id} m={m} agent={session.agent} />)}
+          {messages?.map((m) => <MessageView key={m.id} m={m} session={session} />)}
         </div>
       </div>
       {error && (
         <div className={cn("mx-3 mt-2 flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-destructive")}>
           <span className="flex-1 text-xs select-text">{error}</span>
-          <button type="button" onClick={clearError} title={t("common.close")}>
+          <button type="button" onClick={() => clearError(session.id)} title={t("common.close")}>
             <X className="size-4" />
           </button>
         </div>
       )}
-      <Composer session={session} />
+      <Composer session={session} compact={panel !== undefined} />
     </div>
   );
 }

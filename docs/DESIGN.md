@@ -390,6 +390,8 @@ Rules:
 
 ### 5.2 bis Grid of parallel sessions (MVP 3, from concept)
 
+Built in step 3.3 without the tabs at the bottom: the session list already shows every session and its state. The settings of a session (⚙) are in the inspector, which follows the selected panel.
+
 ```
 ├──────────┬──────────────────────────────┬──────────────────────────────┤
 │ Sessions │ [▣] Coder          ● running │ [▣] Tester       ● completed │
@@ -559,7 +561,7 @@ Points raised by impact analysis:
 - **3.1**: done (see ARCHITECTURE). Decisions: the agent is chosen when the session is created and does not change (the mock-up of §5.2 had a menu): another agent is another session, and each answer has a clear author; no generation parameters per agent, those of the model serve; presets can be changed, not deleted; "Assistant" stays as the choice without a role.
 - **3.2**: done (see ARCHITECTURE). Decisions: the copy is chosen when the session is created; Autonomous only in a copy, raised by the user session by session, never by an agent; the allowed commands are kept in `data.db`, not in a file of the project, which a cloned repository could bring; no automatic deletion of a copy.
 
-**MVP 3: multi-agent**: 3.1 agents CRUD + 6 presets (done); 3.2 worktrees per session (done); 3.3 parallel sessions + concurrency limit per provider; 3.4 plans and tasks (DAG, human approval); 3.5 Reviewer on worktree diffs, comparison per agent, confirmed merge.
+**MVP 3: multi-agent**: 3.1 agents CRUD + 6 presets (done); 3.2 worktrees per session (done); 3.3 parallel sessions + concurrency limit per provider (done); 3.4 plans and tasks (DAG, human approval); 3.5 Reviewer on worktree diffs, comparison per agent, confirmed merge.
 
 **MVP 4: extensibility**: 4.1 MCP stdio client (`rmcp`) with start, stop, exposed tools, activation per agent and Execute risk by default; 4.2 ACP client (paused, see §11); 4.3 routing by type of task, with visible switches; 4.4 OpenAI, Anthropic and Google connectors (official API key only); 4.5 monitoring (provider metrics, `sysinfo`, optional PDH GPU) and Logs screen.
 

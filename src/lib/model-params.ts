@@ -1,10 +1,10 @@
 import { t } from "@/i18n";
-import type { ModelParams, ProviderKind } from "@/lib/ipc";
+import { REASONING, type ModelParams, type ProviderKind, type Reasoning } from "@/lib/ipc";
 
 /** Form fields, as typed. Empty = server default. */
 export type ParamsForm = Record<keyof ModelParams, string>;
 
-type Field = Exclude<keyof ModelParams, "tools">;
+type Field = Exclude<keyof ModelParams, "tools" | "reasoning">;
 
 export const FIELDS: { key: Field; integer: boolean }[] = [
   { key: "temperature", integer: false },
@@ -19,6 +19,11 @@ export function fieldsFor(kind: ProviderKind) {
   return FIELDS.filter((f) => kind === "ollama" || f.key !== "numCtx");
 }
 
+/** Reasoning levels of a provider kind: Ollama refuses a request with "xhigh" (HTTP 400). */
+export function reasoningFor(kind: ProviderKind) {
+  return REASONING.filter((r) => kind !== "ollama" || r !== "xhigh");
+}
+
 export function toForm(p: ModelParams): ParamsForm {
   const s = (v: number | undefined) => (v === undefined ? "" : String(v));
   return {
@@ -28,6 +33,7 @@ export function toForm(p: ModelParams): ParamsForm {
     numCtx: s(p.numCtx),
     timeoutSecs: s(p.timeoutSecs),
     tools: p.tools === undefined ? "" : p.tools ? "on" : "off",
+    reasoning: p.reasoning ?? "",
   };
 }
 
@@ -46,5 +52,6 @@ export function fromForm(form: ParamsForm, kind: ProviderKind): { params: ModelP
     params[f.key] = n;
   }
   if (form.tools !== "") params.tools = form.tools === "on";
+  if (reasoningFor(kind).includes(form.reasoning as Reasoning)) params.reasoning = form.reasoning as Reasoning;
   return { params };
 }

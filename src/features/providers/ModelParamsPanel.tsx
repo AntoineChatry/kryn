@@ -5,8 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { t } from "@/i18n";
 import { formatContext } from "@/lib/format";
-import { errorMessage, ipc, type ModelInfo, type ProviderConfig } from "@/lib/ipc";
-import { fieldsFor, fromForm, type ParamsForm, toForm } from "@/lib/model-params";
+import { errorMessage, ipc, REASONING, type ModelInfo, type ProviderConfig } from "@/lib/ipc";
+import { fieldsFor, fromForm, reasoningFor, type ParamsForm, toForm } from "@/lib/model-params";
 import { useProviders } from "@/stores/providers";
 
 /** Generation parameters of one model (DESIGN §4.5, §5.5). */
@@ -88,6 +88,24 @@ export function ModelParamsPanel({ provider, model }: { provider: ProviderConfig
                 </span>
               </label>
             ))}
+            <label className="contents">
+              <span className="text-muted-foreground">{t("params.reasoning")}</span>
+              <select
+                name="reasoning"
+                value={form.reasoning}
+                onChange={(e) => setForm({ ...form, reasoning: e.target.value })}
+                className="h-7 rounded-md border border-input bg-input/30 px-2 text-xs outline-none focus-visible:border-ring"
+              >
+                <option value="">{t("params.serverValue")}</option>
+                {/* A level saved before the type of the provider changed stays visible. */}
+                {REASONING.filter((r) => reasoningFor(provider.kind).includes(r) || r === saved?.reasoning).map((r) => (
+                  <option key={r} value={r}>
+                    {t(`params.reasoningLevel.${r}`)}
+                  </option>
+                ))}
+              </select>
+              <span className="text-[11px] text-muted-foreground">{t("params.reasoningHint")}</span>
+            </label>
             <label className="contents">
               <span className="text-muted-foreground">{t("params.tools")}</span>
               <select

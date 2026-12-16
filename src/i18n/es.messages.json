@@ -26,6 +26,8 @@
   "Invalid address “{s}”: a full URL is expected, for example http://127.0.0.1:11434.": "Dirección no válida “{s}”: se espera una URL completa, por ejemplo http://127.0.0.1:11434.",
   "Invalid address “{s}”: an http:// or https:// URL is expected.": "Dirección no válida “{s}”: se espera una URL http:// o https://.",
   "Invalid address “{s}”: no parameters (?…) nor anchor (#…).": "Dirección no válida “{s}”: sin parámetros (?…) ni ancla (#…).",
+  "The provider “{}” was changed, turned off or deleted before this answer: nothing was sent to it. Send a message to go on.": "El proveedor “{}” se modificó, se desactivó o se eliminó antes de esta respuesta: no se le ha enviado nada. Envía un mensaje para continuar.",
+  "The number of answers at the same time must be between 1 and {MAX_PARALLEL}.": "El número de respuestas simultáneas debe estar entre 1 y {MAX_PARALLEL}.",
   "A provider is already named “{name}”.": "Ya hay un proveedor llamado “{name}”.",
   "Provider {id} not found.": "Proveedor {id} no encontrado.",
   "The name is required.": "El nombre es obligatorio.",

@@ -16,6 +16,7 @@ pub mod secrets;
 pub mod sensitive;
 pub mod session_export;
 pub mod sessions;
+pub mod slots;
 pub mod storage;
 pub mod terminal;
 pub mod tool_calls;

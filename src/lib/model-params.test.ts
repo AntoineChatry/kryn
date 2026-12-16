@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { fieldsFor, fromForm, toForm } from "./model-params";
+import { fieldsFor, fromForm, reasoningFor, toForm } from "./model-params";
 
-const empty = { temperature: "", topP: "", maxTokens: "", numCtx: "", timeoutSecs: "", tools: "" };
+const empty = { temperature: "", topP: "", maxTokens: "", numCtx: "", timeoutSecs: "", tools: "", reasoning: "" };
 
 describe("model params form", () => {
   it("empty fields are not sent", () => {
@@ -24,9 +24,17 @@ describe("model params form", () => {
     expect(fromForm({ ...empty, numCtx: "4096" }, "openai")).toEqual({ params: {} });
   });
 
+  it("Ollama has no xhigh level", () => {
+    expect(reasoningFor("openai")).toContain("xhigh");
+    expect(reasoningFor("ollama")).not.toContain("xhigh");
+    expect(fromForm({ ...empty, reasoning: "xhigh" }, "ollama")).toEqual({ params: {} });
+  });
+
   it("round-trips", () => {
     const p = { temperature: 0.7, topP: 0.9, timeoutSecs: 120 };
     expect(fromForm(toForm(p), "openai")).toEqual({ params: p });
     for (const tools of [true, false]) expect(fromForm(toForm({ tools }), "openai")).toEqual({ params: { tools } });
+    for (const kind of ["ollama", "openai"] as const)
+      for (const reasoning of reasoningFor(kind)) expect(fromForm(toForm({ reasoning }), kind)).toEqual({ params: { reasoning } });
   });
 });

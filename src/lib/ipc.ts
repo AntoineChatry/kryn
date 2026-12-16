@@ -64,6 +64,8 @@ export interface ProviderConfig {
   hasSecret: boolean;
   enabled: boolean;
   createdAt: string;
+  /** Answers at the same time, `null`: the default. */
+  maxParallel: number | null;
 }
 
 export interface ProviderInput {
@@ -72,6 +74,7 @@ export interface ProviderInput {
   name: string;
   baseUrl: string;
   enabled: boolean;
+  maxParallel: number | null;
 }
 
 export interface Health {
@@ -276,7 +279,12 @@ export interface ModelParams {
   timeoutSecs?: number;
   /** Offer tools to the model, whatever the server declares. */
   tools?: boolean;
+  reasoning?: Reasoning;
 }
+
+/** From none to the most. */
+export const REASONING = ["none", "low", "medium", "high", "xhigh", "max"] as const;
+export type Reasoning = (typeof REASONING)[number];
 
 export type ExportFormat = "markdown" | "json";
 
@@ -351,6 +359,8 @@ export interface Message {
 
 export type SessionEvent =
   | { type: "status"; sessionId: number; status: Session["status"] }
+  /** A running session waits for other answers of its provider to end, or no longer does. */
+  | { type: "queued"; sessionId: number; queued: boolean }
   | { type: "message"; sessionId: number; message: Message }
   | {
       type: "delta";

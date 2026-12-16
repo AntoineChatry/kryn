@@ -37,6 +37,21 @@ pub struct ModelParams {
     /// the server; many servers declare nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<bool>,
+    /// How much the model reasons before it answers. A server may refuse a level that its
+    /// model does not have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<Reasoning>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Reasoning {
+    None,
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
 }
 
 impl ModelParams {
@@ -148,7 +163,7 @@ mod tests {
         let st = Storage::open(tmp.path()).unwrap();
         let p = providers::upsert(
             &st.config,
-            &ProviderInput { id: None, kind, name: "p".into(), base_url: "http://127.0.0.1:1".into(), enabled: true },
+            &ProviderInput { id: None, kind, name: "p".into(), base_url: "http://127.0.0.1:1".into(), enabled: true, max_parallel: None },
         )
         .unwrap();
         (tmp, st, p.id)
@@ -166,7 +181,7 @@ mod tests {
             st.config.conn().unwrap().query_row("SELECT params FROM model_params", [], |r| r.get(0)).unwrap();
         assert_eq!(raw, r#"{"temperature":0.2,"numCtx":8192}"#);
 
-        let p2 = ModelParams { top_p: Some(0.9), ..Default::default() };
+        let p2 = ModelParams { top_p: Some(0.9), reasoning: Some(Reasoning::Xhigh), ..Default::default() };
         set(&st.config, id, "m", &p2).unwrap();
         assert_eq!(get(&st.config, id, "m").unwrap(), p2);
         assert!(get(&st.config, id, "other").unwrap().is_empty());

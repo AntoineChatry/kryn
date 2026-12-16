@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use kryn_core::llm::{self, HttpClient, ProviderRuntime};
 use kryn_core::sessions::{self, CancellationToken};
+use kryn_core::slots::Slots;
 use kryn_core::storage::Storage;
 use kryn_core::terminal::Terminals;
 use kryn_core::tool_calls::Confirmations;
@@ -41,6 +42,8 @@ pub struct AppState {
     remote_runtime: Mutex<RemoteRuntime>,
     /// Tool calls waiting for the user's decision.
     pub confirmations: Arc<Confirmations>,
+    /// Answers generated at the same time by each provider.
+    pub slots: Arc<Slots>,
     /// Terminals of the user.
     pub terminals: Arc<Terminals>,
 }
@@ -59,6 +62,7 @@ impl AppState {
             runs: Mutex::new(HashMap::new()),
             remote_runtime: Mutex::default(),
             confirmations: Arc::default(),
+            slots: Arc::default(),
             terminals: Arc::default(),
         }
     }

@@ -428,6 +428,7 @@ mod tests {
             name: "P".into(),
             base_url: "http://h:1".into(),
             enabled: true,
+            max_parallel: None,
         };
         let p = providers::upsert(db, &input).unwrap();
         let mut s = spec("Z");

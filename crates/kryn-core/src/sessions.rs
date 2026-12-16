@@ -28,6 +28,7 @@ use crate::model_params::ModelParams;
 use crate::git::worktree::{self, Worktree, WorktreeState};
 use crate::permissions::{PermissionLevel, Risk};
 use crate::projects::Project;
+use crate::slots::{Refused, Slots};
 use crate::storage::{events, Db};
 use crate::agents::{Agent, SessionAgent};
 use crate::tool_calls::{self, Confirmations, Runner, ToolCallRecord};
@@ -142,6 +143,8 @@ pub struct Message {
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum SessionEvent {
     Status { session_id: i64, status: String },
+    /// The session, `running`, waits for other answers of its provider to end, or no longer does.
+    Queued { session_id: i64, queued: bool },
     /// A message was stored (user message, or the assistant message being written), or
     /// one of its tool calls changed.
     Message { session_id: i64, message: Box<Message> },
@@ -748,10 +751,11 @@ pub async fn run_turn(
     text: &str,
     attachments: Vec<Attachment>,
     confirmations: &Confirmations,
+    slots: &Slots,
     cancel: &CancellationToken,
     emit: &(dyn Fn(SessionEvent) + Send + Sync),
 ) -> Result<()> {
-    let res = turn(db, client, ep, params, project, session_id, text, attachments, confirmations, cancel, emit).await;
+    let res = turn(db, client, ep, params, project, session_id, text, attachments, confirmations, slots, cancel, emit).await;
     if let Err(e) = &res {
         // The storage may still be failing: the error to report is the first one.
         if let Ok(true) = abandon(db, session_id, &e.to_string()) {
@@ -784,6 +788,7 @@ async fn turn(
     text: &str,
     attachments: Vec<Attachment>,
     confirmations: &Confirmations,
+    slots: &Slots,
     cancel: &CancellationToken,
     emit: &(dyn Fn(SessionEvent) + Send + Sync),
 ) -> Result<()> {
@@ -791,6 +796,7 @@ async fn turn(
         return Err(CoreError::InvalidInput("Empty message.".into()));
     }
     let session = get(db, session_id)?;
+    let provider_version = slots.version(session.provider_id);
     let root = folder(db, project.id, Some(session_id))?;
     let instr = instructions(project).ok();
 
@@ -808,6 +814,20 @@ async fn turn(
     emit(SessionEvent::Message { session_id, message: Box::new(message(db, user_id)?) });
     emit(SessionEvent::Status { session_id, status: "running".into() });
 
+    // An answer that could not be asked, with the reason.
+    let refused = |error: String| -> Result<()> {
+        let id: i64 = db.conn()?.query_row(
+            "INSERT INTO messages (session_id, role, content, status, error, provider_name, model, finished_at)
+             VALUES (?1, 'assistant', '', 'error', ?2, ?3, ?4, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) RETURNING id",
+            (session_id, error, &session.provider_name, &session.model),
+            |r| r.get(0),
+        )?;
+        emit(SessionEvent::Message { session_id, message: Box::new(message(db, id)?) });
+        set_status(db, session_id, "error")?;
+        emit(SessionEvent::Status { session_id, status: "error".into() });
+        Ok(())
+    };
+
     // 2. Answers and tools.
     let level = session.permission_level;
     let specs: Vec<_> = tools::offered(&root, level, session.allowed_tools()).collect();
@@ -820,18 +840,7 @@ async fn turn(
             t = llm::supports_tools(client, ep, &session.model) => match t {
                 Ok(t) => t == Some(true),
                 // Going on without tools would silently change what the agent can do.
-                Err(e) => {
-                    let id: i64 = db.conn()?.query_row(
-                        "INSERT INTO messages (session_id, role, content, status, error, provider_name, model, finished_at)
-                         VALUES (?1, 'assistant', '', 'error', ?2, ?3, ?4, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) RETURNING id",
-                        (session_id, e.to_string(), &session.provider_name, &session.model),
-                        |r| r.get(0),
-                    )?;
-                    emit(SessionEvent::Message { session_id, message: Box::new(message(db, id)?) });
-                    set_status(db, session_id, "error")?;
-                    emit(SessionEvent::Status { session_id, status: "error".into() });
-                    return Ok(());
-                }
+                Err(e) => return refused(e.to_string()),
             },
         },
     };
@@ -855,6 +864,31 @@ async fn turn(
     };
     let mut status = "error";
     for round in 1..=MAX_ROUNDS {
+        // Held for this answer only, not while its tools run or wait for the user.
+        let mut waited = false;
+        let slot = slots
+            .acquire(session.provider_id, provider_version, cancel, || {
+                waited = true;
+                emit(SessionEvent::Queued { session_id, queued: true });
+            })
+            .await;
+        if waited {
+            emit(SessionEvent::Queued { session_id, queued: false });
+        }
+        let slot = match slot {
+            Ok(slot) => slot,
+            Err(Refused::Cancelled) => {
+                status = "cancelled";
+                break;
+            }
+            Err(Refused::ProviderChanged) => {
+                let error = CoreError::InvalidInput(format!(
+                    "The provider “{}” was changed, turned off or deleted before this answer: nothing was sent to it. Send a message to go on.",
+                    session.provider_name
+                ));
+                return refused(error.to_string());
+            }
+        };
         let req = ChatRequest {
             model: session.model.clone(),
             messages: build_context(project, instr.as_ref(), &session, &stored(db, session_id)?, with_tools.then_some(level), &ep.base_url, &session.model),
@@ -862,6 +896,7 @@ async fn turn(
             tools: declarations.clone(),
         };
         let (asst_id, answer_status) = stream_answer(db, client, ep, &session, &req, cancel, emit).await?;
+        drop(slot);
         status = answer_status;
         let calls = message(db, asst_id)?.tool_calls;
         if calls.is_empty() {
@@ -1232,7 +1267,7 @@ mod tests {
 
     async fn turn(e: &Env, server: &MockServer, cancel: &CancellationToken, emit: &(dyn Fn(SessionEvent) + Send + Sync)) -> i64 {
         let s = create(&e.st.data, e.project.id, 1, "Ollama", "m", None).unwrap();
-        run_turn(&e.st.data, &http_client(), &ollama_ep(server), &ModelParams::default(), &e.project, s.id, "x", vec![], &Confirmations::default(), cancel, emit)
+        run_turn(&e.st.data, &http_client(), &ollama_ep(server), &ModelParams::default(), &e.project, s.id, "x", vec![], &Confirmations::default(), &Slots::default(), cancel, emit)
             .await
             .unwrap();
         s.id
@@ -1341,7 +1376,7 @@ mod tests {
              BEGIN SELECT RAISE(ABORT, 'disk full'); END;").unwrap();
         let s = create(&e.st.data, e.project.id, 1, "Ollama", "m", None).unwrap();
         let (evs, emit) = collect();
-        let err = run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, s.id, "x", vec![], &Confirmations::default(), &CancellationToken::new(), &emit)
+        let err = run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, s.id, "x", vec![], &Confirmations::default(), &Slots::default(), &CancellationToken::new(), &emit)
             .await
             .unwrap_err();
         assert!(err.to_string().contains("disk full"), "{err}");
@@ -1415,7 +1450,7 @@ mod tests {
         let (evs, emit) = collect();
 
         let params = ModelParams { temperature: Some(0.3), num_ctx: Some(4096), ..Default::default() };
-        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &params, &e.project, s.id, "Dis bonjour", vec![], &Confirmations::default(), &CancellationToken::new(), &emit)
+        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &params, &e.project, s.id, "Dis bonjour", vec![], &Confirmations::default(), &Slots::default(), &CancellationToken::new(), &emit)
             .await
             .unwrap();
 
@@ -1458,7 +1493,7 @@ mod tests {
         let ep = Endpoint { kind: ProviderKind::Ollama, base_url: "http://127.0.0.1:9".into(), api_key: None };
         let s = create(&e.st.data, e.project.id, 1, "Ollama", "m", None).unwrap();
         let (_evs, emit) = collect();
-        run_turn(&e.st.data, &http_client(), &ep, &ModelParams::default(), &e.project, s.id, "x", vec![], &Confirmations::default(), &CancellationToken::new(), &emit).await.unwrap();
+        run_turn(&e.st.data, &http_client(), &ep, &ModelParams::default(), &e.project, s.id, "x", vec![], &Confirmations::default(), &Slots::default(), &CancellationToken::new(), &emit).await.unwrap();
         let msgs = messages(&e.st.data, s.id).unwrap();
         assert_eq!(msgs[1].status, "error");
         assert!(msgs[1].error.as_deref().unwrap().contains("Could not connect"));
@@ -1476,7 +1511,7 @@ mod tests {
         let cancel = CancellationToken::new();
         cancel.cancel();
         let (_evs, emit) = collect();
-        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, s.id, "x", vec![], &Confirmations::default(), &cancel, &emit).await.unwrap();
+        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, s.id, "x", vec![], &Confirmations::default(), &Slots::default(), &cancel, &emit).await.unwrap();
         let msgs = messages(&e.st.data, s.id).unwrap();
         assert_eq!(msgs[1].status, "cancelled");
         assert_eq!(get(&e.st.data, s.id).unwrap().status, "cancelled");
@@ -1504,7 +1539,7 @@ mod tests {
             SessionEvent::Status { .. } => waiting.lock().unwrap().push(get(&e.st.data, id).unwrap().awaiting),
             _ => {}
         };
-        run_turn(&e.st.data, &http_client(), &ollama_ep(server), &ModelParams::default(), &e.project, id, "x", vec![], &confirmations, &CancellationToken::new(), &emit)
+        run_turn(&e.st.data, &http_client(), &ollama_ep(server), &ModelParams::default(), &e.project, id, "x", vec![], &confirmations, &Slots::default(), &CancellationToken::new(), &emit)
             .await
             .unwrap();
         assert_eq!(answers.lock().unwrap().next(), None, "a question was not asked");
@@ -1576,7 +1611,7 @@ mod tests {
                 }
             }
         };
-        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, id, "x", vec![], &confirmations, &cancel, &emit)
+        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, id, "x", vec![], &confirmations, &Slots::default(), &cancel, &emit)
             .await
             .unwrap();
         let s = get(&e.st.data, id).unwrap();
@@ -1584,6 +1619,128 @@ mod tests {
         let c = &messages(&e.st.data, id).unwrap()[1].tool_calls[0];
         assert_eq!((c.status.as_str(), c.result.as_deref()), ("cancelled", None));
         assert_eq!(confirmations.answer(c.id, Answer::Once, None).unwrap_err().code(), "not_found");
+    }
+
+    #[tokio::test]
+    async fn sessions_of_one_provider_answer_one_after_the_other() {
+        let e = env();
+        let server = MockServer::start().await;
+        Mock::given(method("POST")).and(path("/api/chat"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(STREAM, "application/x-ndjson").set_delay(Duration::from_millis(200)))
+            .mount(&server).await;
+        let params = ModelParams { tools: Some(false), ..Default::default() };
+        let run = async |slots: &Slots| {
+            let (a, b) = (plain(&e).id, plain(&e).id);
+            let log = Mutex::new(vec![]);
+            let emit = |ev: SessionEvent| match ev {
+                SessionEvent::Message { session_id, message } if message.role == "assistant" => {
+                    log.lock().unwrap().push((session_id == a, message.status));
+                }
+                SessionEvent::Queued { session_id, queued } => {
+                    log.lock().unwrap().push((session_id == a, if queued { "queued" } else { "ready" }.into()));
+                }
+                _ => {}
+            };
+            let (conf, cancel, client, ep) = (Confirmations::default(), CancellationToken::new(), http_client(), ollama_ep(&server));
+            let (x, y) = tokio::join!(
+                run_turn(&e.st.data, &client, &ep, &params, &e.project, a, "x", vec![], &conf, slots, &cancel, &emit),
+                run_turn(&e.st.data, &client, &ep, &params, &e.project, b, "x", vec![], &conf, slots, &cancel, &emit),
+            );
+            x.unwrap();
+            y.unwrap();
+            for id in [a, b] {
+                assert_eq!(get(&e.st.data, id).unwrap().status, "idle");
+            }
+            log.into_inner().unwrap()
+        };
+        let own = |list: &[(bool, &str)]| list.iter().map(|(a, s)| (*a, (*s).to_owned())).collect::<Vec<_>>();
+        let (a, b) = (true, false);
+        let slots = Slots::default();
+        assert_eq!(
+            run(&slots).await,
+            own(&[(a, "streaming"), (b, "queued"), (a, "done"), (b, "ready"), (b, "streaming"), (b, "done")])
+        );
+        slots.set_limit(1, 2);
+        let both = run(&slots).await;
+        assert_eq!(both[..2], own(&[(a, "streaming"), (b, "streaming")]));
+    }
+
+    #[tokio::test]
+    async fn a_session_that_waits_for_the_user_lets_the_others_answer() {
+        let e = env();
+        std::fs::write(Path::new(&e.project.path).join("a.pem"), "abc123").unwrap();
+        let call = call_stream("read_file", json!({"path": "a.pem"}));
+        let (server, _) = tool_server(json!(["tools"]), vec![call, STREAM.into()]).await;
+        let (a, b) = (plain(&e).id, plain(&e).id);
+        let (slots, conf, cancel) = (Slots::default(), Confirmations::default(), CancellationToken::new());
+        let (client, ep, params) = (http_client(), ollama_ep(&server), ModelParams::default());
+        let (asked, question) = tokio::sync::oneshot::channel();
+        let asked = Mutex::new(Some(asked));
+        let emit = |ev: SessionEvent| {
+            if let SessionEvent::Message { message, .. } = ev
+                && let Some(c) = message.tool_calls.iter().find(|c| c.status == "awaiting")
+                && let Some(tx) = asked.lock().unwrap().take()
+            {
+                tx.send(c.id).unwrap();
+            }
+        };
+        let other = async {
+            let call = question.await.unwrap();
+            run_turn(&e.st.data, &client, &ep, &params, &e.project, b, "x", vec![], &conf, &slots, &cancel, &|_| {}).await.unwrap();
+            assert_eq!(get(&e.st.data, b).unwrap().status, "idle");
+            assert!(get(&e.st.data, a).unwrap().awaiting);
+            conf.answer(call, Answer::Once, None).unwrap();
+        };
+        let first = run_turn(&e.st.data, &client, &ep, &params, &e.project, a, "x", vec![], &conf, &slots, &cancel, &emit);
+        let (first, ()) = tokio::time::timeout(Duration::from_secs(20), async { tokio::join!(first, other) }).await.expect("blocked");
+        first.unwrap();
+        assert_eq!(get(&e.st.data, a).unwrap().status, "idle");
+    }
+
+    #[tokio::test]
+    async fn stopping_while_waiting_for_its_turn() {
+        let e = env();
+        let server = MockServer::start().await;
+        let id = plain(&e).id;
+        let (slots, cancel) = (Slots::default(), CancellationToken::new());
+        let held = slots.acquire(1, 0, &CancellationToken::new(), || {}).await;
+        let queue = Mutex::new(vec![]);
+        let emit = |ev: SessionEvent| {
+            if let SessionEvent::Queued { queued, .. } = ev {
+                queue.lock().unwrap().push(queued);
+                cancel.cancel();
+            }
+        };
+        let params = ModelParams { tools: Some(false), ..Default::default() };
+        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &params, &e.project, id, "x", vec![], &Confirmations::default(), &slots, &cancel, &emit)
+            .await
+            .unwrap();
+        drop(held);
+        assert_eq!(*queue.lock().unwrap(), [true, false]);
+        assert_eq!(get(&e.st.data, id).unwrap().status, "cancelled");
+        assert_eq!(messages(&e.st.data, id).unwrap().len(), 1);
+        assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn nothing_is_sent_to_a_provider_changed_during_the_wait() {
+        let e = env();
+        let server = MockServer::start().await;
+        let id = plain(&e).id;
+        let slots = Slots::default();
+        let _held = slots.acquire(1, 0, &CancellationToken::new(), || {}).await;
+        let emit = |ev: SessionEvent| {
+            if let SessionEvent::Queued { queued: true, .. } = ev {
+                slots.provider_changed(1);
+            }
+        };
+        let params = ModelParams { tools: Some(false), ..Default::default() };
+        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &params, &e.project, id, "x", vec![], &Confirmations::default(), &slots, &CancellationToken::new(), &emit)
+            .await
+            .unwrap();
+        assert_eq!(get(&e.st.data, id).unwrap().status, "error");
+        assert!(messages(&e.st.data, id).unwrap()[1].error.as_deref().unwrap().contains("nothing was sent"));
+        assert!(server.received_requests().await.unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -1618,7 +1775,7 @@ mod tests {
                 message.tool_calls.iter().filter(|c| c.status == "awaiting").for_each(|c| decide(&confirmations, c));
             }
         };
-        run_turn(&e.st.data, &http_client(), &ollama_ep(server), &ModelParams::default(), &e.project, id, "x", vec![], &confirmations, cancel, &emit)
+        run_turn(&e.st.data, &http_client(), &ollama_ep(server), &ModelParams::default(), &e.project, id, "x", vec![], &confirmations, &Slots::default(), cancel, &emit)
             .await
             .unwrap();
         let calls = messages(&e.st.data, id).unwrap().into_iter().skip(before).flat_map(|m| m.tool_calls).collect();
@@ -1672,7 +1829,7 @@ mod tests {
             async move {
                 let ep = Endpoint { kind: ProviderKind::Openai, base_url, api_key: None };
                 let params = ModelParams::default();
-                run_turn(&e.st.data, client, &ep, &params, &e.project, id, "x", vec![], &Confirmations::default(), &CancellationToken::new(), &|_| {})
+                run_turn(&e.st.data, client, &ep, &params, &e.project, id, "x", vec![], &Confirmations::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
                     .await
                     .unwrap();
                 messages(&e.st.data, id).unwrap().pop().unwrap()
@@ -1738,7 +1895,7 @@ mod tests {
             let params = ModelParams { tools, ..Default::default() };
             let e = &e;
             async move {
-                run_turn(&e.st.data, &http_client(), &ep, &params, &e.project, id, "x", vec![], &Confirmations::default(), &CancellationToken::new(), &|_| {})
+                run_turn(&e.st.data, &http_client(), &ep, &params, &e.project, id, "x", vec![], &Confirmations::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
                     .await
                     .unwrap();
             }
@@ -1911,7 +2068,7 @@ mod tests {
             }
         };
         let ep = Endpoint { kind: ProviderKind::Ollama, base_url: server.uri(), api_key: None };
-        run_turn(&e.st.data, &http_client(), &ep, &ModelParams::default(), &e.project, id, "x", vec![], &conf, &CancellationToken::new(), &emit)
+        run_turn(&e.st.data, &http_client(), &ep, &ModelParams::default(), &e.project, id, "x", vec![], &conf, &Slots::default(), &CancellationToken::new(), &emit)
             .await
             .unwrap();
         assert_eq!(*asked.lock().unwrap(), [false, true]);
@@ -1940,7 +2097,7 @@ mod tests {
                 }
             }
         };
-        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, id, "x", vec![], &conf, &cancel, &emit)
+        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, id, "x", vec![], &conf, &Slots::default(), &cancel, &emit)
             .await
             .unwrap();
         let m = messages(&e.st.data, id).unwrap();
@@ -2023,7 +2180,7 @@ mod tests {
             _ => {}
         };
         let start = Instant::now();
-        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, id, "x", vec![], &conf, &cancel, &emit)
+        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, id, "x", vec![], &conf, &Slots::default(), &cancel, &emit)
             .await
             .unwrap();
         assert!(start.elapsed() < Duration::from_secs(20));

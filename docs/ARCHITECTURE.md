@@ -46,9 +46,9 @@ Top bar: current project and branch (or "No project open"), title of the view, r
 
 ### Languages
 
-- `i18next`, with one file of texts per language (`src/i18n/en.json`, `fr.json`), bundled. `t()` is typed: an unknown key does not compile.
+- `i18next`, with one file of texts per language (`src/i18n/en.json`, `fr.json`, `es.json`, `pt.json`), bundled. `t()` is typed: an unknown key does not compile.
 - Language: that of the system if available, English otherwise, unless chosen in Settings (`ui.language`). The shell is mounted again when it changes, so texts must be read while rendering, never when a module loads.
-- **The Rust side only writes English**: errors, reasons of the permission questions, exports. The same text goes to the model and to the history. `translateMessage` (`src/i18n/messages.ts`) recognises the known messages when they are displayed and translates them with `fr.messages.json`, whose keys are the texts of the sources; an unknown message stays in English.
+- **The Rust side only writes English**: errors, reasons of the permission questions, exports. The same text goes to the model and to the history. `translateMessage` (`src/i18n/messages.ts`) recognises the known messages when they are displayed and translates them with `fr.messages.json`, `es.messages.json` or `pt.messages.json`, whose keys are the texts of the sources; an unknown message stays in English.
 - Tool results are shown as they were sent to the model, in English.
 - Tests check that all languages have the same texts, variables and plurals, that the messages written directly in a `CoreError` or a permission decision are translated, and that no translation is outdated. A message built elsewhere (`git.rs`, `llm/http.rs`) must be added to the catalogue by hand.
 
@@ -93,8 +93,8 @@ Density only changes the Tailwind spacing variable (`--spacing`: 0.2 rem in comp
 
 | Database | Version | Tables |
 |---|---|---|
-| config.db | 4 | `settings(key, value JSON, updated_at)` (keys `ui.*` and `models.default`); `providers(id, kind ollama\|openai, name UNIQUE COLLATE NOCASE, base_url, secret_ref, enabled, extra JSON, created_at)`; `model_params(provider_id → providers ON DELETE CASCADE, model, params JSON, updated_at)`, key (provider_id, model); `agents(id, name UNIQUE COLLATE NOCASE, role, description, system_prompt, provider_id → providers ON DELETE SET NULL, model, tools JSON, permission_level, preset UNIQUE, updated_at)` |
-| data.db | 11 | `events(id, ts, session_id, kind, payload JSON)` + index `events_ts`; `projects(id, name, path UNIQUE COLLATE NOCASE, created_at, last_opened_at)`; `sessions(id, project_id → projects ON DELETE CASCADE, title, provider_id, provider_name, model, status idle\|running\|error\|cancelled\|interrupted, created_at, updated_at, permission_level readonly\|confirm, agent JSON)`; `messages(id, session_id → sessions ON DELETE CASCADE, role user\|assistant, content, reasoning, attachments JSON, status streaming\|done\|cancelled\|error\|interrupted, error, provider_name, model, metrics JSON, created_at, finished_at, reasoning_details)`; `tool_calls(id, session_id → sessions ON DELETE CASCADE, message_id → messages ON DELETE CASCADE, call_id, tool, args JSON, risk, decision allow\|deny, decided_by policy\|user, status pending\|awaiting\|running\|done\|error\|denied\|cancelled\|interrupted, result, started_at, ended_at, target, reason, scope once\|session\|masked, destination)`; `file_changes(tool_call_id PK → tool_calls ON DELETE CASCADE, path, before_text, after_text, undone_at)` |
+| config.db | 5 | `settings(key, value JSON, updated_at)` (keys `ui.*` and `models.default`); `providers(id, kind ollama\|openai, name UNIQUE COLLATE NOCASE, base_url, secret_ref, enabled, extra JSON, created_at, max_parallel)`; `model_params(provider_id → providers ON DELETE CASCADE, model, params JSON, updated_at)`, key (provider_id, model); `agents(id, name UNIQUE COLLATE NOCASE, role, description, system_prompt, provider_id → providers ON DELETE SET NULL, model, tools JSON, permission_level, preset UNIQUE, updated_at)` |
+| data.db | 12 | `events(id, ts, session_id, kind, payload JSON)` + index `events_ts`; `projects(id, name, path UNIQUE COLLATE NOCASE, created_at, last_opened_at)`; `sessions(id, project_id → projects ON DELETE CASCADE, title, provider_id, provider_name, model, status idle\|running\|error\|cancelled\|interrupted, created_at, updated_at, permission_level readonly\|confirm\|autonomous, agent JSON, worktree JSON)`; `allowed_commands(id, project_id → projects ON DELETE CASCADE, command JSON, created_at)`, unique (project_id, command); `messages(id, session_id → sessions ON DELETE CASCADE, role user\|assistant, content, reasoning, attachments JSON, status streaming\|done\|cancelled\|error\|interrupted, error, provider_name, model, metrics JSON, created_at, finished_at, reasoning_details)`; `tool_calls(id, session_id → sessions ON DELETE CASCADE, message_id → messages ON DELETE CASCADE, call_id, tool, args JSON, risk, decision allow\|deny, decided_by policy\|user, status pending\|awaiting\|running\|done\|error\|denied\|cancelled\|interrupted, result, started_at, ended_at, target, reason, scope once\|session\|masked, destination)`; `file_changes(tool_call_id PK → tool_calls ON DELETE CASCADE, path, before_text, after_text, undone_at)` |
 
 JSON columns have a `CHECK (json_valid(...))` constraint, except `reasoning_details`. Tables are `STRICT`.
 
@@ -129,7 +129,7 @@ If the storage cannot be opened, the application still starts: `app_status.stora
 | `git_commit` | `project, paths, message` | `{ head, files }` |
 | `git_create_branch`, `git_switch_branch` | `project, name` | — |
 | `providers_list` | — | `ProviderConfig[]` (`hasSecret` tells whether a key is stored; the key is never sent back) |
-| `providers_upsert` | `input {id\|null, kind, name, baseUrl, enabled}` | `ProviderConfig`; http(s) address checked and without final `/`, unique name |
+| `providers_upsert` | `input {id\|null, kind, name, baseUrl, enabled, maxParallel\|null}` | `ProviderConfig`; http(s) address checked and without final `/`, unique name, `maxParallel` from 1 to 32 (`null`: default) |
 | `providers_delete` | `id` | — (also deletes the key from the Credential Manager) |
 | `providers_set_secret` | `id, value \| null` | `ProviderConfig` (`null` deletes the key) |
 | `providers_test` | `id` | `Health {ok, version, modelCount, latencyMs, error}` (a failure is not an IPC error) |
@@ -163,7 +163,7 @@ If the storage cannot be opened, the application still starts: `app_status.stora
 | `terminal_close`, `terminal_close_all` | `id` / — | — (ends the shell and the programs of its console) |
 | `open_external` | `url` | — (system browser; http(s) only) |
 
-Events `kryn://session` (`SessionEvent`, field `type`): `status {sessionId, status}`, `message {sessionId, message}` (message created or finished, or tool call changed; the message holds its `toolCalls`), `delta {sessionId, messageId, textOffset, text, reasoningOffset, reasoning}` (positions in UTF-16 units, those of JavaScript strings), `output {sessionId, callId, text}` (all the output kept so far of a command in progress, at most 20 KB, every 200 ms), `failed {sessionId, error}` (storage error during a turn).
+Events `kryn://session` (`SessionEvent`, field `type`): `status {sessionId, status}`, `queued {sessionId, queued}` (a running session waits for its turn, or no longer does; not stored), `message {sessionId, message}` (message created or finished, or tool call changed; the message holds its `toolCalls`), `delta {sessionId, messageId, textOffset, text, reasoningOffset, reasoning}` (positions in UTF-16 units, those of JavaScript strings), `output {sessionId, callId, text}` (all the output kept so far of a command in progress, at most 20 KB, every 200 ms), `failed {sessionId, error}` (storage error during a turn).
 
 Native dialogs and Explorer go through `tauri-plugin-dialog` and `tauri-plugin-opener` **on the Rust side**: the WebView gets no permission of these plugins (capabilities: `core:default` only).
 
@@ -223,6 +223,7 @@ Native dialogs and Explorer go through `tauri-plugin-dialog` and `tauri-plugin-o
   - Ollama: `options.temperature`, `options.top_p`, `options.num_predict` (max output tokens), `options.num_ctx`;
   - OpenAI-compatible: `temperature`, `top_p`, `max_tokens`; no context (LM Studio sets it when loading the model);
   - the idle timeout stays on the client side;
+  - reasoning level, only sent when set: `think` (Ollama: `false` or the level), `reasoning_effort` (others). The levels of a model are not known in advance: the server may refuse one or ignore it. `xhigh` is not offered for Ollama, which refuses it (HTTP 400);
   - the parameters sent are stored in the metrics of the answer (`metrics.params`) and shown in Details.
 - Default model: setting `models.default` (`{ providerId, model }`), preselected when creating a session; otherwise the last model used (`ui.lastModel`).
 - Export (`session_export`), always in English:
@@ -233,6 +234,15 @@ Native dialogs and Explorer go through `tauri-plugin-dialog` and `tauri-plugin-o
 - Metrics:
   - input and output tokens given by the server; time to first token and total time measured by Kryn;
   - throughput: `server` if the server gives its generation time (Ollama `eval_duration`), otherwise `measured` (tokens of the server divided by the time after the first token).
+
+### Several sessions at once
+
+- Each session has at most one turn in progress; sessions run independently of the screen shown.
+- **Limit per provider** (`slots.rs`): number of answers generated at the same time, `providers.max_parallel`, otherwise 1 for a local address (`llm::is_local`: they share one GPU) and 4 for the others. Changing it applies at once, also to the sessions that wait; answers in progress go on.
+- A slot is taken for **one answer**, just before the request, and given back as soon as it ends: a session that runs a tool or waits for the user blocks nobody. It takes its place at the end of the queue for its next answer. First come, first served.
+- A provider turned off, deleted, moved to another address or whose key changed gets nothing more from the turns already started: their next answer ends in error, and the user sends a message to go on.
+- While it waits, the session stays `running` in the database; the event `queued` lets the interface show "waiting for its turn". "Stop" leaves the queue: the session becomes `cancelled`, without an answer message.
+- Sessions screen: one session, or up to 4 side by side (`ui.sessions.view`). A click in the list adds a session; when there is no room, it replaces the selected one. The inspector and the bottom panel follow the selected session. Each tool call and each undo belongs to the session of its panel.
 
 ### Agents
 
@@ -344,9 +354,10 @@ OpenRouter asks to give back the `reasoning_details` blocks with the tool call t
 
 `npm run check` = TypeScript check + `vitest run` + `cargo clippy -D warnings` + `cargo test`.
 
-Frontend tests (vitest, 53): calls sent in order, one at a time; keys typed while a terminal starts; commands shown with their arguments clearly separated, exit code; translations (see "Languages"); summary of tool arguments; parameter form (empty fields, decimal comma, integers, `num_ctx` for Ollama only, round trip); durations; settings cache (loading by prefix, grouped writes, immediate sending, deletion of a pending write, errors reported); event labels, relative time, git summary, sizes and contexts; application of deltas (UTF-16 positions, gap detected, input not modified).
+Frontend tests (vitest, 56): calls sent in order, one at a time; keys typed while a terminal starts; commands shown with their arguments clearly separated, exit code; translations (see "Languages"); summary of tool arguments; parameter form (empty fields, decimal comma, integers, `num_ctx` for Ollama only, round trip); durations; settings cache (loading by prefix, grouped writes, immediate sending, deletion of a pending write, errors reported); event labels, relative time, git summary, sizes and contexts; application of deltas (UTF-16 positions, gap detected, input not modified).
 
-Core tests (184):
+Core tests (196):
+- limit of answers at the same time: order, change of the limit while waiting, stop in the queue, a session that waits for the user lets the others answer;
 - migrations: empty database, idempotence and increment, rollback of a failure, refusal of a future version;
 - opening: two separate files, pragmas, reopening; settings and events;
 - projects: adding, duplicate (case ignored), missing folder or file refused, order, removal without touching the disk, journal;
@@ -386,10 +397,12 @@ Each step is also checked **in the running application**, driven with real keybo
 - Git: no push, pull, merge, partial commit, staging area in the interface. Terminals open in the project folder, not in the copy of a session. `git clean -ffdx` in the project deletes the copies. A file changed on the disk between the display of its diff and your own commit is committed as it is then (the commits of the agent check it). Stopping Kryn during a commit may leave `.git/index.lock`.
 - The git state is computed on demand (opening of the page, of the project, refresh button): the disk is not watched. On a very large repository, `git status` may exceed 10 s: the state is then `unavailable`.
 - Project instructions are edited in the default editor, not in Kryn. `.kryn/project.toml` (preferred model, rules) does not exist yet.
-- Parameters are set per model, not per session nor per project. Only temperature, top_p, max output tokens, `num_ctx` (Ollama) and idle timeout are offered (no seed, top_k, penalties, stop sequences).
+- Parameters are set per model, not per session nor per project. Only temperature, top_p, max output tokens, `num_ctx` (Ollama), idle timeout and reasoning level are offered (no seed, top_k, penalties, stop sequences).
 - The Dashboard has no "Running tasks" (orchestration: MVP 3), system RAM or GPU % (monitoring: MVP 4).
 - The export holds neither the whole system prompt nor the project instructions in force at each answer.
 - The history is not cut: beyond the loaded context, the server cuts (Ollama keeps the end, LM Studio may refuse).
+- Sessions that work in the project folder share its files: two of them may change the same one (a proposal is refused if its file changed in the meantime, nothing is merged). A copy per session avoids it.
+- Answers at the same time: the limit only counts those of Kryn. The server may make them wait too, or load several models in turn. The sessions side by side are not remembered after a restart. Messages not sent are kept while Kryn runs, not after.
 - One agent per session; agents do not work together yet. None has a tool to delete or rename a file, nor access to the internet.
 - An agent whose model cannot call tools only answers with text: the interface shows "(no tools)" in the session, not when it is created.
 - A preset already in the database does not follow the improvements of later versions: "Original settings" applies them.
@@ -399,7 +412,7 @@ Each step is also checked **in the running application**, driven with real keybo
 - OpenRouter, DeepInfra and Refuseless were never tried with a real key: only the public model lists of OpenRouter and DeepInfra were read, conversations were tried on simulated servers. Without a key, `/models` of Refuseless answers with a Cloudflare check.
 - With a remote provider, everything the agent reads in the project is sent to it (secret files still need an agreement).
 - `reasoning_content` is only sent back to DeepSeek itself: a reasoning model that requires it on another server, without `reasoning_details`, would refuse to go on after a tool call.
-- DeepSeek: never tried with a real key. In a session started with another server, past answers are sent with an empty reasoning, which its documentation does not mention. Its thinking mode cannot be turned off nor its effort chosen, and it ignores the temperature in this mode.
+- DeepSeek: never tried with a real key. In a session started with another server, past answers are sent with an empty reasoning, which its documentation does not mention. It ignores the temperature in its thinking mode, which the reasoning level `none` turns off according to its documentation.
 - The model list of OpenRouter (900 KB) is read again at each message in automatic mode. The "online" state of a remote provider may be 10 minutes old.
 - Secrets are only recognised by file name: a key written in an ordinary code file is read, and found by the search, without a question. Configuration files that are often ordinary (`appsettings.json`, `application.properties`, `database.yml`…) are not protected. A secret read with agreement stays in clear in `data.db` and the exports. If the model quotes it in an answer, that answer is sent to any server chosen next in the session.
 - A hard link to a secret file is not recognised. A command you allow could create one.

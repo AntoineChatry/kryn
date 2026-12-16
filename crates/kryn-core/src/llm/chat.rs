@@ -17,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::Endpoint;
 use crate::error::{CoreError, Result};
-use crate::model_params::ModelParams;
+use crate::model_params::{ModelParams, Reasoning};
 use crate::providers::ProviderKind;
 
 /// A tool call written by the model.
@@ -436,6 +436,10 @@ fn request(client: &reqwest::Client, ep: &Endpoint, req: &ChatRequest) -> (Strin
             if !options.is_empty() {
                 body["options"] = Value::Object(options);
             }
+            if let Some(r) = p.reasoning {
+                // `xhigh` is refused (HTTP 400): the settings do not offer it.
+                body["think"] = if r == Reasoning::None { false.into() } else { json!(r) };
+            }
             (format!("{}/api/chat", ep.base_url), body)
         }
         ProviderKind::Openai => {
@@ -458,6 +462,9 @@ fn request(client: &reqwest::Client, ep: &Endpoint, req: &ChatRequest) -> (Strin
             }
             if let Some(m) = p.max_tokens {
                 body["max_tokens"] = m.into();
+            }
+            if let Some(r) = p.reasoning {
+                body["reasoning_effort"] = json!(r);
             }
             (format!("{}/chat/completions", ep.base_url), body)
         }
@@ -783,6 +790,21 @@ mod tests {
         let (_, rb) = request(&http_client(), &ep, req);
         let built = rb.build().unwrap();
         serde_json::from_slice(built.body().unwrap().as_bytes().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn reasoning_is_sent_with_each_api_names() {
+        let fields = |kind, reasoning| {
+            let b = body_of(kind, ModelParams { reasoning, ..Default::default() });
+            ["think", "reasoning_effort"].map(|k| b.get(k).cloned())
+        };
+        let (ollama, openai) = (ProviderKind::Ollama, ProviderKind::Openai);
+        assert_eq!(fields(ollama, None), [None, None]);
+        assert_eq!(fields(openai, None), [None, None]);
+        assert_eq!(fields(ollama, Some(Reasoning::None)), [Some(json!(false)), None]);
+        assert_eq!(fields(ollama, Some(Reasoning::High)), [Some(json!("high")), None]);
+        assert_eq!(fields(openai, Some(Reasoning::None)), [None, Some(json!("none"))]);
+        assert_eq!(fields(openai, Some(Reasoning::Xhigh)), [None, Some(json!("xhigh"))]);
     }
 
     #[test]

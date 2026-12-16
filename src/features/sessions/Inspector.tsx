@@ -11,7 +11,7 @@ import { useCurrentProject } from "@/stores/projects";
 import { useProviders } from "@/stores/providers";
 import { useUi } from "@/stores/ui";
 import { useSessions } from "@/stores/sessions";
-import { formatMs, sessionStatus } from "./Conversation";
+import { formatMs, useSessionStatus } from "./Conversation";
 import { NA, Row, Section } from "./inspector-parts";
 import { ChangesTab, FilesTab, ToolsTab } from "./WorkTabs";
 
@@ -26,6 +26,7 @@ function describeParams(p: ModelParams | undefined): string {
     p.maxTokens !== undefined && t("inspector.pMaxTokens", { v: p.maxTokens }),
     p.numCtx !== undefined && `num_ctx ${p.numCtx}`,
     p.timeoutSecs !== undefined && t("inspector.pTimeout", { v: p.timeoutSecs }),
+    p.reasoning !== undefined && t("inspector.pReasoning", { v: t(`params.reasoningLevel.${p.reasoning}`) }),
     p.tools !== undefined && (p.tools ? t("inspector.pToolsOn") : t("inspector.pToolsOff")),
   ].filter(Boolean);
   return parts.length ? parts.join(", ") : t("inspector.serverValues");
@@ -163,6 +164,7 @@ function DetailsTab({ session }: { session: Session }) {
     return vals.length ? vals.reduce((a, b) => a + b, 0) : null;
   };
   const cached = sum("cachedTokens");
+  const status = useSessionStatus(session);
 
   return (
     <>
@@ -171,7 +173,7 @@ function DetailsTab({ session }: { session: Session }) {
           <Row label={t("inspector.agent")}>{agentName(session.agent)}</Row>
           <Row label={t("inspector.model")}>{session.model}</Row>
           <Row label={t("inspector.provider")}>{provider ? `${session.providerName} (${provider.kind === "ollama" ? "Ollama" : "OpenAI-compatible"})` : t("inspector.providerDeleted", { name: session.providerName })}</Row>
-          <Row label={t("inspector.status")}>{sessionStatus(session).label}</Row>
+          <Row label={t("inspector.status")}>{status.label}</Row>
           <Row label={t("inspector.created")}>{relativeTime(session.createdAt)}</Row>
           <Row label={t("inspector.totalTokens")}>
             {t("inspector.inOut", { input: sum("promptTokens") ?? "—", output: sum("completionTokens") ?? "—" })}

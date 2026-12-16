@@ -61,7 +61,7 @@ export function FilesTab({ session }: { session: Session }) {
   );
 }
 
-function ChangeItem({ call, at }: { call: ToolCall; at: string }) {
+function ChangeItem({ call, at, session }: { call: ToolCall; at: string; session: Session }) {
   const [open, setOpen] = useState(false);
   return (
     <details className="rounded-md border border-border text-xs" onToggle={(e) => setOpen(e.currentTarget.open)}>
@@ -82,7 +82,7 @@ function ChangeItem({ call, at }: { call: ToolCall; at: string }) {
       {open && (
         <div className="flex flex-col gap-2 border-t border-border px-2 py-2">
           <DiffView callId={call.id} />
-          <UndoChange call={call} />
+          <UndoChange call={call} session={session} />
         </div>
       )}
     </details>
@@ -102,7 +102,7 @@ export function ChangesTab({ session }: { session: Session }) {
       ) : (
         <div className="flex flex-col gap-1.5">
           {changes.map(({ call, at }) => (
-            <ChangeItem key={call.id} call={call} at={at} />
+            <ChangeItem key={call.id} call={call} at={at} session={session} />
           ))}
         </div>
       )}

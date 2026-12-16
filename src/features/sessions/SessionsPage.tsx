@@ -1,4 +1,4 @@
-import { GitBranch, MessageSquarePlus, Trash2 } from "lucide-react";
+import { Columns2, GitBranch, MessageSquarePlus, Square, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Group, Panel, Separator, type Layout } from "react-resizable-panels";
 import {
@@ -35,6 +35,9 @@ const STATUS_DOT: Record<Session["status"], string> = {
   interrupted: "bg-warn",
 };
 
+/** Will run, does not yet. */
+const QUEUED_DOT = "bg-ok/40";
+
 function NewSession({ onCancel }: { onCancel?: () => void }) {
   const create = useSessions((s) => s.create);
   const agents = useAgents((s) => s.agents);
@@ -51,7 +54,7 @@ function NewSession({ onCancel }: { onCancel?: () => void }) {
   const repo = git && !git.loading && "status" in git && git.status.state === "repo" && git.status.head !== null ? git.status : null;
   const [ownCopy, setOwnCopy] = useState(false);
   const [busy, setBusy] = useState(false);
-  const error = useSessions((s) => s.error);
+  const error = useSessions((s) => (s.error?.sessionId === null ? s.error.text : null));
   const notCommitted = repo ? repo.changed + repo.conflicted + repo.untracked : 0;
   const submit = async () => {
     if (!choice) return;
@@ -136,32 +139,73 @@ function CopyWarning({ state, copy }: { state: WorktreeState; copy: Worktree }) 
   );
 }
 
-function SessionList({ onNew }: { onNew(): void }) {
-  const { sessions, selectedId, select, remove } = useSessions();
+type View = "focus" | "grid";
+
+/** What runs, only the states that exist now. */
+function Counts() {
+  const { sessions, queued } = useSessions();
+  const running = sessions.filter((s) => s.status === "running");
+  const awaiting = running.filter((s) => s.awaiting).length;
+  const waits = running.filter((s) => !s.awaiting && queued.has(s.id)).length;
+  const shown = [
+    { n: running.length - awaiting - waits, label: t("sessions.status.running"), dot: STATUS_DOT.running },
+    { n: awaiting, label: t("sessions.awaiting"), dot: "bg-warn animate-pulse" },
+    { n: waits, label: t("sessions.queued"), dot: QUEUED_DOT },
+  ].filter((x) => x.n > 0);
+  if (shown.length === 0) return null;
+  return (
+    <div className="flex shrink-0 flex-col gap-0.5 border-b border-border px-3 py-1.5 text-[11px] text-muted-foreground">
+      {shown.map((x) => (
+        <span key={x.label} className="flex items-center gap-2">
+          <span className={cn("size-1.5 shrink-0 rounded-full", x.dot)} /> {x.n} · {x.label}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function SessionList({ view, onView, onNew }: { view: View; onView(v: View): void; onNew(): void }) {
+  const { sessions, selectedId, panels, queued, select, remove } = useSessions();
   const [confirm, setConfirm] = useState<Session | null>(null);
   const copy = useRequest(confirm?.worktree ? () => ipc.sessionsWorktree(confirm.id) : null, [confirm?.id]);
   return (
     <div className="flex h-full flex-col">
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
         <span className="font-medium">{t("sessions.title")}</span>
-        <Button size="sm" variant="ghost" className="ml-auto" onClick={onNew} title={t("sessions.new")}>
+        <div className="ml-auto flex">
+          {(["focus", "grid"] as const).map((v) => (
+            <Button
+              key={v}
+              size="icon-sm"
+              variant="ghost"
+              aria-pressed={view === v}
+              title={v === "grid" ? `${t("sessions.grid")}\n${t("sessions.gridHint")}` : t("sessions.focus")}
+              className={cn(view === v && "text-primary")}
+              onClick={() => onView(v)}
+            >
+              {v === "grid" ? <Columns2 /> : <Square />}
+            </Button>
+          ))}
+        </div>
+        <Button size="sm" variant="ghost" onClick={onNew} title={t("sessions.new")}>
           <MessageSquarePlus /> {t("sessions.newShort")}
         </Button>
       </div>
+      <Counts />
       <ul className="min-h-0 flex-1 overflow-y-auto py-1">
         {sessions.map((s) => (
           <li key={s.id} className="group relative">
             <button
               type="button"
               onClick={() => select(s.id)}
-              title={`${sessionTitle(s.title)}\n${agentName(s.agent)} · ${s.model} · ${t(`sessions.status.${s.status}`)}`}
+              title={`${sessionTitle(s.title)}\n${agentName(s.agent)} · ${s.model} · ${queued.has(s.id) ? t("sessions.queued") : t(`sessions.status.${s.status}`)}`}
               className={cn(
                 "flex w-full flex-col gap-0.5 px-3 py-1.5 text-left hover:bg-accent/60",
-                s.id === selectedId && "bg-primary/10",
+                s.id === selectedId ? "bg-primary/10" : view === "grid" && panels.includes(s.id) && "bg-accent/40",
               )}
             >
               <span className="flex items-center gap-2">
-                <span className={cn("size-1.5 shrink-0 rounded-full", s.awaiting ? "bg-warn animate-pulse" : STATUS_DOT[s.status])} />
+                <span className={cn("size-1.5 shrink-0 rounded-full", s.awaiting ? "bg-warn animate-pulse" : queued.has(s.id) ? QUEUED_DOT : STATUS_DOT[s.status])} />
                 <span className="truncate pr-5">{sessionTitle(s.title)}</span>
                 {s.worktree && (
                   <span className="mr-5 ml-auto shrink-0 text-muted-foreground" title={t("sessions.inCopy", { branch: s.worktree.branch })}>
@@ -172,6 +216,8 @@ function SessionList({ onNew }: { onNew(): void }) {
               <span className="truncate pl-3.5 text-[11px] text-muted-foreground">
                 {s.awaiting ? (
                   <span className="text-warn">{t("sessions.awaiting")}</span>
+                ) : queued.has(s.id) ? (
+                  t("sessions.queued")
                 ) : (
                   [s.agent?.name, s.model].filter(Boolean).join(" · ")
                 )}{" "}
@@ -223,9 +269,20 @@ function SessionList({ onNew }: { onNew(): void }) {
 export function SessionsPage() {
   const project = useCurrentProject();
   const setView = useUi((s) => s.setView);
-  const { sessions, selectedId, loadProject } = useSessions();
+  const { sessions, selectedId, panels, loadProject, select, closePanel } = useSessions();
+  const [view, setView_] = useState<View>(() => settings.get<View>(KEYS.sessionsView, "focus"));
+  const changeView = (v: View) => {
+    settings.set(KEYS.sessionsView, v);
+    setView_(v);
+  };
   const [creating, setCreating] = useState(false);
   const selected = sessions.find((s) => s.id === selectedId) ?? null;
+  const shown =
+    view === "grid"
+      ? panels.flatMap((id) => sessions.find((s) => s.id === id) ?? [])
+      : selected
+        ? [selected]
+        : [];
 
   useEffect(() => {
     void loadProject(project?.id ?? null);
@@ -249,14 +306,39 @@ export function SessionsPage() {
       onLayoutChanged={(layout, meta) => settings.set(KEYS.workspaceLayout, meta.requestedLayout ?? layout)}
     >
       <Panel id="sessions" defaultSize={230} minSize={170} maxSize={380} groupResizeBehavior="preserve-pixel-size">
-        <SessionList onNew={() => setCreating(true)} />
+        <SessionList view={view} onView={changeView} onNew={() => setCreating(true)} />
       </Panel>
       <Separator className="w-px bg-border transition-colors data-[separator]:hover:bg-primary/60" />
       <Panel id="conversation" minSize={380}>
         {creating || !selected ? (
           <NewSession onCancel={selected ? () => setCreating(false) : undefined} />
         ) : (
-          <Conversation key={selected.id} session={selected} />
+          <div
+            className={cn(
+              "grid h-full gap-px bg-border",
+              shown.length > 1 && "grid-cols-2",
+              shown.length > 2 && "grid-rows-2",
+              shown.length === 3 && "[&>:last-child]:col-span-2",
+            )}
+          >
+            {shown.map((s) => (
+              <Conversation
+                key={s.id}
+                session={s}
+                panel={
+                  shown.length > 1
+                    ? {
+                        onEnlarge: () => {
+                          void select(s.id);
+                          changeView("focus");
+                        },
+                        onClose: () => closePanel(s.id),
+                      }
+                    : undefined
+                }
+              />
+            ))}
+          </div>
         )}
       </Panel>
       <Separator className="w-px bg-border transition-colors data-[separator]:hover:bg-primary/60" />

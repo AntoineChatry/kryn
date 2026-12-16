@@ -43,7 +43,7 @@ const KIND_LABEL: Record<ProviderKind, string> = {
 };
 
 /** Usual addresses. They only fill the form: nothing is created automatically. */
-const PRESETS: { label: string | null; input: Omit<ProviderInput, "id" | "enabled"> }[] = [
+const PRESETS: { label: string | null; input: Omit<ProviderInput, "id" | "enabled" | "maxParallel"> }[] = [
   { label: "Ollama", input: { kind: "ollama", name: "Ollama", baseUrl: "http://127.0.0.1:11434" } },
   { label: "LM Studio", input: { kind: "openai", name: "LM Studio", baseUrl: "http://127.0.0.1:1234/v1" } },
   { label: "OpenRouter", input: { kind: "openai", name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1" } },
@@ -152,6 +152,20 @@ function ProviderForm({
         {hasSecret && origin(form.baseUrl) !== null && origin(form.baseUrl) !== origin(initial.baseUrl) && (
           <span className="text-xs text-warn">{t("providers.keyWillBeDeleted")}</span>
         )}
+      </div>
+      <label htmlFor="pv-parallel" className={label}>{t("providers.parallel")}</label>
+      <div className="flex flex-col gap-1">
+        <Input
+          id="pv-parallel"
+          type="number"
+          min={1}
+          max={32}
+          value={form.maxParallel ?? ""}
+          placeholder={t("providers.parallelDefault")}
+          onChange={(e) => setForm({ ...form, maxParallel: e.target.value === "" ? null : Number(e.target.value) })}
+          className="max-w-[140px]"
+        />
+        <span className="text-xs text-muted-foreground">{t("providers.parallelHint")}</span>
       </div>
       {error && <p className="col-span-2 text-destructive select-text">{error}</p>}
       <div className="col-span-2 flex gap-2">
@@ -406,6 +420,7 @@ function ProviderDetail({ provider, onDeleted }: { provider: ProviderConfig; onD
     name: provider.name,
     baseUrl: provider.baseUrl,
     enabled: provider.enabled,
+    maxParallel: provider.maxParallel,
   };
 
   return (
@@ -470,7 +485,7 @@ export function ProvidersPage() {
   const toggle = async (p: ProviderConfig, enabled: boolean) => {
     setBusy(true);
     try {
-      await save({ id: p.id, kind: p.kind, name: p.name, baseUrl: p.baseUrl, enabled });
+      await save({ id: p.id, kind: p.kind, name: p.name, baseUrl: p.baseUrl, enabled, maxParallel: p.maxParallel });
       setError(null);
     } catch (e) {
       setError(errorMessage(e));
@@ -528,7 +543,7 @@ export function ProvidersPage() {
       {selected === "new" && (
         <SectionCard icon={Plus} title={t("providers.new")}>
           <ProviderForm
-            initial={{ id: null, kind: "ollama", name: "", baseUrl: "", enabled: true }}
+            initial={{ id: null, kind: "ollama", name: "", baseUrl: "", enabled: true, maxParallel: null }}
             onSaved={(p) => setSelected(p.id)}
             onCancel={() => setSelected(providers[0]?.id ?? null)}
           />

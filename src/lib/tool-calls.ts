@@ -43,8 +43,8 @@ export function parseCommand(call: { tool: string; target: string | null }): Com
 export const isExternal = (tool: string) => tool.includes("__");
 
 /** `null`: another tool, or the call was invalid. */
-export function parseExternal(call: { tool: string; target: string | null }): { server: string; tool: string } | null {
-  return isExternal(call.tool) && call.target !== null ? (JSON.parse(call.target) as { server: string; tool: string }) : null;
+export function parseExternal(call: { tool: string; target: string | null }): { server: string; at?: string | null; tool: string } | null {
+  return isExternal(call.tool) && call.target !== null ? (JSON.parse(call.target) as { server: string; at?: string | null; tool: string }) : null;
 }
 
 /** A commit proposed by the agent. */

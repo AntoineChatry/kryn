@@ -63,6 +63,8 @@ pub fn run() {
             commands::mcp::mcp_save,
             commands::mcp::mcp_restart,
             commands::mcp::mcp_delete,
+            commands::mcp::mcp_sign_in,
+            commands::mcp::mcp_sign_out,
             commands::sessions::sessions_list,
             commands::sessions::sessions_create,
             commands::sessions::sessions_messages,

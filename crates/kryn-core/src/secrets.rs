@@ -84,6 +84,53 @@ pub fn set(reference: &str, value: &str) -> Result<()> {
     imp::set(reference, value.trim())
 }
 
+/// UTF-16 units per entry of the Credential Manager, which holds 2560 bytes.
+const PIECE: usize = 1200;
+
+fn piece(reference: &str, n: usize) -> String {
+    if n == 0 { reference.into() } else { format!("{reference}#{n}") }
+}
+
+/// Same as `set`, for a value too long for one entry: cut into several ones. The first one
+/// is written last and begins with their number.
+pub fn set_long(reference: &str, value: &str) -> Result<()> {
+    let units: Vec<char> = value.chars().collect();
+    // A character takes at most two units.
+    let pieces: Vec<String> = units.chunks(PIECE / 2).map(|c| c.iter().collect()).collect();
+    let before = count(imp::get(reference)?.as_deref());
+    for (n, p) in pieces.iter().enumerate().skip(1) {
+        imp::set(&piece(reference, n), p)?;
+    }
+    imp::set(reference, &format!("{}\n{}", pieces.len(), pieces.first().map_or("", String::as_str)))?;
+    for n in pieces.len().max(1)..before {
+        imp::delete(&piece(reference, n))?;
+    }
+    Ok(())
+}
+
+fn count(first: Option<&str>) -> usize {
+    first.and_then(|f| f.split_once('\n')?.0.parse().ok()).unwrap_or(0)
+}
+
+pub fn get_long(reference: &str) -> Result<Option<String>> {
+    let Some(first) = imp::get(reference)? else { return Ok(None) };
+    let mut value = first.split_once('\n').map_or("", |(_, v)| v).to_owned();
+    for n in 1..count(Some(&first)) {
+        match imp::get(&piece(reference, n))? {
+            Some(p) => value += &p,
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(value))
+}
+
+pub fn delete_long(reference: &str) -> Result<()> {
+    for n in (0..count(imp::get(reference)?.as_deref()).max(1)).rev() {
+        imp::delete(&piece(reference, n))?;
+    }
+    Ok(())
+}
+
 /// Reads a secret; `None` when no entry exists.
 pub fn get(reference: &str) -> Result<Option<String>> {
     imp::get(reference)

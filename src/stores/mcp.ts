@@ -9,6 +9,8 @@ interface McpState {
   save(input: McpInput): Promise<number>;
   restart(id: number): Promise<void>;
   remove(id: number): Promise<void>;
+  signIn(id: number, page: string): Promise<void>;
+  signOut(id: number): Promise<void>;
 }
 
 export const useMcp = create<McpState>((set, get) => ({
@@ -28,6 +30,16 @@ export const useMcp = create<McpState>((set, get) => ({
 
   async restart(id) {
     await ipc.mcpRestart(id);
+    await get().load();
+  },
+
+  async signIn(id, page) {
+    await ipc.mcpSignIn(id, page);
+    await get().load();
+  },
+
+  async signOut(id) {
+    await ipc.mcpSignOut(id);
     await get().load();
   },
 

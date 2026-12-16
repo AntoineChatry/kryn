@@ -1,6 +1,7 @@
-//! Runs the MCP servers and talks to them (stdio transport, official SDK).
+//! Runs the MCP servers and talks to them (official SDK): over the pipes of a program, or
+//! over HTTP for a remote server.
 //!
-//! A server is a program like those of `run_command`: in a job object, so it ends with all
+//! A local server is a program like those of `run_command`: in a job object, so it ends with all
 //! it started when it is turned off or when Kryn ends, even by a crash, and without the
 //! variables of the user that look like keys. Unlike them, it stays and answers calls.
 
@@ -9,10 +10,14 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use reqwest::header::{HeaderName, HeaderValue};
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, ContentBlock, Implementation, ResourceContents,
 };
 use rmcp::service::{ClientInitializeError, NotificationContext, Peer, RoleClient, ServiceError};
+use rmcp::transport::auth::{AuthClient, AuthError};
+use rmcp::transport::streamable_http_client::{StreamableHttpClientTransportConfig, StreamableHttpError};
+use rmcp::transport::{IntoTransport, StreamableHttpClientTransport};
 use rmcp::{ClientHandler, ServiceExt};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -20,7 +25,7 @@ use tokio::process::{ChildStdin, ChildStdout};
 use tokio::sync::{watch, Notify};
 use tokio_util::sync::CancellationToken;
 
-use super::{cut, is_external, keep_tools, named, server_of, McpServer, McpTool};
+use super::{cut, login, is_external, keep_tools, named, server_of, McpServer, McpTool};
 use crate::error::{CoreError, Result};
 use crate::process::{self, Job, Output};
 use crate::storage::Storage;
@@ -59,6 +64,8 @@ struct Entry {
     /// Tells a start from the next one of the same server.
     run: u64,
     revision: i64,
+    /// Where a remote server is.
+    origin: Option<String>,
     name: String,
     state: State,
     error: Option<String>,
@@ -100,6 +107,7 @@ pub struct Offered {
     pub server_name: String,
     /// Program, arguments and values it was offered by.
     revision: i64,
+    origin: Option<String>,
     pub tool: McpTool,
 }
 
@@ -140,6 +148,7 @@ impl Servers {
             let entry = Entry {
                 run,
                 revision: server.revision,
+                origin: server.origin(),
                 name: server.name.clone(),
                 state: State::Starting,
                 error: None,
@@ -211,6 +220,28 @@ impl Servers {
         log: Arc<Mutex<Output>>,
         stop: &CancellationToken,
     ) -> String {
+        if let Some(url) = &server.url {
+            let config = match headers(server, url).await {
+                Ok(c) => c,
+                Err(e) => return e.to_string(),
+            };
+            let signed_in = tokio::select! {
+                _ = stop.cancelled() => return String::new(),
+                m = tokio::time::timeout(START, login::manager(server, url)) => m,
+            };
+            return match signed_in {
+                Err(_) => Some(format!("The server did not answer within {} s.", START.as_secs())),
+                Ok(Err(e)) => Some(unreachable_because(&HttpError::Auth(e))),
+                Ok(Ok(Some(manager))) => {
+                    let client = AuthClient::new(http_client(), manager);
+                    self.talk(st, server, run, StreamableHttpClientTransport::with_client(client, config), stop).await
+                }
+                Ok(Ok(None)) => {
+                    self.talk(st, server, run, StreamableHttpClientTransport::with_client(http_client(), config), stop).await
+                }
+            }
+            .unwrap_or_else(|| "The server closed the connection.".into());
+        }
         let launched = {
             let server = server.clone();
             tokio::task::spawn_blocking(move || launch(&server, log)).await
@@ -220,7 +251,12 @@ impl Servers {
             Ok(Err(e)) => return e.to_string(),
             Err(e) => return CoreError::Internal(format!("MCP start task failed: {e}")).to_string(),
         };
-        let error = self.talk(st, server, run, &mut running, stop).await;
+        let pipes = running.child.stdout.take().zip(running.child.stdin.take());
+        let pipes = pipes.and_then(|(o, i)| Some((ChildStdout::from_std(o).ok()?, ChildStdin::from_std(i).ok()?)));
+        let error = match pipes {
+            Some(p) => self.talk(st, server, run, p, stop).await,
+            None => Some("The connection with the program could not be opened.".into()),
+        };
         // Its input is closed by now: an MCP server ends by itself.
         let ended = tokio::task::spawn_blocking(move || {
             let start = Instant::now();
@@ -241,25 +277,28 @@ impl Servers {
     }
 
     /// `None`: the server closed the connection, usually because it ended.
-    async fn talk(
+    async fn talk<T, E, A>(
         &self,
         st: &Arc<Storage>,
         server: &McpServer,
         run: u64,
-        running: &mut Running,
+        transport: T,
         stop: &CancellationToken,
-    ) -> Option<String> {
-        let (output, input) = running.child.stdout.take().zip(running.child.stdin.take())?;
-        let (Ok(output), Ok(input)) = (ChildStdout::from_std(output), ChildStdin::from_std(input)) else {
-            return Some("The connection with the program could not be opened.".into());
-        };
+    ) -> Option<String>
+    where
+        T: IntoTransport<RoleClient, E, A>,
+        E: std::error::Error + Send + Sync + 'static,
+    {
         let tools_changed = Arc::new(Notify::new());
         let handler = Handler { tools_changed: tools_changed.clone() };
         // The token ends the connection whatever it is doing. A child: the SDK cancels the one
         // it has when the connection ends, which is not the user stopping the server.
-        let service = match tokio::time::timeout(START, handler.serve_with_ct((output, input), stop.child_token())).await {
+        let service = match tokio::time::timeout(START, handler.serve_with_ct(transport, stop.child_token())).await {
             Err(_) => return Some(format!("The program did not answer as an MCP server within {} s.", START.as_secs())),
             Ok(Err(ClientInitializeError::ConnectionClosed(_) | ClientInitializeError::Cancelled)) => return None,
+            Ok(Err(ClientInitializeError::TransportError { error, .. })) if server.url.is_some() => {
+                return Some(unreachable_because(error.error.as_ref()));
+            }
             Ok(Err(e)) => return Some(format!("The program did not answer as an MCP server: {}.", brief(e))),
             Ok(Ok(s)) => s,
         };
@@ -275,7 +314,9 @@ impl Servers {
             let tools = match tools {
                 Err(_) => return Some(format!("The server did not give its tools within {} s.", LIST.as_secs())),
                 Ok(Err(ServiceError::TransportClosed)) => return None,
-                Ok(Err(e)) => return Some(format!("The server did not give its tools: {}.", brief(e))),
+                Ok(Err(e)) => {
+                    return Some(reason(&e).map_or_else(|| SIGN_IN.into(), |r| format!("The server did not give its tools: {r}.")));
+                }
                 Ok(Ok(t)) => named(
                     &server.name,
                     t.into_iter().map(|t| {
@@ -315,7 +356,7 @@ impl Servers {
             .filter(|(_, e)| e.state == State::Ready)
             .flat_map(|(id, e)| e.tools.iter().map(move |t| (*id, e, t)))
             .filter(|(_, _, t)| t.usable && allowed.contains(&t.name))
-            .map(|(server, e, t)| Offered { server, server_name: e.name.clone(), revision: e.revision, tool: t.clone() })
+            .map(|(server, e, t)| Offered { server, server_name: e.name.clone(), revision: e.revision, origin: e.origin.clone(), tool: t.clone() })
             .collect();
         // Same order at each request: the prompt cache of the provider depends on it.
         out.sort_by(|a, b| a.tool.name.cmp(&b.tool.name));
@@ -369,11 +410,76 @@ impl Servers {
                 CALL.as_secs()
             ))),
             Ok(Err(ServiceError::McpError(e))) => Err(bad(format!("The server answered: {}", short(&e.message)))),
-            Ok(Err(e)) => Err(bad(format!("The call failed, it may have had effects: {}.", brief(e)))),
+            Ok(Err(e)) => Err(bad(match reason(&e) {
+                None => SIGN_IN.into(),
+                Some(r) => format!("The call failed, it may have had effects: {r}."),
+            })),
             Ok(Ok(r)) if r.is_error == Some(true) => Err(bad(format!("The server answered: {}", text_of(&r)))),
             Ok(Ok(r)) => Ok(text_of(&r)),
         }
     }
+}
+
+type HttpError = StreamableHttpError<reqwest::Error>;
+
+/// Redirections are only followed on the same server, where the headers are given anyway,
+/// and only those that keep the message (as the default client of the SDK does).
+fn http_client() -> reqwest::Client {
+    let redirects = reqwest::redirect::Policy::custom(|a| {
+        let same = a.previous().first().is_some_and(|first| first.origin() == a.url().origin());
+        if same && matches!(a.status().as_u16(), 307 | 308) && a.previous().len() <= 10 { a.follow() } else { a.stop() }
+    });
+    reqwest::Client::builder().redirect(redirects).build().expect("static reqwest configuration")
+}
+
+async fn headers(server: &McpServer, url: &str) -> Result<StreamableHttpClientTransportConfig> {
+    let values = {
+        let server = server.clone();
+        tokio::task::spawn_blocking(move || server.values())
+            .await
+            .map_err(|e| CoreError::Internal(format!("MCP start task failed: {e}")))??
+    };
+    let mut config = StreamableHttpClientTransportConfig::with_uri(url);
+    for (name, value) in values {
+        let bad = || CoreError::InvalidInput(format!("The value of “{name}” cannot be sent in a header."));
+        let key = HeaderName::from_bytes(name.as_bytes()).map_err(|_| bad())?;
+        let mut value = HeaderValue::from_str(&value).map_err(|_| bad())?;
+        value.set_sensitive(true);
+        config.custom_headers.insert(key, value);
+    }
+    Ok(config)
+}
+
+const SIGN_IN: &str = "The server asks for a key or a sign-in.";
+
+/// `None`: the user must sign in. Otherwise the deepest error: it says the most, and does not
+/// repeat the address, which may hold a key.
+fn reason(error: &(dyn std::error::Error + 'static)) -> Option<String> {
+    let mut cause = error;
+    loop {
+        let http = cause.downcast_ref::<HttpError>();
+        let auth = match http {
+            Some(HttpError::Auth(e)) => Some(e),
+            _ => cause.downcast_ref::<AuthError>(),
+        };
+        if matches!(http, Some(HttpError::AuthRequired(_) | HttpError::InsufficientScope(_)))
+            || matches!(auth, Some(AuthError::AuthorizationRequired | AuthError::TokenExpired | AuthError::TokenRefreshRejected(_)))
+        {
+            return None;
+        }
+        cause = match http {
+            // Not given by `source`.
+            Some(HttpError::Client(e)) => e,
+            _ => match cause.source() {
+                Some(e) => e,
+                None => return Some(brief(cause)),
+            },
+        };
+    }
+}
+
+fn unreachable_because(error: &(dyn std::error::Error + 'static)) -> String {
+    reason(error).map_or_else(|| SIGN_IN.into(), |r| format!("The server could not be reached: {r}."))
 }
 
 /// Blocking.
@@ -417,7 +523,7 @@ impl ClientHandler for Handler {
     }
 }
 
-fn brief(error: impl std::fmt::Display) -> String {
+pub(super) fn brief(error: impl std::fmt::Display) -> String {
     let mut text = error.to_string();
     cut(&mut text, MAX_ERROR);
     text
@@ -480,7 +586,7 @@ impl Call {
     /// as its server runs the same thing.
     pub fn target(&self) -> String {
         let o = &self.offered;
-        json!({ "server": o.server_name, "id": o.server, "revision": o.revision, "tool": o.tool.original }).to_string()
+        json!({ "server": o.server_name, "id": o.server, "revision": o.revision, "at": o.origin, "tool": o.tool.original }).to_string()
     }
 
     /// Blocking, from a blocking thread of the runtime.
@@ -573,7 +679,7 @@ pub(crate) mod tests {
         let exe = std::env::current_exe().unwrap().display().to_string();
         let run = format!("set KRYN_FAKE_MCP={behaviour}&& {exe} mcp::client::tests::fake_server --exact --nocapture");
         let args = vec!["/d".into(), "/c".into(), run];
-        save(&st.config, &McpInput { id: None, name: name.into(), command: "cmd".into(), args, env: vec![], enabled: true }).unwrap()
+        save(&st.config, &McpInput { id: None, name: name.into(), url: None, command: "cmd".into(), args, env: vec![], enabled: true }).unwrap()
     }
 
     async fn until(servers: &Servers, id: i64, state: State) -> Status {
@@ -706,7 +812,7 @@ pub(crate) mod tests {
         assert_eq!(target(&servers.ready(&wanted).await.unwrap()[0]), target(&before));
 
         let args = s.args.iter().map(|a| a.replace("=works", "=other")).collect();
-        let input = McpInput { id: Some(s.id), name: s.name.clone(), command: s.command.clone(), args, env: vec![], enabled: true };
+        let input = McpInput { id: Some(s.id), name: s.name.clone(), url: None, command: s.command.clone(), args, env: vec![], enabled: true };
         servers.start(st.clone(), save(&st.config, &input).unwrap());
         let after = servers.ready(&wanted).await.unwrap().remove(0);
         assert_ne!(target(&after), target(&before));
@@ -763,6 +869,61 @@ pub(crate) mod tests {
         servers.start(st.clone(), refuses.clone());
         let error = until(&servers, refuses.id, State::Failed).await.error.unwrap();
         assert!(error.starts_with("The program did not answer as an MCP server") && error.len() < 1000, "{}", error.len());
+    }
+
+    /// A remote server that wants a key.
+    async fn web() -> wiremock::MockServer {
+        use wiremock::{matchers::any, Mock, MockServer, Request, ResponseTemplate};
+        let server = MockServer::start().await;
+        let answer = |r: &Request| {
+            if r.headers.get("x-api-key").is_none_or(|v| v != "k1") {
+                return ResponseTemplate::new(401).insert_header("WWW-Authenticate", "Bearer");
+            }
+            if r.method.as_str() != "POST" {
+                return ResponseTemplate::new(405);
+            }
+            let m: Value = r.body_json().unwrap();
+            let result = match m["method"].as_str().unwrap_or_default() {
+                "initialize" => json!({
+                    "protocolVersion": m["params"]["protocolVersion"],
+                    "capabilities": { "tools": {} },
+                    "serverInfo": { "name": "web", "version": "1" }
+                }),
+                "tools/list" => json!({ "tools": [{ "name": "echo", "inputSchema": { "type": "object" } }] }),
+                "tools/call" => json!({ "content": [{ "type": "text", "text": m["params"]["arguments"].to_string() }] }),
+                _ => return ResponseTemplate::new(202),
+            };
+            ResponseTemplate::new(200).set_body_json(json!({ "jsonrpc": "2.0", "id": m["id"], "result": result }))
+        };
+        Mock::given(any()).respond_with(answer).mount(&server).await;
+        server
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_remote_server() {
+        let (_tmp, st, servers) = setup();
+        let web = web().await;
+        let save = |id, url: String, key: &str| {
+            let env = vec![super::super::EnvInput { name: "X-Api-Key".into(), value: Some(key.into()) }];
+            save(&st.config, &McpInput { id, name: "web".into(), url: Some(url), command: String::new(), args: vec![], env, enabled: true }).unwrap()
+        };
+        let s = save(None, format!("{}/mcp", web.uri()), "wrong");
+        servers.start(st.clone(), s.clone());
+        let error = until(&servers, s.id, State::Failed).await.error.unwrap();
+        assert_eq!(error, "The server asks for a key or a sign-in.");
+
+        servers.start(st.clone(), save(Some(s.id), format!("{}/mcp", web.uri()), "k1"));
+        let tool = servers.ready(&["web__echo".into()]).await.unwrap().remove(0);
+        let target: Value = serde_json::from_str(&Call::prepare(&servers, &tool, &json!({})).unwrap().target()).unwrap();
+        assert_eq!(target["at"], web.uri());
+        let args = json!({ "a": 1 }).as_object().unwrap().clone();
+        assert_eq!(servers.call(&tool, args, &CancellationToken::new()).await.unwrap(), r#"{"a":1}"#);
+
+        // Nobody listens there.
+        servers.start(st.clone(), save(Some(s.id), "http://127.0.0.1:9/?key=abc".into(), "k1"));
+        let error = until(&servers, s.id, State::Failed).await.error.unwrap();
+        assert!(error.starts_with("The server could not be reached") && !error.contains("abc"), "{error}");
+        super::super::delete(&st, s.id).unwrap();
     }
 
     #[test]

@@ -1,12 +1,14 @@
-//! MCP servers: programs of the user that give tools to the agents (docs/DESIGN.md §4.7).
+//! MCP servers: programs of the user, or remote servers, that give tools to the agents (docs/DESIGN.md §4.7).
 //!
 //! They are not trusted: a tool is only given to the agents it was chosen for, each call
 //! needs the agreement of the user, and what a server says of its own tools ("read only")
-//! decides nothing. A server runs with the user's rights: Kryn does not isolate it.
+//! decides nothing. A program runs with the user's rights: Kryn does not isolate it.
 //!
-//! This file holds the configuration; `client` runs the servers and talks to them.
+//! This file holds the configuration; `client` runs the servers and talks to them, `login`
+//! signs in to the remote ones.
 
 pub mod client;
+pub mod login;
 
 use std::collections::HashSet;
 
@@ -15,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::error::{CoreError, Result};
-use crate::secrets;
+use crate::{providers, secrets};
 use crate::sessions::{self, json_col};
 use crate::storage::{Db, Storage};
 
@@ -70,9 +72,11 @@ impl McpTool {
 pub struct McpServer {
     pub id: i64,
     pub name: String,
+    /// Remote server: no program to start.
+    pub url: Option<String>,
     pub command: String,
     pub args: Vec<String>,
-    /// Names of the environment variables.
+    /// Names of the environment variables, or of the HTTP headers of a remote server.
     pub env: Vec<String>,
     /// Started with Kryn. Turned off, its tools are not given to any agent.
     pub enabled: bool,
@@ -96,6 +100,8 @@ pub struct EnvInput {
 pub struct McpInput {
     pub id: Option<i64>,
     pub name: String,
+    #[serde(default)]
+    pub url: Option<String>,
     pub command: String,
     pub args: Vec<String>,
     pub env: Vec<EnvInput>,
@@ -110,7 +116,7 @@ fn not_found(id: i64) -> CoreError {
     CoreError::NotFound(format!("MCP server {id} not found."))
 }
 
-const COLUMNS: &str = "id, name, command, args, env, enabled, tools, secret_ref, revision";
+const COLUMNS: &str = "id, name, command, args, env, enabled, tools, secret_ref, revision, url";
 
 fn from_row(r: &Row<'_>) -> rusqlite::Result<McpServer> {
     Ok(McpServer {
@@ -123,6 +129,7 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<McpServer> {
         tools: json_col(6, &r.get::<_, String>(6)?)?,
         secret_ref: r.get(7)?,
         revision: r.get(8)?,
+        url: r.get(9)?,
     })
 }
 
@@ -145,7 +152,12 @@ impl McpServer {
         format!("mcp:{}:{variable}", self.secret_ref)
     }
 
-    /// Environment variables with their values, from the Credential Manager.
+    /// Address of a remote server without its path, as shown with each call.
+    pub(crate) fn origin(&self) -> Option<String> {
+        reqwest::Url::parse(self.url.as_deref()?).ok().map(|u| u.origin().ascii_serialization())
+    }
+
+    /// Variables or headers with their values, from the Credential Manager.
     fn values(&self) -> Result<Vec<(String, String)>> {
         self.env
             .iter()
@@ -157,6 +169,26 @@ impl McpServer {
     }
 }
 
+/// Address of a remote server. The keys and what the tools get go there: in clear only on
+/// this computer or the local network.
+fn address(input: &str) -> Result<String> {
+    use std::net::IpAddr;
+    let url = reqwest::Url::parse(input.trim()).map_err(|_| bad("The address must start with https://, or http:// on the local network."))?;
+    let host = url.host_str().unwrap_or_default().trim_matches(['[', ']']);
+    let local = match host.parse::<IpAddr>() {
+        Ok(IpAddr::V4(ip)) => ip.is_loopback() || ip.is_private(),
+        Ok(IpAddr::V6(ip)) => ip.is_loopback() || ip.is_unique_local(),
+        Err(_) => host == "localhost" || host.ends_with(".local") || !host.contains('.'),
+    };
+    if host.is_empty() || !(url.scheme() == "https" || (url.scheme() == "http" && local)) {
+        return Err(bad("The address must start with https://, or http:// on the local network."));
+    }
+    if !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() {
+        return Err(bad("The address must not hold a user name, a password or “#”: put the key in a header."));
+    }
+    Ok(url.into())
+}
+
 fn validated(input: &McpInput) -> Result<McpInput> {
     let mut s = input.clone();
     s.name = s.name.trim().to_owned();
@@ -165,7 +197,10 @@ fn validated(input: &McpInput) -> Result<McpInput> {
     if s.name.is_empty() || s.name.len() > MAX_NAME || !s.name.chars().all(ok) {
         return Err(bad("The name of an MCP server has 1 to 24 characters: letters without accents, digits and hyphens."));
     }
-    if s.command.is_empty() {
+    if let Some(url) = &s.url {
+        s.url = Some(address(url)?);
+        (s.command, s.args) = (String::new(), vec![]);
+    } else if s.command.is_empty() {
         return Err(bad("The program is required."));
     }
     if std::iter::once(&s.command).chain(&s.args).any(|a| a.contains(['\0', '\n', '\r'])) {
@@ -174,7 +209,16 @@ fn validated(input: &McpInput) -> Result<McpInput> {
     let mut seen = HashSet::new();
     for v in &mut s.env {
         v.name = v.name.trim().to_owned();
-        let letters = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        let value = v.value.as_deref().map(str::trim);
+        if s.url.is_some() {
+            if reqwest::header::HeaderName::from_bytes(v.name.as_bytes()).is_err() {
+                return Err(bad("The name of a header has letters without accents, digits and hyphens."));
+            }
+            if value.is_some_and(|v| reqwest::header::HeaderValue::from_str(v).is_err()) {
+                return Err(CoreError::InvalidInput(format!("The value of “{}” cannot be sent in a header.", v.name)));
+            }
+        }
+        let letters = |c: char| c.is_ascii_alphanumeric() || c == '_' || (c == '-' && s.url.is_some());
         if v.name.is_empty() || !v.name.chars().all(letters) || v.name.starts_with(|c: char| c.is_ascii_digit()) {
             return Err(bad("The name of a variable has letters without accents, digits and “_”."));
         }
@@ -200,17 +244,23 @@ pub fn save(db: &Db, input: &McpInput) -> Result<McpServer> {
     if before.as_ref().is_some_and(|b| b.name != s.name) {
         return Err(bad("The name of an MCP server cannot be changed."));
     }
-    let known = |n: &str| before.as_ref().is_some_and(|b| b.env.iter().any(|e| e == n));
+    // A value entered for a server is never sent to another one.
+    let same_place = before.as_ref().is_some_and(|b| match (&b.url, &s.url) {
+        (None, None) => true,
+        (Some(a), Some(b)) => providers::same_server(a, b),
+        _ => false,
+    });
+    let known = |n: &str| same_place && before.as_ref().is_some_and(|b| b.env.iter().any(|e| e == n));
     if let Some(v) = s.env.iter().find(|v| v.value.as_deref().map_or(!known(&v.name), |v| v.trim().is_empty())) {
         return Err(CoreError::InvalidInput(format!("Enter the value of “{}”.", v.name)));
     }
     let names: Vec<&str> = s.env.iter().map(|v| v.name.as_str()).collect();
     let runs_the_same = before
         .as_ref()
-        .is_some_and(|b| b.command == s.command && b.args == s.args && b.env == names && s.env.iter().all(|v| v.value.is_none()));
+        .is_some_and(|b| b.url == s.url && b.command == s.command && b.args == s.args && b.env == names && s.env.iter().all(|v| v.value.is_none()));
     let revision = before.as_ref().map_or(1, |b| b.revision + i64::from(!runs_the_same));
     let values =
-        (&s.name, &s.command, serde_json::to_string(&s.args)?, serde_json::to_string(&names)?, s.enabled, s.id, revision);
+        (&s.name, &s.command, serde_json::to_string(&s.args)?, serde_json::to_string(&names)?, s.enabled, s.id, revision, &s.url);
     let saved = {
         let mut conn = db.conn()?;
         let conn = conn.transaction()?;
@@ -225,11 +275,11 @@ pub fn save(db: &Db, input: &McpInput) -> Result<McpServer> {
         let sql = match s.id {
             // `?6` is always NULL here: SQLite picks the id.
             None => format!(
-                "INSERT INTO mcp_servers (name, command, args, env, enabled, id, revision)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) RETURNING {COLUMNS}"
+                "INSERT INTO mcp_servers (name, command, args, env, enabled, id, revision, url)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) RETURNING {COLUMNS}"
             ),
             Some(_) => format!(
-                "UPDATE mcp_servers SET name = ?1, command = ?2, args = ?3, env = ?4, enabled = ?5, revision = ?7
+                "UPDATE mcp_servers SET name = ?1, command = ?2, args = ?3, env = ?4, enabled = ?5, revision = ?7, url = ?8
                  WHERE id = ?6 RETURNING {COLUMNS}"
             ),
         };
@@ -243,6 +293,9 @@ pub fn save(db: &Db, input: &McpInput) -> Result<McpServer> {
         conn.commit()?;
         saved
     };
+    if let Some(b) = before.as_ref().filter(|_| !same_place) {
+        login::sign_out(b)?;
+    }
     for gone in before.iter().flat_map(|b| &b.env).filter(|n| !saved.env.contains(n)) {
         secrets::delete(&saved.value_ref(gone))?;
     }
@@ -269,6 +322,7 @@ pub fn delete(st: &Storage, id: i64) -> Result<()> {
     tx.execute("DELETE FROM mcp_servers WHERE id = ?1", [id])?;
     tx.commit()?;
     drop(conn);
+    login::sign_out(&server)?;
     for n in &server.env {
         secrets::delete(&server.value_ref(n))?;
     }
@@ -323,7 +377,7 @@ mod tests {
     use crate::agents;
 
     fn input(name: &str) -> McpInput {
-        McpInput { id: None, name: name.into(), command: "npx".into(), args: vec!["-y".into()], env: vec![], enabled: true }
+        McpInput { id: None, name: name.into(), url: None, command: "npx".into(), args: vec!["-y".into()], env: vec![], enabled: true }
     }
 
     fn refused(db: &Db, i: McpInput) -> String {
@@ -387,6 +441,41 @@ mod tests {
         delete(&st, s.id).unwrap();
         assert_eq!(secrets::get(&s.value_ref("A_KEY")).unwrap(), None);
         assert!(s.values().unwrap_err().to_string().contains("missing"));
+    }
+
+    #[test]
+    fn addresses_of_remote_servers() {
+        let ok = ["https://mcp.example.com/mcp", "http://localhost:3000/mcp", "http://127.0.0.1/x", "http://192.168.1.4:80/", "http://nas/mcp", "http://[::1]:3000/"];
+        for a in ok {
+            assert!(address(a).is_ok(), "{a}");
+        }
+        let refused = ["", "mcp.example.com", "http://mcp.example.com", "http://8.8.8.8/", "ftp://nas/", "https://me:pw@x.com/", "https://x.com/#a", "file:///c:/x"];
+        for a in refused {
+            assert!(address(a).is_err(), "{a}");
+        }
+    }
+
+    /// Uses the real Credential Manager, under a random reference.
+    #[cfg(windows)]
+    #[test]
+    fn a_key_stays_with_its_server() {
+        let tmp = tempfile::tempdir().unwrap();
+        let st = Storage::open(tmp.path()).unwrap();
+        let db = &st.config;
+        let remote = |id, url: &str, value: Option<&str>| McpInput {
+            id,
+            url: Some(url.into()),
+            env: vec![EnvInput { name: "X-Api-Key".into(), value: value.map(Into::into) }],
+            ..input("web")
+        };
+        assert!(refused(db, remote(None, "https://a.example/mcp", Some("é\u{7f}"))).contains("cannot be sent"));
+        let s = save(db, &remote(None, "https://a.example/mcp", Some("k1"))).unwrap();
+        assert_eq!((s.command.as_str(), s.args.len(), s.origin().as_deref()), ("", 0, Some("https://a.example")));
+        assert_eq!(save(db, &remote(Some(s.id), "https://a.example/v2", None)).unwrap().revision, 2);
+        assert!(refused(db, remote(Some(s.id), "https://b.example/mcp", None)).contains("Enter the value"));
+        let local = McpInput { url: None, ..remote(Some(s.id), "", None) };
+        assert!(refused(db, local).contains("variable"));
+        delete(&st, s.id).unwrap();
     }
 
     #[test]

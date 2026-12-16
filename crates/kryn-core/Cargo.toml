@@ -17,15 +17,22 @@ thiserror = "2"
 # must not go through a system proxy.
 reqwest = { version = "0.13", default-features = false, features = ["json", "native-tls", "charset"] }
 # Chat streaming: cancellation, idle timeout, event channel. rt: tools on blocking threads.
-# process: pipes of the MCP servers.
-tokio = { version = "1", features = ["macros", "process", "rt", "sync", "time"] }
+# process: pipes of the MCP servers. net, io-util: return of the browser after a sign-in.
+tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 tokio-util = "0.7"
 # search_code: walker that respects .gitignore, patterns.
 ignore = "0.4.35"
 regex = "1"
 similar = "3.3.0"
 # MCP client. Not its child process transport: Kryn starts the servers in a job object.
-rmcp = { version = "3.15", default-features = false, features = ["client", "transport-async-rw"] }
+# Its HTTP transport uses the same reqwest, so the same TLS. auth: sign-in (OAuth).
+rmcp = { version = "3.15", default-features = false, features = [
+    "auth",
+    "client",
+    "transport-async-rw",
+    "transport-streamable-http-client-reqwest",
+] }
+async-trait = "0.1"
 
 [target.'cfg(windows)'.dependencies]
 keyring-core = "1.1"

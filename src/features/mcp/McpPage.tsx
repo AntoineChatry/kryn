@@ -1,4 +1,4 @@
-import { Blocks, Plus, RotateCcw, ScrollText, ShieldAlert, Trash2, Wrench, X } from "lucide-react";
+import { Blocks, LogIn, LogOut, Plus, RotateCcw, ScrollText, ShieldAlert, Trash2, Wrench, X } from "lucide-react";
 import { useState } from "react";
 import { SectionCard } from "@/components/layout/SectionCard";
 import {
@@ -29,13 +29,22 @@ const TONE: Record<McpServer["state"], StatusTone> = { stopped: "idle", starting
 const inputOf = (s: McpServer): McpInput => ({
   id: s.id,
   name: s.name,
+  url: s.url,
   command: s.command,
   args: s.args,
   env: s.env.map((name) => ({ name, value: null })),
   enabled: s.enabled,
 });
 
-const EMPTY: McpInput = { id: null, name: "", command: "", args: [], env: [], enabled: true };
+const EMPTY: McpInput = { id: null, name: "", url: null, command: "", args: [], env: [], enabled: true };
+
+const origin = (url: string | null) => {
+  try {
+    return url === null ? null : new URL(url).origin;
+  } catch {
+    return undefined;
+  }
+};
 
 function ServerForm({ initial, onSaved, onCancel }: { initial: McpInput; onSaved(id: number): void; onCancel?(): void }) {
   const save = useMcp((s) => s.save);
@@ -44,6 +53,7 @@ function ServerForm({ initial, onSaved, onCancel }: { initial: McpInput; onSaved
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const isNew = initial.id === null;
+  const remote = form.url !== null;
   const input: McpInput = {
     ...form,
     args: args.split("\n").map((a) => a.trim()).filter(Boolean),
@@ -51,7 +61,8 @@ function ServerForm({ initial, onSaved, onCancel }: { initial: McpInput; onSaved
     enabled: initial.enabled,
   };
   const dirty = JSON.stringify(input) !== JSON.stringify(initial);
-  const stored = (name: string) => initial.env.some((v) => v.name === name);
+  // A value is never sent to another server than the one it was entered for.
+  const stored = (name: string) => origin(form.url) === origin(initial.url) && initial.env.some((v) => v.name === name);
   const change = (i: number, c: Partial<McpInput["env"][number]>) =>
     setForm({ ...form, env: form.env.map((v, j) => (j === i ? { ...v, ...c } : v)) });
 
@@ -73,8 +84,27 @@ function ServerForm({ initial, onSaved, onCancel }: { initial: McpInput; onSaved
     <form onSubmit={submit} className="grid grid-cols-[140px_minmax(0,1fr)] items-start gap-x-4 gap-y-2.5 px-3 py-3">
       <p className="col-span-2 flex items-start gap-2 text-xs text-warn">
         <ShieldAlert className="size-4 shrink-0" />
-        {t("mcp.warning")}
+        {t(remote ? "mcp.warningRemote" : "mcp.warning")}
       </p>
+      {isNew && (
+        <>
+          <span className={cn(label, "pt-1")}>{t("mcp.place")}</span>
+          <div className="flex gap-1">
+            {[false, true].map((r) => (
+              <Button
+                key={String(r)}
+                type="button"
+                size="sm"
+                variant={r === remote ? "secondary" : "ghost"}
+                aria-pressed={r === remote}
+                onClick={() => setForm({ ...form, url: r ? "" : null, env: [] })}
+              >
+                {t(r ? "mcp.placeRemote" : "mcp.placeLocal")}
+              </Button>
+            ))}
+          </div>
+        </>
+      )}
       <label htmlFor="mcp-name" className={cn(label, "pt-1.5")}>{t("mcp.name")}</label>
       <div className="flex flex-col gap-1">
         <Input
@@ -87,31 +117,49 @@ function ServerForm({ initial, onSaved, onCancel }: { initial: McpInput; onSaved
         />
         <span className="text-xs text-muted-foreground">{t("mcp.nameHint")}</span>
       </div>
-      <label htmlFor="mcp-command" className={cn(label, "pt-1.5")}>{t("mcp.command")}</label>
-      <div className="flex flex-col gap-1">
-        <Input
-          id="mcp-command"
-          value={form.command}
-          placeholder="npx"
-          onChange={(e) => setForm({ ...form, command: e.target.value })}
-          className="max-w-[420px] font-mono text-xs select-text"
-        />
-        <span className="text-xs text-muted-foreground">{t("mcp.commandHint")}</span>
-      </div>
-      <label htmlFor="mcp-args" className={cn(label, "pt-1.5")}>{t("mcp.args")}</label>
-      <div className="flex flex-col gap-1">
-        <textarea
-          id="mcp-args"
-          value={args}
-          rows={4}
-          spellCheck={false}
-          placeholder={"-y\n@modelcontextprotocol/server-filesystem\nC:\\Docs"}
-          onChange={(e) => setArgs(e.target.value)}
-          className="w-full resize-y rounded-md border border-input bg-input/30 px-2.5 py-2 font-mono text-xs outline-none select-text focus-visible:border-ring"
-        />
-        <span className="text-xs text-muted-foreground">{t("mcp.argsHint")}</span>
-      </div>
-      <span className={cn(label, "pt-1.5")}>{t("mcp.env")}</span>
+      {remote ? (
+        <>
+          <label htmlFor="mcp-url" className={cn(label, "pt-1.5")}>{t("mcp.url")}</label>
+          <div className="flex flex-col gap-1">
+            <Input
+              id="mcp-url"
+              value={form.url ?? ""}
+              placeholder="https://mcp.example.com/mcp"
+              onChange={(e) => setForm({ ...form, url: e.target.value })}
+              className="max-w-[560px] font-mono text-xs select-text"
+            />
+            <span className="text-xs text-muted-foreground">{t("mcp.urlHint")}</span>
+          </div>
+        </>
+      ) : (
+        <>
+          <label htmlFor="mcp-command" className={cn(label, "pt-1.5")}>{t("mcp.command")}</label>
+          <div className="flex flex-col gap-1">
+            <Input
+              id="mcp-command"
+              value={form.command}
+              placeholder="npx"
+              onChange={(e) => setForm({ ...form, command: e.target.value })}
+              className="max-w-[420px] font-mono text-xs select-text"
+            />
+            <span className="text-xs text-muted-foreground">{t("mcp.commandHint")}</span>
+          </div>
+          <label htmlFor="mcp-args" className={cn(label, "pt-1.5")}>{t("mcp.args")}</label>
+          <div className="flex flex-col gap-1">
+            <textarea
+              id="mcp-args"
+              value={args}
+              rows={4}
+              spellCheck={false}
+              placeholder={"-y\n@modelcontextprotocol/server-filesystem\nC:\\Docs"}
+              onChange={(e) => setArgs(e.target.value)}
+              className="w-full resize-y rounded-md border border-input bg-input/30 px-2.5 py-2 font-mono text-xs outline-none select-text focus-visible:border-ring"
+            />
+            <span className="text-xs text-muted-foreground">{t("mcp.argsHint")}</span>
+          </div>
+        </>
+      )}
+      <span className={cn(label, "pt-1.5")}>{t(remote ? "mcp.headers" : "mcp.env")}</span>
       <div className="flex flex-col gap-1.5">
         {form.env.map((v, i) => (
           <div key={i} className="flex max-w-[560px] gap-2">
@@ -151,14 +199,14 @@ function ServerForm({ initial, onSaved, onCancel }: { initial: McpInput; onSaved
           className="self-start"
           onClick={() => setForm({ ...form, env: [...form.env, { name: "", value: null }] })}
         >
-          <Plus /> {t("mcp.addVariable")}
+          <Plus /> {t(remote ? "mcp.addHeader" : "mcp.addVariable")}
         </Button>
-        <span className="text-xs text-muted-foreground">{t("mcp.envHint")}</span>
+        <span className="text-xs text-muted-foreground">{t(remote ? "mcp.headersHint" : "mcp.envHint")}</span>
       </div>
       {error && <p className="col-span-2 text-destructive select-text">{error}</p>}
       <div className="col-span-2 flex gap-2">
         <Button type="submit" size="sm" disabled={busy || (!isNew && !dirty)}>
-          {isNew ? t("mcp.addAndStart") : t("common.save")}
+          {isNew ? t(remote ? "mcp.addAndConnect" : "mcp.addAndStart") : t("common.save")}
         </Button>
         {onCancel && (
           <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
@@ -171,7 +219,8 @@ function ServerForm({ initial, onSaved, onCancel }: { initial: McpInput; onSaved
 }
 
 function ServerDetail({ server, onDeleted }: { server: McpServer; onDeleted(): void }) {
-  const { restart, remove, load } = useMcp();
+  const { restart, remove, signIn, signOut, load } = useMcp();
+  const [signingIn, setSigningIn] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -196,6 +245,30 @@ function ServerDetail({ server, onDeleted }: { server: McpServer; onDeleted(): v
         actions={
           <>
             <StatusPill tone={TONE[server.state]} label={t(`mcp.state.${server.state}`)} />
+            {server.enabled && server.url !== null && (
+              // Not disabled while the user signs in: another click opens the page again.
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={async () => {
+                  if (server.signedIn) return void run(signOut(server.id));
+                  setSigningIn(true);
+                  setError(null);
+                  try {
+                    await signIn(server.id, t("mcp.signInPage"));
+                    setSigningIn(false);
+                  } catch (e) {
+                    // Replaced by another attempt, which goes on.
+                    if ((e as { message?: string }).message === "The sign-in was cancelled.") return;
+                    setError(errorMessage(e));
+                    setSigningIn(false);
+                  }
+                }}
+              >
+                {server.signedIn ? <LogOut /> : <LogIn />} {t(server.signedIn ? "mcp.signOut" : "mcp.signIn")}
+              </Button>
+            )}
             {server.enabled && (
               <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(restart(server.id))}>
                 <RotateCcw /> {t("mcp.restart")}
@@ -211,6 +284,7 @@ function ServerDetail({ server, onDeleted }: { server: McpServer; onDeleted(): v
           <p className="border-b border-border px-3 py-2 text-destructive select-text">{visibleLines(translateMessage(server.error))}</p>
         )}
         {error && <p className="border-b border-border px-3 py-2 text-destructive select-text">{error}</p>}
+        {signingIn && <p className="border-b border-border px-3 py-2 text-muted-foreground">{t("mcp.signingIn")}</p>}
         <ServerForm
           key={JSON.stringify({ ...initial, enabled: null })}
           initial={initial}
@@ -237,7 +311,7 @@ function ServerDetail({ server, onDeleted }: { server: McpServer; onDeleted(): v
         </ul>
       </SectionCard>
 
-      {server.state !== "stopped" && (
+      {server.state !== "stopped" && server.url === null && (
         <SectionCard
           icon={ScrollText}
           title={t("mcp.log")}
@@ -257,7 +331,7 @@ function ServerDetail({ server, onDeleted }: { server: McpServer; onDeleted(): v
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t("mcp.deleteTitle", { name: server.name })}</AlertDialogTitle>
-            <AlertDialogDescription>{t("mcp.deleteText")}</AlertDialogDescription>
+            <AlertDialogDescription>{t(server.url === null ? "mcp.deleteText" : "mcp.deleteTextRemote")}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>

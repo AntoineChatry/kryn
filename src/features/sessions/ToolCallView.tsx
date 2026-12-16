@@ -218,7 +218,7 @@ function ExternalConfirmation({ call }: { call: ToolCall }) {
           />
         </span>
       </div>
-      <p className="text-muted-foreground">{t("tools.externalConsequence", { destination: call.destination ?? "?" })}</p>
+      <p className="text-muted-foreground">{t(external.at ? "tools.externalConsequenceRemote" : "tools.externalConsequence", { address: external.at, destination: call.destination ?? "?" })}</p>
       {/* Never cut: all that the server will get. */}
       <pre className="rounded-md bg-accent/40 p-2 font-mono break-all whitespace-pre-wrap select-text">
         {visibleLines(call.argsText ?? JSON.stringify(call.args, null, 2))}

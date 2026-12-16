@@ -393,9 +393,11 @@ export interface McpTool {
 export interface McpServer {
   id: number;
   name: string;
+  /** Remote server; `null`: program of this computer. */
+  url: string | null;
   command: string;
   args: string[];
-  /** Names of the environment variables: the values are never sent back. */
+  /** Names of the environment variables, or of the HTTP headers: the values are never sent back. */
   env: string[];
   enabled: boolean;
   /** Tools of its last start. */
@@ -404,11 +406,13 @@ export interface McpServer {
   error: string | null;
   /** What it wrote on its error output. */
   log: string;
+  signedIn: boolean;
 }
 
 export interface McpInput {
   id: number | null;
   name: string;
+  url: string | null;
   command: string;
   args: string[];
   /** `null`: keep the stored value. */
@@ -570,6 +574,9 @@ export const ipc = {
   mcpSave: (input: McpInput) => invoke<number>("mcp_save", { input }),
   mcpRestart: (id: number) => invoke<void>("mcp_restart", { id }),
   mcpDelete: (id: number) => invoke<void>("mcp_delete", { id }),
+  /** Opens the browser; resolves once the user signed in. `page`: what the browser then shows. */
+  mcpSignIn: (id: number, page: string) => invoke<void>("mcp_sign_in", { id, page }),
+  mcpSignOut: (id: number) => invoke<void>("mcp_sign_out", { id }),
   sessionsCreate: (projectId: number, providerId: number, model: string, agentId: number | null, ownCopy: boolean) =>
     invoke<Session>("sessions_create", { projectId, providerId, model, agentId, ownCopy }),
   sessionsMessages: (id: number) => invoke<Message[]>("sessions_messages", { id }),

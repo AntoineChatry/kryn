@@ -50,6 +50,8 @@ pub struct AppState {
     pub mcp: Servers,
     /// Held while a server is saved, deleted or started: what runs is what is stored.
     pub mcp_changes: tauri::async_runtime::Mutex<()>,
+    /// Sign-in to an MCP server under way: a new one replaces it.
+    pub mcp_sign_in: Mutex<CancellationToken>,
     /// Terminals of the user.
     pub terminals: Arc<Terminals>,
     /// Held while tasks of plans start or stop.
@@ -74,6 +76,7 @@ impl AppState {
             slots: Arc::default(),
             mcp: Servers::default(),
             mcp_changes: tauri::async_runtime::Mutex::new(()),
+            mcp_sign_in: Mutex::default(),
             terminals: Arc::default(),
             plans: tauri::async_runtime::Mutex::new(()),
         }

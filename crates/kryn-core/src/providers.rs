@@ -150,7 +150,7 @@ pub fn check_enabled(p: &ProviderConfig) -> Result<()> {
 }
 
 /// Protocol, host and port: what an API key is given to.
-fn same_server(a: &str, b: &str) -> bool {
+pub(crate) fn same_server(a: &str, b: &str) -> bool {
     match (reqwest::Url::parse(a), reqwest::Url::parse(b)) {
         (Ok(a), Ok(b)) => a.origin() == b.origin(),
         _ => false,

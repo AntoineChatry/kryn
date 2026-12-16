@@ -2,9 +2,10 @@ import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useRequest } from "@/features/git/files";
+import { MergeDialog } from "@/features/git/MergeDialog";
 import { agentName } from "@/features/agents/identity";
 import { formatNumber, t } from "@/i18n";
-import { formatBytes, formatContext, formatShare, relativeTime } from "@/lib/format";
+import { formatBytes, formatContext, formatShare, relativeTime, sessionTitle } from "@/lib/format";
 import { errorMessage, ipc, type ModelParams, type ProjectInstructions, type Session, type Worktree } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
 import { useCurrentProject } from "@/stores/projects";
@@ -113,7 +114,9 @@ function ContextTab({ session }: { session: Session }) {
 function CopySection({ session, worktree }: { session: Session; worktree: Worktree }) {
   const { setView, setGitSession } = useUi();
   const [failure, setFailure] = useState<string | null>(null);
-  const { data, error } = useRequest(() => ipc.sessionsWorktree(session.id), [session.id, session.status]);
+  const [merging, setMerging] = useState(false);
+  const [merged, setMerged] = useState<string | null>(null);
+  const { data, error } = useRequest(() => ipc.sessionsWorktree(session.id), [session.id, session.status, merged]);
   return (
     <Section title={t("inspector.copy")}>
       <dl className="grid grid-cols-[120px_1fr] gap-x-3 gap-y-1.5 text-xs">
@@ -145,9 +148,22 @@ function CopySection({ session, worktree }: { session: Session; worktree: Worktr
         <Button size="xs" variant="outline" onClick={() => ipc.sessionsOpenFolder(session.id).catch((e) => setFailure(errorMessage(e)))}>
           {t("inspector.copyOpen")}
         </Button>
+        <Button size="xs" variant="outline" disabled={session.status === "running" || data?.missing} onClick={() => setMerging(true)}>
+          {t("inspector.copyBring")}
+        </Button>
       </div>
+      {merged && <p className="mt-2 text-xs text-ok">{merged}</p>}
+      {merging && (
+        <MergeDialog
+          project={session.projectId}
+          sessions={[session.id]}
+          title={sessionTitle(session.title)}
+          onClose={() => setMerging(false)}
+          onDone={setMerged}
+        />
+      )}
       {failure && <p className="mt-2 text-xs text-destructive">{failure}</p>}
-      <p className="mt-2 text-[11px] text-muted-foreground select-text">{t("inspector.copyMerge", { branch: worktree.branch })}</p>
+      <p className="mt-2 text-[11px] text-muted-foreground select-text">{t("inspector.copyMerge")}</p>
     </Section>
   );
 }

@@ -123,12 +123,15 @@ If the storage cannot be opened, the application still starts: `app_status.stora
 | `projects_open_folder` | `id` | — (opens the folder in Explorer) |
 | `projects_git_status` | `id` | `GitStatus`: `unavailable{reason}` \| `notARepo` \| `repo{toplevel, branch, head, upstream, ahead, behind, changed, conflicted, untracked}` |
 | `git_changes` | `project` | `{ files: [{ path, oldPath, kind, sensitive }], total }` |
-| `git_diff` | `project, query {path, oldPath, untracked, commit}` | `{ diff, deleted, binary, mode }` |
+| `git_diff` | `project, query {path, oldPath, untracked, commit, from?}` | `{ diff, deleted, binary, mode }` |
 | `git_log` | `project, skip` | 50 commits |
 | `git_commit_detail` | `project, hash` | `{ message, files, total }` |
 | `git_branches` | `project` | `[{ name, current, upstream, date, subject }]` |
 | `git_commit` | `project, paths, message` | `{ head, files }` |
 | `git_create_branch`, `git_switch_branch` | `project, name` | — |
+| `git_work` | `project, session` | `{ from, to, files: [{ …change, added, removed }], total }` |
+| `git_merge_preview` | `project, sessions` | `{ branch, head, work, result, files, total, conflicts, inTheWay, done }` |
+| `git_merge` | `project, sessions, agreed {branch, head, work}, message` | `{ head, files }` |
 | `providers_list` | — | `ProviderConfig[]` (`hasSecret` tells whether a key is stored; the key is never sent back) |
 | `providers_upsert` | `input {id\|null, kind, name, baseUrl, enabled, maxParallel\|null}` | `ProviderConfig`; http(s) address checked and without final `/`, unique name, `maxParallel` from 1 to 32 (`null`: default) |
 | `providers_delete` | `id` | — (also deletes the key from the Credential Manager) |
@@ -257,9 +260,10 @@ Native dialogs and Explorer go through `tauri-plugin-dialog` and `tauri-plugin-o
 - **Approval**: nothing starts before it. The user can change the title, the instructions, the agent, the model and the dependencies of each task, add or remove tasks, refuse, or talk with the planner.
 - **A task is a session in its own copy of the project**, so the rules on tools, confirmations, copies and the limit of answers are those of every session. "Let the agents change files without asking" gives the Autonomous level to the tasks whose agent may write; commands and commits still ask.
 - **Order**: a task starts when all those it depends on are done. Its copy starts from their work: Kryn makes a commit of each copy (`git/snapshot.rs`: temporary index, `commit-tree`) and merges them with `git merge-tree` (Git 2.38 or later). Files, index and branches of the copies it reads do not change. A conflict is the error of the task. These commits hold every file Git does not ignore. A copy with new or changed files that may hold secrets, or with another repository inside, is refused: the user deletes, ignores or commits them.
-- **What the agent receives**: its instructions, the request, and for each task it depends on the last answer (6,000 characters) and the names of the changed files (100). The answer is replaced by a note if it goes to another model server after a command or a secret file, in this task or those before it.
+- **What the agent receives**: its instructions, the request, and for each task it depends on the last answer (6,000 characters) the names of the changed files (100) and both commits its work lies between, which `git_diff` takes: a Reviewer reads the real changes of each task. The answer is replaced by a note if it goes to another model server after a command or a secret file, in this task or those before it.
 - **"Done" means that the agent ended with an answer**, not that Kryn checked its work. An error, a stop, an empty answer or one cut at the limit of tokens blocks the tasks that depend on it, until "Try again" ends well or the user, who may talk with the agent in its session, chooses "Mark as done". A task whose session was deleted can be done again.
 - **Stop** ends the answers in progress, at once, and no other task starts. After a restart the plan is stopped and its running tasks are interrupted: nothing goes on without "Resume".
+- **Results** (`Results.tsx`): for each finished task, the files it changed since its copy was created, with their lines and their diff; a file changed by several tasks says so. The user chooses the tasks to merge (see "Copies of the project").
 - Deleting a plan keeps its sessions and their copies.
 
 ### Agents
@@ -282,7 +286,7 @@ Eight tools. The two Git ones are only declared if the project is in a repositor
 | `search_code(pattern, path?, regex?)` | matching lines (`path:line: text`); case ignored unless the pattern has an uppercase letter | 100 results, 200 characters per line, 2 MB files, 20 s; the project `.gitignore` is respected; `.git`, installed packages (`node_modules`, `.venv`, `__pycache__`, unless asked), binary files, links and secret files skipped; first 20 KB of each line |
 | `edit_file(path, old_text, new_text)` | replaces a unique excerpt of an existing file | 256 KB before and after; UTF-8 |
 | `write_file(path, content)` | creates a file (and its folders) or replaces its whole content | same; refused on an existing secret file |
-| `git_diff(path?)` | changed files since the last commit, or the changes of one of them | 200 files; 24 KB |
+| `git_diff(path?, commits?)` | changed files since the last commit, or between two commits (`a..b`), or the changes of one of them | 200 files; 24 KB |
 | `git_commit(message, paths)` | commits whole changed files | 4000 characters of message |
 | `run_command(program, args?, cwd?, timeout_s?)` | runs a program and gives its exit code and output | 120 s by default, 1800 at most; 8000 characters of arguments; output: first 6 KB and last 14 KB |
 
@@ -355,7 +359,15 @@ OpenRouter asks to give back the `reasoning_details` blocks with the tool call t
 - **A copy isolates changes, not processes**: an allowed command may run code the agent has just written, with the rights of the user. The question about a command says it.
 - **Creation** is stored before it starts: if Kryn stops in the middle, the next start deletes the unfinished copy and its empty session.
 - **Deletion** with the session: files in no commit (changed, ignored by Git, submodules) need an explicit agreement; commits on no branch, or a copy locked by the user, block it; the branch is kept if no other branch has its commits. If the repository of the project cannot be read, or git answers for another one, only the session is deleted and the files stay. The folder is renamed before being deleted: if a program uses it, nothing is lost. A project whose sessions have copies cannot be removed from the list.
-- **Taking the work back**: commit it in the Git screen (choice of the folder at the top), then `git merge agent/s<session>` in a terminal. A confirmed merge in the interface is step 3.5.
+- **Merging the work** (`git/merge.rs`), from a plan or from the details of a session:
+  - the work of each copy is the commit made by `git/snapshot.rs`, with the name of the user ("Kryn" if Git does not know it). Several works are put together first;
+  - the preview is computed with `git merge-tree`, without writing in any folder: branch, files and lines after the merge, conflicts, and files of the project that the merge would replace (changed, marked `assume-unchanged`, or present without Git following them: `git merge` replaces an ignored file without a word);
+  - a conflict or a file in the way stops everything: nothing is started, and for a conflict the command to run in a terminal is shown;
+  - once the user agrees, everything is computed again; if the branch, its last commit or the work is no longer what was shown, the merge is refused. Kryn then makes the merge commit itself, with exactly the files shown (`commit-tree`, signed if `commit.gpgsign` asks for it), and the branch moves to it (`git merge --ff-only`). An ordinary `git merge` is not used: if it fails because a program holds a file, it puts the whole project back to its last commit, changes of the user included, and its settings may choose a strategy that drops the work;
+  - the hooks `pre-merge-commit` and `commit-msg` run before any file changes: they see the project as it is before the merge. If one refuses, nothing happened;
+  - if the move fails in the middle, the files already replaced are put back, and only them;
+  - the copies then go on from their merged work (`git reset --mixed`, no file changes): later work can be merged too, and deleting them loses nothing;
+  - refused while one of these sessions answers, on no branch, during another merge (in the project or the copy), if a submodule changes, or if two files only differ by the case of their name. Nothing is pushed. Journal: `git.merged`.
 
 ## Terminals
 
@@ -372,9 +384,9 @@ OpenRouter asks to give back the `reasoning_details` blocks with the tool call t
 
 `npm run check` = TypeScript check + `vitest run` + `cargo clippy -D warnings` + `cargo test`.
 
-Frontend tests (vitest, 61): plans (state, changes of a draft, blocked tasks, removal of a task); calls sent in order, one at a time; keys typed while a terminal starts; commands shown with their arguments clearly separated, exit code; translations (see "Languages"); summary of tool arguments; parameter form (empty fields, decimal comma, integers, `num_ctx` for Ollama only, round trip); durations; settings cache (loading by prefix, grouped writes, immediate sending, deletion of a pending write, errors reported); event labels, relative time, git summary, sizes and contexts; application of deltas (UTF-16 positions, gap detected, input not modified).
+Frontend tests (vitest, 63): plans (state, changes of a draft, blocked tasks, removal of a task, files changed by several tasks, work that comes with another); calls sent in order, one at a time; keys typed while a terminal starts; commands shown with their arguments clearly separated, exit code; translations (see "Languages"); summary of tool arguments; parameter form (empty fields, decimal comma, integers, `num_ctx` for Ollama only, round trip); durations; settings cache (loading by prefix, grouped writes, immediate sending, deletion of a pending write, errors reported); event labels, relative time, git summary, sizes and contexts; application of deltas (UTF-16 positions, gap detected, input not modified).
 
-Core tests (208):
+Core tests (215):
 - limit of answers at the same time: order, change of the limit while waiting, stop in the queue, a session that waits for the user lets the others answer;
 - migrations: empty database, idempotence and increment, rollback of a failure, refusal of a future version;
 - opening: two separate files, pragmas, reopening; settings and events;
@@ -384,6 +396,7 @@ Core tests (208):
 - Git tools: paths, secret files, content changed after the question, commit asked every time;
 - copies of a project (real repositories): creation, nothing seen from the project, deletion refused or accepted, commits kept, file in use, ignored files, branch shown in the project, copy locked, moved, unfinished or deleted by hand, repository gone, sub-folder of a repository; Autonomous session: what is asked and what is not, undo in the copy;
 - plans (real repositories): proposal checked and replaced, loops, order, work of several tasks merged, conflict, failure, retry and mark as done, secret files, answers kept from another server, stop, restart, provider replaced;
+- merge of the copies (real repositories): work of each one, preview without any change, merge that brings exactly what was shown, strategies of the configuration ignored, work that goes on after a merge, failure in the middle with a file in use, refusals (conflict, file changed, new, ignored or hidden in the project, hook, submodule, names that differ by their case, no branch, merge in progress, anything changed since the preview);
 - providers: addresses normalised and refused, creation, update, turned off, deletion, unique name, key reference never serialized;
 - secrets: real round trip in the Credential Manager (test entry deleted);
 - HTTP clients against a simulated server (`wiremock`) with real answers: Ollama, OpenAI-compatible, LM Studio, OpenRouter, DeepInfra, key sent, 401 explained, answer that is not JSON, unreachable server;
@@ -413,11 +426,11 @@ Each step is also checked **in the running application**, driven with real keybo
 - Dark theme only. Shortcuts cannot be configured yet.
 - Interface in English, French, Spanish and Brazilian Portuguese (the last two not read by a native speaker yet). Tool results and exports are in English; errors stored by earlier versions stay in French. An error already displayed keeps its language until the next refresh.
 - Partial clones (`--filter`): old changes whose content was not downloaded are not shown, since reading never contacts a server.
-- Git: no push, pull, merge, partial commit, staging area in the interface. Terminals open in the project folder, not in the copy of a session. `git clean -ffdx` in the project deletes the copies. A file changed on the disk between the display of its diff and your own commit is committed as it is then (the commits of the agent check it). Stopping Kryn during a commit may leave `.git/index.lock`.
+- Git: no push, pull, partial commit, staging area in the interface, and no merge other than that of the copies. Conflicts are solved in a terminal. Terminals open in the project folder, not in the copy of a session. `git clean -ffdx` in the project deletes the copies. A file changed on the disk between the display of its diff and your own commit is committed as it is then (the commits of the agent check it). Stopping Kryn during a commit may leave `.git/index.lock`.
 - The git state is computed on demand (opening of the page, of the project, refresh button): the disk is not watched. On a very large repository, `git status` may exceed 10 s: the state is then `unavailable`.
 - Project instructions are edited in the default editor, not in Kryn. `.kryn/project.toml` (preferred model, rules) does not exist yet.
 - Parameters are set per model, not per session nor per project. Only temperature, top_p, max output tokens, `num_ctx` (Ollama), idle timeout and reasoning level are offered (no seed, top_k, penalties, stop sequences).
-- Plans: a task does not see what is not committed in the project. A Reviewer task only reads the files, not the diff of the tasks before it, and the results are merged by hand in a terminal (step 3.5).
+- Plans: a task does not see what is not committed in the project. If the user goes on with a task after another one started from its work, both works may conflict when they are merged together. A conflict between two tasks is not solved by Kryn: merge one, then the other in a terminal. The review is the answer of an agent: it blocks nothing.
 - The Dashboard has no system RAM or GPU % (monitoring: MVP 4).
 - The export holds neither the whole system prompt nor the project instructions in force at each answer.
 - The history is not cut: beyond the loaded context, the server cuts (Ollama keeps the end, LM Studio may refuse).

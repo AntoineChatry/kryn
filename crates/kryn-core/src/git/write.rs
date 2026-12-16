@@ -65,11 +65,7 @@ pub fn commit(repo: &Repo, paths: &[String], message: &str) -> Result<Committed>
         return Err(bad("No file to commit.".into()));
     }
     // Only a whole commit could conclude them.
-    for state in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"] {
-        if repo.resolve(state)?.is_some() {
-            return Err(bad("A merge, a cherry-pick or a revert is in progress: finish it in a terminal.".into()));
-        }
-    }
+    check_idle(repo)?;
     let changes = repo.all_changes()?;
     let mut files: Vec<&Change> = Vec::new();
     for p in paths {
@@ -87,13 +83,7 @@ pub fn commit(repo: &Repo, paths: &[String], message: &str) -> Result<Committed>
         }
     }
     check_exact(repo, &changes, &files)?;
-    for who in ["GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"] {
-        if !read(&repo.top, &["var", who])?.status.success() {
-            return Err(bad(
-                "Git does not know your name and email: set user.name and user.email with git config in a terminal.".into(),
-            ));
-        }
-    }
+    check_identity(repo)?;
 
     let before = repo.head()?;
     let mut text = NamedTempFile::new()?;
@@ -126,6 +116,31 @@ pub fn commit(repo: &Repo, paths: &[String], message: &str) -> Result<Committed>
             done.and_then(|()| Err(bad("Git made no commit.".into())))
         }
     }
+}
+
+pub(super) fn check_idle(repo: &Repo) -> Result<()> {
+    for state in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"] {
+        if repo.resolve(state)?.is_some() {
+            return Err(bad("A merge, a cherry-pick or a revert is in progress: finish it in a terminal.".into()));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn knows_user(dir: &Path) -> Result<bool> {
+    for who in ["GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"] {
+        if !read(dir, &["var", who])?.status.success() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+pub(super) fn check_identity(repo: &Repo) -> Result<()> {
+    if knows_user(&repo.top)? {
+        return Ok(());
+    }
+    Err(bad("Git does not know your name and email: set user.name and user.email with git config in a terminal.".into()))
 }
 
 /// Git commits what is on the disk under the names it is given: refuses the cases where
@@ -342,7 +357,7 @@ mod tests {
         create_branch(&r, "feature/é").unwrap();
         assert_eq!(out(&d, &["branch", "--show-current"]), "feature/é");
         // The change follows.
-        let q = DiffQuery { path: "a.txt".into(), old_path: None, untracked: false, commit: None };
+        let q = DiffQuery { path: "a.txt".into(), old_path: None, untracked: false, commit: None, from: None };
         assert_eq!(r.diff(&q).unwrap().diff.added, 1);
         commit(&r, &paths(&["a.txt"]), "two").unwrap();
         for bad in ["", "-x", "a b", "a..b", "@{-1}", "x~1"] {

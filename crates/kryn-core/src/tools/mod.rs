@@ -245,6 +245,7 @@ mod tests {
                         "string" if k == "old_text" => json!("[package]"),
                         "string" if k == "program" => json!("git"),
                         "string" if k == "cwd" => json!("."),
+                        "string" if k == "commits" => json!(""),
                         "array" if k == "paths" => json!(["Cargo.toml"]),
                         "array" => json!(["--version"]),
                         "string" => json!("Cargo.toml"),

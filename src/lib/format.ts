@@ -18,6 +18,12 @@ export function describeEvent(ev: Pick<EventRecord, "kind" | "payload">): string
       return t("events.sessionDeleted", { title: typeof p.title === "string" ? sessionTitle(p.title) : "?" });
     case "git.committed":
       return t("events.gitCommitted", { name, head: typeof p.head === "string" ? p.head : "?" });
+    case "git.merged":
+      return t("events.gitMerged", {
+        name,
+        head: typeof p.head === "string" ? p.head : "?",
+        branch: typeof p.branch === "string" ? p.branch : "?",
+      });
     default:
       return ev.kind;
   }

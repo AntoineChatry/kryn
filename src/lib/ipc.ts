@@ -232,6 +232,38 @@ export interface GitChanges {
   total: number;
 }
 
+/** A file that differs between two commits. Lines: `null` if it is not text. */
+export interface GitChangedFile extends GitChange {
+  added: number | null;
+  removed: number | null;
+}
+
+/** All that was done in the copy of a session, between two commits. */
+export interface GitWork {
+  from: string;
+  to: string;
+  files: GitChangedFile[];
+  total: number;
+}
+
+/** What merging the work of some sessions into the project would do. */
+export interface MergePreview {
+  branch: string;
+  /** Last commit of the project. */
+  head: string;
+  /** Commit that would be merged. */
+  work: string;
+  /** Files after the merge; `null` if there is a conflict. */
+  result: string | null;
+  files: GitChangedFile[];
+  total: number;
+  conflicts: string[];
+  /** Files of the project that the merge would replace. */
+  inTheWay: string[];
+  /** The project already has all of it. */
+  done: boolean;
+}
+
 export interface GitCommit {
   hash: string;
   short: string;
@@ -453,10 +485,11 @@ export const ipc = {
   projectsGitStatus: (id: number) => invoke<GitStatus>("projects_git_status", { id }),
   gitChanges: (place: GitPlace) => invoke<GitChanges>("git_changes", { ...place }),
   /** `commit`: what this commit changed, instead of what changed since the last one. */
-  gitDiff: (place: GitPlace, file: GitChange, commit: string | null) =>
+  /** `from`: compares `commit` with this one instead of its parent. */
+  gitDiff: (place: GitPlace, file: GitChange, commit: string | null, from: string | null = null) =>
     invoke<GitDiff>("git_diff", {
       ...place,
-      query: { path: file.path, oldPath: file.oldPath, untracked: file.kind === "untracked", commit },
+      query: { path: file.path, oldPath: file.oldPath, untracked: file.kind === "untracked", commit, from },
     }),
   gitLog: (place: GitPlace, skip: number) => invoke<GitCommit[]>("git_log", { ...place, skip }),
   gitCommitDetail: (place: GitPlace, hash: string) =>
@@ -466,6 +499,10 @@ export const ipc = {
   gitCommit: (place: GitPlace, paths: string[], message: string) =>
     invoke<{ head: string; files: number }>("git_commit", { ...place, paths, message }),
   gitCreateBranch: (place: GitPlace, name: string) => invoke<void>("git_create_branch", { ...place, name }),
+  gitWork: (project: number, session: number) => invoke<GitWork>("git_work", { project, session }),
+  gitMergePreview: (project: number, sessions: number[]) => invoke<MergePreview>("git_merge_preview", { project, sessions }),
+  gitMerge: (project: number, sessions: number[], { branch, head, work }: MergePreview, message: string) =>
+    invoke<{ head: string; files: number }>("git_merge", { project, sessions, agreed: { branch, head, work }, message }),
   gitSwitchBranch: (place: GitPlace, name: string) => invoke<void>("git_switch_branch", { ...place, name }),
   providersList: () => invoke<ProviderConfig[]>("providers_list"),
   providersUpsert: (input: ProviderInput) => invoke<ProviderConfig>("providers_upsert", { input }),

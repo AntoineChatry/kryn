@@ -1,8 +1,10 @@
 //! Git integration through the `git` CLI (docs/DESIGN.md D2).
 //!
 //! Here: repository detection, branch and change counts. `read`: changes, differences,
-//! history, branches. `write`: commit and branches, only when the user asks.
+//! history, branches. `write`: commit and branches, only when the user asks. `merge`: the work
+//! of the copies, shown then brought into the project.
 
+pub mod merge;
 pub mod read;
 pub mod snapshot;
 pub mod worktree;

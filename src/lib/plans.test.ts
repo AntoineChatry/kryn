@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Plan, PlanTask, TaskInput } from "./ipc";
-import { blockers, content, keptEdits, needs, planState, removeTask } from "./plans";
+import { blockers, broughtAlong, content, keptEdits, needs, planState, removeTask, sharedFiles } from "./plans";
 
 const input = (...dependsOn: number[]): TaskInput => ({ title: "", instructions: "", agentId: 1, providerId: 1, model: "m", dependsOn });
 
@@ -36,6 +36,23 @@ describe("plans", () => {
   it("tells what blocks a task", () => {
     const p = plan([["error"], ["done"], ["waiting", 1], ["waiting", 3], ["waiting", 2]]);
     expect(p.tasks.map((t) => blockers(p, t))).toEqual([[], [], [1], [1], []]);
+  });
+
+  it("compares the files of the tasks", () => {
+    const file = (path: string, oldPath: string | null = null) => ({ path, oldPath });
+    const works = [
+      { number: 1, files: [file("a"), file("b")] },
+      { number: 2, files: [file("c", "a")] },
+      { number: 4, files: [file("a")] },
+    ];
+    expect([...sharedFiles(works)]).toEqual([["a", [1, 2, 4]]]);
+  });
+
+  it("tells which work comes with the chosen one", () => {
+    const p = plan([["done"], ["done", 1], ["done", 2], ["done"]]);
+    expect(broughtAlong(p, [3])).toEqual([1, 2]);
+    expect(broughtAlong(p, [1, 4])).toEqual([]);
+    expect(broughtAlong(p, [1, 3])).toEqual([2]);
   });
 
   it("gives the state of a plan", () => {

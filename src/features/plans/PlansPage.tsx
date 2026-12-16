@@ -29,6 +29,7 @@ import { usePlans } from "@/stores/plans";
 import { useCurrentProject, useProjects } from "@/stores/projects";
 import { type LastModel, useSessions } from "@/stores/sessions";
 import { useUi } from "@/stores/ui";
+import { Results } from "./Results";
 
 const PLAN_TONE: Record<PlanState, StatusTone> = {
   planning: "ok",
@@ -404,6 +405,8 @@ function PlanDetail({ plan }: { plan: Plan }) {
         </ul>
       )}
 
+      {(plan.status === "approved" || plan.status === "stopped") && <Results plan={plan} />}
+
       <div className="flex flex-col gap-2 border-t border-border p-3">
         {state === "draft" && (
           <>
@@ -423,7 +426,6 @@ function PlanDetail({ plan }: { plan: Plan }) {
             <NotCommitted />
           </>
         )}
-        {state === "done" && <p className="text-xs text-muted-foreground">{t("plans.mergeHint")}</p>}
         {state === "blocked" && <p className="text-xs text-warn">{t("plans.blockedHint")}</p>}
         <div className="flex flex-wrap items-center gap-2">
           {state === "draft" && (

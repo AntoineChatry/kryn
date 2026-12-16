@@ -68,7 +68,7 @@
     "plannerHint": "Abre su sesión. Si propone otro plan, reemplaza a este.",
     "openSession": "Abrir la sesión",
     "blockedHint": "No empezará nada más hasta que las tareas fallidas estén hechas. Reintenta, o termina con el agente en su sesión y marca la tarea como hecha.",
-    "mergeHint": "Nada se fusionó en tu proyecto: el trabajo de cada tarea está en su copia. Míralo en Git, haz el commit allí y luego fusiona su rama.",
+    "mergeHint": "El proyecto no cambia sin tu acuerdo: primero ves el resultado.",
     "blockedBy": "bloqueada por {{tasks}}",
     "doneHint": "El agente dio su última respuesta. Kryn no comprueba que el trabajo sea correcto.",
     "delete": "Eliminar el plan",
@@ -90,7 +90,15 @@
       "error": "error",
       "cancelled": "detenida",
       "interrupted": "interrumpida"
-    }
+    },
+    "results": "Resultados por agente",
+    "files_one": "{{count}} archivo",
+    "files_other": "{{count}} archivos",
+    "alsoChanged": "también modificado por {{tasks}}",
+    "noFile": "Ningún archivo modificado por: {{tasks}}. Su respuesta está en la lista de arriba.",
+    "along": "Estas tareas partieron del trabajo de {{tasks}}, que viene con ellas.",
+    "merge_one": "Fusionar el trabajo de {{count}} tarea…",
+    "merge_other": "Fusionar el trabajo de {{count}} tareas…"
   },
   "sidebar": {
     "runtime": "Servidores",
@@ -133,7 +141,8 @@
     "projectOpened": "Proyecto abierto: {{name}}",
     "sessionCreated": "Sesión creada ({{model}})",
     "sessionDeleted": "Sesión eliminada: {{title}}",
-    "gitCommitted": "Commit {{head}} en {{name}}"
+    "gitCommitted": "Commit {{head}} en {{name}}",
+    "gitMerged": "Trabajo fusionado en {{branch}} de {{name}}: {{head}}"
   },
   "git": {
     "place": "Carpeta",
@@ -593,7 +602,7 @@
     "copyCommits_other": "{{count}} commits por recuperar",
     "copySee": "Ver en Git",
     "copyOpen": "Abrir la carpeta",
-    "copyMerge": "Para recuperar su trabajo: haz commit en la pantalla Git y luego ejecuta “git merge {{branch}}” en una terminal.",
+    "copyMerge": "Su trabajo se queda en esta copia hasta fusionarlo en el proyecto. Se ve todo antes de aceptar.",
     "context": "Contexto",
     "details": "Detalles",
     "files": "Archivos",
@@ -619,7 +628,7 @@
       "edit_file": "Reemplaza una parte de un archivo. Se te pregunta cada vez.",
       "write_file": "Crea o reemplaza un archivo. Se te pregunta cada vez.",
       "run_command": "Ejecuta un programa con tus permisos de usuario. Se te pregunta, salvo que hayas permitido el mismo comando para la sesión.",
-      "git_diff": "Muestra lo que cambió desde el último commit. Se te pregunta si el archivo puede contener secretos.",
+      "git_diff": "Muestra lo que cambió desde el último commit, o entre dos commits. Se pregunta para los archivos que pueden contener secretos.",
       "git_commit": "Crea un commit. Se te pregunta cada vez.",
       "propose_plan": "Propone las tareas de un plan. Solo empiezan si lo apruebas."
     },
@@ -684,7 +693,8 @@
     "memory": "Memoria",
     "noVram": "Este servidor no indica la VRAM.",
     "notLoaded": "Modelo no cargado en este momento.",
-    "noGpu": "Ningún servidor indica el uso de la GPU."
+    "noGpu": "Ningún servidor indica el uso de la GPU.",
+    "copyBring": "Fusionar en el proyecto…"
   },
   "terminals": {
     "name": "Terminal {{number}}",
@@ -695,5 +705,18 @@
     "toggle": "Mostrar u ocultar la terminal",
     "home": "Tu carpeta de usuario",
     "ended": "terminada con el código {{code}}"
+  },
+  "merge": {
+    "title": "¿Fusionar en {{branch}}?",
+    "impossible": "La fusión no es posible",
+    "loading": "Comprobando lo que haría la fusión…",
+    "text": "Un commit de fusión lleva a esta rama todo el trabajo mostrado aquí. Se ejecutan los hooks de Git del proyecto. No se envía nada a un servidor.",
+    "already": "{{branch}} ya contiene todo este trabajo.",
+    "conflicts": "{{branch}} cambió en el mismo lugar que el trabajo de los agentes. No se fusionó nada. Archivos en conflicto:",
+    "byHand": "Para elegir entre las dos versiones, ejecuta esto en una terminal, en la carpeta del proyecto:",
+    "inTheWay": "La fusión reemplazaría estos archivos del proyecto, que tienen cambios sin commit o que Git no conoce. Haz un commit o muévelos primero:",
+    "confirm": "Fusionar",
+    "merging": "Fusión en curso…",
+    "merged": "Fusionado en {{branch}}: commit {{head}}."
   }
 }

@@ -68,7 +68,7 @@
     "plannerHint": "Opens its session. If it proposes another plan, it replaces this one.",
     "openSession": "Open the session",
     "blockedHint": "Nothing more will start until the failed tasks are done. Try again, or finish with the agent in its session and mark the task as done.",
-    "mergeHint": "Nothing was merged into your project: the work of each task is in its copy. Look at it in Git, commit it there, then merge its branch.",
+    "mergeHint": "Your project does not change until you agree: you see the result first.",
     "blockedBy": "blocked by {{tasks}}",
     "doneHint": "The agent gave its last answer. Kryn does not check that the work is right.",
     "delete": "Delete the plan",
@@ -90,7 +90,15 @@
       "error": "error",
       "cancelled": "stopped",
       "interrupted": "interrupted"
-    }
+    },
+    "results": "Results by agent",
+    "files_one": "{{count}} file",
+    "files_other": "{{count}} files",
+    "alsoChanged": "also changed by {{tasks}}",
+    "noFile": "No file changed by: {{tasks}}. Their answer is in the list above.",
+    "along": "These tasks started from the work of {{tasks}}, which comes with them.",
+    "merge_one": "Merge the work of {{count}} task…",
+    "merge_other": "Merge the work of {{count}} tasks…"
   },
   "sidebar": {
     "runtime": "Runtime",
@@ -133,7 +141,8 @@
     "projectOpened": "Project opened: {{name}}",
     "sessionCreated": "Session created ({{model}})",
     "sessionDeleted": "Session deleted: {{title}}",
-    "gitCommitted": "Commit {{head}} in {{name}}"
+    "gitCommitted": "Commit {{head}} in {{name}}",
+    "gitMerged": "Work merged into {{branch}} of {{name}}: {{head}}"
   },
   "git": {
     "place": "Folder",
@@ -593,7 +602,7 @@
     "copyCommits_other": "{{count}} commits to take back",
     "copySee": "See in Git",
     "copyOpen": "Open the folder",
-    "copyMerge": "To take its work back: commit it in the Git screen, then run “git merge {{branch}}” in a terminal.",
+    "copyMerge": "Its work stays in this copy until you merge it into the project. You see everything before you agree.",
     "context": "Context",
     "details": "Details",
     "files": "Files",
@@ -619,7 +628,7 @@
       "edit_file": "Replaces a part of a file. Asked each time.",
       "write_file": "Creates or replaces a file. Asked each time.",
       "run_command": "Runs a program with your rights. Asked, unless you allowed the same command for the session.",
-      "git_diff": "Shows what changed since the last commit. Asked for files that may hold secrets.",
+      "git_diff": "Shows what changed since the last commit, or between two commits. Asked for files that may hold secrets.",
       "git_commit": "Creates a commit. Asked each time.",
       "propose_plan": "Proposes the tasks of a plan. They only start if you approve it."
     },
@@ -684,7 +693,8 @@
     "memory": "Memory",
     "noVram": "This server does not report VRAM.",
     "notLoaded": "Model not loaded at the moment.",
-    "noGpu": "No server reports GPU usage."
+    "noGpu": "No server reports GPU usage.",
+    "copyBring": "Merge into the project…"
   },
   "terminals": {
     "name": "Terminal {{number}}",
@@ -695,5 +705,18 @@
     "toggle": "Show or hide the terminal",
     "home": "Your user folder",
     "ended": "ended with code {{code}}"
+  },
+  "merge": {
+    "title": "Merge into {{branch}}?",
+    "impossible": "The merge is not possible",
+    "loading": "Checking what the merge would do…",
+    "text": "A merge commit brings all the work shown here into this branch. The Git hooks of the project run. Nothing is sent to a server.",
+    "already": "{{branch}} already has all of this work.",
+    "conflicts": "{{branch}} changed at the same place as the work of the agents. Nothing was merged. Files in conflict:",
+    "byHand": "To choose between both versions yourself, run this in a terminal, in the folder of the project:",
+    "inTheWay": "The merge would replace these files of the project, which have changes not committed or are not known to Git. Commit them or move them first:",
+    "confirm": "Merge",
+    "merging": "Merge in progress…",
+    "merged": "Merged into {{branch}}: commit {{head}}."
   }
 }

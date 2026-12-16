@@ -68,7 +68,7 @@
     "plannerHint": "Abre a sessão dele. Se ele propuser outro plano, ele substitui este.",
     "openSession": "Abrir a sessão",
     "blockedHint": "Nada mais começará até que as tarefas com falha estejam feitas. Tente de novo, ou termine com o agente na sessão dele e marque a tarefa como feita.",
-    "mergeHint": "Nada foi mesclado no seu projeto: o trabalho de cada tarefa está na cópia dela. Veja-o no Git, faça o commit lá e depois mescle o branch dela.",
+    "mergeHint": "Seu projeto não muda sem o seu acordo: você vê o resultado primeiro.",
     "blockedBy": "bloqueada por {{tasks}}",
     "doneHint": "O agente deu sua última resposta. O Kryn não verifica se o trabalho está certo.",
     "delete": "Excluir o plano",
@@ -90,7 +90,15 @@
       "error": "erro",
       "cancelled": "parada",
       "interrupted": "interrompida"
-    }
+    },
+    "results": "Resultados por agente",
+    "files_one": "{{count}} arquivo",
+    "files_other": "{{count}} arquivos",
+    "alsoChanged": "também alterado por {{tasks}}",
+    "noFile": "Nenhum arquivo alterado por: {{tasks}}. A resposta está na lista acima.",
+    "along": "Essas tarefas partiram do trabalho de {{tasks}}, que vem junto.",
+    "merge_one": "Mesclar o trabalho de {{count}} tarefa…",
+    "merge_other": "Mesclar o trabalho de {{count}} tarefas…"
   },
   "sidebar": {
     "runtime": "Servidores",
@@ -133,7 +141,8 @@
     "projectOpened": "Projeto aberto: {{name}}",
     "sessionCreated": "Sessão criada ({{model}})",
     "sessionDeleted": "Sessão excluída: {{title}}",
-    "gitCommitted": "Commit {{head}} em {{name}}"
+    "gitCommitted": "Commit {{head}} em {{name}}",
+    "gitMerged": "Trabalho mesclado em {{branch}} de {{name}}: {{head}}"
   },
   "git": {
     "place": "Pasta",
@@ -593,7 +602,7 @@
     "copyCommits_other": "{{count}} commits a recuperar",
     "copySee": "Ver no Git",
     "copyOpen": "Abrir a pasta",
-    "copyMerge": "Para recuperar o trabalho dela: faça commit na tela Git e depois execute “git merge {{branch}}” em um terminal.",
+    "copyMerge": "O trabalho fica nesta cópia até ser mesclado no projeto. Você vê tudo antes de aceitar.",
     "context": "Contexto",
     "details": "Detalhes",
     "files": "Arquivos",
@@ -619,7 +628,7 @@
       "edit_file": "Substitui uma parte de um arquivo. Você é consultado toda vez.",
       "write_file": "Cria ou substitui um arquivo. Você é consultado toda vez.",
       "run_command": "Executa um programa com suas permissões de usuário. Você é consultado, a menos que tenha permitido o mesmo comando para a sessão.",
-      "git_diff": "Mostra o que mudou desde o último commit. Você é consultado se o arquivo puder conter segredos.",
+      "git_diff": "Mostra o que mudou desde o último commit, ou entre dois commits. Pergunta para arquivos que podem conter segredos.",
       "git_commit": "Cria um commit. Você é consultado toda vez.",
       "propose_plan": "Propõe as tarefas de um plano. Elas só começam se você aprová-lo."
     },
@@ -684,7 +693,8 @@
     "memory": "Memória",
     "noVram": "Este servidor não informa a VRAM.",
     "notLoaded": "Modelo não carregado no momento.",
-    "noGpu": "Nenhum servidor informa o uso da GPU."
+    "noGpu": "Nenhum servidor informa o uso da GPU.",
+    "copyBring": "Mesclar no projeto…"
   },
   "terminals": {
     "name": "Terminal {{number}}",
@@ -695,5 +705,18 @@
     "toggle": "Mostrar ou ocultar o terminal",
     "home": "Sua pasta de usuário",
     "ended": "encerrado com o código {{code}}"
+  },
+  "merge": {
+    "title": "Mesclar em {{branch}}?",
+    "impossible": "A mesclagem não é possível",
+    "loading": "Verificando o que a mesclagem faria…",
+    "text": "Um commit de mesclagem traz para esta branch todo o trabalho mostrado aqui. Os hooks do Git do projeto são executados. Nada é enviado a um servidor.",
+    "already": "{{branch}} já contém todo esse trabalho.",
+    "conflicts": "{{branch}} mudou no mesmo lugar que o trabalho dos agentes. Nada foi mesclado. Arquivos em conflito:",
+    "byHand": "Para escolher entre as duas versões, execute isto em um terminal, na pasta do projeto:",
+    "inTheWay": "A mesclagem substituiria estes arquivos do projeto, que têm alterações sem commit ou que o Git não conhece. Faça um commit ou mova-os primeiro:",
+    "confirm": "Mesclar",
+    "merging": "Mesclagem em andamento…",
+    "merged": "Mesclado em {{branch}}: commit {{head}}."
   }
 }

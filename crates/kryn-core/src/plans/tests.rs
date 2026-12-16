@@ -173,6 +173,11 @@ fn tasks_run_in_order_from_the_work_of_the_others() {
     let l = launched(&next[0]);
     assert!(l.text.contains("Files changed: one.txt\nIts last answer:\nMade one.txt\n</task>"), "{}", l.text);
     assert!(e.copy(l.session_id).join("one.txt").exists());
+    // The next agent can read what the first one changed.
+    let commits = l.text.split("commits=\"").nth(1).unwrap().split('"').next().unwrap();
+    let shown = tools::prepare("git_diff", &json!({"path": "one.txt", "commits": commits}), &e.copy(l.session_id)).unwrap();
+    let shown = shown.action.execute(false, &Default::default(), &|_| {});
+    assert_eq!(shown.unwrap(), "new: one.txt\n+1");
     assert_eq!(std::fs::read_to_string(e.copy(l.session_id).join("a.txt")).unwrap(), "one\n");
 
     e.answer(two, "idle", "ok");
@@ -190,6 +195,48 @@ fn tasks_run_in_order_from_the_work_of_the_others() {
     }
     assert!(under_way(e.db()).unwrap().is_empty());
     assert_eq!(get(e.db(), id).unwrap().tasks[0].answer.as_deref(), Some("Made one.txt"));
+}
+
+#[test]
+fn the_work_of_the_tasks_is_compared_then_merged() {
+    use crate::git::merge::{merge_sessions, preview_sessions, session_work, Agreed};
+    let e = env();
+    let id = e.approved(&[&[], &[1]], true);
+    let one = launched(&e.start(id)[0]).session_id;
+    write(&e.copy(one), "one.txt", "1\n");
+    assert!(preview_sessions(e.db(), e.project, &[one]).is_ok());
+    e.db().conn().unwrap().execute("UPDATE sessions SET status = 'running' WHERE id = ?1", [one]).unwrap();
+    assert!(preview_sessions(e.db(), e.project, &[one]).unwrap_err().to_string().contains("still working"));
+    e.answer(one, "idle", "ok");
+    session_ended(e.db(), one, None).unwrap();
+    let two = launched(&e.start(id)[0]).session_id;
+    write(&e.copy(two), "one.txt", "1\n2\n");
+    e.answer(two, "idle", "ok");
+    session_ended(e.db(), two, None).unwrap();
+
+    // To each its own changes, even on the same file.
+    let lines = |s| {
+        let w = session_work(e.db(), e.project, s).unwrap();
+        w.files.iter().map(|f| (f.change.path.clone(), f.added, f.removed)).collect::<Vec<_>>()
+    };
+    assert_eq!(lines(one), [("one.txt".to_owned(), Some(1), Some(0))]);
+    assert_eq!(lines(two), [("one.txt".to_owned(), Some(1), Some(0))]);
+
+    let p = preview_sessions(e.db(), e.project, &[one, two]).unwrap();
+    assert_eq!((p.total, p.files[0].added, p.done), (1, Some(2), false));
+    assert!(!e.dir.join("one.txt").exists());
+    let agreed = Agreed { branch: p.branch, head: p.head, work: p.work };
+    merge_sessions(e.db(), e.project, &[one, two], &agreed, "All of it").unwrap();
+    assert_eq!(std::fs::read_to_string(e.dir.join("one.txt")).unwrap(), "1\n2\n");
+    assert!(preview_sessions(e.db(), e.project, &[one, two]).unwrap().done);
+    // Both copies can go without losing anything, and what each did can still be seen.
+    for s in [one, two] {
+        assert_eq!(lines(s).len(), 1);
+        assert_eq!(sessions::worktree_state(e.db(), s).unwrap().unwrap(), Default::default());
+        sessions::delete(e.db(), s, false).unwrap();
+    }
+    let plain = sessions::create(e.db(), e.project, e.provider, "Local", "m", None).unwrap().id;
+    assert!(preview_sessions(e.db(), e.project, &[plain]).unwrap_err().to_string().contains("nothing to merge"));
 }
 
 #[test]
@@ -280,7 +327,7 @@ fn private_answers_stay_on_their_server() {
     let private = |n, to| is_private(e.db(), &p, n, to).unwrap();
     assert!(!private(1, "http://127.0.0.1:1") && private(1, "https://a.com") && private(2, "https://a.com"));
     assert!(!private(4, "https://a.com"));
-    let text = describe_work(&Task { answer: Some("The key is 1234".into()), ..p.tasks[0].clone() }, &[], true);
+    let text = describe_work(&Task { answer: Some("The key is 1234".into()), ..p.tasks[0].clone() }, &[], "a..b", true);
     assert!(text.contains("Not available") && !text.contains("1234"));
 }
 

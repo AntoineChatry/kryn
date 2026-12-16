@@ -43,6 +43,24 @@ export function blockers(plan: Plan, task: PlanTask): number[] {
   return plan.tasks.filter((t) => hasFailed(t) && needs(plan.tasks, task.number, t.number)).map((t) => t.number);
 }
 
+/** Files changed by several tasks, with their numbers. */
+export function sharedFiles(works: { number: number; files: { path: string; oldPath: string | null }[] }[]): Map<string, number[]> {
+  const by = new Map<string, number[]>();
+  for (const { number, files } of works) {
+    for (const path of new Set(files.flatMap((f) => (f.oldPath ? [f.path, f.oldPath] : [f.path])))) {
+      by.set(path, [...(by.get(path) ?? []), number]);
+    }
+  }
+  return new Map([...by].filter(([, tasks]) => tasks.length > 1));
+}
+
+/** Tasks whose work comes with the chosen ones, which started from it. */
+export function broughtAlong(plan: Pick<Plan, "tasks">, chosen: number[]): number[] {
+  return plan.tasks
+    .map((t) => t.number)
+    .filter((n) => !chosen.includes(n) && chosen.some((c) => needs(plan.tasks, c, n)));
+}
+
 export type PlanState = "planning" | "draft" | "running" | "blocked" | "stopped" | "refused" | "done";
 
 export function planState(p: Plan): PlanState {

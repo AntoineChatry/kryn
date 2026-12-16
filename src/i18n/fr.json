@@ -68,7 +68,7 @@
     "plannerHint": "Ouvre sa session. S'il propose un autre plan, il remplace celui-ci.",
     "openSession": "Ouvrir la session",
     "blockedHint": "Plus rien ne démarrera tant que les tâches en échec ne sont pas faites. Réessayez, ou finissez avec l'agent dans sa session et marquez la tâche terminée.",
-    "mergeHint": "Rien n'a été fusionné dans votre projet : le travail de chaque tâche est dans sa copie. Regardez-le dans Git, commitez-le là, puis fusionnez sa branche.",
+    "mergeHint": "Votre projet ne change pas sans votre accord : vous voyez d'abord le résultat.",
     "blockedBy": "bloquée par {{tasks}}",
     "doneHint": "L'agent a donné sa dernière réponse. Kryn ne vérifie pas que le travail est bon.",
     "delete": "Supprimer le plan",
@@ -90,7 +90,15 @@
       "error": "erreur",
       "cancelled": "arrêtée",
       "interrupted": "interrompue"
-    }
+    },
+    "results": "Résultats par agent",
+    "files_one": "{{count}} fichier",
+    "files_other": "{{count}} fichiers",
+    "alsoChanged": "aussi modifié par {{tasks}}",
+    "noFile": "Aucun fichier modifié par : {{tasks}}. Leur réponse est dans la liste ci-dessus.",
+    "along": "Ces tâches sont parties du travail de {{tasks}}, qui vient avec elles.",
+    "merge_one": "Fusionner le travail de {{count}} tâche…",
+    "merge_other": "Fusionner le travail de {{count}} tâches…"
   },
   "sidebar": {
     "runtime": "Serveurs",
@@ -133,7 +141,8 @@
     "projectOpened": "Projet ouvert : {{name}}",
     "sessionCreated": "Session créée ({{model}})",
     "sessionDeleted": "Session supprimée : {{title}}",
-    "gitCommitted": "Commit {{head}} dans {{name}}"
+    "gitCommitted": "Commit {{head}} dans {{name}}",
+    "gitMerged": "Travail fusionné dans {{branch}} de {{name}} : {{head}}"
   },
   "git": {
     "place": "Dossier",
@@ -593,7 +602,7 @@
     "copyCommits_other": "{{count}} commits à reprendre",
     "copySee": "Voir dans Git",
     "copyOpen": "Ouvrir le dossier",
-    "copyMerge": "Pour reprendre son travail : commitez-le dans l'écran Git, puis lancez « git merge {{branch}} » dans un terminal.",
+    "copyMerge": "Son travail reste dans cette copie jusqu'à sa fusion dans le projet. Vous voyez tout avant d'accepter.",
     "context": "Contexte",
     "details": "Détails",
     "files": "Fichiers",
@@ -619,7 +628,7 @@
       "edit_file": "Remplace une partie d'un fichier. Demandé à chaque fois.",
       "write_file": "Crée ou remplace un fichier. Demandé à chaque fois.",
       "run_command": "Lance un programme avec vos droits. Demandé, sauf si vous avez autorisé la même commande pour la session.",
-      "git_diff": "Montre ce qui a changé depuis le dernier commit. Demandé si le fichier peut contenir des secrets.",
+      "git_diff": "Montre ce qui a changé depuis le dernier commit, ou entre deux commits. Demandé pour les fichiers qui peuvent contenir des secrets.",
       "git_commit": "Crée un commit. Demandé à chaque fois.",
       "propose_plan": "Propose les tâches d'un plan. Elles ne démarrent que si vous l'approuvez."
     },
@@ -684,7 +693,8 @@
     "memory": "Mémoire",
     "noVram": "Ce serveur ne communique pas la VRAM.",
     "notLoaded": "Modèle non chargé actuellement.",
-    "noGpu": "Aucun serveur ne fournit l'utilisation GPU."
+    "noGpu": "Aucun serveur ne fournit l'utilisation GPU.",
+    "copyBring": "Fusionner dans le projet…"
   },
   "terminals": {
     "name": "Terminal {{number}}",
@@ -695,5 +705,18 @@
     "toggle": "Afficher ou masquer le terminal",
     "home": "Votre dossier utilisateur",
     "ended": "terminé avec le code {{code}}"
+  },
+  "merge": {
+    "title": "Fusionner dans {{branch}} ?",
+    "impossible": "La fusion n'est pas possible",
+    "loading": "Vérification de ce que ferait la fusion…",
+    "text": "Un commit de fusion amène dans cette branche tout le travail affiché ici. Les hooks Git du projet s'exécutent. Rien n'est envoyé à un serveur.",
+    "already": "{{branch}} contient déjà tout ce travail.",
+    "conflicts": "{{branch}} a changé au même endroit que le travail des agents. Rien n'a été fusionné. Fichiers en conflit :",
+    "byHand": "Pour choisir vous-même entre les deux versions, lancez ceci dans un terminal, dans le dossier du projet :",
+    "inTheWay": "La fusion remplacerait ces fichiers du projet, qui ont des modifications non commitées ou que Git ne connaît pas. Commitez-les ou déplacez-les d'abord :",
+    "confirm": "Fusionner",
+    "merging": "Fusion en cours…",
+    "merged": "Fusionné dans {{branch}} : commit {{head}}."
   }
 }

@@ -109,6 +109,20 @@ pub struct DiffQuery {
     pub untracked: bool,
     /// Changes made by this commit, instead of those since the last one.
     pub commit: Option<String>,
+    /// Compares `commit` with this one instead of its parent.
+    #[serde(default)]
+    pub from: Option<String>,
+}
+
+/// A file that differs between two commits.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedFile {
+    #[serde(flatten)]
+    pub change: Change,
+    /// Lines; `None` if it is not text.
+    pub added: Option<usize>,
+    pub removed: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -220,13 +234,28 @@ impl Repo {
     pub fn commit_detail(&self, hash: &str) -> Result<CommitDetail> {
         let hash = check_hash(hash)?;
         let message = read_ok(&self.top, &["show", "-s", "--no-color", "--no-show-signature", "--format=%B", hash])?;
-        let parent = self.parent(hash)?;
-        let names = read_ok(
-            &self.top,
-            &["diff", "--no-ext-diff", "--no-textconv", "--no-relative", "--name-status", "-z", "-M", &parent, hash, "--"],
-        )?;
-        let Changes { files, total } = limited(parse_name_status(&names));
+        let Changes { files, total } = limited(self.between(&self.parent(hash)?, hash)?);
         Ok(CommitDetail { message: message.trim_end().to_owned(), files, total })
+    }
+
+    /// Files that differ between two commits, in the whole repository.
+    pub(crate) fn between(&self, from: &str, to: &str) -> Result<Vec<Change>> {
+        Ok(parse_name_status(&self.compare("--name-status", from, to)?))
+    }
+
+    /// Same, with the number of lines.
+    pub(super) fn counted(&self, from: &str, to: &str) -> Result<Vec<ChangedFile>> {
+        let counts = parse_numstat(&self.compare("--numstat", from, to)?);
+        let with = |change: Change| {
+            let (added, removed) = counts.get(&change.path).copied().unwrap_or_default();
+            ChangedFile { change, added, removed }
+        };
+        Ok(self.between(from, to)?.into_iter().map(with).collect())
+    }
+
+    fn compare(&self, what: &str, from: &str, to: &str) -> Result<String> {
+        let (from, to) = (check_hash(from)?, check_hash(to)?);
+        read_ok(&self.top, &["diff", "--no-ext-diff", "--no-textconv", "--no-relative", what, "-z", "-M", from, to, "--"])
     }
 
     /// Most recently used first.
@@ -268,7 +297,10 @@ impl Repo {
             match &q.commit {
                 Some(c) => {
                     let c = check_hash(c)?;
-                    base = self.parent(c)?;
+                    base = match &q.from {
+                        Some(f) => check_hash(f)?.to_owned(),
+                        None => self.parent(c)?,
+                    };
                     args.extend([base.as_str(), c, "--"]);
                 }
                 None => {
@@ -304,7 +336,7 @@ impl Repo {
         self.resolve("HEAD")
     }
 
-    pub(super) fn resolve(&self, rev: &str) -> Result<Option<String>> {
+    pub(crate) fn resolve(&self, rev: &str) -> Result<Option<String>> {
         let out = read(&self.top, &["rev-parse", "--verify", "--quiet", rev])?;
         Ok(out.status.success().then(|| out.text().trim().to_owned()))
     }
@@ -394,6 +426,24 @@ fn parse_name_status(out: &str) -> Vec<Change> {
         });
     }
     files
+}
+
+/// Parses `git diff --numstat -z`: lines added and removed, by path.
+fn parse_numstat(out: &str) -> HashMap<String, (Option<usize>, Option<usize>)> {
+    let mut counts = HashMap::new();
+    let mut it = out.split('\0');
+    while let Some(entry) = it.next().filter(|e| !e.is_empty()) {
+        let mut fields = entry.splitn(3, '\t');
+        let mut number = || fields.next().and_then(|n| n.parse().ok());
+        let lines = (number(), number());
+        let path = match fields.next() {
+            // Renamed: both names follow.
+            None | Some("") => it.nth(1),
+            p => p,
+        };
+        counts.insert(path.unwrap_or_default().to_owned(), lines);
+    }
+    counts
 }
 
 /// "@@ -12,3 +14,4 @@ …": first line and number of lines, before and after.
@@ -500,7 +550,7 @@ mod tests {
     use super::*;
 
     fn query(path: &str) -> DiffQuery {
-        DiffQuery { path: path.into(), old_path: None, untracked: false, commit: None }
+        DiffQuery { path: path.into(), old_path: None, untracked: false, commit: None, from: None }
     }
 
     fn show(d: &GitDiff) -> String {
@@ -663,7 +713,7 @@ mod tests {
         let second = r.commit_detail(&log[0].hash).unwrap();
         assert_eq!(names(&second.files), [("b.txt", ChangeKind::Renamed)]);
         let f = &second.files[0];
-        let q = DiffQuery { path: f.path.clone(), old_path: f.old_path.clone(), untracked: false, commit: Some(log[0].hash.clone()) };
+        let q = DiffQuery { path: f.path.clone(), old_path: f.old_path.clone(), untracked: false, commit: Some(log[0].hash.clone()), from: None };
         assert_eq!(show(&r.diff(&q).unwrap()), "@1| two| three| four|+five");
         assert!(r.commit_detail("--output=x").unwrap_err().to_string().contains("Invalid commit"));
 

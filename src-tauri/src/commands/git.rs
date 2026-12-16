@@ -1,3 +1,4 @@
+use kryn_core::git::merge::{self, Agreed, Preview, Work};
 use kryn_core::git::read::{Branch, Changes, Commit, CommitDetail, DiffQuery, GitDiff, Repo};
 use kryn_core::git::write::{self, Committed};
 use kryn_core::sessions;
@@ -56,4 +57,20 @@ pub async fn git_create_branch(state: State<'_, AppState>, project: i64, session
 #[tauri::command]
 pub async fn git_switch_branch(state: State<'_, AppState>, project: i64, session: Option<i64>, name: String) -> Result<()> {
     with_repo(&state, project, session, move |r| write::switch_branch(r, &name)).await
+}
+
+/// What was done in the copy of a session.
+#[tauri::command]
+pub async fn git_work(state: State<'_, AppState>, project: i64, session: i64) -> Result<Work> {
+    with_storage(&state, move |s| merge::session_work(&s.data, project, session)).await
+}
+
+#[tauri::command]
+pub async fn git_merge_preview(state: State<'_, AppState>, project: i64, sessions: Vec<i64>) -> Result<Preview> {
+    with_storage(&state, move |s| merge::preview_sessions(&s.data, project, &sessions)).await
+}
+
+#[tauri::command]
+pub async fn git_merge(state: State<'_, AppState>, project: i64, sessions: Vec<i64>, agreed: Agreed, message: String) -> Result<Committed> {
+    with_storage(&state, move |s| merge::merge_sessions(&s.data, project, &sessions, &agreed, &message)).await
 }

@@ -114,7 +114,6 @@
   "This file is in conflict: {}": "Este arquivo está em conflito: {}",
   "This folder is another Git repository: {}": "Esta pasta é outro repositório Git: {}",
   "These files may hold secrets, Kryn does not commit them by itself. In {}, delete them, add them to .gitignore or commit them yourself, then try again: {}": "Estes arquivos podem conter segredos, o Kryn não faz commit deles sozinho. Em {}, exclua-os, adicione-os ao .gitignore ou faça você o commit, e tente de novo: {}",
-  "A task that depends on several others needs Git 2.38 or later.": "Uma tarefa que depende de várias outras precisa do Git 2.38 ou mais recente.",
   "This task cannot be marked as done now.": "Esta tarefa não pode ser marcada como feita agora.",
   "The answer was cut at the limit of tokens: the task may not be finished.": "A resposta foi cortada no limite de tokens: a tarefa pode não estar terminada.",
   "Plan {id} not found.": "Plano {id} não encontrado.",
@@ -137,5 +136,15 @@
   "Stop this plan first.": "Pare este plano primeiro.",
   "The session of task {} was deleted: its work is no longer there.": "A sessão da tarefa {} foi excluída: o trabalho dela não está mais lá.",
   "The agent ended without an answer: look at its work in its session.": "O agente terminou sem resposta: veja o trabalho dele na sessão.",
-  "These tasks changed the same lines, their work cannot be put together: {}": "Estas tarefas alteraram as mesmas linhas, o trabalho delas não pode ser reunido: {}"
+  "These tasks changed the same lines, their work cannot be put together: {}": "Estas tarefas alteraram as mesmas linhas, o trabalho delas não pode ser reunido: {}",
+  "Putting several works together needs Git 2.38 or later.": "Reunir vários trabalhos requer o Git 2.38 ou mais recente.",
+  "The project is on no branch: switch to the one that must receive the work first.": "O projeto não está em nenhuma branch: mude primeiro para a que deve receber o trabalho.",
+  "The project or the work changed since it was shown: look at it again.": "O projeto ou o trabalho mudou desde que foi mostrado: veja de novo.",
+  "The project already has all of this work.": "O projeto já contém todo esse trabalho.",
+  "This file prevents the merge: {f}": "Este arquivo impede a mesclagem: {f}",
+  "This session works in the folder of the project: there is nothing to merge.": "Esta sessão trabalha na pasta do projeto: não há nada para mesclar.",
+  "An agent is still working in one of these copies: wait for the end of its answer, or stop it.": "Um agente ainda está trabalhando em uma dessas cópias: espere o fim da resposta, ou pare-o.",
+  "This work changes a submodule, merge it in a terminal: {}": "Este trabalho altera um submódulo, mescle-o em um terminal: {}",
+  "Two files have the same name except for the case: {}": "Dois arquivos têm o mesmo nome, exceto por maiúsculas: {}",
+  "The merge failed in the middle, and these files could not be put back as they were: {}": "A mesclagem falhou no meio e estes arquivos não puderam voltar a ser como eram: {}"
 }

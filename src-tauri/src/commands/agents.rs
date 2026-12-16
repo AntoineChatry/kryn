@@ -1,6 +1,6 @@
-use localpilot_core::agents::{self, Agent, AgentSpec};
-use localpilot_core::tools::{self, ToolInfo};
-use localpilot_core::Result;
+use kryn_core::agents::{self, Agent, AgentSpec};
+use kryn_core::tools::{self, ToolInfo};
+use kryn_core::Result;
 use tauri::State;
 
 use crate::state::{with_storage, AppState};

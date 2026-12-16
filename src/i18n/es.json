@@ -178,7 +178,7 @@
     "gitError": "Error de git",
     "added": "Añadido",
     "removeTitle": "¿Quitar “{{name}}” de la lista?",
-    "removeText": "El proyecto y sus sesiones de chat desaparecen de LocalPilot. La carpeta [[path]] y sus archivos no se eliminan."
+    "removeText": "El proyecto y sus sesiones de chat desaparecen de Kryn. La carpeta [[path]] y sus archivos no se eliminan."
   },
   "settings": {
     "interface": "Interfaz",
@@ -197,7 +197,7 @@
   "providers": {
     "title": "Proveedores",
     "none": "Ningún proveedor configurado.",
-    "noneHint": "Añade un servidor Ollama o compatible con OpenAI (LM Studio, llama.cpp, vLLM…). LocalPilot no crea ninguno por su cuenta.",
+    "noneHint": "Añade un servidor Ollama o compatible con OpenAI (LM Studio, llama.cpp, vLLM…). Kryn no crea ninguno por su cuenta.",
     "new": "Nuevo proveedor",
     "preset": "Preajuste",
     "presetOther": "Otro (compatible con OpenAI)",
@@ -229,8 +229,8 @@
     "test": "Probar la conexión",
     "deleteEllipsis": "Eliminar…",
     "deleteTitle": "¿Eliminar “{{name}}”?",
-    "deleteText": "La configuración se elimina de LocalPilot. El servidor y sus modelos no se ven afectados.",
-    "deleteTextWithKey": "La configuración se elimina de LocalPilot, y su clave de API del Administrador de credenciales de Windows. El servidor y sus modelos no se ven afectados."
+    "deleteText": "La configuración se elimina de Kryn. El servidor y sus modelos no se ven afectados.",
+    "deleteTextWithKey": "La configuración se elimina de Kryn, y su clave de API del Administrador de credenciales de Windows. El servidor y sus modelos no se ven afectados."
   },
   "models": {
     "providerDisabled": "Proveedor desactivado: sus modelos solo se consultan si haces clic en “Probar la conexión”.",
@@ -310,7 +310,7 @@
     "role": "Rol",
     "description": "Descripción",
     "instructions": "Instrucciones",
-    "instructionsHint": "Se dan al modelo al inicio de cada solicitud, además de las de LocalPilot y las del proyecto.",
+    "instructionsHint": "Se dan al modelo al inicio de cada solicitud, además de las de Kryn y las del proyecto.",
     "model": "Modelo",
     "noModel": "Sin modelo propio",
     "modelHint": "Opcional: se propone al crear una sesión, donde puedes elegir otro.",
@@ -369,7 +369,7 @@
     "chooseModel": "Elige el modelo. Se puede cambiar después; cada respuesta conserva el modelo que la produjo.",
     "delete": "Eliminar la sesión",
     "deleteTitle": "¿Eliminar “{{title}}”?",
-    "deleteText": "La sesión y todos sus mensajes se eliminan de LocalPilot. Los archivos adjuntos permanecen en el disco.",
+    "deleteText": "La sesión y todos sus mensajes se eliminan de Kryn. Los archivos adjuntos permanecen en el disco.",
     "deleteRunning": "La generación en curso se detiene.",
     "needProject": "Las sesiones pertenecen a un proyecto: abre uno primero.",
     "goToProjects": "Ir a los proyectos",
@@ -463,7 +463,7 @@
     "commandConsequence": "Sin aislamiento del sistema: el comando se ejecuta con tus propios permisos de usuario. Lo que muestra se envía a {{destination}} y queda en el historial y en las exportaciones de la sesión.",
     "allowCommandSession": "Permitir este comando para la sesión",
     "allowCommandSessionHint": "No se te volverá a preguntar en esta sesión por el mismo programa con los mismos argumentos, en la misma carpeta y con el mismo tiempo límite.",
-    "commandInterrupted": "LocalPilot se cerró mientras el comando se ejecutaba: el comando se detuvo y su salida se perdió.",
+    "commandInterrupted": "Kryn se cerró mientras el comando se ejecutaba: el comando se detuvo y su salida se perdió.",
     "exitCode": "código de salida {{code}}",
     "output": "Salida",
     "arguments": "Argumentos",
@@ -538,7 +538,7 @@
     "instructions": "Instrucciones del proyecto",
     "reload": "Volver a leer el archivo",
     "truncated": "Archivo cortado a 64 KB para el modelo.",
-    "noInstructions": "Ningún archivo: el modelo solo recibe las instrucciones de LocalPilot y las del agente. “Crear” añade un archivo de plantilla al proyecto (no se sobrescribe nada).",
+    "noInstructions": "Ningún archivo: el modelo solo recibe las instrucciones de Kryn y las del agente. “Crear” añade un archivo de plantilla al proyecto (no se sobrescribe nada).",
     "attachments": "Archivos adjuntos ({{n}})",
     "noAttachment": "Ningún archivo adjunto en esta sesión.",
     "modelContext": "Contexto del modelo",
@@ -579,9 +579,9 @@
     "notReturned": "El servidor no lo devolvió.",
     "speed": "Velocidad",
     "speedServer": "Calculada a partir del tiempo de generación medido por el servidor.",
-    "speedMeasured": "Tokens devueltos por el servidor divididos por el tiempo que LocalPilot midió después del primer token.",
+    "speedMeasured": "Tokens devueltos por el servidor divididos por el tiempo que Kryn midió después del primer token.",
     "byServer": "(servidor)",
-    "byLocalPilot": "(medido)",
+    "byKryn": "(medido)",
     "noTokenCount": "El servidor no devolvió el número de tokens.",
     "finish": "Fin",
     "parameters": "Parámetros",

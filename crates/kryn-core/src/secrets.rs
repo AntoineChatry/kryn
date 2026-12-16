@@ -2,13 +2,13 @@
 //!
 //! The databases only store a reference (`secret_ref`), never the key. An entry is
 //! visible in "Gestionnaire d'identification > Informations d'identification Windows"
-//! as `<reference>.dev.localpilot.app`.
+//! as `<reference>.dev.kryn.app`.
 //!
 //! Calls are blocking (Win32): run them on a blocking thread from async code.
 
 use crate::error::{CoreError, Result};
 
-const SERVICE: &str = "dev.localpilot.app";
+const SERVICE: &str = "dev.kryn.app";
 
 /// Reference used for the API key of a provider.
 pub fn provider_ref(provider_id: i64) -> String {

@@ -2,7 +2,7 @@
 //!
 //! The agent has no access to them. They have the rights and the environment of the user,
 //! like any terminal. The shell and the programs attached to its console end with the
-//! terminal, or with LocalPilot.
+//! terminal, or with Kryn.
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -303,7 +303,7 @@ mod imp {
 
         let mut startup = STARTUPINFOEXW::default();
         startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
-        // Otherwise the shell gets the redirected outputs of LocalPilot, if any.
+        // Otherwise the shell gets the redirected outputs of Kryn, if any.
         startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
         startup.StartupInfo.hStdInput = INVALID_HANDLE_VALUE;
         startup.StartupInfo.hStdOutput = INVALID_HANDLE_VALUE;
@@ -315,7 +315,7 @@ mod imp {
         line.push(args);
         let mut line = wide(&line);
         let mut info = PROCESS_INFORMATION::default();
-        // "Ignore Ctrl+C" is inherited from the program that started LocalPilot, and would
+        // "Ignore Ctrl+C" is inherited from the program that started Kryn, and would
         // pass to the shell: nothing could be stopped.
         // SAFETY: no handler is given, only this state changes.
         unsafe { SetConsoleCtrlHandler(None, 0) };
@@ -477,7 +477,7 @@ mod tests {
 
     #[test]
     fn a_long_output_waits_to_be_seen() {
-        // As when LocalPilot is started by a program that ignores Ctrl+C.
+        // As when Kryn is started by a program that ignores Ctrl+C.
         // SAFETY: only changes this state.
         unsafe { windows_sys::Win32::System::Console::SetConsoleCtrlHandler(None, 1) };
         let dir = tempfile::tempdir().unwrap();

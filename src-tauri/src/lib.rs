@@ -1,4 +1,4 @@
-//! Tauri shell: thin glue between the WebView and `localpilot-core`.
+//! Tauri shell: thin glue between the WebView and `kryn-core`.
 //! No business logic here (docs/DESIGN.md, D1).
 
 mod commands;
@@ -96,5 +96,5 @@ pub fn run() {
             commands::terminals::terminal_close_all,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running LocalPilot");
+        .expect("error while running Kryn");
 }

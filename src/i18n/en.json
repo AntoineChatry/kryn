@@ -178,7 +178,7 @@
     "gitError": "Git error",
     "added": "Added",
     "removeTitle": "Remove “{{name}}” from the list?",
-    "removeText": "The project and its chat sessions disappear from LocalPilot. The folder [[path]] and its files are not deleted."
+    "removeText": "The project and its chat sessions disappear from Kryn. The folder [[path]] and its files are not deleted."
   },
   "settings": {
     "interface": "Interface",
@@ -197,7 +197,7 @@
   "providers": {
     "title": "Providers",
     "none": "No provider set up.",
-    "noneHint": "Add an Ollama or OpenAI-compatible server (LM Studio, llama.cpp, vLLM…). LocalPilot creates none by itself.",
+    "noneHint": "Add an Ollama or OpenAI-compatible server (LM Studio, llama.cpp, vLLM…). Kryn creates none by itself.",
     "new": "New provider",
     "preset": "Preset",
     "presetOther": "Other (OpenAI-compatible)",
@@ -229,8 +229,8 @@
     "test": "Test the connection",
     "deleteEllipsis": "Delete…",
     "deleteTitle": "Delete “{{name}}”?",
-    "deleteText": "The configuration is deleted from LocalPilot. The server and its models are not affected.",
-    "deleteTextWithKey": "The configuration is deleted from LocalPilot, and its API key from the Windows Credential Manager. The server and its models are not affected."
+    "deleteText": "The configuration is deleted from Kryn. The server and its models are not affected.",
+    "deleteTextWithKey": "The configuration is deleted from Kryn, and its API key from the Windows Credential Manager. The server and its models are not affected."
   },
   "models": {
     "providerDisabled": "Provider turned off: its models are only requested if you click “Test the connection”.",
@@ -310,7 +310,7 @@
     "role": "Role",
     "description": "Description",
     "instructions": "Instructions",
-    "instructionsHint": "Given to the model at the start of each request, in addition to those of LocalPilot and of the project.",
+    "instructionsHint": "Given to the model at the start of each request, in addition to those of Kryn and of the project.",
     "model": "Model",
     "noModel": "No model of its own",
     "modelHint": "Optional: proposed when you create a session, where you can choose another one.",
@@ -369,7 +369,7 @@
     "chooseModel": "Choose the model. It can be changed later; each answer keeps the model that produced it.",
     "delete": "Delete the session",
     "deleteTitle": "Delete “{{title}}”?",
-    "deleteText": "The session and all its messages are deleted from LocalPilot. Attached files stay on the disk.",
+    "deleteText": "The session and all its messages are deleted from Kryn. Attached files stay on the disk.",
     "deleteRunning": "The current generation is stopped.",
     "needProject": "Sessions belong to a project: open one first.",
     "goToProjects": "Go to projects",
@@ -463,7 +463,7 @@
     "commandConsequence": "No system isolation: the command runs with your own rights. What it displays is sent to {{destination}} and stays in the history and exports of the session.",
     "allowCommandSession": "Allow this command for the session",
     "allowCommandSessionHint": "The same program with the same arguments in the same folder and with the same time limit will not be asked again in this session.",
-    "commandInterrupted": "LocalPilot was closed while the command was running: it was stopped and its output is lost.",
+    "commandInterrupted": "Kryn was closed while the command was running: it was stopped and its output is lost.",
     "exitCode": "exit code {{code}}",
     "output": "Output",
     "arguments": "Arguments",
@@ -538,7 +538,7 @@
     "instructions": "Project instructions",
     "reload": "Read the file again",
     "truncated": "File cut at 64 KB for the model.",
-    "noInstructions": "No file: the model only receives the instructions of LocalPilot and of the agent. “Create” adds a template file to the project (nothing is overwritten).",
+    "noInstructions": "No file: the model only receives the instructions of Kryn and of the agent. “Create” adds a template file to the project (nothing is overwritten).",
     "attachments": "Attached files ({{n}})",
     "noAttachment": "No attached file in this session.",
     "modelContext": "Model context",
@@ -579,9 +579,9 @@
     "notReturned": "Not returned by the server.",
     "speed": "Speed",
     "speedServer": "Computed from the generation time measured by the server.",
-    "speedMeasured": "Tokens returned by the server divided by the time LocalPilot measured after the first token.",
+    "speedMeasured": "Tokens returned by the server divided by the time Kryn measured after the first token.",
     "byServer": "(server)",
-    "byLocalPilot": "(measured)",
+    "byKryn": "(measured)",
     "noTokenCount": "The server did not return the number of tokens.",
     "finish": "End",
     "parameters": "Parameters",

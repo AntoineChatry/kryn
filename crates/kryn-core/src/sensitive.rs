@@ -6,8 +6,8 @@
 
 use std::path::Path;
 
-/// Temporary files of LocalPilot, which may hold the new content of a secret file.
-pub const TEMP_PREFIX: &str = ".localpilot-";
+/// Temporary files of Kryn, which may hold the new content of a secret file.
+pub const TEMP_PREFIX: &str = ".kryn-tmp-";
 pub const TEMP_SUFFIX: &str = ".tmp";
 
 const NAMES: &[&str] = &[
@@ -172,7 +172,7 @@ mod tests {
             "id_rsa", "id_rsa.bak", "id_rsa_work", "keys/id_ed25519_sk", "kubeconfig", ".kube/config", ".docker/config.json",
             "config/credentials.json", "credentials.json.bak", ".aws/config", ".aws/credentials", "secret.yaml",
             "secrets.prod.yaml", "serviceAccountKey.json", "service_account.json", "app-firebase-adminsdk-x1.json",
-            "client_secret_42.apps.json", "infra/prod.tfvars", "prod.auto.tfvars.json", "terraform.tfstate.backup", "src/.localpilot-Ab12Cd.tmp",
+            "client_secret_42.apps.json", "infra/prod.tfvars", "prod.auto.tfvars.json", "terraform.tfstate.backup", "src/.kryn-tmp-Ab12Cd.tmp",
         ] {
             assert!(is_sensitive(Path::new(p)), "{p}");
         }

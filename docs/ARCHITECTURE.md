@@ -1,4 +1,4 @@
-# LocalPilot: architecture (current state)
+# Kryn: architecture (current state)
 
 This document describes **what is implemented**. The target and the reasons are in
 [DESIGN.md](DESIGN.md). Updated at every step.
@@ -9,7 +9,7 @@ This document describes **what is implemented**. The target and the reasons are 
 
 | File | Role |
 |---|---|
-| `src/App.tsx` | Startup: `app_status`, loading of the `ui.*` settings, projects and providers, then the shell; listens to `lp://session` events; refreshes the runtime state every 30 s and at the end of each answer |
+| `src/App.tsx` | Startup: `app_status`, loading of the `ui.*` settings, projects and providers, then the shell; listens to `kryn://session` events; refreshes the runtime state every 30 s and at the end of each answer |
 | `src/components/layout/AppShell.tsx` | Horizontal `Group` (`react-resizable-panels` v4): sidebar in pixels (240 by default, 180–360, 48 when collapsed) + central area, itself above the bottom panel. Shortcuts |
 | `src/components/layout/Sidebar.tsx`, `TopBar.tsx` | Navigation, state of the providers turned on (reachable, loaded models, VRAM) and "Current project" card at the bottom of the sidebar, top bar (current project and branch) |
 | `src/features/dashboard/DashboardPage.tsx` | Active sessions (generating an answer, all projects; live duration; click = open the session), recent projects (last 5 opened), model servers (reachable, loaded models, VRAM, loaded context), recent activity (`events` journal) |
@@ -68,18 +68,18 @@ Density only changes the Tailwind spacing variable (`--spacing`: 0.2 rem in comp
 
 ### Shortcuts
 
-`Ctrl+\`` (the key left of `1`, `Ctrl+²` on a French keyboard): show or hide the bottom panel · `Ctrl+B`: show or hide the sidebar · `Ctrl+1`: Dashboard · `Ctrl+2`: Projects · `Ctrl+3`: Sessions · `Ctrl+4`: Git · `Ctrl+5`: Agents · `Ctrl+6`: Providers · `Ctrl+,`: Settings. While typing in a terminal, only the first one is for LocalPilot.
+`Ctrl+\`` (the key left of `1`, `Ctrl+²` on a French keyboard): show or hide the bottom panel · `Ctrl+B`: show or hide the sidebar · `Ctrl+1`: Dashboard · `Ctrl+2`: Projects · `Ctrl+3`: Sessions · `Ctrl+4`: Git · `Ctrl+5`: Agents · `Ctrl+6`: Providers · `Ctrl+,`: Settings. While typing in a terminal, only the first one is for Kryn.
 
 ## Crates
 
 | Crate | Role |
 |---|---|
-| `crates/localpilot-core` | Business logic, no Tauri dependency. Modules: `error`, `storage`, `projects`, `git`, `providers` (configuration), `secrets` (Credential Manager), `llm` (Ollama and OpenAI-compatible clients, streaming chat), `sessions` (sessions, messages, turn, project instructions), `model_params` (generation parameters per model), `session_export` (Markdown, JSON), `paths` (checks of the paths given by a model), `permissions` (`decide`), `sensitive` (secret files, masking of `.env`), `tools`, `process` (running a program and stopping all it started), `terminal` (shells of the user in a pseudo console), `tool_calls` (decision, execution and journal of calls), `diff` |
+| `crates/kryn-core` | Business logic, no Tauri dependency. Modules: `error`, `storage`, `projects`, `git`, `providers` (configuration), `secrets` (Credential Manager), `llm` (Ollama and OpenAI-compatible clients, streaming chat), `sessions` (sessions, messages, turn, project instructions), `model_params` (generation parameters per model), `session_export` (Markdown, JSON), `paths` (checks of the paths given by a model), `permissions` (`decide`), `sensitive` (secret files, masking of `.env`), `tools`, `process` (running a program and stopping all it started), `terminal` (shells of the user in a pseudo console), `tool_calls` (decision, execution and journal of calls), `diff` |
 | `src-tauri` | Shell: `state.rs` (shared state), `commands/*` (IPC) |
 
-## Storage (`localpilot-core::storage`)
+## Storage (`kryn-core::storage`)
 
-- Folder: `%APPDATA%\dev.localpilot.app\`, with two files, `config.db` and `data.db`.
+- Folder: `%APPDATA%\dev.kryn.app\`, with two files, `config.db` and `data.db`.
 - Opening (`Storage::open`): creates the folder, then for each database: `journal_mode=WAL` (checked), `foreign_keys=ON`, `synchronous=NORMAL`, `busy_timeout=5s`, and the migrations.
 - Migrations (`storage/migrate.rs`):
   - files `migrations/{config,data}/NNNN_*.sql`, embedded at compile time and listed in `CONFIG_MIGRATIONS` and `DATA_MIGRATIONS`;
@@ -151,19 +151,19 @@ If the storage cannot be opened, the application still starts: `app_status.stora
 | `sessions_set_permission_level` | `id, level: "readonly" \| "confirm"` | `Session`; refused during an answer |
 | `tool_calls_diff` | `id` | `FileDiff`: the change proposed by a call |
 | `tool_calls_answer` | `id, answer: "once" \| "session" \| "masked" \| "deny", note` (reason of a refusal, 500 characters) | —; answers a waiting call. Refused if it no longer waits, or if the choice does not apply |
-| `sessions_send` | `id, text, attachments: string[]` | —; the answer arrives through `lp://session` events. Refused if an answer is already in progress in the session, if an attached file is not UTF-8 text or exceeds 256 KB, if the provider was deleted or is turned off |
+| `sessions_send` | `id, text, attachments: string[]` | —; the answer arrives through `kryn://session` events. Refused if an answer is already in progress in the session, if an attached file is not UTF-8 text or exceeds 256 KB, if the provider was deleted or is turned off |
 | `sessions_cancel` | `id` | — (the partial answer is kept) |
 | `sessions_delete` | `id` | — (stops the generation in progress, deletes the messages) |
 | `sessions_pick_attachments` | `startDir, title` | `{ files: AttachmentMeta[], errors: string[] }` (native multiple picker, files checked) |
 | `project_instructions` | `projectId` | `{ path, exists, content, truncated }` |
-| `project_instructions_edit` | `projectId` | same; creates `.localpilot/INSTRUCTIONS.md` from a template if missing (**never overwrites**), then opens it in the default editor |
+| `project_instructions_edit` | `projectId` | same; creates `.kryn/INSTRUCTIONS.md` from a template if missing (**never overwrites**), then opens it in the default editor |
 | `terminal_open` | `projectId \| null, size {cols, rows}, channel` | `{ id, windowsBuild }`; the output arrives on the channel as bytes, then `{ exitCode }` |
 | `terminal_write`, `terminal_resize` | `id, text` / `id, size` | — |
 | `terminal_seen` | `id, bytes` | — (this much output was displayed, see "Terminals") |
 | `terminal_close`, `terminal_close_all` | `id` / — | — (ends the shell and the programs of its console) |
 | `open_external` | `url` | — (system browser; http(s) only) |
 
-Events `lp://session` (`SessionEvent`, field `type`): `status {sessionId, status}`, `message {sessionId, message}` (message created or finished, or tool call changed; the message holds its `toolCalls`), `delta {sessionId, messageId, textOffset, text, reasoningOffset, reasoning}` (positions in UTF-16 units, those of JavaScript strings), `output {sessionId, callId, text}` (all the output kept so far of a command in progress, at most 20 KB, every 200 ms), `failed {sessionId, error}` (storage error during a turn).
+Events `kryn://session` (`SessionEvent`, field `type`): `status {sessionId, status}`, `message {sessionId, message}` (message created or finished, or tool call changed; the message holds its `toolCalls`), `delta {sessionId, messageId, textOffset, text, reasoningOffset, reasoning}` (positions in UTF-16 units, those of JavaScript strings), `output {sessionId, callId, text}` (all the output kept so far of a command in progress, at most 20 KB, every 200 ms), `failed {sessionId, error}` (storage error during a turn).
 
 Native dialogs and Explorer go through `tauri-plugin-dialog` and `tauri-plugin-opener` **on the Rust side**: the WebView gets no permission of these plugins (capabilities: `core:default` only).
 
@@ -191,7 +191,7 @@ Native dialogs and Explorer go through `tauri-plugin-dialog` and `tauri-plugin-o
 
 - Two API families (`ProviderKind`): `ollama` (native API) and `openai` (OpenAI-compatible: LM Studio, llama.cpp, vLLM, OpenRouter…). No provider is created automatically.
 - **On or off**: all providers stay registered, only those turned on are contacted and offered in sessions. A message to a provider turned off is refused. Its test and model list are only asked if the user clicks.
-- API keys: Windows Credential Manager through `keyring-core` + `windows-native-keyring-store` (entry `provider:<id>.dev.localpilot.app`). `config.db` only holds the reference; the key is never sent to the frontend. It is sent to the server as `Authorization: Bearer`. When the address of a provider moves to another server (protocol, host or port), its key is deleted: it must be entered again.
+- API keys: Windows Credential Manager through `keyring-core` + `windows-native-keyring-store` (entry `provider:<id>.dev.kryn.app`). `config.db` only holds the reference; the key is never sent to the frontend. It is sent to the server as `Authorization: Bearer`. When the address of a provider moves to another server (protocol, host or port), its key is deleted: it must be entered again.
 - HTTP: `reqwest` 0.13 with `native-tls` (SChannel, Windows certificate store; the default rustls would compile aws-lc), no system proxy. 3 s to connect, 10 s per metadata request.
 - **Ollama**: test = `/api/version` + `/api/tags`; models = `/api/tags`, then `/api/show` per model (capabilities `completion`/`tools`/`vision`/`embedding`, `*.context_length`) and `/api/ps` (loaded, `size_vram`). A model refused by `/api/show` (for example a retired cloud model) stays listed with a note.
 - **Prompt cache**: each request repeats the whole conversation and only adds to it, so that a provider can reuse what it has already read. Most do it by themselves; Claude models must be asked (`cache_control` at the root of the request, 5 minutes). It is only sent to OpenRouter for `anthropic/…` models: another server could refuse the field. Anthropic bills 1.25 times the price for what is put in cache and 0.1 for what is read from it. Tokens read from and put in the cache (`usage.prompt_tokens_details`) are shown in the Details tab when the server gives them.
@@ -208,7 +208,7 @@ Native dialogs and Explorer go through `tauri-plugin-dialog` and `tauri-plugin-o
   4. ends the message as `done`, `cancelled` or `error` with its metrics;
   5. if the answer has tool calls, runs them and goes back to 2 (see "Tools and permissions").
 - Context sent:
-  - a system prompt (name of the agent, project, path, with or without tools, Markdown), then the instructions of the agent, followed by `.localpilot/INSTRUCTIONS.md` if it exists (cut at 64 KB);
+  - a system prompt (name of the agent, project, path, with or without tools, Markdown), then the instructions of the agent, followed by `.kryn/INSTRUCTIONS.md` if it exists (cut at 64 KB);
   - then the history: failed or empty answers left out, stopped answers kept;
   - attached files come first in the user message (`<attached_file name path>`), with their content at the time of sending.
 - Streaming:
@@ -227,11 +227,11 @@ Native dialogs and Explorer go through `tauri-plugin-dialog` and `tauri-plugin-o
 - Default model: setting `models.default` (`{ providerId, model }`), preselected when creating a session; otherwise the last model used (`ui.lastModel`).
 - Export (`session_export`), always in English:
   - Markdown: header (project, agent, model, dates in UTC), messages with attached files (`<details>`, code block with a fence longer than any run of backticks in the file), reasoning, tool calls, stops and errors, metrics and parameters;
-  - JSON (`format: "localpilot.session"`, `version: 1`): everything, content of attached files and instructions of the agent included;
+  - JSON (`format: "kryn.session"`, `version: 1`): everything, content of attached files and instructions of the agent included;
   - project instructions are not exported: they are read again at each turn and may have changed;
   - proposed file name: title without the characters forbidden by Windows, 60 characters at most, never a reserved name (`CON`, `COM1`…).
 - Metrics:
-  - input and output tokens given by the server; time to first token and total time measured by LocalPilot;
+  - input and output tokens given by the server; time to first token and total time measured by Kryn;
   - throughput: `server` if the server gives its generation time (Ollama `eval_duration`), otherwise `measured` (tokens of the server divided by the time after the first token).
 
 ### Agents
@@ -273,7 +273,7 @@ OpenRouter asks to give back the `reasoning_details` blocks with the tool call t
 - **Write**: the path is resolved again and the content compared; at the slightest difference nothing is written. Then a temporary file in the same folder, and a rename.
 - **Read-only**: refused before any access to the file. Likewise, errors about a secret file say nothing of its content: they would let it be guessed without asking the user.
 - **Stop**: a write that has started is finished and recorded as `done`. After a crash at that moment, the model is told that the file may have changed.
-- **Critical**: `.git`, `.localpilot`, any `HEAD` file, and the files of a repository without a `.git` folder.
+- **Critical**: `.git`, `.kryn`, any `HEAD` file, and the files of a repository without a `.git` folder.
 - **Kept**: both versions in `file_changes`, deleted with the session. Nothing for a secret file: its diff only exists in memory during the question, and the content written by the model is not sent to another server. Nor are the arguments of a call that failed before its path was known.
 
 ### Commands
@@ -281,7 +281,7 @@ OpenRouter asks to give back the `reasoning_details` blocks with the tool call t
 - **No shell**: a program and its arguments, as a list. The program is an installed one (looked for in the folders of `PATH`, never in the current folder) or a file of the project (`./check.cmd`). The question shows the full path of the file that will run, the folder, the time limit and the whole command.
 - **Agreement**: once, or for the session. "For the session" covers the same program, arguments, folder and time limit, with the same model server. It does not cover what the scripts contain: `npm run build` is not asked again after `package.json` has changed.
 - **Critical**, so always asked: shells, deletions, system tools, `git` except its reading commands, commands that name a secret file, batch files whose arguments hold `& | < > ^ % "`. This only recognises obvious cases: the barrier is the agreement.
-- **Stop** (`process.rs`): the program is created suspended, put in a Windows job object, then started. Everything it started ends with it: at its end, at the time limit, on "Stop", and if LocalPilot is closed or crashes. No server can therefore be left in the background.
+- **Stop** (`process.rs`): the program is created suspended, put in a Windows job object, then started. Everything it started ends with it: at its end, at the time limit, on "Stop", and if Kryn is closed or crashes. No server can therefore be left in the background.
 - **Environment**: variables with the name of a secret (`*_KEY`, `*TOKEN*`, `*PASSWORD*`…), or whose value holds a password or an address with a user, are removed. `NoDefaultCurrentDirectoryInExePath` is set: without it, an installed tool such as `tsc.cmd` would run a `node.cmd` placed in the project. `PYTHONIOENCODING=utf-8` is set unless the user chose another value.
 - **Output**: errors and standard output in their order, without colours; each line is read as UTF-8, otherwise in the OEM code page. An exit code other than 0 is a result, not an error of the tool.
 - **Other server**: if the session moves to another model server, neither the arguments nor the output of past commands are sent to it.
@@ -307,7 +307,7 @@ OpenRouter asks to give back the `reasoning_details` blocks with the tool call t
 - **Loop** (`sessions::run_turn`): each answer of the model is a message; its tool calls run in order, their results are added to the context, and the model is called again. After 25 answers with calls (`MAX_ROUNDS`), the turn ends in error. At most 20 calls run per answer (`MAX_CALLS`).
 - **Models concerned**: tools are only offered if the server declares the model able to use them (Ollama `/api/show` → `capabilities`; LM Studio `/api/v1/models` → `trained_for_tool_use`; OpenRouter `/models` → `supported_parameters`), or if the user decided so for this model (`tools` in its parameters, which prevails: DeepInfra and others declare nothing). Otherwise the session is a plain chat, and the interface says so.
 - **Three steps per call** (`tool_calls::run`): `tools::prepare` (known tool, arguments of the right type, valid paths) → `permissions::decide` → `Action::execute` on a blocking thread. An invalid call is never repaired: the error is shown and sent to the model.
-- **`decide(level, policy, risk, target)`** is a pure function, tested on all combinations. Writing in `.git`, `.localpilot` or a folder of Git hooks kept among the files (`.husky`, `.githooks`, `core.hooksPath`) is raised to *Critical*: they hold programs run by git and the permissions of the project.
+- **`decide(level, policy, risk, target)`** is a pure function, tested on all combinations. Writing in `.git`, `.kryn` or a folder of Git hooks kept among the files (`.husky`, `.githooks`, `core.hooksPath`) is raised to *Critical*: they hold programs run by git and the permissions of the project.
 - **Level per session**: *ReadOnly* (write tools not offered, and refused) or *Confirm* (default). *Autonomous* is refused outside a session with its own copy (see "Copies of the project"), and to the agents as a starting level.
 - **Undoing a change** (`tool_calls::undo`): the file goes back to the version before (deleted if the change had created it), only when no answer is in progress in the project, if it still holds exactly what was written and no later change of this file remains. The call keeps its result and gets `undone_at`; the model is told by a note at the beginning of the next message of the user, where it happened. The file is restored before this is stored: after a crash in between, undoing again only records it.
 - **Paths** (`paths::resolve_existing`): relative to the root, or absolute inside the project. Refused before any disk access: UNC, `\\?\`, `\\.\`, paths relative to a drive (`C:x`, `\x`), streams (`a:b`), reserved names (`CON`, `nul.txt`…), final dot or space, forbidden characters. Windows then resolves the path (`..`, links, junctions, short names) and the result must be under the root. An outside path is refused without reading the disk, so as not to reveal whether a file exists outside the project.
@@ -320,12 +320,12 @@ OpenRouter asks to give back the `reasoning_details` blocks with the tool call t
 
 `git/worktree.rs`: a session can be created with its own copy of the project, a Git worktree.
 
-- **Place**: `<top of the repository>\.lp-wt\s<session>`, on the branch `agent/s<session>` made from the last commit. `.lp-wt` holds a `.gitignore` with `*`, so the project does not see it; it goes away with the last copy. Short names and `core.longpaths` for the long paths of Windows.
+- **Place**: `<top of the repository>\.kryn-wt\s<session>`, on the branch `agent/s<session>` made from the last commit. `.kryn-wt` holds a `.gitignore` with `*`, so the project does not see it; it goes away with the last copy. Short names and `core.longpaths` for the long paths of Windows.
 - **Not in the copy**: what is not committed and what Git ignores (installed packages, build results, `.env`). The interface and the system prompt say so.
 - **`sessions::folder`** gives the folder a session works in: tools, commands, undo, diffs, Git screen. The project instructions are still read in the project folder. If the copy was deleted by hand, the session says so and never falls back on the project folder.
 - **Autonomous**: ordinary files are written without asking. Commands are asked, except those of the list of the project (`allowed_commands`, compared whole: program and arguments, only at the root of the project), filled by "Always allow in this project" and emptied in Projects. Secret files, protected folders, critical commands and commits are always asked.
 - **A copy isolates changes, not processes**: an allowed command may run code the agent has just written, with the rights of the user. The question about a command says it.
-- **Creation** is stored before it starts: if LocalPilot stops in the middle, the next start deletes the unfinished copy and its empty session.
+- **Creation** is stored before it starts: if Kryn stops in the middle, the next start deletes the unfinished copy and its empty session.
 - **Deletion** with the session: files in no commit (changed, ignored by Git, submodules) need an explicit agreement; commits on no branch, or a copy locked by the user, block it; the branch is kept if no other branch has its commits. If the repository of the project cannot be read, or git answers for another one, only the session is deleted and the files stay. The folder is renamed before being deleted: if a program uses it, nothing is lost. A project whose sessions have copies cannot be removed from the list.
 - **Taking the work back**: commit it in the Git screen (choice of the folder at the top), then `git merge agent/s<session>` in a terminal. A confirmed merge in the interface is step 3.5.
 
@@ -335,9 +335,9 @@ OpenRouter asks to give back the `reasoning_details` blocks with the tool call t
 
 - **Separate from the agent**: no tool reads or writes in them. They have the rights and the whole environment of the user, secret variables included, like any terminal.
 - **Folder**: that of the current project, otherwise that of the user. The interface gives the id of a project, not a path.
-- **End**: `exit` closes the tab; another exit code keeps it, to read the last messages. Closing the tab, reloading the interface, closing LocalPilot or a crash of it ends the shell and the programs of its console. A program with its own window goes on.
+- **End**: `exit` closes the tab; another exit code keeps it, to read the last messages. Closing the tab, reloading the interface, closing Kryn or a crash of it ends the shell and the programs of its console. A program with its own window goes on.
 - **Long outputs**: reading stops at 256 KB not displayed yet (`terminal_seen` tells what was). The program then waits, memory does not grow, and Ctrl+C acts at once.
-- **Ctrl+C**: Windows passes "ignore Ctrl+C" from a program to those it starts. This state is removed before starting a shell, otherwise nothing could be stopped when LocalPilot was itself started by such a program.
+- **Ctrl+C**: Windows passes "ignore Ctrl+C" from a program to those it starts. This state is removed before starting a shell, otherwise nothing could be stopped when Kryn was itself started by such a program.
 - **Copy and paste**: Ctrl+C copies if text is selected, otherwise it goes to the program; Ctrl+V pastes. Links hidden behind a text only open if they are http(s).
 
 ## Tests
@@ -371,21 +371,21 @@ Core tests (184):
 - confirmations: each answer, memory limited to the file and the session, impossible choice refused, double answer, stop while waiting;
 - tool calls: real recorded streams assembled, cut arguments, format of each API, complete loop, stop after 25 answers, stop by the user, failure of a database write.
 
-Each step is also checked **in the running application**, driven with real keyboard and mouse events through the DevTools protocol of WebView2 (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`), with real Ollama and LM Studio servers. Checked this way so far: migrations on an existing database, streaming, stop, restart during an answer, parameters applied, export, tool calls, secret files, accepted and refused changes, commands (agreement, live output, stop, sudden end of LocalPilot), switch of language, provider turned off. Choosing a file or folder in the native picker is not automated.
+Each step is also checked **in the running application**, driven with real keyboard and mouse events through the DevTools protocol of WebView2 (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`), with real Ollama and LM Studio servers. Checked this way so far: migrations on an existing database, streaming, stop, restart during an answer, parameters applied, export, tool calls, secret files, accepted and refused changes, commands (agreement, live output, stop, sudden end of Kryn), switch of language, provider turned off. Choosing a file or folder in the native picker is not automated.
 
 ## Known limitations
 
 - Nothing can be typed in the commands of the agent: a program that asks a question gets no answer. Run it in a terminal instead.
-- Terminals: PowerShell only (type `cmd` or `bash` to get another one); tabs and their content are not restored after a restart; the environment is that of LocalPilot when it started; no search, no clickable plain addresses. Pasting several lines runs them at once, without a warning.
+- Terminals: PowerShell only (type `cmd` or `bash` to get another one); tabs and their content are not restored after a restart; the environment is that of Kryn when it started; no search, no clickable plain addresses. Pasting several lines runs them at once, without a warning.
 - A command has the rights of the user, network included. Only processes it starts itself are stopped: not what it asks a service to run (Docker, WSL, scheduled tasks).
-- The output of a command in progress is not stored: it is lost if LocalPilot stops suddenly. Programs that write neither UTF-8 nor the OEM code page show wrong accents.
+- The output of a command in progress is not stored: it is lost if Kryn stops suddenly. Programs that write neither UTF-8 nor the OEM code page show wrong accents.
 - Secret variables are recognised by usual names and forms only. A tool that needs one of them fails.
 - Dark theme only. Shortcuts cannot be configured yet.
 - Interface in English, French, Spanish and Brazilian Portuguese (the last two not read by a native speaker yet). Tool results and exports are in English; errors stored by earlier versions stay in French. An error already displayed keeps its language until the next refresh.
 - Partial clones (`--filter`): old changes whose content was not downloaded are not shown, since reading never contacts a server.
-- Git: no push, pull, merge, partial commit, staging area in the interface. Terminals open in the project folder, not in the copy of a session. `git clean -ffdx` in the project deletes the copies. A file changed on the disk between the display of its diff and your own commit is committed as it is then (the commits of the agent check it). Stopping LocalPilot during a commit may leave `.git/index.lock`.
+- Git: no push, pull, merge, partial commit, staging area in the interface. Terminals open in the project folder, not in the copy of a session. `git clean -ffdx` in the project deletes the copies. A file changed on the disk between the display of its diff and your own commit is committed as it is then (the commits of the agent check it). Stopping Kryn during a commit may leave `.git/index.lock`.
 - The git state is computed on demand (opening of the page, of the project, refresh button): the disk is not watched. On a very large repository, `git status` may exceed 10 s: the state is then `unavailable`.
-- Project instructions are edited in the default editor, not in LocalPilot. `.localpilot/project.toml` (preferred model, rules) does not exist yet.
+- Project instructions are edited in the default editor, not in Kryn. `.kryn/project.toml` (preferred model, rules) does not exist yet.
 - Parameters are set per model, not per session nor per project. Only temperature, top_p, max output tokens, `num_ctx` (Ollama) and idle timeout are offered (no seed, top_k, penalties, stop sequences).
 - The Dashboard has no "Running tasks" (orchestration: MVP 3), system RAM or GPU % (monitoring: MVP 4).
 - The export holds neither the whole system prompt nor the project instructions in force at each answer.
@@ -413,7 +413,7 @@ Each step is also checked **in the running application**, driven with real keybo
 - Prompt cache of Claude: not tried with a real key. After 5 minutes without a request (a question left without an answer for example), the conversation is put in cache again, at the higher price. Through a gateway other than OpenRouter, it is not asked.
 - A sent message can be neither generated again nor edited.
 - The text is stored as it comes (every 2 s): a sudden end loses the last 2 seconds at most.
-- The model answers according to the chat template applied by the server. Seen: `meta-llama-3.1-8b-instruct` in LM Studio answers with a fake JSON tool call even without a system prompt. The same happens with `curl`, without LocalPilot.
+- The model answers according to the chat template applied by the server. Seen: `meta-llama-3.1-8b-instruct` in LM Studio answers with a fake JSON tool call even without a system prompt. The same happens with `curl`, without Kryn.
 - The Ollama model list asks `/api/show` for each model, one after the other: fast locally (≈ 100 ms for 14 models), slower on a remote server.
 - OpenAI-compatible server other than LM Studio, OpenRouter and DeepInfra: only the ids are known (context, tools, vision: "—"). LM Studio with on-demand loading (JIT) off only lists loaded models in `/v1/models`.
 - The runtime state is refreshed every 30 s and after each change: a model loaded in between appears with that delay.

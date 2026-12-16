@@ -63,9 +63,9 @@ pub fn export(db: &Db, session_id: i64, format: ExportFormat, exported_at: &str)
                 })
                 .collect();
             let doc = json!({
-                "format": "localpilot.session",
+                "format": "kryn.session",
                 "version": 1,
-                "app": format!("LocalPilot {VERSION}"),
+                "app": format!("Kryn {VERSION}"),
                 "exportedAt": exported_at,
                 "project": { "name": project.name, "path": project.path },
                 "session": session,
@@ -81,7 +81,7 @@ pub fn export(db: &Db, session_id: i64, format: ExportFormat, exported_at: &str)
             }
             out += &format!("- Session model: {} ({})\n", session.model, session.provider_name);
             out += &format!("- Created: {}\n", short_time(&session.created_at));
-            out += &format!("- Exported: {} by LocalPilot {VERSION}\n", short_time(exported_at));
+            out += &format!("- Exported: {} by Kryn {VERSION}\n", short_time(exported_at));
             for s in &stored {
                 out += "\n---\n\n";
                 out += &message_md(&s.msg, &s.attachments);
@@ -265,7 +265,7 @@ mod tests {
         assert_eq!(e.file_name, "Fix_ parser <v2>_.md".replace(['<', '>'], "_"));
         let md = e.content;
         assert!(md.starts_with("# Fix: parser <v2>?\n"));
-        assert!(md.contains("- Exported: 2026-12-15 02:00 UTC by LocalPilot"));
+        assert!(md.contains("- Exported: 2026-12-15 02:00 UTC by Kryn"));
         assert!(md.contains("## You · 2026-12-15 01:05 UTC"));
         // The attachment is fenced with more backticks than it contains.
         assert!(md.contains("`````\n````\ncode\n````\n`````"));
@@ -284,7 +284,7 @@ mod tests {
         let e = export(&st.data, id, ExportFormat::Json, "2026-12-15T02:00:00.000Z").unwrap();
         assert!(e.file_name.ends_with(".json"));
         let v: serde_json::Value = serde_json::from_str(&e.content).unwrap();
-        assert_eq!(v["format"], "localpilot.session");
+        assert_eq!(v["format"], "kryn.session");
         assert_eq!(v["session"]["title"], "Fix: parser <v2>?");
         let m = v["messages"].as_array().unwrap();
         assert_eq!(m.len(), 3);

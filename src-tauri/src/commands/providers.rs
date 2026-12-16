@@ -1,8 +1,8 @@
 use std::time::{Duration, Instant};
 
-use localpilot_core::llm::{self, Endpoint, Health, ModelInfo, ProviderRuntime};
-use localpilot_core::providers::{self, ProviderConfig, ProviderInput};
-use localpilot_core::{model_params, secrets, CoreError, Result};
+use kryn_core::llm::{self, Endpoint, Health, ModelInfo, ProviderRuntime};
+use kryn_core::providers::{self, ProviderConfig, ProviderInput};
+use kryn_core::{model_params, secrets, CoreError, Result};
 use tauri::State;
 
 use crate::state::{with_storage, AppState};

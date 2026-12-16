@@ -131,10 +131,10 @@ pub enum Decision {
 }
 
 /// Writing in these folders gives more than a file change: `.git` holds hooks that git
-/// executes, `.localpilot` holds the project's own permissions and instructions. Some
+/// executes, `.kryn` holds the project's own permissions and instructions. Some
 /// repositories keep their hooks among their files: the usual names, or `hooks`.
 fn is_protected(rel: &Path, hooks: Option<&Path>) -> bool {
-    const NAMES: &[&str] = &[".git", ".localpilot", ".husky", ".githooks"];
+    const NAMES: &[&str] = &[".git", ".kryn", ".husky", ".githooks"];
     let in_hooks = hooks.is_some_and(|h| {
         let mut parts = rel.components();
         h.components().all(|a| parts.next().is_some_and(|b| a.as_os_str().eq_ignore_ascii_case(b.as_os_str())))
@@ -219,7 +219,7 @@ mod tests {
     fn full_table() {
         let file = Target::Path(Path::new("src/a.rs"));
         let hook = Target::Path(Path::new("vendor/.GIT/hooks/pre-commit"));
-        let rules = Target::Path(Path::new(".localpilot/project.toml"));
+        let rules = Target::Path(Path::new(".kryn/project.toml"));
         let (ok, ko) = (argv("cargo test"), argv("cargo publish"));
         let (ok, ko) = (Target::Command(&ok), Target::Command(&ko));
         let o = Target::Other;

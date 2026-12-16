@@ -1,6 +1,6 @@
 [package]
-name = "localpilot"
-description = "LocalPilot desktop application (Tauri shell)"
+name = "kryn"
+description = "Kryn desktop application (Tauri shell)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,14 +8,14 @@ rust-version.workspace = true
 
 [lib]
 # The `_lib` suffix avoids a lib/bin name clash on Windows (rust-lang/cargo#8519).
-name = "localpilot_lib"
+name = "kryn_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2.5", features = [] }
 
 [dependencies]
-localpilot-core = { path = "../crates/localpilot-core" }
+kryn-core = { path = "../crates/kryn-core" }
 tauri = { version = "2.13", features = [] }
 tauri-plugin-window-state = "2.5"
 tauri-plugin-dialog = "2"

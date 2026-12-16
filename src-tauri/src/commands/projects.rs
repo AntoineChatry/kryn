@@ -1,10 +1,10 @@
 use std::path::PathBuf;
 
-use localpilot_core::git::{self, GitStatus};
-use localpilot_core::permissions::{self, AllowedCommand};
-use localpilot_core::projects::{self, Project};
-use localpilot_core::sessions;
-use localpilot_core::{CoreError, Result};
+use kryn_core::git::{self, GitStatus};
+use kryn_core::permissions::{self, AllowedCommand};
+use kryn_core::projects::{self, Project};
+use kryn_core::sessions;
+use kryn_core::{CoreError, Result};
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;

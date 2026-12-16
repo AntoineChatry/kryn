@@ -1,7 +1,7 @@
 //! Runs a program with everything it starts under control (docs/DESIGN.md §4.7).
 //!
 //! The processes are put in a Windows job object: they end together when the program
-//! ends, when the user stops, at the time limit, or if LocalPilot itself ends. This is a
+//! ends, when the user stops, at the time limit, or if Kryn itself ends. This is a
 //! way to stop them, not isolation: they have the user's rights.
 
 use std::collections::VecDeque;
@@ -218,7 +218,7 @@ mod imp {
         if ok == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
     }
 
-    /// Closing the handle (even by a crash of LocalPilot) ends the processes.
+    /// Closing the handle (even by a crash of Kryn) ends the processes.
     pub struct Job(OwnedHandle);
 
     impl Job {

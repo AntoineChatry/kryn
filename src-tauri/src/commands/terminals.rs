@@ -1,5 +1,5 @@
-use localpilot_core::terminal::{Event, Opened, Size, Terminals};
-use localpilot_core::{projects, CoreError, Result};
+use kryn_core::terminal::{Event, Opened, Size, Terminals};
+use kryn_core::{projects, CoreError, Result};
 use serde_json::json;
 use std::sync::Arc;
 use tauri::ipc::{Channel, InvokeResponseBody};

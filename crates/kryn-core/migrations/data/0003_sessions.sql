@@ -1,6 +1,6 @@
 -- data.db v3: chat sessions and messages (docs/DESIGN.md §4.4, §4.6, step 1.5).
 --
--- A session belongs to a project. Removing a project from LocalPilot removes its
+-- A session belongs to a project. Removing a project from Kryn removes its
 -- sessions (the project's files are never touched).
 -- Providers live in config.db: no foreign key across files, the provider name is
 -- copied so the history stays readable if the provider is deleted.

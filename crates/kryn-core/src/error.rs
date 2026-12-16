@@ -13,7 +13,7 @@ pub enum CoreError {
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
 
-    /// The database was written by a newer LocalPilot version. We refuse to open it
+    /// The database was written by a newer Kryn version. We refuse to open it
     /// rather than risk corrupting data with an older schema.
     #[error("database {db} has schema version {found}, this build only knows up to {supported}")]
     SchemaTooNew { db: &'static str, found: u32, supported: u32 },

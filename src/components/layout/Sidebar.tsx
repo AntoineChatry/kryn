@@ -158,7 +158,7 @@ export function Sidebar({ onToggle }: { onToggle(): void }) {
         </div>
         {!collapsed && (
           <>
-            <span className="flex-1 truncate text-[16px] font-semibold">LocalPilot</span>
+            <span className="flex-1 truncate text-[16px] font-semibold">Kryn</span>
             <button
               type="button"
               onClick={onToggle}

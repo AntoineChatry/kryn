@@ -3,12 +3,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
-use localpilot_core::llm::{self, HttpClient, ProviderRuntime};
-use localpilot_core::sessions::{self, CancellationToken};
-use localpilot_core::storage::Storage;
-use localpilot_core::terminal::Terminals;
-use localpilot_core::tool_calls::Confirmations;
-use localpilot_core::{CoreError, Result};
+use kryn_core::llm::{self, HttpClient, ProviderRuntime};
+use kryn_core::sessions::{self, CancellationToken};
+use kryn_core::storage::Storage;
+use kryn_core::terminal::Terminals;
+use kryn_core::tool_calls::Confirmations;
+use kryn_core::{CoreError, Result};
 
 #[derive(Default)]
 pub struct RemoteRuntime {

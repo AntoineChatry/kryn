@@ -450,7 +450,7 @@ export const ipc = {
   allowedCommandsList: (project: number) => invoke<AllowedCommand[]>("allowed_commands_list", { project }),
   allowedCommandsRemove: (id: number) => invoke<void>("allowed_commands_remove", { id }),
   sessionsCancel: (id: number) => invoke<void>("sessions_cancel", { id }),
-  /** Returns once the turn has started; the answer arrives as `lp://session` events. */
+  /** Returns once the turn has started; the answer arrives as `kryn://session` events. */
   sessionsSend: (id: number, text: string, attachments: string[]) =>
     invoke<void>("sessions_send", { id, text, attachments }),
   sessionsSetPermissionLevel: (id: number, level: PermissionLevel) =>

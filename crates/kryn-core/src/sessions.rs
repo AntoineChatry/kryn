@@ -44,7 +44,7 @@ pub const MAX_INSTRUCTIONS_BYTES: u64 = 64 * 1024;
 pub const MAX_ROUNDS: usize = 25;
 /// Tool calls run for one answer at most; the others are refused.
 pub const MAX_CALLS: usize = 20;
-pub const INSTRUCTIONS_PATH: &str = ".localpilot/INSTRUCTIONS.md";
+pub const INSTRUCTIONS_PATH: &str = ".kryn/INSTRUCTIONS.md";
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -505,7 +505,7 @@ pub fn read_attachment(path: &Path) -> Result<Attachment> {
     })
 }
 
-/// `.localpilot/INSTRUCTIONS.md` of a project, as given to the model.
+/// `.kryn/INSTRUCTIONS.md` of a project, as given to the model.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectInstructions {
@@ -532,14 +532,14 @@ pub fn instructions(project: &Project) -> Result<ProjectInstructions> {
     Ok(ProjectInstructions { path: display, exists: true, content: Some(content), truncated })
 }
 
-/// Creates `.localpilot/INSTRUCTIONS.md` with a short template if it does not exist.
+/// Creates `.kryn/INSTRUCTIONS.md` with a short template if it does not exist.
 /// Never overwrites. Returns the file path.
 pub fn create_instructions(project: &Project) -> Result<String> {
     let path = Path::new(&project.path).join(INSTRUCTIONS_PATH);
     if !path.exists() {
         std::fs::create_dir_all(path.parent().expect("has parent"))?;
         let template = "# Project instructions\n\n\
-            <!-- This file is sent to the model at the beginning of every LocalPilot session.\n     \
+            <!-- This file is sent to the model at the beginning of every Kryn session.\n     \
             Describe the project, its conventions and what you expect from the assistant. -->\n";
         let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
         std::io::Write::write_all(&mut f, template.as_bytes())?;
@@ -591,7 +591,7 @@ fn system_prompt(
         None => "the assistant".to_owned(),
     };
     let mut s = format!(
-        "You are {identity} of LocalPilot, a local development environment. The user is \
+        "You are {identity} of Kryn, a local development environment. The user is \
          working on the project \"{}\" located at {}. {abilities} Answer in the \
          user's language. Use Markdown, and put code in fenced blocks with a language tag.",
         project.name,
@@ -611,7 +611,7 @@ fn system_prompt(
     }
     if let Some(content) = instr.and_then(|i| i.content.as_deref()).filter(|c| !c.trim().is_empty()) {
         s.push_str(
-            "\n\nProject instructions written by the user (file .localpilot/INSTRUCTIONS.md):\n\
+            "\n\nProject instructions written by the user (file .kryn/INSTRUCTIONS.md):\n\
              <project_instructions>\n",
         );
         s.push_str(content.trim());
@@ -663,7 +663,7 @@ fn build_context(
             let mut content = user_content(&msg.content, attachments);
             if !paths.is_empty() {
                 content = format!(
-                    "[Note from LocalPilot: before this message, the user undid changes you had made to: {}. What you know of these files is out of date, read them again.]\n\n{content}",
+                    "[Note from Kryn: before this message, the user undid changes you had made to: {}. What you know of these files is out of date, read them again.]\n\n{content}",
                     paths.join(", ")
                 );
             }
@@ -1400,7 +1400,7 @@ mod tests {
     #[tokio::test]
     async fn full_turn_is_persisted_and_streamed() {
         let e = env();
-        std::fs::create_dir_all(Path::new(&e.project.path).join(".localpilot")).unwrap();
+        std::fs::create_dir_all(Path::new(&e.project.path).join(".kryn")).unwrap();
         std::fs::write(Path::new(&e.project.path).join(INSTRUCTIONS_PATH), "Be brief.").unwrap();
         let server = MockServer::start().await;
         let seen: std::sync::Arc<Mutex<Option<serde_json::Value>>> = Default::default();
@@ -2112,7 +2112,7 @@ mod tests {
         (project.name, project.path) = ("P".into(), "C:\\p".into());
         assert_eq!(
             system_prompt(&project, None, &plain(&e), Some(PermissionLevel::Confirm)),
-            "You are the assistant of LocalPilot, a local development environment. The user is working on the project \
+            "You are the assistant of Kryn, a local development environment. The user is working on the project \
              \"P\" located at C:\\p. You can only act through the tools provided: call them when you need information about \
              the project, with paths relative to its root. Read a file before changing it; the user reviews each change \
              and each command and may refuse it. Never run a command only to read, search or change files. If no tool can \
@@ -2157,7 +2157,7 @@ mod tests {
         assert!(done[0].result.as_deref().unwrap().contains("does not have the tool list_dir"));
         assert_eq!(sent["tools"].as_array().unwrap().len(), 2);
         let system = sent["messages"][0]["content"].as_str().unwrap();
-        assert!(system.contains("You are “Docs”, an agent of LocalPilot") && system.contains("<role>\nDOCS_ROLE\n</role>"), "{system}");
+        assert!(system.contains("You are “Docs”, an agent of Kryn") && system.contains("<role>\nDOCS_ROLE\n</role>"), "{system}");
 
         // The level of the agent, and what it can do, are told.
         let r = create(db, e.project.id, 1, "Ollama", "m", Some(&reviewer)).unwrap();
@@ -2222,7 +2222,7 @@ mod tests {
         let calls = [
             edit.clone(),
             ("write_file", json!({"path": ".env", "content": "K=1"})),
-            ("write_file", json!({"path": ".localpilot/x", "content": "x"})),
+            ("write_file", json!({"path": ".kryn/x", "content": "x"})),
             ("write_file", json!({"path": dir.join("a.txt").to_str().unwrap(), "content": "outside"})),
             run(&["cmd"]),
             run(&["cmd"]),
@@ -2268,7 +2268,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\n");
         set_status(db, shared.id, "idle").unwrap();
 
-        // LocalPilot stopped while a copy was being made.
+        // Kryn stopped while a copy was being made.
         let half = plain(&e);
         let planned = worktree::plan(&dir, half.id).unwrap();
         db.conn().unwrap().execute("UPDATE sessions SET worktree = ?1 WHERE id = ?2", (serde_json::to_string(&planned).unwrap(), half.id)).unwrap();

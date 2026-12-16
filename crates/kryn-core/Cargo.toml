@@ -1,6 +1,6 @@
 [package]
-name = "localpilot-core"
-description = "LocalPilot core: storage, providers, agent engine, tools, permissions (no Tauri dependency)"
+name = "kryn-core"
+description = "Kryn core: storage, providers, agent engine, tools, permissions (no Tauri dependency)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

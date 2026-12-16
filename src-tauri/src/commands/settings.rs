@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
-use localpilot_core::storage::settings;
-use localpilot_core::Result;
+use kryn_core::storage::settings;
+use kryn_core::Result;
 use serde_json::Value;
 use tauri::State;
 

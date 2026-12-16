@@ -1950,6 +1950,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "kryn"
+version = "0.1.0"
+dependencies = [
+ "kryn-core",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-opener",
+ "tauri-plugin-window-state",
+]
+
+[[package]]
+name = "kryn-core"
+version = "0.1.0"
+dependencies = [
+ "ignore",
+ "keyring-core",
+ "regex",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "similar",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "windows-native-keyring-store",
+ "windows-sys 0.61.2",
+ "wiremock",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2038,41 +2073,6 @@ name = "litemap"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
-
-[[package]]
-name = "localpilot"
-version = "0.1.0"
-dependencies = [
- "localpilot-core",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-opener",
- "tauri-plugin-window-state",
-]
-
-[[package]]
-name = "localpilot-core"
-version = "0.1.0"
-dependencies = [
- "ignore",
- "keyring-core",
- "regex",
- "reqwest",
- "rusqlite",
- "serde",
- "serde_json",
- "similar",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "windows-native-keyring-store",
- "windows-sys 0.61.2",
- "wiremock",
-]
 
 [[package]]
 name = "lock_api"

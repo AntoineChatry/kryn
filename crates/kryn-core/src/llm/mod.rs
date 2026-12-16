@@ -110,7 +110,7 @@ pub struct ProviderRuntime {
 pub fn http_client() -> reqwest::Client {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(3))
-        .user_agent(concat!("LocalPilot/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Kryn/", env!("CARGO_PKG_VERSION")))
         .build()
         .expect("static reqwest configuration")
 }

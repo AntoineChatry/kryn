@@ -1,7 +1,7 @@
-use localpilot_core::git::read::{Branch, Changes, Commit, CommitDetail, DiffQuery, GitDiff, Repo};
-use localpilot_core::git::write::{self, Committed};
-use localpilot_core::sessions;
-use localpilot_core::Result;
+use kryn_core::git::read::{Branch, Changes, Commit, CommitDetail, DiffQuery, GitDiff, Repo};
+use kryn_core::git::write::{self, Committed};
+use kryn_core::sessions;
+use kryn_core::Result;
 use tauri::State;
 
 use crate::state::{with_storage, AppState};

@@ -108,7 +108,7 @@ mod tests {
     #[test]
     fn open_creates_two_separate_migrated_files() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("nested").join("LocalPilot");
+        let root = dir.path().join("nested").join("Kryn");
         let st = Storage::open(&root).unwrap();
 
         assert!(root.join(CONFIG_FILE).is_file());

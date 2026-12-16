@@ -1,4 +1,4 @@
-# LocalPilot: technical design
+# Kryn: technical design
 
 - **Status**: approved on 2026-12-15 (see §10). MVP 1 done, MVP 2 in progress. Current state: [ARCHITECTURE.md](ARCHITECTURE.md).
 - "The specification" below is the original list of requirements, which is not published. This document can be read without it.
@@ -8,13 +8,13 @@
 
 ## 0. Summary
 
-LocalPilot is a Tauri 2 desktop application. Its Rust backend holds **all** the logic: storage, model providers, agent engine, tools, permissions and Git. The React frontend shows the state and sends commands. It never accesses the disk, the network or processes directly.
+Kryn is a Tauri 2 desktop application. Its Rust backend holds **all** the logic: storage, model providers, agent engine, tools, permissions and Git. The React frontend shows the state and sends commands. It never accesses the disk, the network or processes directly.
 
 Structuring decisions (detailed in §4):
 
 | # | Decision | Main consequence |
 |---|---|---|
-| D1 | Business logic in a Rust crate, `localpilot-core`, that does not depend on Tauri | Testable with `cargo test` without a WebView; the Tauri layer stays thin glue |
+| D1 | Business logic in a Rust crate, `kryn-core`, that does not depend on Tauri | Testable with `cargo test` without a WebView; the Tauri layer stays thin glue |
 | D2 | Git driven through the **`git` command line**, not libgit2 | Git ≥ 2.40 is a requirement. Same behaviour as the user's terminal (hooks, config, worktrees). `--porcelain` outputs must be parsed |
 | D3 | Two SQLite files: `config.db` and `data.db` | Configuration and sessions are separate, as required. No foreign key between the two: a session keeps a **snapshot** of the agent configuration |
 | D4 | Providers = Rust `enum` (Ollama, OpenAI-compatible, then Anthropic and Google) | No native plugin. "Adding a provider without touching the core" goes through a declarative OpenAI-compatible configuration |
@@ -69,7 +69,7 @@ Published versions, checked on crates.io and npm on 2026-12-15:
 - *Agent Client Protocol* (Zed): JSON-RPC over stdio between an editor and an external agent (Claude Code, Gemini CLI, etc.). A maintained Rust crate exists.
 - *Agent Communication Protocol* (IBM/BeeAI): merged into A2A (Linux Foundation) in 2025.
 
-→ Agent Client Protocol. LocalPilot is an ACP *client* that can drive external agents installed locally.
+→ Agent Client Protocol. Kryn is an ACP *client* that can drive external agents installed locally.
 
 **I2. "Plugins" and "without changing the core" (MVP 4).** In Rust, loading native code dynamically is neither safe nor stable (no stable ABI). → D5: extension goes through MCP for tools and through a declarative OpenAI-compatible configuration for providers. A "Plugins" sidebar entry will only appear if a real mechanism exists; otherwise it is merged with "MCP servers".
 
@@ -82,7 +82,7 @@ A command run by an agent has **the same rights as the user**. → Permissions a
 
 **I4. "Disabling unnecessary network connections".** The application can guarantee that **it** only contacts the configured endpoints: HTTP requests on the Rust side only, strict CSP in the WebView. It **cannot** prevent a child process (MCP server, `npm install` run by an agent) from reaching the network without firewall rules, which need administrator rights. → A stated limitation, not a promised feature.
 
-**I5. Configuration "in SQLite" and "separate from sessions".** Compatible with two files (D3). The configuration *per project*, however, is a **file in the project** (`.localpilot/project.toml` + `.localpilot/INSTRUCTIONS.md`): readable, versionable and open to inspection, as the "explicit memory" requirement asks. It is not stored in the database.
+**I5. Configuration "in SQLite" and "separate from sessions".** Compatible with two files (D3). The configuration *per project*, however, is a **file in the project** (`.kryn/project.toml` + `.kryn/INSTRUCTIONS.md`): readable, versionable and open to inspection, as the "explicit memory" requirement asks. It is not stored in the database.
 
 **I6. Multi-agent parallelism and hardware (MVP 3).** With 12 GB of VRAM, two 14B models do not fit together. Two parallel local sessions therefore mean either the **same** model (Ollama `OLLAMA_NUM_PARALLEL`, LM Studio `parallel`), or loading in turns, which costs several seconds per switch. → The scheduler will have a concurrency limit **per provider** (1 by default for local ones), shown in the interface. "Parallel" will be real for orchestration and tools, often serialised for inference.
 
@@ -128,12 +128,12 @@ A command run by an agent has **the same rights as the user**. → Permissions a
 │          │                                                                     │
 │          └──────────► ipc.ts (typed invoke wrappers)                           │
 └──────────────────────────────┬──────────────────────────▲──────────────────────┘
-                               │ invoke(cmd, args)        │ emit("lp://…", event)
+                               │ invoke(cmd, args)        │ emit("kryn://…", event)
 ┌──────────────────────────────▼──────────────────────────┴──────────────────────┐
 │ src-tauri (app crate): commands/*.rs — checks input, calls the core,           │
 │                        forwards events to AppHandle::emit                      │
 ├────────────────────────────────────────────────────────────────────────────────┤
-│ crates/localpilot-core (no Tauri dependency)                                   │
+│ crates/kryn-core (no Tauri dependency)                                   │
 │  storage ─ projects ─ providers ─ sessions, orchestrator ─ tools               │
 │  permissions ─ git ─ terminal ─ secrets ─ events                               │
 └──────┬──────────────┬───────────────┬────────────────┬─────────────────────────┘
@@ -143,12 +143,12 @@ A command run by an agent has **the same rights as the user**. → Permissions a
                                      MCP servers
 ```
 
-**Why only two crates**: `localpilot-core` must be testable without a WebView and compile fast in `cargo test`. Separating it from the Tauri application is the only structural abstraction. Inside, **modules** are used, not more crates.
+**Why only two crates**: `kryn-core` must be testable without a WebView and compile fast in `cargo test`. Separating it from the Tauri application is the only structural abstraction. Inside, **modules** are used, not more crates.
 
 ### 4.2 Structure of the repository
 
 ```
-localpilot/
+kryn/
 ├── README.md                    # installation, requirements, limitations
 ├── LICENSE-MIT, LICENSE-APACHE, THIRD_PARTY_NOTICES.md
 ├── docs/
@@ -167,7 +167,7 @@ localpilot/
 ├── src-tauri/
 │   ├── capabilities/default.json   # minimal Tauri permissions
 │   └── src/ main.rs, lib.rs, state.rs, commands/*.rs
-└── crates/localpilot-core/
+└── crates/kryn-core/
     ├── migrations/{config,data}/NNNN_*.sql
     └── src/                     # see ARCHITECTURE.md for the modules
 ```
@@ -199,7 +199,7 @@ No other dependency is added without a reason.
 
 ### 4.4 Storage
 
-Location: `%APPDATA%\dev.localpilot.app\`, the Tauri data folder derived from the application identifier.
+Location: `%APPDATA%\dev.kryn.app\`, the Tauri data folder derived from the application identifier.
 
 Each step adds its tables with a new migration. The schema below is the target; the current state is in `ARCHITECTURE.md`.
 
@@ -216,7 +216,7 @@ Each step adds its tables with a new migration. The schema below is the target; 
 - `events(id, session_id NULL, ts, kind, payload JSON)`: activity journal (Dashboard, Logs)
 - `tasks(id, plan_id, title, agent_id, session_id NULL, status, depends_on JSON, result JSON)` (MVP 3)
 
-**Project**: `<project>/.localpilot/project.toml` (rules, preferred model, allowed commands) and `.localpilot/INSTRUCTIONS.md` (instructions sent to the model and visible in the Context tab).
+**Project**: `<project>/.kryn/project.toml` (rules, preferred model, allowed commands) and `.kryn/INSTRUCTIONS.md` (instructions sent to the model and visible in the Context tab).
 
 Planned: export of a session (Markdown and JSON), deletion (session, project or all data, by deleting `data.db`), backup (`VACUUM INTO` a chosen file).
 
@@ -260,7 +260,7 @@ pub fn decide(level: PermissionLevel, policy: &ProjectPolicy, risk: Risk,
 | Confirm | Allow | Ask (with diff) | Ask | Ask |
 | Autonomous | Allow | Allow in a dedicated worktree (I11, step 3.2), otherwise Ask | Allow if the command is in the allowlist of the project, otherwise Ask | **Always Ask** |
 
-- **Revised in step 2.1**: `decide` gets the target already validated rather than the raw arguments. Resolving a path reads the disk, which would have prevented it from being pure. Consequence: a path outside the project is refused before the decision, whatever the level. Writing in `.git` or `.localpilot` is always *Critical*.
+- **Revised in step 2.1**: `decide` gets the target already validated rather than the raw arguments. Resolving a path reads the disk, which would have prevented it from being pure. Consequence: a path outside the project is refused before the decision, whatever the level. Writing in `.git` or `.kryn` is always *Critical*.
 - **Path validation (`paths.rs`)**: canonical resolution under the allowed root. Refused: `..` leading outside, links and junctions that leave the root, `\\?\` and UNC prefixes, reserved names (`CON`, `NUL`, `COM1`…) and ADS streams (`file:stream`).
 - **Built-in tools (MVP 2)**: `read_file`, `list_dir`, `search_code`, `write_file`, `edit_file` (replacement of an exact and unique excerpt), `run_command`, `git_diff`, `git_commit` (Critical). **Revised in step 2.6**: no `git_status`, `git_diff` without a path gives the list. Each declared tool is sent with every request.
 - **Prompt injection**: tool results and files are inserted as delimited *data*, with a system instruction. It is a **mitigation, not a protection**. The real barrier is the permission decision, which does not depend on the text of the model.
@@ -339,7 +339,7 @@ A mix of two reference mock-ups (called concept and concept2 below, not publishe
 
 ```
 ┌───────────────┬─────────────────────────────────────────────────────────────────┐
-│ ◆ LocalPilot «│ myapp ⎇ main / Sessions  ● Ready              [⊟][⊞][▭]  [⚙]    │ ← top bar
+│ ◆ Kryn      « │ myapp ⎇ main / Sessions  ● Ready              [⊟][⊞][▭]  [⚙]    │ ← top bar
 ├───────────────┼──────────────────────────────────────┬──────────────────────────┤
 │ ▣ Dashboard   │                                      │ Context Files Changes …  │
 │ ▤ Projects    │                                      │                          │
@@ -433,7 +433,7 @@ Rules:
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ myapp                                      [Open] [Folder] [Git] [Remove…]   │
 │ Git: main · 2 changed · 1 untracked · last commit "fix: …" (abc123)          │
-│ Project rules: .localpilot/INSTRUCTIONS.md  [Edit]  (missing → [Create])     │
+│ Project rules: .kryn/INSTRUCTIONS.md  [Edit]  (missing → [Create])     │
 │ Allowed commands (Autonomous): cargo test, cargo check   [Change]            │
 └──────────────────────────────────────────────────────────────────────────────┘
 "Remove": confirmation "no file is deleted".
@@ -464,7 +464,7 @@ Rules:
 ┌ The Coder agent asks to run a command ────────────────────────────────┐
 │ Risk: EXECUTE           Session: Fix parser bug                       │
 │ Program: cargo          Arguments: test --lib                         │
-│ Folder:  F:\dev\myapp\.lp-wt\s12   (worktree)                         │
+│ Folder:  F:\dev\myapp\.kryn-wt\s12   (worktree)                         │
 │ ⚠ No system isolation: the command runs with your own rights.         │
 │ [ ] Always allow this exact command in this project                   │
 │                              [Refuse + note]   [Allow once]           │
@@ -541,7 +541,7 @@ Each step ends with: green tests, manual check, update of `ARCHITECTURE.md` and 
 | Step | Content |
 |---|---|
 | 1.0 | `git init`, Cargo workspace, Tauri 2 + React + Vite + Tailwind 4 + shadcn scaffold, fonts, palette, CSP, capabilities |
-| 1.1 | `localpilot-core`: errors, migrations, `config.db` and `data.db` |
+| 1.1 | `kryn-core`: errors, migrations, `config.db` and `data.db` |
 | 1.2 | Layout: sidebar, top bar, resizable and remembered panels, basic shortcuts |
 | 1.3 | Projects: adding (dialog), list, removal, opening of the folder, Git branch |
 | 1.4 | Providers: Ollama + OpenAI-compatible (LM Studio), connection test, model list, runtime state at the bottom of the sidebar |
@@ -585,9 +585,9 @@ Points raised by impact analysis:
 
 ## 10. Approved decisions (2026-12-15)
 
-1. **ACP** = *Agent Client Protocol* (Zed). LocalPilot is an ACP client (I1).
+1. **ACP** = *Agent Client Protocol* (Zed). Kryn is an ACP client (I1).
 2. **Git command line** (D2): Git ≥ 2.40 is a requirement.
-3. **Two SQLite databases** and project configuration in `.localpilot/` (D3, I5).
+3. **Two SQLite databases** and project configuration in `.kryn/` (D3, I5).
 4. **Plugins = MCP + declarative providers** (D5, I2).
 5. **License**: permissive, dual `MIT OR Apache-2.0`.
 6. **Language**: everything published is in English; the interface is translated (English and French to begin with).
@@ -598,13 +598,13 @@ Points raised by impact analysis:
 
 Goal (2026-12-15): work with Claude Code, Codex, Antigravity and API providers without breaking their terms. Official texts read on 2026-12-15; they change often, **to be read again before writing each connector**.
 
-**Single rule**: LocalPilot never reads, stores or forwards a subscription token. Only two ways:
+**Single rule**: Kryn never reads, stores or forwards a subscription token. Only two ways:
 1. the user's official **API key**;
 2. the **unmodified official agent**, installed and signed in by the user, started through its documented interface.
 
 | Service | API key | Subscription, through the official agent | Forbidden |
 |---|---|---|---|
-| Anthropic | yes | yes: unmodified Claude Code, the user signs in themselves, no sign-in method removed. Starting it from a product requires accepting the *Commercial Terms*; neither name nor logo in our brand | offering Claude.ai sign-in in LocalPilot, sending requests with the credentials of a subscription |
+| Anthropic | yes | yes: unmodified Claude Code, the user signs in themselves, no sign-in method removed. Starting it from a product requires accepting the *Commercial Terms*; neither name nor logo in our brand | offering Claude.ai sign-in in Kryn, sending requests with the credentials of a subscription |
 | OpenAI | yes | yes for a local or open source application, through `codex app-server`. For a new application OpenAI recommends "Sign in with ChatGPT"; the sign-in built into Codex is only confirmed for applications that already use it (see below) | either one in a paid or hosted service without an agreement with OpenAI; taking the tokens of Codex |
 | Google | yes (AI Studio) | yes: `agy acp` or `agy -p`, quoted as allowed uses | using Antigravity or Gemini CLI tokens in third-party software (account suspension) |
 | OpenRouter, DeepInfra, Refuseless… | yes, OpenAI-compatible API | not applicable | — |
@@ -616,15 +616,15 @@ Sources: [Claude Code](https://code.claude.com/docs/en/legal-and-compliance), [C
 - DeepInfra (`https://api.deepinfra.com/v1/openai`): `/models` gives the context but not the tools (checked): to be set per model.
 - Refuseless (`https://api.refuseless.com/v1`): tools announced in their documentation. `/models` without a key returns a Cloudflare check: to be tried with a key.
 
-**External agents: paused** (decided on 2026-12-15). Driving these agents from another application is allowed under conditions that can change, and the account at risk is that of the user: the benefit is not worth it for now. A connector that cannot be tried with a real account would not be finished either. Instead, the integrated terminal (2.5) lets the user start `claude`, `codex` or another agent themselves, as in any terminal; LocalPilot sends it nothing and sees nothing of what it does. What follows is kept for a possible return.
+**External agents: paused** (decided on 2026-12-15). Driving these agents from another application is allowed under conditions that can change, and the account at risk is that of the user: the benefit is not worth it for now. A connector that cannot be tried with a real account would not be finished either. Instead, the integrated terminal (2.5) lets the user start `claude`, `codex` or another agent themselves, as in any terminal; Kryn sends it nothing and sees nothing of what it does. What follows is kept for a possible return.
 
-Planned design: ACP client, except for Codex, whose documented interface is `codex app-server`. Consequence to show clearly: an external agent reads, writes and runs with **its own** rules. The controls of LocalPilot (secrets, diff, level) only apply to what the agent submits through the protocol.
+Planned design: ACP client, except for Codex, whose documented interface is `codex app-server`. Consequence to show clearly: an external agent reads, writes and runs with **its own** rules. The controls of Kryn (secrets, diff, level) only apply to what the agent submits through the protocol.
 
 **Codex: what was checked on 2026-12-15** (Codex 0.177.4, Windows 10, its sandbox not set up, no OpenAI account)
 - Codex runs through `app-server` (JSON lines on stdin/stdout) with a local Ollama model and no account.
 - With a scripted model server, 5 actions (read, read outside the project, write, network, patch) under 4 settings (`untrusted` or `on-request`, `read-only` or `workspace-write`): Codex asked in all 20 cases, and nothing was changed after a refusal. After an agreement the command or the patch was applied.
 - A patch request does not hold the change itself: it is in the `item/started` event with the same item id.
-- `acceptWithExecpolicyAmendment` proposes a lasting rule: LocalPilot should not offer it.
+- `acceptWithExecpolicyAmendment` proposes a lasting rule: Kryn should not offer it.
 - Not checked: a set up Windows sandbox (Codex may then ask less often), MCP servers and hooks of the user's Codex configuration, resuming a thread, a real OpenAI account.
 
 **Codex: ways to pay for the model**
@@ -632,7 +632,7 @@ Planned design: ACP client, except for Codex, whose documented interface is `cod
 | Way | Terms | Consequence |
 |---|---|---|
 | OpenAI API key, or local model | No subscription involved | Billed by use, or free |
-| "Sign in with ChatGPT" (preview) | Documented by OpenAI for open source and locally hosted applications | OpenAI issues a token **to LocalPilot**, which must store, renew and revoke it: an exception to the single rule, **to be decided**. The user sees the application in their ChatGPT settings, can limit it or disconnect it |
+| "Sign in with ChatGPT" (preview) | Documented by OpenAI for open source and locally hosted applications | OpenAI issues a token **to Kryn**, which must store, renew and revoke it: an exception to the single rule, **to be decided**. The user sees the application in their ChatGPT settings, can limit it or disconnect it |
 | Sign-in built into Codex | "If you've built a local or open-source application […] you can continue using it", migration recommended; nothing clear for a new application | Not used as long as this is unclear |
 
 Sources: [auth section of app-server](https://learn.chatgpt.com/docs/app-server), [plan usage for open source applications](https://developers.openai.com/siwc/token-sharing-open-source), [with app-server](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server), [preview limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations).

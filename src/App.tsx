@@ -49,7 +49,7 @@ export default function App() {
   // Runtime state of the providers (sidebar), refreshed periodically once started.
   // Streamed answers and session state changes from the backend.
   useEffect(() => {
-    const off = listen<SessionEvent>("lp://session", (e) => {
+    const off = listen<SessionEvent>("kryn://session", (e) => {
       useSessions.getState().apply(e.payload);
       // A turn may load or swap a model: refresh the runtime panel when it ends.
       if (e.payload.type === "status" && e.payload.status !== "running") void useProviders.getState().refreshRuntime();

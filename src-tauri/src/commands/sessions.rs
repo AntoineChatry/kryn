@@ -1,17 +1,17 @@
 use std::path::PathBuf;
 
-use localpilot_core::git::worktree::WorktreeState;
-use localpilot_core::llm::Endpoint;
-use localpilot_core::sessions::{
+use kryn_core::git::worktree::WorktreeState;
+use kryn_core::llm::Endpoint;
+use kryn_core::sessions::{
     self, AttachmentMeta, CancellationToken, Message, ProjectInstructions, Session, SessionEvent,
 };
-use localpilot_core::model_params::{self, ModelParams};
-use localpilot_core::session_export::{self, ExportFormat};
-use localpilot_core::diff::FileDiff;
-use localpilot_core::permissions::PermissionLevel;
-use localpilot_core::tool_calls::{self, Answer};
-use localpilot_core::tools::ToolInfo;
-use localpilot_core::{agents, projects, providers, secrets, CoreError, Result};
+use kryn_core::model_params::{self, ModelParams};
+use kryn_core::session_export::{self, ExportFormat};
+use kryn_core::diff::FileDiff;
+use kryn_core::permissions::PermissionLevel;
+use kryn_core::tool_calls::{self, Answer};
+use kryn_core::tools::ToolInfo;
+use kryn_core::{agents, projects, providers, secrets, CoreError, Result};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_dialog::DialogExt;
@@ -20,7 +20,7 @@ use tauri_plugin_opener::OpenerExt;
 use crate::state::{with_storage, AppState};
 
 /// Event channel listened to by the frontend.
-pub const SESSION_EVENT: &str = "lp://session";
+pub const SESSION_EVENT: &str = "kryn://session";
 
 #[tauri::command]
 pub async fn sessions_list(state: State<'_, AppState>, project_id: i64) -> Result<Vec<Session>> {
@@ -213,7 +213,7 @@ pub async fn sessions_set_permission_level(
 }
 
 /// Sends a message. Validation errors (busy session, unreadable attachment, missing
-/// provider) are returned; the answer then arrives through `lp://session` events.
+/// provider) are returned; the answer then arrives through `kryn://session` events.
 #[tauri::command]
 pub async fn sessions_send(
     app: AppHandle,
@@ -322,7 +322,7 @@ pub async fn project_instructions(state: State<'_, AppState>, project_id: i64) -
     with_storage(&state, move |s| sessions::instructions(&projects::get(&s.data, project_id)?)).await
 }
 
-/// Creates `.localpilot/INSTRUCTIONS.md` if missing (never overwrites) and opens it in
+/// Creates `.kryn/INSTRUCTIONS.md` if missing (never overwrites) and opens it in
 /// the default editor.
 #[tauri::command]
 pub async fn project_instructions_edit(

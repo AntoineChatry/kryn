@@ -207,7 +207,7 @@ function DetailsTab({ session }: { session: Session }) {
               }
             >
               {x.tokensPerSecond !== null
-                ? `${formatNumber(x.tokensPerSecond, 1)} tok/s ${x.throughputSource === "server" ? t("inspector.byServer") : t("inspector.byLocalPilot")}`
+                ? `${formatNumber(x.tokensPerSecond, 1)} tok/s ${x.throughputSource === "server" ? t("inspector.byServer") : t("inspector.byKryn")}`
                 : NA(t("inspector.noTokenCount"))}
             </Row>
             <Row label={t("inspector.finish")}>{x.finishReason ?? "—"}</Row>

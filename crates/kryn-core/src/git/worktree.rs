@@ -1,4 +1,4 @@
-//! Copies of a project for one session: Git worktrees in `.lp-wt`, at the root of the
+//! Copies of a project for one session: Git worktrees in `.kryn-wt`, at the root of the
 //! repository, each on its own branch.
 //!
 //! They keep the changes of an agent apart, not its commands: these still run with the
@@ -14,7 +14,7 @@ use crate::error::Result;
 use crate::projects::normalize_dir;
 
 /// Holds a `.gitignore` that hides all of it, as build folders do.
-const FOLDER: &str = ".lp-wt";
+const FOLDER: &str = ".kryn-wt";
 const REMOVED: &str = ".removed";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -363,7 +363,11 @@ mod tests {
 
     #[test]
     fn locked_moved_unfinished_and_unreachable() {
-        let (_tmp, d) = setup();
+        let (_tmp, source) = setup();
+        // In a folder of its own: this test also writes in the folder above.
+        let outer = tempfile::tempdir().unwrap();
+        let d = normalize_dir(outer.path()).unwrap().join("proj");
+        git(&source, &["clone", "-q", ".", &d.to_string_lossy()]);
         let w = add(&d, 1).unwrap();
         git(&d, &["worktree", "lock", &w.top]);
         assert!(remove(&d, &w, true).unwrap_err().to_string().contains("unlock"));

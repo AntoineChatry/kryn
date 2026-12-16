@@ -305,9 +305,9 @@ fn merge(project: &Path, works: &[String], agreed: &Agreed, message: &str) -> Re
     Ok(Committed { head: commit.chars().take(7).collect(), files: p.total })
 }
 
-/// The copy goes on from its merged work: what is done there later can be merged too, and
-/// deleting it loses nothing. Its files do not change.
-fn advance(copy: &Worktree, work: &str) -> Result<()> {
+/// The copy goes on from its work that was merged, or given to another one: Git then knows
+/// that what is done there later comes after it. Its files do not change.
+pub(crate) fn advance(copy: &Worktree, work: &str) -> Result<()> {
     let repo = Repo::open(Path::new(&copy.top))?;
     let head = repo.head()?.unwrap_or_default();
     if head != work && is_ancestor(&repo.top, &head, work)? {

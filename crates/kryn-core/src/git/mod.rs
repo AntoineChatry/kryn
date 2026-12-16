@@ -269,6 +269,10 @@ u UU N... 100644 100644 100644 100644 e f g conflict.rs
         std::fs::write(p, text).unwrap();
     }
 
+    pub(crate) fn show(dir: &Path, object: &str) -> String {
+        run_git_env(dir, &["show", object], &[]).expect("git runs").text()
+    }
+
     pub(crate) fn commit(dir: &Path, msg: &str) {
         git(dir, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", msg]);
     }

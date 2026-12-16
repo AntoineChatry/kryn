@@ -240,6 +240,39 @@ fn the_work_of_the_tasks_is_compared_then_merged() {
 }
 
 #[test]
+fn a_task_can_go_on_after_another_started_from_it() {
+    use crate::git::merge::{preview_sessions, session_work};
+    let e = env();
+    let id = e.approved(&[&[], &[1], &[1]], true);
+    let one = launched(&e.start(id)[0]).session_id;
+    write(&e.copy(one), "a.txt", "ONE\n2\n3\n4\n5\n6\n");
+    e.answer(one, "idle", "ok");
+    session_ended(e.db(), one, None).unwrap();
+    let next = e.start(id);
+    let (two, three) = (launched(&next[0]).session_id, launched(&next[1]).session_id);
+    write(&e.copy(two), "a.txt", "ONE\n2\n3\n4\n5\nTWO\n");
+    write(&e.copy(three), "three.txt", "3\n");
+    for s in [two, three] {
+        e.answer(s, "idle", "ok");
+        session_ended(e.db(), s, None).unwrap();
+    }
+    // The user asks the first agent to correct what the others started from.
+    assert_eq!(std::fs::read_to_string(e.copy(one).join("a.txt")).unwrap(), "ONE\n2\n3\n4\n5\n6\n");
+    write(&e.copy(one), "a.txt", "one, better\n2\n3\n4\n5\n6\n");
+    let p = preview_sessions(e.db(), e.project, &[one, two, three]).unwrap();
+    assert_eq!((p.conflicts.len(), p.total), (0, 2));
+    let merged = crate::git::tests::show(&e.dir, &format!("{}:a.txt", p.result.unwrap()));
+    assert_eq!(merged, "one, better\n2\n3\n4\n5\nTWO\n");
+    // All its work is still shown, not only the last part.
+    assert_eq!(session_work(e.db(), e.project, one).unwrap().files[0].added, Some(6));
+
+    // The same line on both sides: only the user can choose.
+    write(&e.copy(one), "a.txt", "ONE\n2\n3\n4\n5\nsix\n");
+    let refused = preview_sessions(e.db(), e.project, &[one, two]).unwrap_err().to_string();
+    assert!(refused.ends_with("cannot be put together: a.txt"), "{refused}");
+}
+
+#[test]
 fn a_task_that_fails_blocks_the_next_ones_until_it_is_done() {
     let e = env();
     let id = e.approved(&[&[], &[1]], false);

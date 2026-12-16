@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::error::{CoreError, Result};
-use crate::git::{read::Repo, snapshot};
+use crate::git::{merge, read::Repo, snapshot};
 use crate::permissions::{PermissionLevel, Risk};
 use crate::sessions::{self, json_col, Session};
 use crate::storage::{Db, Storage};
@@ -702,6 +702,8 @@ fn prepare(st: &Storage, plan: &Plan, task: &Task) -> Result<Launch> {
             .and_then(|s| s.worktree)
             .ok_or_else(|| bad(format!("The session of task {} was deleted: its work is no longer there.", t.number)))?;
         let work = snapshot::take(&copy)?;
+        // If the user goes on with that task, its new work will not conflict with this one.
+        merge::advance(&copy, &work)?;
         let private = is_private(db, plan, t.number, &provider.base_url)?;
         let commits = format!("{}..{}", copy.base, &work[..10]);
         before.push_str(&describe_work(t, &snapshot::changed_files(root, &copy.base, &work)?, &commits, private));

@@ -1,17 +1,19 @@
-import { FileText, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { formatNumber, t } from "@/i18n";
 import { formatBytes, formatContext, formatShare, relativeTime } from "@/lib/format";
 import { errorMessage, ipc, type ModelParams, type ProjectInstructions, type Session } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
-import { useCurrentProject, useProjects } from "@/stores/projects";
+import { useCurrentProject } from "@/stores/projects";
 import { useProviders } from "@/stores/providers";
 import { useSessions } from "@/stores/sessions";
 import { formatMs, sessionStatus } from "./Conversation";
-import { useSupportsTools } from "./useChatModels";
+import { NA, Row, Section } from "./inspector-parts";
+import { ChangesTab, FilesTab, ToolsTab } from "./WorkTabs";
 
-type Tab = "context" | "details";
+const TABS = { context: ContextTab, files: FilesTab, changes: ChangesTab, tools: ToolsTab, details: DetailsTab };
+type Tab = keyof typeof TABS;
 
 function describeParams(p: ModelParams | undefined): string {
   if (!p) return t("inspector.serverValues");
@@ -24,35 +26,6 @@ function describeParams(p: ModelParams | undefined): string {
     p.tools !== undefined && (p.tools ? t("inspector.pToolsOn") : t("inspector.pToolsOff")),
   ].filter(Boolean);
   return parts.length ? parts.join(", ") : t("inspector.serverValues");
-}
-
-function Row({ label, children, title }: { label: string; children: React.ReactNode; title?: string }) {
-  return (
-    <>
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 break-words select-text" title={title}>
-        {children}
-      </dd>
-    </>
-  );
-}
-
-const NA = (why: string) => (
-  <span className="text-muted-foreground" title={why}>
-    {t("inspector.na")}
-  </span>
-);
-
-function Section({ title, children, actions }: { title: string; children: React.ReactNode; actions?: React.ReactNode }) {
-  return (
-    <section className="border-b border-border px-3 py-3">
-      <div className="mb-2 flex items-center gap-2">
-        <h3 className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">{title}</h3>
-        {actions && <div className="ml-auto flex gap-1">{actions}</div>}
-      </div>
-      {children}
-    </section>
-  );
 }
 
 function ContextTab({ session }: { session: Session }) {
@@ -71,7 +44,6 @@ function ContextTab({ session }: { session: Session }) {
 
   const info = models && !models.loading && "data" in models ? models.data.find((m) => m.id === session.model) : undefined;
   const loaded = runtime?.loaded?.find((m) => m.id === session.model);
-  const attachments = messages.flatMap((m) => m.attachments);
   const sent = messages.reduce((n, m) => {
     if (m.toolCalls.length > 0) return n + 1 + m.toolCalls.length;
     return m.role === "user" || (m.status !== "error" && m.content.trim()) ? n + 1 : n;
@@ -117,21 +89,6 @@ function ContextTab({ session }: { session: Session }) {
           </>
         )}
       </Section>
-      <Section title={t("inspector.attachments", { n: attachments.length })}>
-        {attachments.length === 0 ? (
-          <p className="text-xs text-muted-foreground">{t("inspector.noAttachment")}</p>
-        ) : (
-          <ul className="flex flex-col gap-1 text-xs">
-            {attachments.map((a, i) => (
-              <li key={`${a.path}-${i}`} className="flex items-center gap-1.5" title={a.path}>
-                <FileText className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="truncate">{a.name}</span>
-                <span className="ml-auto shrink-0 text-muted-foreground">{formatBytes(a.size)}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Section>
       <Section title={t("inspector.modelContext")}>
         <dl className="grid grid-cols-[120px_1fr] gap-x-3 gap-y-1.5 text-xs">
           <Row label={t("inspector.maximum")}>{info?.contextLength != null ? t("inspector.tokens", { n: formatContext(info.contextLength) }) : NA(t("inspector.maximumUnknown"))}</Row>
@@ -148,29 +105,13 @@ function ContextTab({ session }: { session: Session }) {
   );
 }
 
-/** `tools::offered` of the core, for the level of the session. */
-const toolNames = (level: Session["permissionLevel"], inRepository: boolean) =>
-  [
-    "list_dir, read_file, search_code",
-    inRepository && "git_diff",
-    level !== "readonly" && "edit_file, write_file, run_command",
-    level !== "readonly" && inRepository && "git_commit",
-  ]
-    .filter(Boolean)
-    .join(", ");
-
 function DetailsTab({ session }: { session: Session }) {
   const messages = useSessions((s) => s.messages[session.id]) ?? [];
   const provider = useProviders((s) => s.providers.find((p) => p.id === session.providerId));
   const runtime = useProviders((s) => s.runtime?.find((r) => r.id === session.providerId));
-  const tools = useSupportsTools(session.providerId, session.model);
   const last = [...messages].reverse().find((m) => m.role === "assistant" && m.metrics);
   const x = last?.metrics;
   const loaded = runtime?.loaded?.find((m) => m.id === session.model);
-  const inRepository = useProjects((s) => {
-    const git = s.git[session.projectId];
-    return git !== undefined && !git.loading && "status" in git && git.status.state === "repo";
-  });
   const sum = (k: "promptTokens" | "completionTokens" | "cachedTokens") => {
     const vals = messages.map((m) => m.metrics?.[k]).filter((v): v is number => typeof v === "number");
     return vals.length ? vals.reduce((a, b) => a + b, 0) : null;
@@ -182,9 +123,6 @@ function DetailsTab({ session }: { session: Session }) {
       <Section title={t("inspector.session")}>
         <dl className="grid grid-cols-[120px_1fr] gap-x-3 gap-y-1.5 text-xs">
           <Row label={t("inspector.agent")}>Assistant</Row>
-          <Row label={t("inspector.tools")}>
-            {tools ? toolNames(session.permissionLevel, inRepository) : tools === false ? t("inspector.toolsIncompatible") : t("inspector.toolsUndeclared")}
-          </Row>
           <Row label={t("inspector.model")}>{session.model}</Row>
           <Row label={t("inspector.provider")}>{provider ? `${session.providerName} (${provider.kind === "ollama" ? "Ollama" : "OpenAI-compatible"})` : t("inspector.providerDeleted", { name: session.providerName })}</Row>
           <Row label={t("inspector.status")}>{sessionStatus(session).label}</Row>
@@ -248,17 +186,18 @@ function DetailsTab({ session }: { session: Session }) {
 
 export function Inspector({ session }: { session: Session | null }) {
   const [tab, setTab] = useState<Tab>("context");
+  const Content = TABS[tab];
   return (
     <div className="flex h-full flex-col">
-      <div className="flex h-11 shrink-0 items-center gap-1 border-b border-border px-2">
-        {(["context", "details"] as const).map((id) => (
+      <div className="flex min-h-11 shrink-0 flex-wrap border-b border-border px-1">
+        {(Object.keys(TABS) as Tab[]).map((id) => (
           <button
             key={id}
             type="button"
             onClick={() => setTab(id)}
             className={cn(
-              "rounded-md px-2.5 py-1 text-xs",
-              tab === id ? "bg-primary/12 text-primary" : "text-muted-foreground hover:text-foreground",
+              "shrink-0 border-b-2 px-1.5 py-1.5 text-xs",
+              tab === id ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground",
             )}
           >
             {t(`inspector.${id}`)}
@@ -268,10 +207,8 @@ export function Inspector({ session }: { session: Session | null }) {
       <div className="min-h-0 flex-1 overflow-y-auto">
         {!session ? (
           <p className="p-3 text-xs text-muted-foreground">{t("sessions.noneSelected")}</p>
-        ) : tab === "context" ? (
-          <ContextTab session={session} />
         ) : (
-          <DetailsTab session={session} />
+          <Content key={session.id} session={session} />
         )}
       </div>
     </div>

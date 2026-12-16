@@ -7,13 +7,14 @@ import { translateMessage } from "@/i18n/messages";
 import { Rich } from "@/i18n/Rich";
 import { formatElapsed } from "@/lib/format";
 import { errorMessage, ipc, type ToolAnswer, type ToolCall } from "@/lib/ipc";
-import { commandLine, exitCode, isCommand, parseCommand, parseCommit, summarizeArgs, visibleText } from "@/lib/tool-calls";
+import { commandLine, exitCode, isChange, isCommand, parseCommand, parseCommit, summarizeArgs, visibleText } from "@/lib/tool-calls";
 import { FileChanges, FileName } from "@/features/git/files";
 import { useProjects } from "@/stores/projects";
 import { useSessions } from "@/stores/sessions";
 import { DiffView } from "./DiffView";
+import { UndoChange } from "./UndoChange";
 
-const TONE: Record<ToolCall["status"], StatusTone> = {
+export const TOOL_TONE: Record<ToolCall["status"], StatusTone> = {
   awaiting: "warn",
   pending: "idle",
   running: "ok",
@@ -23,8 +24,6 @@ const TONE: Record<ToolCall["status"], StatusTone> = {
   cancelled: "paused",
   interrupted: "warn",
 };
-
-const isChange = (call: ToolCall) => call.tool === "edit_file" || call.tool === "write_file";
 
 function useAnswer(call: ToolCall) {
   const [busy, setBusy] = useState(false);
@@ -325,10 +324,12 @@ export function ToolCallView({ call }: { call: ToolCall }) {
         <span className="ml-auto flex shrink-0 items-center gap-2">
           {call.scope && !change && <span className="text-[11px] text-warn">{t(`tools.scope.${call.scope}`)}</span>}
           {call.risk && <span className="text-[11px] text-muted-foreground">{t(`tools.risk.${call.risk}`)}</span>}
-          {code ? (
+          {call.undoneAt ? (
+            <StatusPill tone="paused" label={t("undo.undone")} />
+          ) : code ? (
             <StatusPill tone="error" label={t("tools.exitCode", { code })} />
           ) : (
-            <StatusPill tone={TONE[call.status]} label={t(`tools.status.${call.status}`)} />
+            <StatusPill tone={TOOL_TONE[call.status]} label={t(`tools.status.${call.status}`)} />
           )}
         </span>
       </summary>
@@ -340,7 +341,12 @@ export function ToolCallView({ call }: { call: ToolCall }) {
           <p className="text-warn">{t("tools.commandInterrupted")}</p>
         )}
         {change && call.target ? (
-          open && <DiffView callId={call.id} />
+          open && (
+            <>
+              <DiffView callId={call.id} />
+              <UndoChange call={call} />
+            </>
+          )
         ) : (
           <Block title={t("tools.arguments")} text={JSON.stringify(call.args, null, 2)} />
         )}

@@ -1,4 +1,4 @@
-import type { GitChange } from "./ipc";
+import type { GitChange, ToolCall } from "./ipc";
 
 /** Tool arguments on one line: the values alone, or the raw text if it was not an object. */
 export function summarizeArgs(args: unknown): string {
@@ -17,6 +17,19 @@ export interface Command {
   cwd: string;
   /** Time limit in seconds. */
   timeout: number;
+}
+
+export const isChange = (call: { tool: string }) => call.tool === "edit_file" || call.tool === "write_file";
+
+/** Files that the agent has read, and those it has changed and that were not all undone. */
+export function sessionFiles(calls: Pick<ToolCall, "tool" | "status" | "target" | "undoneAt" | "undoable">[]) {
+  const paths = (keep: (c: (typeof calls)[number]) => boolean) =>
+    [...new Set(calls.filter(keep).flatMap((c) => c.target ?? []))].sort();
+  return {
+    read: paths((c) => c.tool === "read_file" && c.status === "done"),
+    // Interrupted while writing (`undoable`): it may have been changed.
+    changed: paths((c) => isChange(c) && c.undoneAt === null && (c.status === "done" || c.undoable)),
+  };
 }
 
 export const isCommand = (call: { tool: string }) => call.tool === "run_command";

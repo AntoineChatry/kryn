@@ -25,11 +25,11 @@ use crate::error::{CoreError, Result};
 use crate::llm::chat::{chat_stream, ChatMessage, ChatRequest, Delta, Finish};
 use crate::llm::{self, Endpoint, HttpClient};
 use crate::model_params::ModelParams;
-use crate::permissions::{PermissionLevel, ProjectPolicy, Risk};
+use crate::permissions::{PermissionLevel, ProjectPolicy};
 use crate::projects::Project;
 use crate::storage::{events, Db};
 use crate::tool_calls::{self, Confirmations, Runner, ToolCallRecord};
-use crate::tools::{self, ToolSpec};
+use crate::tools::{self, ToolInfo, ToolSpec};
 
 pub const DEFAULT_TITLE: &str = "New session";
 pub const DELTA_BATCH: Duration = Duration::from_millis(30);
@@ -348,7 +348,16 @@ pub(crate) fn stored(db: &Db, session_id: i64) -> Result<Vec<Stored>> {
     Ok(out)
 }
 
-fn message(db: &Db, id: i64) -> Result<Message> {
+/// Tools of the session, if its model can use them.
+pub fn tools(db: &Db, id: i64) -> Result<Vec<ToolInfo>> {
+    let session = get(db, id)?;
+    let project = crate::projects::get(db, session.project_id)?;
+    Ok(tools::offered(Path::new(&project.path), session.permission_level)
+        .map(|s| ToolInfo { name: s.name, risk: s.risk.as_str() })
+        .collect())
+}
+
+pub(crate) fn message(db: &Db, id: i64) -> Result<Message> {
     let conn = db.conn()?;
     let sql = format!("SELECT {MESSAGE_COLUMNS} FROM messages WHERE id = ?1");
     let mut m = conn.query_row(&sql, [id], stored_from_row)?.msg;
@@ -517,9 +526,27 @@ fn build_context(
     model: &str,
 ) -> Vec<ChatMessage> {
     let mut out = vec![ChatMessage::System(system_prompt(project, instr, tools))];
+    // Told where it happened, between two turns: what was read before is out of date. Past
+    // messages stay the same, so the prompt cache of the provider still serves.
+    let mut undone: Vec<(&str, &str)> = history
+        .iter()
+        .flat_map(|s| &s.msg.tool_calls)
+        .filter_map(|c| Some((c.undone_at.as_deref()?, c.target.as_deref()?)))
+        .collect();
     for Stored { msg, attachments, reasoning } in history {
         if msg.role == "user" {
-            out.push(ChatMessage::User(user_content(&msg.content, attachments)));
+            let mut paths: Vec<&str> =
+                undone.extract_if(.., |(at, _)| *at <= msg.created_at.as_str()).map(|(_, path)| path).collect();
+            paths.sort_unstable();
+            paths.dedup();
+            let mut content = user_content(&msg.content, attachments);
+            if !paths.is_empty() {
+                content = format!(
+                    "[Note from LocalPilot: before this message, the user undid changes you had made to: {}. What you know of these files is out of date, read them again.]\n\n{content}",
+                    paths.join(", ")
+                );
+            }
+            out.push(ChatMessage::User(content));
             continue;
         }
         let failed = msg.status == "error" || msg.status == "streaming";
@@ -678,8 +705,8 @@ async fn turn(
     };
     let level = session.permission_level;
     let output = |call_id: i64, text: String| emit(SessionEvent::Output { session_id, call_id, text });
-    let declarations: Vec<_> = tools::offered(Path::new(&project.path))
-        .filter(|s| with_tools && (level != PermissionLevel::ReadOnly || s.risk == Risk::Read))
+    let declarations: Vec<_> = tools::offered(Path::new(&project.path), level)
+        .filter(|_| with_tools)
         .map(ToolSpec::declaration)
         .collect();
     let runner = Runner {
@@ -1103,7 +1130,7 @@ mod tests {
         let offered: Vec<_> = seen[0]["tools"].as_array().unwrap().iter().map(|t| t["function"]["name"].clone()).collect();
         // The temporary folder may itself be in a repository.
         assert_eq!(offered[..6], ["list_dir", "read_file", "search_code", "edit_file", "write_file", "run_command"]);
-        assert_eq!(offered.len(), tools::offered(Path::new(&e.project.path)).count());
+        assert_eq!(offered.len(), tools::offered(Path::new(&e.project.path), PermissionLevel::Confirm).count());
         let m = seen[1]["messages"].as_array().unwrap();
         assert_eq!(m.len(), 5);
         // A request only adds to the previous one, or no provider could use its cache.
@@ -1514,7 +1541,7 @@ mod tests {
         let last = messages(&e.st.data, id).unwrap().pop().unwrap();
         assert_eq!((last.content.as_str(), last.status.as_str()), ("ok", "done"));
         let sent = seen.lock().unwrap().clone();
-        assert_eq!(sent[0]["tools"].as_array().unwrap().len(), tools::offered(Path::new(&e.project.path)).count());
+        assert_eq!(sent[0]["tools"].as_array().unwrap().len(), tools::offered(Path::new(&e.project.path), PermissionLevel::Confirm).count());
         assert_eq!(sent[1]["messages"][2]["reasoning_details"], json!([block]));
         assert_eq!(sent[1]["messages"][3]["tool_call_id"], "c1");
         assert!(sent[1]["messages"][3]["content"].as_str().unwrap().contains("hello"));
@@ -1575,6 +1602,47 @@ mod tests {
         let none = Confirmations::default();
         assert_eq!(tool_calls::diff(db, &none, calls[0].id).unwrap().added, 1);
         assert!(tool_calls::diff(db, &none, calls[2].id).unwrap().created);
+
+        // Undone from the last to the first, between two answers.
+        let read = || std::fs::read_to_string(root.join("a.txt")).unwrap();
+        assert_eq!(calls.iter().map(|c| c.undoable).collect::<Vec<_>>(), [true, true, false]);
+        assert_eq!(tool_calls::undo(db, calls[2].id).unwrap_err().code(), "not_found");
+        assert_eq!(tool_calls::undo(db, calls[0].id).unwrap_err().code(), "invalid_input");
+        set_status(db, id, "running").unwrap();
+        assert!(tool_calls::undo(db, calls[1].id).unwrap_err().to_string().contains("An answer is in progress"));
+        set_status(db, id, "idle").unwrap();
+        assert_eq!(read(), "one\r\ndos\r\n");
+        let undone = tool_calls::undo(db, calls[1].id).unwrap().tool_calls.remove(0);
+        assert!(undone.undone_at.is_some() && !undone.undoable);
+        assert_eq!(read(), "one\r\ndeux\r\n");
+        assert_eq!(tool_calls::undo(db, calls[1].id).unwrap_err().code(), "not_found");
+        tool_calls::undo(db, calls[0].id).unwrap();
+        assert_eq!(read(), "one\r\ntwo\r\n");
+        // The change stays in the history, and the model knows.
+        assert_eq!(tool_calls::diff(db, &none, calls[0].id).unwrap().added, 1);
+        let server = MockServer::start().await;
+        let (_, sent) = writing_turn(&e, &server, id, &[], &CancellationToken::new(), &decide).await;
+        let sent = sent["messages"].as_array().unwrap();
+        assert!(sent.last().unwrap()["content"].as_str().unwrap().contains("the user undid changes you had made to: a.txt. "));
+        assert_eq!(sent.iter().filter(|m| m.to_string().contains("undid")).count(), 1);
+        // At the same place in the next requests.
+        let server = MockServer::start().await;
+        let (_, next) = writing_turn(&e, &server, id, &[], &CancellationToken::new(), &decide).await;
+        assert_eq!(&next["messages"].as_array().unwrap()[..sent.len()], sent.as_slice());
+
+        // The file is as the first change left it, but the second one came after.
+        let write = |text: &str| ("write_file", json!({"path": "c.txt", "content": text}));
+        let accept = |conf: &Confirmations, c: &ToolCallRecord| conf.answer(c.id, Answer::Once, None).unwrap();
+        let server = MockServer::start().await;
+        let (calls, _) = writing_turn(&e, &server, id, &[write("1"), write("2"), write("1")], &CancellationToken::new(), &accept).await;
+        for c in &calls[..2] {
+            assert!(tool_calls::undo(db, c.id).unwrap_err().to_string().contains("has changed since"));
+        }
+        assert_eq!(std::fs::read_to_string(root.join("c.txt")).unwrap(), "1");
+        for c in calls.iter().rev() {
+            tool_calls::undo(db, c.id).unwrap();
+        }
+        assert!(!root.join("c.txt").exists());
         delete(db, id).unwrap();
         let left: i64 = db.conn().unwrap().query_row("SELECT count(*) FROM file_changes", [], |r| r.get(0)).unwrap();
         assert_eq!(left, 0);

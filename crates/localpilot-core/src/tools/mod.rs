@@ -13,16 +13,17 @@ mod fs;
 mod git;
 mod search;
 mod text_edit;
-mod write;
+pub(crate) mod write;
 
 use std::path::Path;
 
 use serde::de::DeserializeOwned;
+use serde::Serialize;
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
 use crate::error::{CoreError, Result};
-use crate::permissions::{Risk, Target};
+use crate::permissions::{PermissionLevel, Risk, Target};
 use crate::sensitive::{is_env_file, is_sensitive};
 
 pub struct ToolSpec {
@@ -37,9 +38,19 @@ pub struct ToolSpec {
 pub const SPECS: &[ToolSpec] = &[fs::LIST_DIR, fs::READ_FILE, search::SEARCH_CODE, write::EDIT_FILE, write::WRITE_FILE, command::RUN_COMMAND, git::GIT_DIFF, git::GIT_COMMIT];
 
 /// Tools worth declaring for a project: each one takes room in every request.
-pub fn offered(root: &Path) -> impl Iterator<Item = &'static ToolSpec> {
+pub fn offered(root: &Path, level: PermissionLevel) -> impl Iterator<Item = &'static ToolSpec> {
     let repository = root.ancestors().any(|d| d.join(".git").exists());
-    SPECS.iter().filter(move |s| repository || !matches!(s.name, "git_diff" | "git_commit"))
+    SPECS
+        .iter()
+        .filter(move |s| repository || !matches!(s.name, "git_diff" | "git_commit"))
+        .filter(move |s| level != PermissionLevel::ReadOnly || s.risk == Risk::Read)
+}
+
+/// A tool the agent has in a session, for the user.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ToolInfo {
+    pub name: &'static str,
+    pub risk: &'static str,
 }
 
 impl ToolSpec {

@@ -18,6 +18,7 @@ use crate::error::{CoreError, Result};
 use crate::llm::chat::ToolCall;
 use crate::paths::display_rel;
 use crate::permissions::{decide, effective_risk, Decision, PermissionLevel, ProjectPolicy, Risk, Target};
+use crate::sessions::{message, Message};
 use crate::sensitive::{is_env_file, is_sensitive};
 use crate::storage::Db;
 use crate::tools;
@@ -84,15 +85,64 @@ pub fn diff(db: &Db, confirmations: &Confirmations, call_id: i64) -> Result<File
     if let Some(d) = confirmations.secret_diff(call_id)? {
         return Ok(d);
     }
-    let row: Option<(String, Option<String>, String)> = db
-        .conn()?
+    let (path, before, after) = kept_change(db, call_id)?;
+    Ok(file_diff(&path, before.as_deref(), &after))
+}
+
+/// Path, text before and text after a change.
+fn kept_change(db: &Db, call_id: i64) -> Result<(String, Option<String>, String)> {
+    db.conn()?
         .query_row("SELECT path, before_text, after_text FROM file_changes WHERE tool_call_id = ?1", [call_id], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?))
         })
-        .optional()?;
-    let (path, before, after) =
-        row.ok_or_else(|| CoreError::NotFound("This change was not kept.".into()))?;
-    Ok(file_diff(&path, before.as_deref(), &after))
+        .optional()?
+        .ok_or_else(|| CoreError::NotFound("This change was not kept.".into()))
+}
+
+/// Undoes an accepted change, if the file is still as the change left it. The model is told
+/// at the next message (`sessions::build_context`). Returns the message of the call.
+pub fn undo(db: &Db, call_id: i64) -> Result<Message> {
+    let (call, root, running, later) = {
+        let conn = db.conn()?;
+        let call = conn
+            .query_row(&format!("SELECT {COLUMNS} FROM tool_calls WHERE id = ?1"), [call_id], from_row)
+            .optional()?
+            .filter(|c| c.undoable)
+            .ok_or_else(|| CoreError::NotFound("This change cannot be undone.".into()))?;
+        let (project, root, running): (i64, String, bool) = conn.query_row(
+            "SELECT p.id, p.path, EXISTS (SELECT 1 FROM sessions WHERE project_id = p.id AND status = 'running')
+             FROM tool_calls c JOIN sessions s ON s.id = c.session_id JOIN projects p ON p.id = s.project_id
+             WHERE c.id = ?1",
+            [call_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        // The content is not enough to know: a later change may have given back the same one.
+        let later: bool = conn.query_row(
+            "SELECT EXISTS (
+                 SELECT 1 FROM file_changes f JOIN tool_calls c ON c.id = f.tool_call_id
+                 JOIN sessions s ON s.id = c.session_id
+                 WHERE s.project_id = ?1 AND c.id > ?2 AND f.undone_at IS NULL
+                   AND (c.status = 'done' OR (c.status = 'interrupted' AND c.started_at IS NOT NULL))
+                   AND f.path = (SELECT path FROM file_changes WHERE tool_call_id = ?2) COLLATE NOCASE)",
+            (project, call_id),
+            |r| r.get(0),
+        )?;
+        (call, root, running, later)
+    };
+    // A model would go on with a file that is no longer what it was told.
+    if running {
+        return Err(CoreError::InvalidInput(
+            "An answer is in progress in this project: wait for its end, or stop it, before undoing a change.".into(),
+        ));
+    }
+    let (path, before, after) = kept_change(db, call_id)?;
+    if later || !tools::write::undo(Path::new(&root), &path, before.as_deref(), &after)? {
+        return Err(CoreError::InvalidInput(format!(
+            "“{path}” has changed since: nothing was undone. Undo the later changes of this file first, or use Git or an editor."
+        )));
+    }
+    db.conn()?.execute(&format!("UPDATE file_changes SET undone_at = {NOW} WHERE tool_call_id = ?1"), [call_id])?;
+    message(db, call.message_id)
 }
 
 /// What a call needs to run, shared by the calls of a turn.
@@ -137,15 +187,25 @@ pub struct ToolCallRecord {
     pub maskable: bool,
     /// Server the user was asked about.
     pub destination: Option<String>,
+    /// Whether this change was written, or may have been, and its versions are kept.
+    pub undoable: bool,
+    /// When the user undid this change.
+    pub undone_at: Option<String>,
 }
 
-const COLUMNS: &str = "id, message_id, call_id, tool, args, risk, decision, status, result, started_at, ended_at, target, reason, scope, destination";
+const COLUMNS: &str = "id, message_id, call_id, tool, args, risk, decision, status, result, started_at, ended_at, target, reason, scope, destination,
+    (SELECT undone_at IS NULL FROM file_changes WHERE tool_call_id = tool_calls.id),
+    (SELECT undone_at FROM file_changes WHERE tool_call_id = tool_calls.id)";
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
 fn from_row(r: &Row<'_>) -> rusqlite::Result<ToolCallRecord> {
     let tool: String = r.get(3)?;
     let target: Option<String> = r.get(11)?;
+    let (status, started_at): (String, Option<String>) = (r.get(7)?, r.get(9)?);
+    let written = status == "done" || (status == "interrupted" && started_at.is_some());
     Ok(ToolCallRecord {
+        undoable: written && r.get::<_, Option<bool>>(15)? == Some(true),
+        undone_at: r.get(16)?,
         id: r.get(0)?,
         message_id: r.get(1)?,
         call_id: r.get(2)?,
@@ -158,9 +218,9 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<ToolCallRecord> {
         args: crate::sessions::json_col(4, &r.get::<_, String>(4)?)?,
         risk: r.get(5)?,
         decision: r.get(6)?,
-        status: r.get(7)?,
+        status,
         result: r.get(8)?,
-        started_at: r.get(9)?,
+        started_at,
         ended_at: r.get(10)?,
     })
 }
@@ -517,6 +577,8 @@ mod tests {
             scope: Some("once".into()),
             maskable: false,
             destination: Some("http://a".into()),
+            undoable: false,
+            undone_at: None,
         };
         let refused = call("error", "Git answered: KEY=secret");
         assert!(refused.result_for_model("http://a").contains("secret"));

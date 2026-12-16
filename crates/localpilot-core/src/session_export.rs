@@ -124,7 +124,7 @@ fn message_md(m: &Message, attachments: &[sessions::Attachment]) -> String {
         out += &format!(
             "<details><summary>Tool: <code>{}</code> ({})</summary>\n\n{fa}json\n{args}\n{fa}\n\n{fr}\n{}\n{fr}\n\n</details>\n\n",
             html_escape(&c.tool),
-            c.status,
+            if c.undone_at.is_some() { "undone by the user" } else { &c.status },
             result.trim_end_matches('\n'),
         );
     }

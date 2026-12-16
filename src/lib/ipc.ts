@@ -258,6 +258,14 @@ export interface ToolCall {
   destination: string | null;
   /** The values can be hidden (environment file). */
   maskable: boolean;
+  /** This change was written, or may have been, and its versions are kept. */
+  undoable: boolean;
+  undoneAt: string | null;
+}
+
+export interface ToolInfo {
+  name: "list_dir" | "read_file" | "search_code" | "edit_file" | "write_file" | "run_command" | "git_diff" | "git_commit";
+  risk: "read" | "write" | "execute" | "critical";
 }
 
 export type ToolAnswer = "once" | "session" | "masked" | "deny";
@@ -379,6 +387,9 @@ export const ipc = {
   toolCallsAnswer: (id: number, answer: ToolAnswer, note: string | null = null) =>
     invoke<void>("tool_calls_answer", { id, answer, note }),
   toolCallsDiff: (id: number) => invoke<FileDiff>("tool_calls_diff", { id }),
+  /** Returns the message of the call. */
+  toolCallsUndo: (id: number) => invoke<Message>("tool_calls_undo", { id }),
+  sessionsTools: (id: number) => invoke<ToolInfo[]>("sessions_tools", { id }),
   sessionsPickAttachments: (startDir: string | null) =>
     invoke<PickedAttachments>("sessions_pick_attachments", { startDir, title: t("dialogs.attachFiles") }),
   projectInstructions: (projectId: number) =>

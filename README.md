@@ -3,7 +3,7 @@
 Open source, local-first desktop application to run and orchestrate AI agents
 (local models first: Ollama, LM Studio, OpenAI-compatible servers).
 
-> **Status: in development. MVP 1 done, MVP 2 in progress (step 2.6).**
+> **Status: in development. MVP 1 and MVP 2 done.**
 >
 > What works today:
 > - local projects with their git state;
@@ -12,7 +12,7 @@ Open source, local-first desktop application to run and orchestrate AI agents
 >   instructions (`.localpilot/INSTRUCTIONS.md`), Markdown and JSON export;
 > - generation parameters per model, default model, dashboard;
 > - if the model can call tools, the agent lists, reads and searches the project. Reading a file that
->   holds secrets (`.env`, keys…) needs your agreement. File changes are proposed as a diff that you accept or refuse;
+>   holds secrets (`.env`, keys…) needs your agreement. File changes are proposed as a diff that you accept or refuse, and can undo later;
 > - the agent runs commands, each one with your agreement; "Stop" ends them with everything they started;
 > - your own terminals (PowerShell) in tabs, in the folder of the project. The agent has no access to them;
 > - Git screen: changes, history, branches (create, switch), commit of the files you choose, after a

@@ -36,6 +36,7 @@ pub const DATA_MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/data/0007_file_changes.sql"),
     include_str!("../../migrations/data/0008_reasoning_details.sql"),
     include_str!("../../migrations/data/0009_default_title.sql"),
+    include_str!("../../migrations/data/0010_undo.sql"),
 ];
 
 pub const CONFIG_FILE: &str = "config.db";

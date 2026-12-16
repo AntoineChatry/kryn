@@ -226,6 +226,30 @@ impl Change {
     }
 }
 
+/// Puts `before` back in a file that a change left as `after` (`None`: the change had
+/// created it, it is deleted). Nothing to write if it is already so. `false`: the file holds
+/// something else, it is left as it is.
+///
+/// `path`: as `ProjectPath::display` gave it.
+pub(crate) fn undo(root: &Path, path: &str, before: Option<&str>, after: &str) -> Result<bool> {
+    let file = resolve_for_write(root, path)?;
+    if file.display() != path || file.abs.is_dir() {
+        return Ok(false);
+    }
+    let current = read_current(&file)?;
+    if current.as_deref() == before.map(str::as_bytes) {
+        return Ok(true);
+    }
+    if current.as_deref() != Some(after.as_bytes()) {
+        return Ok(false);
+    }
+    match before {
+        Some(b) => replace(&file, Some(after.as_bytes()), b.as_bytes())?,
+        None => std::fs::remove_file(&file.abs)?,
+    }
+    Ok(true)
+}
+
 fn changed(name: &str) -> CoreError {
     invalid(format!("“{name}” has changed since the proposal: nothing was written. Read the file again."))
 }
@@ -288,6 +312,54 @@ mod tests {
     }
     fn message<T: std::fmt::Debug>(r: Result<T>) -> String {
         r.unwrap_err().to_string()
+    }
+
+    #[test]
+    fn undo_only_touches_what_was_written() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let file = root.join("src/a.txt");
+        let put = |text: &str| std::fs::write(&file, text).unwrap();
+        let read = || std::fs::read_to_string(&file).unwrap();
+        std::fs::create_dir(root.join("src")).unwrap();
+
+        put("new\r\n");
+        assert!(undo(root, "src/a.txt", Some("\u{feff}old\r\n"), "new\r\n").unwrap());
+        assert_eq!(read(), "\u{feff}old\r\n");
+        // Already undone, by Git for example.
+        assert!(undo(root, "src/a.txt", Some("\u{feff}old\r\n"), "new\r\n").unwrap());
+
+        put("new\r\nby the user");
+        for before in [Some("old"), None] {
+            assert!(!undo(root, "src/a.txt", before, "new\r\n").unwrap());
+            assert_eq!(read(), "new\r\nby the user");
+        }
+        // Deleted meanwhile: not created again.
+        std::fs::remove_file(&file).unwrap();
+        assert!(!undo(root, "src/a.txt", Some("old"), "new").unwrap());
+        assert!(!file.exists());
+
+        put("created");
+        assert!(undo(root, "src/a.txt", None, "created").unwrap());
+        assert!(!file.exists() && root.join("src").exists());
+        assert!(undo(root, "src/a.txt", None, "created").unwrap());
+        std::fs::create_dir(&file).unwrap();
+        assert!(!undo(root, "src/a.txt", None, "created").unwrap());
+        assert!(undo(root, "../a.txt", None, "created").is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn undo_does_not_follow_a_folder_that_became_a_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir(root.join("other")).unwrap();
+        std::fs::write(root.join("other/a.txt"), "new").unwrap();
+        let (link, target) = (root.join("src"), root.join("other"));
+        let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&target).output().unwrap();
+        assert!(made.status.success());
+        assert!(!undo(root, "src/a.txt", Some("old"), "new").unwrap());
+        assert_eq!(std::fs::read_to_string(root.join("other/a.txt")).unwrap(), "new");
     }
 
     #[test]

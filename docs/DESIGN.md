@@ -548,7 +548,7 @@ Each step ends with: green tests, manual check, update of `ARCHITECTURE.md` and 
 | 1.5 | Chat sessions: streaming, stop, persistence, history, Markdown + Shiki, text attachments |
 | 1.6 | Model parameters, default model, Dashboard (only sections with real data), export and deletion of a session |
 
-**MVP 2: coding agent**: 2.1 tool framework + `decide()` (done); 2.2 file tools + search (done); 2.3 proposed writes + diff + accept/refuse (done); remote providers and translations (done, added on 2026-12-15); 2.4 `run_command` (Job Object, timeout) + "agent" terminal (done); external agents (paused, see §11); 2.5 user PTY terminal with tabs (done); 2.6 Git (status, diff, log, branches, confirmed commit) (done); 2.7 Context, Files, Changes, Tools and Details tabs.
+**MVP 2: coding agent**: 2.1 tool framework + `decide()` (done); 2.2 file tools + search (done); 2.3 proposed writes + diff + accept/refuse (done); remote providers and translations (done, added on 2026-12-15); 2.4 `run_command` (Job Object, timeout) + "agent" terminal (done); external agents (paused, see §11); 2.5 user PTY terminal with tabs (done); 2.6 Git (status, diff, log, branches, confirmed commit) (done); 2.7 Context, Files, Changes, Tools and Details tabs, undoing an accepted change (done).
 
 Points raised by impact analysis:
 - **2.2**: done. Reading a secret file needs the agreement of the user at every level (once, for the session, names of the variables only, refusal). The confirmation mechanism, planned for 2.3, was therefore built here.

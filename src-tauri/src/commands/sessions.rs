@@ -9,6 +9,7 @@ use localpilot_core::session_export::{self, ExportFormat};
 use localpilot_core::diff::FileDiff;
 use localpilot_core::permissions::PermissionLevel;
 use localpilot_core::tool_calls::{self, Answer};
+use localpilot_core::tools::ToolInfo;
 use localpilot_core::{projects, providers, secrets, CoreError, Result};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
@@ -159,6 +160,18 @@ pub async fn tool_calls_answer(
 pub async fn tool_calls_diff(state: State<'_, AppState>, id: i64) -> Result<FileDiff> {
     let confirmations = state.confirmations.clone();
     with_storage(&state, move |s| tool_calls::diff(&s.data, &confirmations, id)).await
+}
+
+/// Undoes an accepted change. Returns the message it belongs to.
+#[tauri::command]
+pub async fn tool_calls_undo(state: State<'_, AppState>, id: i64) -> Result<Message> {
+    with_storage(&state, move |s| tool_calls::undo(&s.data, id)).await
+}
+
+/// The tools of a session, if its model can use them.
+#[tauri::command]
+pub async fn sessions_tools(state: State<'_, AppState>, id: i64) -> Result<Vec<ToolInfo>> {
+    with_storage(&state, move |s| sessions::tools(&s.data, id)).await
 }
 
 /// What the agent may do in the session.

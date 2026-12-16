@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { commandLine, exitCode, parseCommand, summarizeArgs, visibleText } from "./tool-calls";
+import { commandLine, exitCode, parseCommand, summarizeArgs, visibleText, sessionFiles } from "./tool-calls";
 
 describe("summarizeArgs", () => {
   it("shows the values of an object", () => {
@@ -36,5 +36,24 @@ describe("visibleText", () => {
   it("shows invisible and reordering characters, and leaves the rest", () => {
     expect(visibleText("run\u202etxt.bat\u200b\ufeff\r")).toBe("run⟨U+202E⟩txt.bat⟨U+200B⟩⟨U+FEFF⟩⟨U+000D⟩");
     expect(visibleText("\tété = 'à'; // 日本 😀")).toBe("\tété = 'à'; // 日本 😀");
+  });
+});
+
+describe("sessionFiles", () => {
+  const call = (tool: string, target: string | null, status: "done" | "denied" | "interrupted" = "done", undoneAt: string | null = null, undoable = false) => ({ tool, target, status, undoneAt, undoable });
+  it("lists each file once, without refused nor undone changes", () => {
+    const files = sessionFiles([
+      call("read_file", "b.ts"),
+      call("read_file", "b.ts"),
+      call("read_file", ".env", "denied"),
+      call("edit_file", "b.ts"),
+      call("edit_file", "a.ts"),
+      call("edit_file", "a.ts", "done", "2026-12-16"),
+      call("write_file", "new.ts", "done", "2026-12-16"),
+      call("write_file", "no.ts", "denied"),
+      call("write_file", "maybe.ts", "interrupted", null, true),
+      call("search_code", "."),
+    ]);
+    expect(files).toEqual({ read: ["b.ts"], changed: ["a.ts", "b.ts", "maybe.ts"] });
   });
 });

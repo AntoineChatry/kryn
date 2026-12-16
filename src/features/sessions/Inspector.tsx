@@ -2,10 +2,10 @@ import { FileText, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { formatNumber, t } from "@/i18n";
-import { formatBytes, formatContext, relativeTime } from "@/lib/format";
+import { formatBytes, formatContext, formatShare, relativeTime } from "@/lib/format";
 import { errorMessage, ipc, type ModelParams, type ProjectInstructions, type Session } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
-import { useCurrentProject } from "@/stores/projects";
+import { useCurrentProject, useProjects } from "@/stores/projects";
 import { useProviders } from "@/stores/providers";
 import { useSessions } from "@/stores/sessions";
 import { formatMs, sessionStatus } from "./Conversation";
@@ -148,6 +148,17 @@ function ContextTab({ session }: { session: Session }) {
   );
 }
 
+/** `tools::offered` of the core, for the level of the session. */
+const toolNames = (level: Session["permissionLevel"], inRepository: boolean) =>
+  [
+    "list_dir, read_file, search_code",
+    inRepository && "git_diff",
+    level !== "readonly" && "edit_file, write_file, run_command",
+    level !== "readonly" && inRepository && "git_commit",
+  ]
+    .filter(Boolean)
+    .join(", ");
+
 function DetailsTab({ session }: { session: Session }) {
   const messages = useSessions((s) => s.messages[session.id]) ?? [];
   const provider = useProviders((s) => s.providers.find((p) => p.id === session.providerId));
@@ -156,10 +167,15 @@ function DetailsTab({ session }: { session: Session }) {
   const last = [...messages].reverse().find((m) => m.role === "assistant" && m.metrics);
   const x = last?.metrics;
   const loaded = runtime?.loaded?.find((m) => m.id === session.model);
-  const sum = (k: "promptTokens" | "completionTokens") => {
+  const inRepository = useProjects((s) => {
+    const git = s.git[session.projectId];
+    return git !== undefined && !git.loading && "status" in git && git.status.state === "repo";
+  });
+  const sum = (k: "promptTokens" | "completionTokens" | "cachedTokens") => {
     const vals = messages.map((m) => m.metrics?.[k]).filter((v): v is number => typeof v === "number");
     return vals.length ? vals.reduce((a, b) => a + b, 0) : null;
   };
+  const cached = sum("cachedTokens");
 
   return (
     <>
@@ -167,7 +183,7 @@ function DetailsTab({ session }: { session: Session }) {
         <dl className="grid grid-cols-[120px_1fr] gap-x-3 gap-y-1.5 text-xs">
           <Row label={t("inspector.agent")}>Assistant</Row>
           <Row label={t("inspector.tools")}>
-            {tools ? session.permissionLevel === "readonly" ? "list_dir, read_file, search_code" : "list_dir, read_file, search_code, edit_file, write_file" : tools === false ? t("inspector.toolsIncompatible") : t("inspector.toolsUndeclared")}
+            {tools ? toolNames(session.permissionLevel, inRepository) : tools === false ? t("inspector.toolsIncompatible") : t("inspector.toolsUndeclared")}
           </Row>
           <Row label={t("inspector.model")}>{session.model}</Row>
           <Row label={t("inspector.provider")}>{provider ? `${session.providerName} (${provider.kind === "ollama" ? "Ollama" : "OpenAI-compatible"})` : t("inspector.providerDeleted", { name: session.providerName })}</Row>
@@ -175,6 +191,9 @@ function DetailsTab({ session }: { session: Session }) {
           <Row label={t("inspector.created")}>{relativeTime(session.createdAt)}</Row>
           <Row label={t("inspector.totalTokens")}>
             {t("inspector.inOut", { input: sum("promptTokens") ?? "—", output: sum("completionTokens") ?? "—" })}
+          </Row>
+          <Row label={t("inspector.cachedTokens")} title={t("inspector.cachedHint")}>
+            {cached === null ? NA(t("inspector.notReturned")) : formatShare(cached, sum("promptTokens"))}
           </Row>
         </dl>
       </Section>
@@ -187,6 +206,12 @@ function DetailsTab({ session }: { session: Session }) {
             <Row label={t("inspector.firstToken")}>{formatMs(x.firstTokenMs)}</Row>
             <Row label={t("inspector.loading")}>{x.loadMs !== null ? formatMs(x.loadMs) : NA(t("inspector.onlyOllama"))}</Row>
             <Row label={t("inspector.inputTokens")}>{x.promptTokens ?? NA(t("inspector.notReturned"))}</Row>
+            <Row label={t("inspector.cachedTokens")} title={t("inspector.cachedHint")}>
+              {x.cachedTokens === undefined ? NA(t("inspector.notReturned")) : formatShare(x.cachedTokens, x.promptTokens)}
+            </Row>
+            {x.cacheWriteTokens !== undefined && (
+              <Row label={t("inspector.cacheWrites")} title={t("inspector.cacheWritesHint")}>{formatNumber(x.cacheWriteTokens)}</Row>
+            )}
             <Row label={t("inspector.outputTokens")}>{x.completionTokens ?? NA(t("inspector.notReturned"))}</Row>
             <Row
               label={t("inspector.speed")}

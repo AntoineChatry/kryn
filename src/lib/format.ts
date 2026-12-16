@@ -76,6 +76,12 @@ export function formatContext(n: number | null): string {
   return n >= 1024 ? `${Math.round(n / 1024)}k` : String(n);
 }
 
+/** "9,800 (95%)": part of the input tokens. */
+export function formatShare(part: number, total: number | null): string {
+  const count = formatNumber(part);
+  return total ? t("format.share", { n: count, percent: formatNumber((part / total) * 100) }) : count;
+}
+
 /** Elapsed time as "01:42" or "1:02:03" (negative clamped to 0). */
 export function formatElapsed(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));

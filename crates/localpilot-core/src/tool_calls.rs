@@ -175,8 +175,12 @@ impl ToolCallRecord {
     /// since its path may be anything (other argument name, unknown tool…).
     fn is_withheld(&self, destination: &str) -> bool {
         let reads = tools::spec(&self.tool).is_some_and(|s| s.risk == Risk::Read);
-        // A commit only holds a message and names, unless a hook refused it: its output.
-        let ordinary = (self.tool == "git_commit" && self.status != "error") || !self.is_command() && self.target.as_deref().is_some_and(|t| !is_sensitive(Path::new(t)));
+        let ordinary = match self.tool.as_str() {
+            "run_command" => false,
+            // A commit only holds a message and names, unless a hook refused it: its output.
+            "git_commit" => self.status != "error",
+            _ => self.target.as_deref().is_some_and(|t| !is_sensitive(Path::new(t))),
+        };
         self.destination.as_deref() != Some(destination) && !reads && !ordinary
     }
 
@@ -487,4 +491,39 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'sta
     tokio::task::spawn_blocking(f)
         .await
         .unwrap_or_else(|e| Err(CoreError::Internal(format!("tool task failed: {e}"))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A hook may print anything, as a command.
+    #[test]
+    fn the_message_of_a_hook_stays_with_its_server() {
+        let call = |status: &str, result: &str| ToolCallRecord {
+            id: 1,
+            message_id: 1,
+            call_id: "c".into(),
+            tool: "git_commit".into(),
+            args: serde_json::json!({ "message": "m", "paths": ["a"] }),
+            risk: Some("critical".into()),
+            decision: Some("allow".into()),
+            status: status.into(),
+            result: Some(result.into()),
+            started_at: Some("x".into()),
+            ended_at: None,
+            target: Some("{}".into()),
+            reason: None,
+            scope: Some("once".into()),
+            maskable: false,
+            destination: Some("http://a".into()),
+        };
+        let refused = call("error", "Git answered: KEY=secret");
+        assert!(refused.result_for_model("http://a").contains("secret"));
+        assert_eq!(refused.result_for_model("http://b"), "Error: the call failed.");
+        assert_eq!(refused.args_for_model("http://b"), serde_json::json!({}));
+        let done = call("done", "Commit abc made.");
+        assert_eq!(done.result_for_model("http://b"), "Commit abc made.");
+        assert_eq!(done.args_for_model("http://b"), done.args);
+    }
 }

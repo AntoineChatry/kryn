@@ -107,6 +107,10 @@ pub enum Delta {
 pub struct Usage {
     pub prompt_tokens: Option<u64>,
     pub completion_tokens: Option<u64>,
+    /// Part of `prompt_tokens` read from the cache of the provider, billed less.
+    pub cached_tokens: Option<u64>,
+    /// Part of `prompt_tokens` written to this cache, sometimes billed more.
+    pub cache_write_tokens: Option<u64>,
     /// Generation time measured by the server (Ollama `eval_duration`).
     pub eval_ms: Option<u64>,
     /// Model load time reported by the server (Ollama `load_duration`).
@@ -338,6 +342,8 @@ fn parse_ollama_line(line: &str) -> Result<Vec<Event>> {
             usage: Some(Usage {
                 prompt_tokens: v.get("prompt_eval_count").and_then(Value::as_u64),
                 completion_tokens: v.get("eval_count").and_then(Value::as_u64),
+                cached_tokens: None,
+                cache_write_tokens: None,
                 eval_ms: ns_to_ms(v.get("eval_duration")),
                 load_ms: ns_to_ms(v.get("load_duration")),
             }),
@@ -387,7 +393,10 @@ fn parse_sse_line(line: &str) -> Result<Vec<Event>> {
         }
     }
     if let Some(u) = v.get("usage").filter(|u| !u.is_null()) {
+        let detail = |k: &str| u.get("prompt_tokens_details").and_then(|d| d.get(k)).and_then(Value::as_u64);
         out.push(Event::Usage(Usage {
+            cached_tokens: detail("cached_tokens"),
+            cache_write_tokens: detail("cache_write_tokens"),
             prompt_tokens: u.get("prompt_tokens").and_then(Value::as_u64),
             completion_tokens: u.get("completion_tokens").and_then(Value::as_u64),
             eval_ms: None,
@@ -395,6 +404,13 @@ fn parse_sse_line(line: &str) -> Result<Vec<Event>> {
         }));
     }
     Ok(out)
+}
+
+/// Other providers cache by themselves, but Claude models only when asked. Only sent to
+/// OpenRouter, whose documentation describes it: another server could refuse the field.
+fn asks_for_cache(base_url: &str, model: &str) -> bool {
+    let openrouter = reqwest::Url::parse(base_url).is_ok_and(|u| u.host_str() == Some("openrouter.ai"));
+    openrouter && model.trim_start_matches('~').starts_with("anthropic/")
 }
 
 fn request(client: &reqwest::Client, ep: &Endpoint, req: &ChatRequest) -> (String, reqwest::RequestBuilder) {
@@ -425,6 +441,10 @@ fn request(client: &reqwest::Client, ep: &Endpoint, req: &ChatRequest) -> (Strin
                 "stream": true,
                 "stream_options": { "include_usage": true }
             });
+            if asks_for_cache(&ep.base_url, &req.model) {
+                // Caches the conversation up to its last message, for 5 minutes.
+                body["cache_control"] = json!({ "type": "ephemeral" });
+            }
             // num_ctx has no OpenAI equivalent (refused by ModelParams::validate).
             if let Some(t) = p.temperature {
                 body["temperature"] = t.into();
@@ -615,7 +635,7 @@ mod tests {
         let ev = parse_all(LMSTUDIO, parse_sse_line);
         assert!(text_of(&ev).starts_with("{\"name\""), "{}", text_of(&ev));
         assert!(ev.contains(&Event::Finish("stop".into())));
-        assert!(ev.contains(&Event::Usage(Usage { prompt_tokens: Some(98), completion_tokens: Some(19), eval_ms: None, load_ms: None })));
+        assert!(ev.contains(&Event::Usage(Usage { prompt_tokens: Some(98), completion_tokens: Some(19), ..Default::default() })));
         assert_eq!(ev.last(), Some(&Event::Done { reason: None, usage: None }));
     }
 
@@ -823,6 +843,42 @@ mod tests {
         assert_eq!(out.finish, Finish::Completed(Some("stop".into())));
         assert_eq!(out.usage.completion_tokens, Some(3));
         assert!(out.first_token_ms.is_some());
+    }
+
+    #[test]
+    fn the_cache_is_asked_for_claude_on_openrouter() {
+        let body = |base_url: &str, model: &str| -> Value {
+            let ep = Endpoint { kind: ProviderKind::Openai, base_url: base_url.into(), api_key: None };
+            let req = ChatRequest { model: model.into(), messages: vec![], params: ModelParams::default(), tools: vec![] };
+            let built = request(&reqwest::Client::new(), &ep, &req).1.build().unwrap();
+            serde_json::from_slice(built.body().unwrap().as_bytes().unwrap()).unwrap()
+        };
+        let or = "https://openrouter.ai/api/v1";
+        for model in ["anthropic/claude-sonnet-5.5", "~anthropic/claude-sonnet-latest"] {
+            assert_eq!(body(or, model)["cache_control"], json!({"type": "ephemeral"}), "{model}");
+        }
+        for (url, model) in [
+            (or, "openai/gpt-5.6"),
+            (or, "someone/anthropic/x"),
+            ("http://127.0.0.1:1234/v1", "anthropic/claude-sonnet-5.5"),
+            ("https://openrouter.ai.example.com/v1", "anthropic/claude-sonnet-5.5"),
+        ] {
+            assert!(body(url, model).get("cache_control").is_none(), "{url} {model}");
+        }
+    }
+
+    /// Usage of the OpenRouter documentation.
+    #[test]
+    fn cached_tokens_are_read() {
+        let line = r#"data: {"choices":[],"usage":{"prompt_tokens":10339,"completion_tokens":60,"prompt_tokens_details":{"cached_tokens":10318,"cache_write_tokens":0}}}"#;
+        let expected = Usage {
+            prompt_tokens: Some(10339),
+            completion_tokens: Some(60),
+            cached_tokens: Some(10318),
+            cache_write_tokens: Some(0),
+            ..Default::default()
+        };
+        assert_eq!(parse_sse_line(line).unwrap(), [Event::Usage(expected)]);
     }
 
     #[tokio::test]

@@ -702,6 +702,36 @@ mod tests {
         assert!(Repo::open(&inner).is_err());
     }
 
+    /// Same, for the command that gets the objects missing from a partial clone.
+    #[test]
+    fn reading_does_not_contact_a_server() {
+        let (_t, d) = repo();
+        write(&d, "a.txt", "1\n");
+        git(&d, &["add", "-A"]);
+        commit(&d, "one");
+        write(&d, "a.txt", "2\n");
+        let blob = run_git_env(&d, &["rev-parse", "HEAD:a.txt"], &[]).unwrap().text();
+        let object = d.join(".git/objects").join(&blob[..2]).join(blob[2..].trim());
+        // Objects are read-only files, which Windows does not delete.
+        std::fs::rename(object, d.join("removed")).unwrap();
+        let hit = d.join("hit");
+        let trap = format!("echo x >> '{}'; false", hit.to_str().unwrap().replace('\\', "/"));
+        for (key, value) in [
+            ("core.repositoryformatversion", "1"),
+            ("extensions.partialclone", "origin"),
+            ("remote.origin.url", "ssh://localhost/x"),
+            ("remote.origin.promisor", "true"),
+            ("core.sshCommand", trap.as_str()),
+        ] {
+            git(&d, &["config", key, value]);
+        }
+        assert!(Repo::open(&d).unwrap().diff(&query("a.txt")).is_err());
+        assert!(!hit.exists());
+        // The trap is real.
+        let _ = std::process::Command::new("git").arg("-C").arg(&d).arg("diff").output().unwrap();
+        assert!(hit.exists(), "trap not working");
+    }
+
     /// The configuration of a repository can name programs that run when it is read.
     #[test]
     fn reading_does_not_run_programs() {

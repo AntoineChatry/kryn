@@ -188,6 +188,7 @@ Native dialogs and Explorer go through `tauri-plugin-dialog` and `tauri-plugin-o
 - API keys: Windows Credential Manager through `keyring-core` + `windows-native-keyring-store` (entry `provider:<id>.dev.localpilot.app`). `config.db` only holds the reference; the key is never sent to the frontend. It is sent to the server as `Authorization: Bearer`. When the address of a provider moves to another server (protocol, host or port), its key is deleted: it must be entered again.
 - HTTP: `reqwest` 0.13 with `native-tls` (SChannel, Windows certificate store; the default rustls would compile aws-lc), no system proxy. 3 s to connect, 10 s per metadata request.
 - **Ollama**: test = `/api/version` + `/api/tags`; models = `/api/tags`, then `/api/show` per model (capabilities `completion`/`tools`/`vision`/`embedding`, `*.context_length`) and `/api/ps` (loaded, `size_vram`). A model refused by `/api/show` (for example a retired cloud model) stays listed with a note.
+- **Prompt cache**: each request repeats the whole conversation and only adds to it, so that a provider can reuse what it has already read. Most do it by themselves; Claude models must be asked (`cache_control` at the root of the request, 5 minutes). It is only sent to OpenRouter for `anthropic/…` models: another server could refuse the field. Anthropic bills 1.25 times the price for what is put in cache and 0.1 for what is read from it. Tokens read from and put in the cache (`usage.prompt_tokens_details`) are shown in the Details tab when the server gives them.
 - **OpenAI-compatible**: the list is that of `{base}/models` (ids accepted by the API). If `{root}/api/v1/models` answers (LM Studio), it adds type (`llm`/`embedding`), context, capabilities (`vision`, `trained_for_tool_use`), size, loaded state. OpenRouter and DeepInfra describe their models in `/models`. Otherwise only ids are known and the interface shows "—".
 - Models that cannot chat (embedding, image…) are hidden by default, with a count and a button to show them.
 
@@ -312,9 +313,9 @@ OpenRouter asks to give back the `reasoning_details` blocks with the tool call t
 
 `npm run check` = TypeScript check + `vitest run` + `cargo clippy -D warnings` + `cargo test`.
 
-Frontend tests (vitest, 43): calls sent in order, one at a time; keys typed while a terminal starts; commands shown with their arguments clearly separated, exit code; translations (see "Languages"); summary of tool arguments; parameter form (empty fields, decimal comma, integers, `num_ctx` for Ollama only, round trip); durations; settings cache (loading by prefix, grouped writes, immediate sending, deletion of a pending write, errors reported); event labels, relative time, git summary, sizes and contexts; application of deltas (UTF-16 positions, gap detected, input not modified).
+Frontend tests (vitest, 44): calls sent in order, one at a time; keys typed while a terminal starts; commands shown with their arguments clearly separated, exit code; translations (see "Languages"); summary of tool arguments; parameter form (empty fields, decimal comma, integers, `num_ctx` for Ollama only, round trip); durations; settings cache (loading by prefix, grouped writes, immediate sending, deletion of a pending write, errors reported); event labels, relative time, git summary, sizes and contexts; application of deltas (UTF-16 positions, gap detected, input not modified).
 
-Core tests (162):
+Core tests (166):
 - migrations: empty database, idempotence and increment, rollback of a failure, refusal of a future version;
 - opening: two separate files, pragmas, reopening; settings and events;
 - projects: adding, duplicate (case ignored), missing folder or file refused, order, removal without touching the disk, journal;
@@ -373,6 +374,7 @@ Each step is also checked **in the running application**, driven with real keybo
 - If an OpenAI-compatible server does not answer whether the model can use tools (`/models` fails), the turn ends in error; setting "offer" or "do not offer" avoids the question. With Ollama (`/api/show` fails), the turn goes on without tools, while the interface may still announce them.
 - Reading a repository neutralises `core.fsmonitor` and repositories without `.git`, but not the filters (`filter.*.clean`) of a trapped `.git/config`: do not open a folder that holds a `.git` of unknown origin (downloaded archive). `git clone` does not carry this configuration.
 - Tool results stay in the history sent at each turn: a short context fills up quickly. Small models sometimes choose the wrong tool or arguments.
+- Prompt cache of Claude: not tried with a real key. After 5 minutes without a request (a question left without an answer for example), the conversation is put in cache again, at the higher price. Through a gateway other than OpenRouter, it is not asked.
 - A sent message can be neither generated again nor edited.
 - The text is stored as it comes (every 2 s): a sudden end loses the last 2 seconds at most.
 - The model answers according to the chat template applied by the server. Seen: `meta-llama-3.1-8b-instruct` in LM Studio answers with a fake JSON tool call even without a system prompt. The same happens with `curl`, without LocalPilot.

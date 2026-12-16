@@ -59,6 +59,7 @@
     "minutesAgo": "il y a {{n}} min",
     "hoursAgo": "il y a {{n}} h",
     "daysAgo": "il y a {{n}} j",
+    "share": "{{n}} ({{percent}} %)",
     "units": { "B": "o", "kB": "Ko", "MB": "Mo", "GB": "Go", "TB": "To" }
   },
   "events": {
@@ -454,6 +455,10 @@
     "onlyOllama": "Seul Ollama l'indique.",
     "inputTokens": "Tokens entrée",
     "outputTokens": "Tokens sortie",
+    "cachedTokens": "Lus en cache",
+    "cachedHint": "Tokens d'entrée que le fournisseur avait déjà lus. Ils sont en général facturés moins cher.",
+    "cacheWrites": "Mis en cache",
+    "cacheWritesHint": "Tokens d'entrée gardés par le fournisseur pour les requêtes suivantes. Certains les facturent plus cher : 1,25 fois le prix pour Claude.",
     "notReturned": "Non renvoyé par le serveur.",
     "speed": "Débit",
     "speedServer": "Calculé à partir du temps de génération mesuré par le serveur.",

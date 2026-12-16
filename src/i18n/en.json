@@ -59,6 +59,7 @@
     "minutesAgo": "{{n}} min ago",
     "hoursAgo": "{{n}} h ago",
     "daysAgo": "{{n}} d ago",
+    "share": "{{n}} ({{percent}}%)",
     "units": { "B": "B", "kB": "KB", "MB": "MB", "GB": "GB", "TB": "TB" }
   },
   "events": {
@@ -454,6 +455,10 @@
     "onlyOllama": "Only Ollama reports it.",
     "inputTokens": "Input tokens",
     "outputTokens": "Output tokens",
+    "cachedTokens": "From the cache",
+    "cachedHint": "Input tokens that the provider had already read. They are usually billed less.",
+    "cacheWrites": "Put in cache",
+    "cacheWritesHint": "Input tokens kept by the provider for the next requests. Some providers bill them more: 1.25 times the price for Claude.",
     "notReturned": "Not returned by the server.",
     "speed": "Speed",
     "speedServer": "Computed from the generation time measured by the server.",

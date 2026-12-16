@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { setLanguage } from "@/i18n";
-import { describeEvent, formatBytes, formatContext, gitSummary, relativeTime, formatElapsed } from "./format";
+import { describeEvent, formatBytes, formatContext, formatShare, gitSummary, relativeTime, formatElapsed } from "./format";
 
 afterEach(() => setLanguage("en"));
 
@@ -85,6 +85,16 @@ describe("formatBytes / formatContext", () => {
     expect(formatContext(32768)).toBe("32k");
     expect(formatContext(131072)).toBe("128k");
     expect(formatContext(512)).toBe("512");
+  });
+});
+
+describe("formatShare", () => {
+  it("gives the part of the total", () => {
+    expect(formatShare(10318, 10339)).toBe("10,318 (100%)");
+    expect(formatShare(0, 1200)).toBe("0 (0%)");
+    expect(formatShare(300, null)).toBe("300");
+    setLanguage("fr");
+    expect(formatShare(300, 1200)).toBe("300 (25 %)");
   });
 });
 

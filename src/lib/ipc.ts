@@ -221,6 +221,10 @@ export type ExportFormat = "markdown" | "json";
 export interface Metrics {
   promptTokens: number | null;
   completionTokens: number | null;
+  /** Part of `promptTokens` read from the cache of the provider; absent if it does not say. */
+  cachedTokens?: number;
+  /** Part of `promptTokens` written to this cache. */
+  cacheWriteTokens?: number;
   firstTokenMs: number | null;
   totalMs: number;
   loadMs: number | null;

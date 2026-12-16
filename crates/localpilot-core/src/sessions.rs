@@ -87,6 +87,11 @@ pub struct AttachmentMeta {
 pub struct Metrics {
     pub prompt_tokens: Option<u64>,
     pub completion_tokens: Option<u64>,
+    /// See `Usage`. Absent: not given by the server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write_tokens: Option<u64>,
     pub first_token_ms: Option<u64>,
     pub total_ms: u64,
     pub load_ms: Option<u64>,
@@ -861,6 +866,8 @@ async fn stream_answer(
             let m = Metrics {
                 prompt_tokens: u.prompt_tokens,
                 completion_tokens: u.completion_tokens,
+                cached_tokens: u.cached_tokens,
+                cache_write_tokens: u.cache_write_tokens,
                 first_token_ms: out.first_token_ms,
                 total_ms,
                 load_ms: u.load_ms,
@@ -1099,6 +1106,9 @@ mod tests {
         assert_eq!(offered.len(), tools::offered(Path::new(&e.project.path)).count());
         let m = seen[1]["messages"].as_array().unwrap();
         assert_eq!(m.len(), 5);
+        // A request only adds to the previous one, or no provider could use its cache.
+        let before = seen[0]["messages"].as_array().unwrap();
+        assert_eq!((&m[..before.len()], &seen[1]["tools"]), (before.as_slice(), &seen[0]["tools"]));
         assert_eq!(m[2]["tool_calls"][1]["function"]["arguments"], json!({"path": "docs"}));
         assert_eq!(m[3], json!({"role": "tool", "tool_name": "list_dir", "content": "main.rs (2)"}));
         let error = m[4]["content"].as_str().unwrap();

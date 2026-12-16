@@ -575,9 +575,15 @@
     "empty": "Session vide. Le modèle reçoit les instructions du projet (onglet Contexte) puis vos messages et les fichiers joints."
   },
   "tools": {
+    "files_one": "{{count}} fichier modifié",
+    "files_other": "{{count}} fichiers modifiés",
+    "filesTitle": "Fichiers du projet modifiés pendant l'appel",
+    "fileNotKept": "ne peut pas être remis",
+    "notCopied": "Le projet a trop de fichiers : ils n'ont pas été copiés avant l'appel, et ce qu'il a modifié ne peut pas être annulé ici.",
+    "fileKind": {"created": "créé", "changed": "modifié", "deleted": "supprimé"},
     "externalQuestion": "Appeler [[tool]] du serveur MCP [[server]] ?",
     "externalConsequenceRemote": "Le serveur est à l'adresse {{address}} : il reçoit les arguments ci-dessous. Kryn ne sait pas ce que fait vraiment cet outil et ne peut pas l'annuler. Ce qu'il répond est envoyé à {{destination}} et reste dans l'historique et les exports de la session.",
-    "externalConsequence": "Kryn ne sait pas ce que fait vraiment cet outil : il s'exécute avec vos propres droits et peut agir hors du projet, sans annulation possible. Ce qu'il répond est envoyé à {{destination}} et reste dans l'historique et les exports de la session.",
+    "externalConsequence": "Kryn ne sait pas ce que fait vraiment cet outil : il s'exécute avec vos propres droits et peut agir hors du projet. Seuls les fichiers du projet pourront être remis ensuite. Ce qu'il répond est envoyé à {{destination}} et reste dans l'historique et les exports de la session.",
     "allowExternalSession": "Autoriser cet outil pour la session",
     "allowExternalSessionHint": "Cet outil ne sera plus demandé dans cette session, quels que soient ses arguments.",
     "externalInterrupted": "Kryn a été fermé pendant l'appel : le serveur a pu faire une partie du travail.",
@@ -647,6 +653,9 @@
     "noFinalNewline": "sans saut de ligne final"
   },
   "undo": {
+    "buttonFiles": "Remettre ces fichiers",
+    "titleFiles": "Remettre ces fichiers ?",
+    "textFiles": "Ils redeviennent ce qu'ils étaient juste avant l'appel, même si autre chose que le serveur les a modifiés entre-temps. Rien n'est fait si l'un d'eux a changé depuis. Ce que le serveur a fait ailleurs reste. Le modèle en est informé à votre prochain message.",
     "button": "Annuler cette modification",
     "keep": "Garder",
     "title": "Annuler cette modification ?",

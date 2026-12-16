@@ -226,28 +226,33 @@ impl Change {
     }
 }
 
-/// Puts `before` back in a file that a change left as `after` (`None`: the change had
-/// created it, it is deleted). Nothing to write if it is already so. `false`: the file holds
-/// something else, it is left as it is.
+/// Puts `before` back in a file that a change left as `after`. `None`: the file does not
+/// exist then. Nothing to write if it is already so. `false`: the file holds something else,
+/// it is left as it is.
 ///
 /// `path`: as `ProjectPath::display` gave it.
-pub(crate) fn undo(root: &Path, path: &str, before: Option<&str>, after: &str) -> Result<bool> {
+pub(crate) fn undo(root: &Path, path: &str, before: Option<&[u8]>, after: Option<&[u8]>) -> Result<bool> {
+    if !can_undo(root, path, before, after)? {
+        return Ok(false);
+    }
+    let file = resolve_for_write(root, path)?;
+    if read_current(&file)?.as_deref() == before {
+        return Ok(true);
+    }
+    match before {
+        Some(b) => replace(&file, after, b)?,
+        None => std::fs::remove_file(&file.abs)?,
+    }
+    Ok(true)
+}
+
+pub(crate) fn can_undo(root: &Path, path: &str, before: Option<&[u8]>, after: Option<&[u8]>) -> Result<bool> {
     let file = resolve_for_write(root, path)?;
     if file.display() != path || file.abs.is_dir() {
         return Ok(false);
     }
     let current = read_current(&file)?;
-    if current.as_deref() == before.map(str::as_bytes) {
-        return Ok(true);
-    }
-    if current.as_deref() != Some(after.as_bytes()) {
-        return Ok(false);
-    }
-    match before {
-        Some(b) => replace(&file, Some(after.as_bytes()), b.as_bytes())?,
-        None => std::fs::remove_file(&file.abs)?,
-    }
-    Ok(true)
+    Ok(current.as_deref() == before || current.as_deref() == after)
 }
 
 fn changed(name: &str) -> CoreError {
@@ -316,6 +321,9 @@ mod tests {
 
     #[test]
     fn undo_only_touches_what_was_written() {
+        let undo = |root: &Path, path: &str, before: Option<&str>, after: &str| {
+            undo(root, path, before.map(str::as_bytes), Some(after.as_bytes()))
+        };
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         let file = root.join("src/a.txt");
@@ -358,7 +366,7 @@ mod tests {
         let (link, target) = (root.join("src"), root.join("other"));
         let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&target).output().unwrap();
         assert!(made.status.success());
-        assert!(!undo(root, "src/a.txt", Some("old"), "new").unwrap());
+        assert!(!undo(root, "src/a.txt", Some(b"old"), Some(b"new")).unwrap());
         assert_eq!(std::fs::read_to_string(root.join("other/a.txt")).unwrap(), "new");
     }
 

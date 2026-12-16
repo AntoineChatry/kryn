@@ -11,6 +11,7 @@
 mod command;
 mod fs;
 mod git;
+pub(crate) mod outside;
 mod search;
 mod text_edit;
 pub(crate) mod write;

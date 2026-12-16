@@ -413,6 +413,7 @@ export function ToolCallView({ call, session }: { call: ToolCall; session: Sessi
         <span className="min-w-0 flex-1 basis-32 truncate font-mono text-muted-foreground" title={summary}>{summary}</span>
         <span className="ml-auto flex shrink-0 items-center gap-2">
           {call.scope && !change && <span className="text-[11px] text-warn">{t(`tools.scope.${call.scope}`)}</span>}
+          {call.files.length > 0 && <span className="text-[11px] text-warn">{t("tools.files", { count: call.files.length })}</span>}
           {call.risk && <span className="text-[11px] text-muted-foreground">{t(`tools.risk.${call.risk}`)}</span>}
           {call.undoneAt ? (
             <StatusPill tone="paused" label={t("undo.undone")} />
@@ -446,6 +447,24 @@ export function ToolCallView({ call, session }: { call: ToolCall; session: Sessi
         {call.status === "running" && output && <Block title={t("tools.output")} text={output} />}
         {call.result !== null && (
           <Block title={call.status === "done" || (command && call.startedAt && call.status !== "denied") ? t("tools.result") : t("tools.reason")} text={call.result} />
+        )}
+        {call.copied === false && <p className="text-muted-foreground">{t("tools.notCopied")}</p>}
+        {call.files.length > 0 && (
+          <div className="flex flex-col gap-1">
+            <div className="text-[11px] text-muted-foreground">{t("tools.filesTitle")}</div>
+            <ul className="max-h-60 overflow-auto font-mono text-[11px]">
+              {call.files.map((f) => (
+                <li key={f.path} className="flex gap-2">
+                  <span className="break-all select-text">{visibleText(f.path)}</span>
+                  <span className="ml-auto shrink-0 font-sans text-muted-foreground">
+                    {t(`tools.fileKind.${f.kind}`)}
+                    {!f.kept && ` · ${t("tools.fileNotKept")}`}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <UndoChange call={call} session={session} />
+          </div>
         )}
       </div>
     </details>

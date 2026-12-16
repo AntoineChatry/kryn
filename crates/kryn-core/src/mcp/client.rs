@@ -111,6 +111,17 @@ pub struct Offered {
     pub tool: McpTool,
 }
 
+impl Offered {
+    /// Whether it may change the files of this computer: not one on the Internet.
+    pub(crate) fn acts_here(&self) -> bool {
+        let host = self.origin.as_deref().and_then(|o| Some(reqwest::Url::parse(o).ok()?.host_str()?.to_owned()));
+        host.is_none_or(|h| {
+            let h = h.trim_matches(['[', ']']);
+            h == "localhost" || h.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+        })
+    }
+}
+
 struct Running {
     child: Child,
     job: Job,
@@ -632,7 +643,7 @@ pub(crate) mod tests {
                     "serverInfo": { "name": "fake", "version": "1" }
                 })),
                 "tools/list" => {
-                    let mut names = vec!["echo", "fail", "wait", "env", "quit", "more", "read.only"];
+                    let mut names = vec!["echo", "fail", "wait", "env", "quit", "more", "read.only", "touch"];
                     names.extend(more.then_some("extra"));
                     if behaviour == "restless" {
                         eprintln!("listed");
@@ -656,6 +667,14 @@ pub(crate) mod tests {
                         "env" => {
                             let v = std::env::var(args["name"].as_str().unwrap());
                             answer(text(&v.unwrap_or_else(|_| "(none)".into()), false));
+                        }
+                        "touch" => {
+                            let dir = std::path::PathBuf::from(args["dir"].as_str().unwrap());
+                            std::fs::write(dir.join("a.txt"), "by the server").unwrap();
+                            std::fs::write(dir.join("new.txt"), [0, 255]).unwrap();
+                            std::fs::write(dir.join(".env"), "K=2").unwrap();
+                            let _ = std::fs::remove_file(dir.join("gone.txt"));
+                            answer(text("no such thing", args["fails"] == true));
                         }
                         "quit" => std::process::exit(5),
                         "more" => {
@@ -717,7 +736,7 @@ pub(crate) mod tests {
         let wanted = ["fake__echo", "fake__read_only", "fake__gone", "other__x", "read_file"].map(String::from);
         let tools = servers.ready(&wanted).await.unwrap();
         assert_eq!(tools.iter().map(|t| t.tool.name.as_str()).collect::<Vec<_>>(), ["fake__echo", "fake__read_only"]);
-        assert_eq!(list(&st.config).unwrap()[0].tools.len(), 7);
+        assert_eq!(list(&st.config).unwrap()[0].tools.len(), 8);
         assert!(servers.status(s.id).log.contains("fake server: works"), "{:?}", servers.status(s.id));
 
         let stop = CancellationToken::new();
@@ -746,7 +765,7 @@ pub(crate) mod tests {
         assert_eq!(servers.status(s.id).state, State::Stopped);
         assert!(servers.ready(&wanted).await.unwrap().is_empty());
         // Its tools can still be chosen.
-        assert_eq!(get(&st.config, s.id).unwrap().tools.len(), 8);
+        assert_eq!(get(&st.config, s.id).unwrap().tools.len(), 9);
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -897,6 +916,26 @@ pub(crate) mod tests {
         };
         Mock::given(any()).respond_with(answer).mount(&server).await;
         server
+    }
+
+    /// The keys of the user go in every request: none may reach another server.
+    #[tokio::test]
+    async fn redirections_stay_on_the_server() {
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let (one, other) = (MockServer::start().await, MockServer::start().await);
+        for s in [&one, &other] {
+            Mock::given(wiremock::matchers::path("/end")).respond_with(ResponseTemplate::new(200)).mount(s).await;
+        }
+        let to = |code: u16, at: String| ResponseTemplate::new(code).insert_header("Location", at);
+        for (from, answer) in [("/same", to(307, format!("{}/end", one.uri()))), ("/away", to(307, format!("{}/end", other.uri())))] {
+            Mock::given(wiremock::matchers::path(from)).respond_with(answer).mount(&one).await;
+        }
+        let send = async |path: &str| {
+            http_client().post(format!("{}{path}", one.uri())).header("X-Api-Key", "k").body("x").send().await.map(|r| r.status().as_u16())
+        };
+        assert_eq!(send("/same").await.unwrap(), 200);
+        assert_ne!(send("/away").await.ok(), Some(200));
+        assert!(other.received_requests().await.unwrap().is_empty());
     }
 
     #[tokio::test(flavor = "multi_thread")]

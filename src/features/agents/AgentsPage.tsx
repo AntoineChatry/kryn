@@ -17,7 +17,7 @@ import { ModelPicker } from "@/features/sessions/ModelPicker";
 import { t } from "@/i18n";
 import { errorMessage, ipc, type Agent, type AgentSpec } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
-import { isExternal, visibleText } from "@/lib/tool-calls";
+import { isExternal, visibleLines, visibleText } from "@/lib/tool-calls";
 import { useAgents } from "@/stores/agents";
 import { useMcp } from "@/stores/mcp";
 import { agentDescription, AgentTile, roleColor, ROLES } from "./identity";
@@ -280,8 +280,8 @@ function AgentForm({
                             className="translate-y-0.5 accent-primary"
                           />
                           <span className="w-52 shrink-0 font-mono text-xs break-all">{visibleText(tool.original)}</span>
-                          <span className="line-clamp-2 text-xs text-muted-foreground" title={visibleText(tool.description)}>
-                            {visibleText(tool.description)}
+                          <span className="line-clamp-2 text-xs text-muted-foreground" title={visibleLines(tool.description)}>
+                            {visibleText(tool.description.replace(/\s+/g, " "))}
                           </span>
                         </label>
                       ))}

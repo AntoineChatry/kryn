@@ -5,7 +5,7 @@ import { useRequest } from "@/features/git/files";
 import { formatTime, t } from "@/i18n";
 import { formatBytes } from "@/lib/format";
 import { ipc, type Message, type Session, type ToolCall } from "@/lib/ipc";
-import { commandLine, isChange, parseCommand, parseExternal, sessionFiles, visibleText } from "@/lib/tool-calls";
+import { commandLine, isChange, parseCommand, parseExternal, sessionFiles, visibleLines, visibleText } from "@/lib/tool-calls";
 import { useSessions } from "@/stores/sessions";
 import { DiffView } from "./DiffView";
 import { Empty, Section } from "./inspector-parts";
@@ -140,8 +140,8 @@ export function ToolsTab({ session }: { session: Session }) {
                     <span className="text-[11px] text-muted-foreground">{t(`tools.risk.${tool.risk}`)}</span>
                     {count > 0 && <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">{t("inspector.calls", { count })}</span>}
                   </div>
-                  <p className="line-clamp-3 text-[11px] text-muted-foreground" title={tool.description === null ? undefined : visibleText(tool.description)}>
-                    {tool.description === null ? t(`inspector.toolInfo.${tool.name}`) : visibleText(tool.description)}
+                  <p className="line-clamp-3 text-[11px] text-muted-foreground" title={tool.description === null ? undefined : visibleLines(tool.description)}>
+                    {tool.description === null ? t(`inspector.toolInfo.${tool.name}`) : visibleText(tool.description.replace(/\s+/g, " "))}
                   </p>
                 </li>
               );

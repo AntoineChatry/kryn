@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use rusqlite::{Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
@@ -25,6 +25,7 @@ use crate::sessions::{message, Message};
 use crate::sensitive::{is_env_file, is_sensitive};
 use crate::storage::Db;
 use crate::tools;
+use crate::tools::outside;
 
 /// The user's answer to a call that needs a confirmation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -157,15 +158,63 @@ pub fn undo(db: &Db, call_id: i64) -> Result<Message> {
             "An answer is in progress in this project: wait for its end, or stop it, before undoing a change.".into(),
         ));
     }
-    let (path, before, after) = kept_change(db, call_id)?;
     let root = crate::sessions::folder(db, project, copy.then_some(session))?;
-    if later || !tools::write::undo(&root, &path, before.as_deref(), &after)? {
+    if call.is_external() {
+        undo_files(db, call_id, &root)?;
+        return message(db, call.message_id);
+    }
+    let (path, before, after) = kept_change(db, call_id)?;
+    if later || !tools::write::undo(&root, &path, before.as_deref().map(str::as_bytes), Some(after.as_bytes()))? {
         return Err(CoreError::InvalidInput(format!(
             "“{path}” has changed since: nothing was undone. Undo the later changes of this file first, or use Git or an editor."
         )));
     }
     db.conn()?.execute(&format!("UPDATE file_changes SET undone_at = {NOW} WHERE tool_call_id = ?1"), [call_id])?;
     message(db, call.message_id)
+}
+
+type StoredFile = (String, Option<Vec<u8>>, Option<Vec<u8>>);
+
+/// All the files that a call changed, or none.
+fn undo_files(db: &Db, call_id: i64, root: &Path) -> Result<()> {
+    let files: Vec<StoredFile> = db
+        .conn()?
+        .prepare("SELECT path, before_content, after_content FROM call_files WHERE tool_call_id = ?1 AND kept = 1")?
+        .query_map([call_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let changed = |path: &str| {
+        CoreError::InvalidInput(format!(
+            "“{path}” has changed since: nothing was undone. Undo the later changes of this file first, or use Git or an editor."
+        ))
+    };
+    for (path, before, after) in &files {
+        if !tools::write::can_undo(root, path, before.as_deref(), after.as_deref())? {
+            return Err(changed(path));
+        }
+    }
+    for (path, before, after) in &files {
+        // A failure leaves the rest to do: the same request goes on from there.
+        if !tools::write::undo(root, path, before.as_deref(), after.as_deref())? {
+            return Err(changed(path));
+        }
+    }
+    db.conn()?.execute(&format!("UPDATE call_files SET undone_at = {NOW} WHERE tool_call_id = ?1 AND kept = 1"), [call_id])?;
+    Ok(())
+}
+
+/// A file of the project that changed during a call to an MCP server.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CallFile {
+    pub path: String,
+    pub kind: outside::Kind,
+    /// It can be put back.
+    #[serde(deserialize_with = "flag")]
+    pub kept: bool,
+}
+
+/// SQLite has no booleans in JSON made from a column.
+fn flag<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<bool, D::Error> {
+    Ok(u8::deserialize(d)? != 0)
 }
 
 /// What a call needs to run, shared by the calls of a turn.
@@ -181,6 +230,8 @@ pub(crate) struct Runner<'a> {
     pub servers: &'a Servers,
     /// Tools of the MCP servers given to the model.
     pub external: &'a [Offered],
+    /// Files of the folder after the last call of an MCP server: the next copy starts from it.
+    pub files: &'a Mutex<Option<Arc<outside::Copy>>>,
     /// Plan this session proposes the tasks of.
     pub plan: Option<i64>,
     pub project_id: i64,
@@ -225,11 +276,18 @@ pub struct ToolCallRecord {
     pub undoable: bool,
     /// When the user undid this change.
     pub undone_at: Option<String>,
+    /// Files of the project that changed during a call to an MCP server, by it or not.
+    pub files: Vec<CallFile>,
+    /// `false`: the project has too many files, they were not copied before the call.
+    pub copied: Option<bool>,
 }
 
 const COLUMNS: &str = "id, message_id, call_id, tool, args, risk, decision, status, result, started_at, ended_at, target, reason, scope, destination,
     (SELECT undone_at IS NULL FROM file_changes WHERE tool_call_id = tool_calls.id),
-    (SELECT undone_at FROM file_changes WHERE tool_call_id = tool_calls.id)";
+    COALESCE((SELECT undone_at FROM file_changes WHERE tool_call_id = tool_calls.id),
+             (SELECT max(undone_at) FROM call_files WHERE tool_call_id = tool_calls.id)),
+    (SELECT json_group_array(json_object('path', path, 'kind', kind, 'kept', kept)) FROM call_files WHERE tool_call_id = tool_calls.id),
+    copied";
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
 fn from_row(r: &Row<'_>) -> rusqlite::Result<ToolCallRecord> {
@@ -238,9 +296,14 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<ToolCallRecord> {
     let (status, started_at): (String, Option<String>) = (r.get(7)?, r.get(9)?);
     let args: Value = crate::sessions::json_col(4, &r.get::<_, String>(4)?)?;
     let written = status == "done" || (status == "interrupted" && started_at.is_some());
+    let undone_at: Option<String> = r.get(16)?;
+    let files: Vec<CallFile> = crate::sessions::json_col(17, &r.get::<_, String>(17)?)?;
     Ok(ToolCallRecord {
-        undoable: written && r.get::<_, Option<bool>>(15)? == Some(true),
-        undone_at: r.get(16)?,
+        undoable: (written && r.get::<_, Option<bool>>(15)? == Some(true))
+            || (undone_at.is_none() && files.iter().any(|f| f.kept)),
+        undone_at,
+        files,
+        copied: r.get(18)?,
         id: r.get(0)?,
         message_id: r.get(1)?,
         call_id: r.get(2)?,
@@ -615,6 +678,11 @@ pub(crate) async fn run(
     // Not abandoned when the user stops: the history must say whether the file changed, and
     // what a command did.
     let must_end = action.must_end();
+    let watched = external.is_some_and(Offered::acts_here);
+    let before = if watched { copy_files(cx).await? } else { None };
+    if watched {
+        db.conn()?.execute("UPDATE tool_calls SET copied = ?1 WHERE id = ?2", (before.is_some(), call.id))?;
+    }
     let (live, mut output) = mpsc::unbounded_channel();
     let execution = blocking(move || {
         action.execute(masked, &stop, &|text| {
@@ -629,11 +697,44 @@ pub(crate) async fn run(
             _ = cx.cancel.cancelled(), if !must_end => return Ok(()),
         }
     };
+    // Also after a failure: the server may have done a part of the work.
+    if let Some(before) = before
+        && let Some(after) = copy_files(cx).await?
+    {
+        keep_files(db, call.id, &outside::changes(&before, &after))?;
+    }
     match outcome {
         Ok(text) => finish(db, call.id, "done", &text),
         Err(e) if command && cx.cancel.is_cancelled() => finish(db, call.id, "cancelled", &e.to_string()),
         Err(e) => finish(db, call.id, "error", &e.to_string()),
     }
+}
+
+/// `None`: too many files.
+async fn copy_files(cx: &Runner<'_>) -> Result<Option<Arc<outside::Copy>>> {
+    let last = || cx.files.lock().unwrap_or_else(|e| e.into_inner());
+    let (root, previous) = (cx.root.to_owned(), last().clone());
+    let copy = blocking(move || Ok(outside::copy(&root, previous.as_deref()).map(Arc::new))).await?;
+    last().clone_from(&copy);
+    Ok(copy)
+}
+
+fn keep_files(db: &Db, call_id: i64, files: &[outside::Changed]) -> Result<()> {
+    let mut conn = db.conn()?;
+    let tx = conn.transaction()?;
+    for f in files {
+        let kind = match f.kind {
+            outside::Kind::Created => "created",
+            outside::Kind::Changed => "changed",
+            outside::Kind::Deleted => "deleted",
+        };
+        tx.execute(
+            "INSERT INTO call_files (tool_call_id, path, kind, kept, before_content, after_content) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            (call_id, &f.path, kind, f.kept, f.before.as_deref(), f.after.as_deref()),
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
@@ -651,6 +752,8 @@ mod tests {
     fn the_message_of_a_hook_stays_with_its_server() {
         let call = |status: &str, result: &str| ToolCallRecord {
             args_text: None,
+            files: vec![],
+            copied: None,
             id: 1,
             message_id: 1,
             call_id: "c".into(),

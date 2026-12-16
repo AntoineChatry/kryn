@@ -44,6 +44,7 @@ pub const DATA_MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/data/0011_session_agent.sql"),
     include_str!("../../migrations/data/0012_worktrees.sql"),
     include_str!("../../migrations/data/0013_plans.sql"),
+    include_str!("../../migrations/data/0014_call_files.sql"),
 ];
 
 pub const CONFIG_FILE: &str = "config.db";

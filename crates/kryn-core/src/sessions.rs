@@ -697,7 +697,11 @@ fn build_context(
     let mut undone: Vec<(&str, &str)> = history
         .iter()
         .flat_map(|s| &s.msg.tool_calls)
-        .filter_map(|c| Some((c.undone_at.as_deref()?, c.target.as_deref()?)))
+        .filter_map(|c| Some((c, c.undone_at.as_deref()?)))
+        .flat_map(|(c, at)| {
+            let file = c.target.as_deref().filter(|_| !mcp::is_external(&c.tool));
+            c.files.iter().filter(|f| f.kept).map(|f| f.path.as_str()).chain(file).map(move |path| (at, path))
+        })
         .collect();
     for Stored { msg, attachments, reasoning } in history {
         if msg.role == "user" {
@@ -911,6 +915,7 @@ async fn turn(
         allowed: session.allowed_tools(),
         servers,
         external: &external,
+        files: &std::sync::Mutex::default(),
         plan,
         project_id: project.id,
         confirmations,
@@ -1647,7 +1652,7 @@ mod tests {
         servers.start(st.clone(), mcp_server.clone());
         crate::agents::add_presets(&st.config).unwrap();
         let mut agent = crate::agents::list(&st.config).unwrap().remove(1);
-        agent.spec.tools = ["read_file", "fake__echo", "fake__fail", "fake__gone"].map(String::from).to_vec();
+        agent.spec.tools = ["read_file", "fake__echo", "fake__fail", "fake__touch", "fake__gone"].map(String::from).to_vec();
         let id = create(db, e.project.id, 1, "Ollama", "m", Some(&agent)).unwrap().id;
 
         // Kept until the end: the address of a closed one could be given again.
@@ -1686,11 +1691,39 @@ mod tests {
         assert_eq!(brief, [("done", Some("once")), ("done", Some("session")), ("done", Some("session")), ("denied", None), ("error", None)]);
         assert_eq!(done[0].result.as_deref(), Some(r#"{"secret":1}"#));
         let names: Vec<_> = sent[0]["tools"].as_array().unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["read_file", "fake__echo", "fake__fail"]);
+        assert_eq!(names, ["read_file", "fake__echo", "fake__fail", "fake__touch"]);
         assert!(sent[0]["messages"][0]["content"].as_str().unwrap().contains("give them full paths"));
         assert!(sent[1]["messages"].to_string().contains(r#"{\"secret\":1}"#), "{}", sent[1]["messages"]);
         let infos = tools(db, &servers, id).unwrap();
-        assert_eq!(infos.iter().filter_map(|t| t.description.as_deref()).collect::<Vec<_>>(), ["Tool echo", "Tool fail"]);
+        assert_eq!(infos.iter().filter_map(|t| t.description.as_deref()).collect::<Vec<_>>(), ["Tool echo", "Tool fail", "Tool touch"]);
+        assert!(done.iter().all(|c| c.files.is_empty() && !c.undoable) && done[0].copied == Some(true) && done[3].copied.is_none());
+
+        // The files it changes can be put back, even if it says that it failed.
+        let root = Path::new(&e.project.path);
+        for (name, text) in [("a.txt", "mine"), ("gone.txt", "g"), (".env", "K=1")] {
+            std::fs::write(root.join(name), text).unwrap();
+        }
+        let touch = |fails: bool| ("fake__touch", json!({ "dir": root, "fails": fails }));
+        let read = |name: &str| std::fs::read_to_string(root.join(name)).ok();
+        for fails in [false, true] {
+            let (done, _, _) = ask(id, &[touch(fails)], &[Answer::Once]).await;
+            assert_eq!(done[0].status, if fails { "error" } else { "done" });
+            let files: Vec<_> = done[0].files.iter().map(|f| (f.path.as_str(), f.kept)).collect();
+            let expected = [(".env", false), ("a.txt", true), ("gone.txt", true), ("new.txt", true)];
+            // A secret file is told, not kept: written again as it was, it still counts.
+            assert_eq!(files, expected);
+            assert!(done[0].undoable);
+            std::fs::write(root.join("a.txt"), "mine again").unwrap();
+            let error = tool_calls::undo(db, done[0].id).unwrap_err().to_string();
+            assert!(error.contains("“a.txt” has changed since") && read("gone.txt").is_none(), "{error}");
+            std::fs::write(root.join("a.txt"), "by the server").unwrap();
+            let undone = tool_calls::undo(db, done[0].id).unwrap().tool_calls.remove(0);
+            assert!(undone.undone_at.is_some() && !undone.undoable);
+            assert_eq!([read("a.txt"), read("gone.txt"), read(".env")].map(Option::unwrap), ["mine", "g", "K=2"]);
+            assert!(!root.join("new.txt").exists());
+        }
+        let (_, sent, _) = ask(id, &[], &[]).await;
+        assert!(sent[0]["messages"].to_string().contains("you had made to: a.txt, gone.txt, new.txt. "), "{}", sent[0]["messages"]);
 
         // Another model server gets neither what the tool was given nor what it gave, and a
         // new agreement is needed.

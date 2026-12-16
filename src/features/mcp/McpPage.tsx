@@ -95,7 +95,8 @@ function ServerForm({ initial, onSaved, onCancel }: { initial: McpInput; onSaved
                 key={String(r)}
                 type="button"
                 size="sm"
-                variant={r === remote ? "secondary" : "ghost"}
+                variant="ghost"
+                className={cn(r === remote && "bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary")}
                 aria-pressed={r === remote}
                 onClick={() => setForm({ ...form, url: r ? "" : null, env: [] })}
               >
@@ -303,8 +304,8 @@ function ServerDetail({ server, onDeleted }: { server: McpServer; onDeleted(): v
                 {visibleText(tool.original)}
                 {!tool.usable && <StatusPill tone="warn" label={t("mcp.unusable")} title={t("mcp.unusableHint")} />}
               </span>
-              <span className="line-clamp-3 text-xs text-muted-foreground select-text" title={visibleText(tool.description)}>
-                {visibleText(tool.description)}
+              <span className="line-clamp-3 text-xs text-muted-foreground select-text" title={visibleLines(tool.description)}>
+                {visibleText(tool.description.replace(/\s+/g, " "))}
               </span>
             </li>
           ))}

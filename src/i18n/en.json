@@ -575,9 +575,15 @@
     "empty": "Empty session. The model receives the project instructions (Context tab), then your messages and the attached files."
   },
   "tools": {
+    "files_one": "{{count}} file changed",
+    "files_other": "{{count}} files changed",
+    "filesTitle": "Files of the project that changed during the call",
+    "fileNotKept": "cannot be put back",
+    "notCopied": "The project has too many files: they were not copied before the call, and what it changed cannot be undone here.",
+    "fileKind": {"created": "created", "changed": "changed", "deleted": "deleted"},
     "externalQuestion": "Call [[tool]] of the MCP server [[server]]?",
     "externalConsequenceRemote": "The server is at {{address}}: it receives the arguments below. Kryn does not know what this tool really does and cannot undo it. What it answers is sent to {{destination}} and stays in the history and the exports of the session.",
-    "externalConsequence": "Kryn does not know what this tool really does: it runs with your own rights and can act outside the project, without undo. What it answers is sent to {{destination}} and stays in the history and the exports of the session.",
+    "externalConsequence": "Kryn does not know what this tool really does: it runs with your own rights and can act outside the project. Only the files of the project can be put back afterwards. What it answers is sent to {{destination}} and stays in the history and the exports of the session.",
     "allowExternalSession": "Allow this tool for the session",
     "allowExternalSessionHint": "This tool will no longer be asked about in this session, whatever its arguments.",
     "externalInterrupted": "Kryn was closed during the call: the server may have done a part of the work.",
@@ -647,6 +653,9 @@
     "noFinalNewline": "no final newline"
   },
   "undo": {
+    "buttonFiles": "Put these files back",
+    "titleFiles": "Put these files back?",
+    "textFiles": "They go back to what they were just before the call, also if something else than the server changed them meanwhile. Nothing is done if one of them has changed since. What the server did elsewhere stays. The model is told at your next message.",
     "button": "Undo this change",
     "keep": "Keep it",
     "title": "Undo this change?",

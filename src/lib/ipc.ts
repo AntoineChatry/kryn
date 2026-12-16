@@ -366,6 +366,10 @@ export interface ToolCall {
   /** This change was written, or may have been, and its versions are kept. */
   undoable: boolean;
   undoneAt: string | null;
+  /** Files of the project that changed during a call to an MCP server, by it or not. */
+  files: { path: string; kind: "created" | "changed" | "deleted"; /** It can be put back. */ kept: boolean }[];
+  /** `false`: the project has too many files, they were not copied before the call. */
+  copied: boolean | null;
 }
 
 export interface ToolInfo {

@@ -83,21 +83,7 @@ impl SearchCode {
     pub fn execute(&self, stop: &CancellationToken) -> Result<String> {
         // Always walk from the root, down to the requested path, so that the .gitignore
         // of the project applies. Those above the project do not.
-        let start = self.start.abs.clone();
-        let walk = WalkBuilder::new(&self.root)
-            .hidden(false)
-            .parents(false)
-            .require_git(false)
-            .follow_links(false)
-            .sort_by_file_name(|a, b| a.cmp(b))
-            .filter_entry(move |e| {
-                // Down to the requested path, then everything below.
-                start.starts_with(e.path())
-                    || (e.path().starts_with(&start)
-                        && e.file_name() != ".git"
-                        && !PACKAGES.iter().any(|p| e.file_name() == *p))
-            })
-            .build();
+        let walk = walk(&self.root, self.start.abs.clone());
 
         let began = Instant::now();
         let mut matches = Vec::new();
@@ -185,6 +171,24 @@ fn excerpt(line: &str, match_start: usize) -> String {
     let skip = line[..match_start].chars().count().saturating_sub(MAX_LINE / 4);
     let part: String = line.chars().skip(skip).take(MAX_LINE).collect();
     format!("…{part}…")
+}
+
+/// Files of the project under `start`, without those that Git ignores nor the packages.
+pub(super) fn walk(root: &Path, start: PathBuf) -> ignore::Walk {
+    WalkBuilder::new(root)
+        .hidden(false)
+        .parents(false)
+        .require_git(false)
+        .follow_links(false)
+        .sort_by_file_name(|a, b| a.cmp(b))
+        .filter_entry(move |e| {
+            // Down to the requested path, then everything below.
+            start.starts_with(e.path())
+                || (e.path().starts_with(&start)
+                    && e.file_name() != ".git"
+                    && !PACKAGES.iter().any(|p| e.file_name() == *p))
+        })
+        .build()
 }
 
 #[cfg(test)]

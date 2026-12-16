@@ -16,7 +16,7 @@ import { visibleText } from "@/lib/tool-calls";
 import { useProjects } from "@/stores/projects";
 import { useSessions } from "@/stores/sessions";
 
-/** Puts back the file as it was before an accepted change. */
+/** Puts back the file as it was before an accepted change, or those that an MCP server changed. */
 export function UndoChange({ call, session }: { call: ToolCall; session: Session }) {
   // Only the sessions that work in the same folder.
   const running = useSessions((s) =>
@@ -26,6 +26,8 @@ export function UndoChange({ call, session }: { call: ToolCall; session: Session
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (!call.undoable) return null;
+  const many = call.files.length > 0;
+  const paths = many ? call.files.filter((f) => f.kept).map((f) => f.path) : [call.target ?? ""];
 
   const undo = async () => {
     setBusy(true);
@@ -55,23 +57,26 @@ export function UndoChange({ call, session }: { call: ToolCall; session: Session
           setOpen(true);
         }}
       >
-        <Undo2 /> {t("undo.button")}
+        <Undo2 /> {t(many ? "undo.buttonFiles" : "undo.button")}
       </Button>
       <AlertDialog open={open} onOpenChange={setOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{t("undo.title")}</AlertDialogTitle>
+            <AlertDialogTitle>{t(many ? "undo.titleFiles" : "undo.title")}</AlertDialogTitle>
             <AlertDialogDescription>
-              <span className="font-mono break-all">{visibleText(call.target ?? "")}</span>
-              <br />
-              {t("undo.text")}
+              <span className="block max-h-48 overflow-auto font-mono break-all">
+                {paths.map((p) => (
+                  <span key={p} className="block">{visibleText(p)}</span>
+                ))}
+              </span>
+              {t(many ? "undo.textFiles" : "undo.text")}
             </AlertDialogDescription>
           </AlertDialogHeader>
           {error && <p className="text-xs text-destructive">{error}</p>}
           <AlertDialogFooter>
             <AlertDialogCancel>{t("undo.keep")}</AlertDialogCancel>
             <Button variant="destructive" disabled={busy} onClick={undo}>
-              {t("undo.button")}
+              {t(many ? "undo.buttonFiles" : "undo.button")}
             </Button>
           </AlertDialogFooter>
         </AlertDialogContent>

@@ -37,6 +37,8 @@ pub enum ChatMessage {
     Assistant {
         content: String,
         tool_calls: Vec<ToolCall>,
+        /// Text of the reasoning, for a server that wants it back.
+        reasoning: Option<String>,
         /// `ChatOutcome::reasoning_details` of this answer, given back unchanged.
         reasoning_details: Vec<Value>,
     },
@@ -49,10 +51,13 @@ impl ChatMessage {
         match self {
             Self::System(c) => json!({ "role": "system", "content": c }),
             Self::User(c) => json!({ "role": "user", "content": c }),
-            Self::Assistant { content, tool_calls, reasoning_details } => {
+            Self::Assistant { content, tool_calls, reasoning, reasoning_details } => {
                 let mut m = json!({ "role": "assistant", "content": content });
                 if !tool_calls.is_empty() {
                     m["tool_calls"] = tool_calls.iter().map(|c| c.to_json(kind)).collect();
+                }
+                if let Some(r) = reasoning {
+                    m["reasoning_content"] = r.as_str().into();
                 }
                 if !reasoning_details.is_empty() {
                     m["reasoning_details"] = reasoning_details.clone().into();
@@ -409,8 +414,7 @@ fn parse_sse_line(line: &str) -> Result<Vec<Event>> {
 /// Other providers cache by themselves, but Claude models only when asked. Only sent to
 /// OpenRouter, whose documentation describes it: another server could refuse the field.
 fn asks_for_cache(base_url: &str, model: &str) -> bool {
-    let openrouter = reqwest::Url::parse(base_url).is_ok_and(|u| u.host_str() == Some("openrouter.ai"));
-    openrouter && model.trim_start_matches('~').starts_with("anthropic/")
+    super::has_host(base_url, "openrouter.ai") && model.trim_start_matches('~').starts_with("anthropic/")
 }
 
 fn request(client: &reqwest::Client, ep: &Endpoint, req: &ChatRequest) -> (String, reqwest::RequestBuilder) {
@@ -749,7 +753,7 @@ mod tests {
         let ok = ToolCall { id: Some("1".into()), name: "t".into(), arguments: json!({"a": 1}) };
         let req = ChatRequest {
             messages: vec![
-                ChatMessage::Assistant { content: String::new(), tool_calls: vec![ok, bad], reasoning_details: vec![] },
+                ChatMessage::Assistant { content: String::new(), tool_calls: vec![ok, bad], reasoning: None, reasoning_details: vec![] },
                 ChatMessage::Tool { id: Some("1".into()), name: "t".into(), content: "r".into() },
             ],
             tools: vec![json!({"type": "function"})],

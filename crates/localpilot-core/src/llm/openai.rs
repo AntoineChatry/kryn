@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use serde::Deserialize;
 
 use super::http::get_json;
-use super::{Endpoint, LoadedModel, ModelInfo, ModelKind};
+use super::{is_deepseek, Endpoint, LoadedModel, ModelInfo, ModelKind};
 use crate::error::Result;
 
 #[derive(Deserialize)]
@@ -25,16 +25,18 @@ struct OaModel {
 }
 
 /// What OpenRouter (`supported_parameters`, `architecture`) and DeepInfra (`metadata`)
-/// say of a model (shapes read on the real servers, 2026-12-15).
+/// say of a model (shapes read on the real servers, 2026-12-15), and DeepSeek
+/// (`context_window`, `input_modalities`: its documentation, 2026-12-16).
 fn describe(info: &mut ModelInfo, v: &serde_json::Value) {
     let list = |p: &str| v.pointer(p).and_then(|l| l.as_array());
     let has = |l: &Vec<serde_json::Value>, name: &str| l.iter().any(|x| x.as_str() == Some(name));
     info.display_name = v.get("name").and_then(|n| n.as_str()).map(str::to_owned);
     info.context_length =
-        ["/context_length", "/metadata/context_length"].iter().find_map(|p| v.pointer(p)?.as_u64());
+        ["/context_length", "/metadata/context_length", "/context_window"].iter().find_map(|p| v.pointer(p)?.as_u64());
     info.supports_tools = list("/supported_parameters").map(|l| has(l, "tools"));
-    info.supports_vision = list("/architecture/input_modalities").map(|l| has(l, "image"));
-    if let Some(l) = list("/architecture/output_modalities") {
+    let modalities = |side: &str| list(&format!("/architecture/{side}")).or_else(|| list(&format!("/{side}")));
+    info.supports_vision = modalities("input_modalities").map(|l| has(l, "image"));
+    if let Some(l) = modalities("output_modalities") {
         info.kind = if has(l, "text") { ModelKind::Chat } else { ModelKind::Other };
     }
     if let Some(tags) = list("/metadata/tags").filter(|t| !t.is_empty()) {
@@ -160,6 +162,9 @@ pub async fn list_models(client: &reqwest::Client, ep: &Endpoint) -> Result<Vec<
                 note: None,
             };
             describe(&mut info, &o.extra);
+            if is_deepseek(&ep.base_url) {
+                info.supports_tools = Some(true);
+            }
             if let Some(x) = extra.get(&info.id) {
                 enrich(&mut info, x);
             }
@@ -186,9 +191,13 @@ pub async fn loaded_models(client: &reqwest::Client, ep: &Endpoint) -> Result<Op
     }))
 }
 
-/// Said by LM Studio and OpenRouter; other servers give `None`. An error means that the
+/// Said by LM Studio and OpenRouter, and by the documentation of DeepSeek for all its
+/// models; other servers give `None`. An error means that the
 /// server could not be asked, not that it says nothing.
 pub async fn supports_tools(client: &reqwest::Client, ep: &Endpoint, model: &str) -> Result<Option<bool>> {
+    if is_deepseek(&ep.base_url) {
+        return Ok(Some(true));
+    }
     if let Some(models) = lmstudio(client, ep).await {
         let caps = models.into_iter().find(|m| m.key == model).and_then(|m| m.capabilities);
         return Ok(caps.and_then(|c| capability(&c, "tool_use", "trained_for_tool_use")));
@@ -276,7 +285,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn openrouter_and_deepinfra_describe_their_models() {
+    async fn remote_providers_describe_their_models() {
         let server = MockServer::start().await;
         // Entries of the real public lists, trimmed.
         Mock::given(method("GET")).and(path("/v1/models"))
@@ -290,6 +299,8 @@ mod tests {
                 {"id": "BAAI/bge-m3-multi", "object": "model", "metadata": {"context_length": 512, "tags": ["embed"]}},
                 {"id": "MiMo-tts", "metadata": {"context_length": null, "tags": ["tts"]}},
                 {"id": "Kimi", "metadata": {"context_length": 262144, "tags": ["chat", "vlm", "vision"]}},
+                {"id": "deepseek-flash", "object": "model", "name": "DeepSeek-V4.1-Flash", "context_window": 1048576,
+                 "input_modalities": ["text", "image"], "output_modalities": ["text"]},
                 {"id": "new-kind", "metadata": {"tags": ["reasoning"]}},
                 {"id": "odd", "name": 3, "context_length": "big", "supported_parameters": "tools", "metadata": null}
             ]})))
@@ -303,6 +314,7 @@ mod tests {
             (ModelKind::Embedding, Some(512), None, Some(false)),
             (ModelKind::Other, None, None, Some(false)),
             (ModelKind::Chat, Some(262144), None, Some(true)),
+            (ModelKind::Chat, Some(1048576), None, Some(true)),
             (ModelKind::Unknown, None, None, Some(false)),
             (ModelKind::Unknown, None, None, None),
         ]);

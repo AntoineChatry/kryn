@@ -47,6 +47,7 @@ const PRESETS: { label: string | null; input: Omit<ProviderInput, "id" | "enable
   { label: "Ollama", input: { kind: "ollama", name: "Ollama", baseUrl: "http://127.0.0.1:11434" } },
   { label: "LM Studio", input: { kind: "openai", name: "LM Studio", baseUrl: "http://127.0.0.1:1234/v1" } },
   { label: "OpenRouter", input: { kind: "openai", name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1" } },
+  { label: "DeepSeek", input: { kind: "openai", name: "DeepSeek", baseUrl: "https://api.deepseek.com" } },
   { label: "DeepInfra", input: { kind: "openai", name: "DeepInfra", baseUrl: "https://api.deepinfra.com/v1/openai" } },
   { label: "Refuseless", input: { kind: "openai", name: "Refuseless", baseUrl: "https://api.refuseless.com/v1" } },
   { label: null, input: { kind: "openai", name: "", baseUrl: "" } },

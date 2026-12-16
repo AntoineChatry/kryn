@@ -189,11 +189,12 @@ pub(crate) struct Stored {
     reasoning: Option<ReasoningDetails>,
 }
 
-/// Opaque reasoning blocks. They may quote what the model read, secrets included: only
-/// given back to the server and model they come from.
+/// Where the reasoning of an answer comes from. It may quote what the model read, secrets
+/// included: only given back to the same server.
 #[derive(Serialize, Deserialize)]
 struct ReasoningDetails {
     destination: String,
+    /// Opaque blocks (OpenRouter), also only given back to the same model.
     items: Vec<serde_json::Value>,
 }
 
@@ -563,12 +564,18 @@ fn build_context(
                     c.result_for_model(destination)
                 ));
             }
-            out.push(ChatMessage::Assistant { content: content.trim_start().to_owned(), tool_calls: vec![], reasoning_details: vec![] });
+            out.push(ChatMessage::Assistant { content: content.trim_start().to_owned(), tool_calls: vec![], reasoning: None, reasoning_details: vec![] });
             continue;
         }
         out.push(ChatMessage::Assistant {
             content: msg.content.clone(),
             tool_calls: msg.tool_calls.iter().map(|c| c.request(destination)).collect(),
+            // DeepSeek refuses a request with tools if the reasoning of a past answer is
+            // missing. That of another server is not sent: the field is then empty.
+            reasoning: llm::is_deepseek(destination).then(|| {
+                let same = reasoning.as_ref().is_some_and(|r| r.destination == destination);
+                msg.reasoning.clone().filter(|_| same).unwrap_or_default()
+            }),
             reasoning_details: reasoning
                 .as_ref()
                 .filter(|r| r.destination == destination && msg.model.as_deref() == Some(model))
@@ -873,9 +880,10 @@ async fn stream_answer(
     let (msg_status, session_status, error, metrics) = match result {
         Ok(out) => {
             calls = out.tool_calls;
-            // Without a call, the next request does not need them.
-            if !calls.is_empty() && !out.reasoning_details.is_empty() {
-                let r = ReasoningDetails { destination: ep.base_url.clone(), items: out.reasoning_details };
+            // Without a call, the next request does not need the blocks.
+            let items = if calls.is_empty() { vec![] } else { out.reasoning_details };
+            if !items.is_empty() || !reasoning_all.is_empty() {
+                let r = ReasoningDetails { destination: ep.base_url.clone(), items };
                 reasoning_details = Some(serde_json::to_string(&r)?);
             }
             let u = out.usage;
@@ -1051,7 +1059,7 @@ mod tests {
             [
                 ChatMessage::User(file.into()),
                 ChatMessage::User("q2".into()),
-                ChatMessage::Assistant { content: "partial".into(), tool_calls: vec![], reasoning_details: vec![] },
+                ChatMessage::Assistant { content: "partial".into(), tool_calls: vec![], reasoning: None, reasoning_details: vec![] },
                 ChatMessage::User("q3".into()),
             ]
         );
@@ -1489,6 +1497,80 @@ mod tests {
         let calls = messages(&e.st.data, id).unwrap().into_iter().skip(before).flat_map(|m| m.tool_calls).collect();
         let last = seen.lock().unwrap().last().unwrap().clone();
         (calls, last)
+    }
+
+    /// DeepSeek refuses a request with tools if an answer lacks its reasoning.
+    #[tokio::test]
+    async fn deepseek_gets_its_reasoning_back() {
+        let e = env();
+        std::fs::write(Path::new(&e.project.path).join("a.txt"), "hello").unwrap();
+        let server = MockServer::start().await;
+        let seen = Seen::default();
+        let seen2 = seen.clone();
+        Mock::given(method("POST")).and(path("/chat/completions"))
+            .respond_with(move |r: &Request| {
+                let mut seen = seen2.lock().unwrap();
+                let body: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+                let complete = body["messages"].as_array().unwrap().iter()
+                    .all(|m| m["role"] != "assistant" || m["reasoning_content"].is_string());
+                if body.get("tools").is_some() && !complete {
+                    return ResponseTemplate::new(400).set_body_json(json!({"error": {"message": "reasoning_content is missing"}}));
+                }
+                seen.push(body);
+                let n = seen.len();
+                let delta = if n == 1 {
+                    json!({"content": "", "tool_calls": [{"index": 0, "id": "c1", "type": "function",
+                        "function": {"name": "read_file", "arguments": "{\"path\": \"a.txt\"}"}}]})
+                } else {
+                    json!({"content": "ok"})
+                };
+                let chunks = [
+                    json!({"choices": [{"delta": {"role": "assistant", "content": null, "reasoning_content": format!("thought {n}")}}], "usage": null}),
+                    json!({"choices": [{"delta": delta, "finish_reason": "stop"}], "usage": {"prompt_tokens": 7, "completion_tokens": 2,
+                        "prompt_tokens_details": {"cached_tokens": 5}, "prompt_cache_hit_tokens": 5, "prompt_cache_miss_tokens": 2}}),
+                ];
+                let body = chunks.iter().map(|c| format!(": keep-alive\n\ndata: {c}\n\n")).collect::<String>() + "data: [DONE]\n\n";
+                ResponseTemplate::new(200).set_body_raw(body, "text/event-stream")
+            })
+            .mount(&server).await;
+        Mock::given(method("GET")).and(path("/models"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [{"id": "deepseek-flash"}]})))
+            .mount(&server).await;
+        // Its real name, leading to the simulated server.
+        let client = reqwest::Client::builder().no_proxy().resolve("api.deepseek.com", *server.address()).build().unwrap();
+        let deepseek = format!("http://api.deepseek.com:{}", server.address().port());
+        let id = create(&e.st.data, e.project.id, 1, "DeepSeek", "deepseek-flash").unwrap().id;
+        let ask = |base_url: String| {
+            let (e, client) = (&e, &client);
+            async move {
+                let ep = Endpoint { kind: ProviderKind::Openai, base_url, api_key: None };
+                let params = ModelParams::default();
+                run_turn(&e.st.data, client, &ep, &params, &e.project, id, "x", vec![], &Confirmations::default(), &CancellationToken::new(), &|_| {})
+                    .await
+                    .unwrap();
+                messages(&e.st.data, id).unwrap().pop().unwrap()
+            }
+        };
+        let reasonings = |body: &serde_json::Value| -> Vec<serde_json::Value> {
+            let all = body["messages"].as_array().unwrap();
+            all.iter().filter(|m| m["role"] == "assistant").map(|m| m["reasoning_content"].clone()).collect()
+        };
+
+        // Tools are offered without a setting, and the turn goes on after a call.
+        let last = ask(deepseek.clone()).await;
+        assert_eq!((last.content.as_str(), last.metrics.unwrap().cached_tokens), ("ok", Some(5)));
+        // Also given back for an answer without a call.
+        ask(deepseek.clone()).await;
+        let sent = seen.lock().unwrap().clone();
+        assert_eq!(reasonings(&sent[1]), ["thought 1"]);
+        assert_eq!(reasonings(&sent[2]), ["thought 1", "thought 2"]);
+
+        // Another server does not get them, and its own does not go to DeepSeek.
+        ask(server.uri()).await;
+        ask(deepseek).await;
+        let sent = seen.lock().unwrap().clone();
+        assert!(!sent[3].to_string().contains("thought"), "{}", sent[3]);
+        assert_eq!(reasonings(&sent[4]), ["thought 1", "thought 2", "thought 3", ""]);
     }
 
     /// Server like OpenRouter: declares tools in `/models`, gives reasoning blocks.

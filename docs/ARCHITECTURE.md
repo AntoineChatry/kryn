@@ -245,6 +245,8 @@ Eight tools. The two Git ones are only declared if the project is in a repositor
 
 ### Reasoning and tool calls
 
+DeepSeek refuses (HTTP 400) a request with tools if the `reasoning_content` of a past answer is missing. The displayed reasoning is therefore sent back to `api.deepseek.com`, in each request with tools, only if it comes from this same server. Its documentation says that all its models can use tools: they are offered without a setting.
+
 OpenRouter asks to give back the `reasoning_details` blocks with the tool call they produced (signatures, encrypted data). They are kept as is in `messages.reasoning_details`, with the address of the server, and only sent back to that server and model: they may quote a secret that was read.
 
 ### File changes
@@ -316,7 +318,7 @@ OpenRouter asks to give back the `reasoning_details` blocks with the tool call t
 
 Frontend tests (vitest, 45): calls sent in order, one at a time; keys typed while a terminal starts; commands shown with their arguments clearly separated, exit code; translations (see "Languages"); summary of tool arguments; parameter form (empty fields, decimal comma, integers, `num_ctx` for Ollama only, round trip); durations; settings cache (loading by prefix, grouped writes, immediate sending, deletion of a pending write, errors reported); event labels, relative time, git summary, sizes and contexts; application of deltas (UTF-16 positions, gap detected, input not modified).
 
-Core tests (168):
+Core tests (169):
 - migrations: empty database, idempotence and increment, rollback of a failure, refusal of a future version;
 - opening: two separate files, pragmas, reopening; settings and events;
 - projects: adding, duplicate (case ignored), missing folder or file refused, order, removal without touching the disk, journal;
@@ -364,7 +366,8 @@ Each step is also checked **in the running application**, driven with real keybo
 - What the model writes in a secret file stays in the arguments of the call, so in `data.db` and the exports.
 - OpenRouter, DeepInfra and Refuseless were never tried with a real key: only the public model lists of OpenRouter and DeepInfra were read, conversations were tried on simulated servers. Without a key, `/models` of Refuseless answers with a Cloudflare check.
 - With a remote provider, everything the agent reads in the project is sent to it (secret files still need an agreement).
-- `reasoning_content` is not sent back to servers that do not use `reasoning_details`: a reasoning model that requires it would refuse to go on after a tool call.
+- `reasoning_content` is only sent back to DeepSeek itself: a reasoning model that requires it on another server, without `reasoning_details`, would refuse to go on after a tool call.
+- DeepSeek: never tried with a real key. In a session started with another server, past answers are sent with an empty reasoning, which its documentation does not mention. Its thinking mode cannot be turned off nor its effort chosen, and it ignores the temperature in this mode.
 - The model list of OpenRouter (900 KB) is read again at each message in automatic mode. The "online" state of a remote provider may be 10 minutes old.
 - Secrets are only recognised by file name: a key written in an ordinary code file is read, and found by the search, without a question. Configuration files that are often ordinary (`appsettings.json`, `application.properties`, `database.yml`…) are not protected. A secret read with agreement stays in clear in `data.db` and the exports. If the model quotes it in an answer, that answer is sent to any server chosen next in the session.
 - A hard link to a secret file is not recognised. A command you allow could create one.

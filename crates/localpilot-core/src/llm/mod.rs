@@ -150,6 +150,15 @@ pub async fn supports_tools(client: &reqwest::Client, ep: &Endpoint, model: &str
     }
 }
 
+pub(crate) fn has_host(base_url: &str, host: &str) -> bool {
+    reqwest::Url::parse(base_url).is_ok_and(|u| u.host_str() == Some(host))
+}
+
+/// DeepSeek itself, not a server that offers its models: it has its own rules.
+pub(crate) fn is_deepseek(base_url: &str) -> bool {
+    has_host(base_url, "api.deepseek.com")
+}
+
 /// Whether the server is on this computer or the local network, judging by its address.
 pub fn is_local(base_url: &str) -> bool {
     let Ok(url) = reqwest::Url::parse(base_url) else { return false };

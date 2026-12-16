@@ -19,7 +19,7 @@ Open source, local-first desktop application to run and orchestrate AI agents
 >   confirmation. The agent can look at the changes and propose a commit, always confirmed by you;
 > - interface in English and French.
 >
-> OpenRouter, DeepInfra and Refuseless can be set up with your own API key (not tried with a real key yet).
+> OpenRouter, DeepSeek, DeepInfra and Refuseless can be set up with your own API key (not tried with a real key yet).
 > See [docs/DESIGN.md](docs/DESIGN.md) for the design and
 > [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for what is really implemented.
 

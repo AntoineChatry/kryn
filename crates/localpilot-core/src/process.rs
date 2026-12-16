@@ -458,9 +458,11 @@ mod tests {
         #[test]
         fn time_limit_and_stop_end_everything() {
             let script = format!("{CHILD} Start-Sleep 60");
-            let o = ps(&script, 4, &CancellationToken::new(), &|_| {});
+            // Enough for PowerShell to start on a busy computer.
+            let o = ps(&script, 10, &CancellationToken::new(), &|_| {});
             assert_eq!(o.end, End::TimedOut);
-            assert!(o.duration < Duration::from_secs(8) && !alive(o.output.trim()), "{o:?}");
+            assert!(!o.output.trim().is_empty(), "the child was not started in time: {o:?}");
+            assert!(o.duration < Duration::from_secs(14) && !alive(o.output.trim()), "{o:?}");
 
             let stop = CancellationToken::new();
             let seen = Mutex::new(String::new());

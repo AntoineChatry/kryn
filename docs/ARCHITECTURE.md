@@ -344,7 +344,7 @@ OpenRouter asks to give back the `reasoning_details` blocks with the tool call t
 
 `npm run check` = TypeScript check + `vitest run` + `cargo clippy -D warnings` + `cargo test`.
 
-Frontend tests (vitest, 45): calls sent in order, one at a time; keys typed while a terminal starts; commands shown with their arguments clearly separated, exit code; translations (see "Languages"); summary of tool arguments; parameter form (empty fields, decimal comma, integers, `num_ctx` for Ollama only, round trip); durations; settings cache (loading by prefix, grouped writes, immediate sending, deletion of a pending write, errors reported); event labels, relative time, git summary, sizes and contexts; application of deltas (UTF-16 positions, gap detected, input not modified).
+Frontend tests (vitest, 53): calls sent in order, one at a time; keys typed while a terminal starts; commands shown with their arguments clearly separated, exit code; translations (see "Languages"); summary of tool arguments; parameter form (empty fields, decimal comma, integers, `num_ctx` for Ollama only, round trip); durations; settings cache (loading by prefix, grouped writes, immediate sending, deletion of a pending write, errors reported); event labels, relative time, git summary, sizes and contexts; application of deltas (UTF-16 positions, gap detected, input not modified).
 
 Core tests (184):
 - migrations: empty database, idempotence and increment, rollback of a failure, refusal of a future version;
@@ -381,7 +381,7 @@ Each step is also checked **in the running application**, driven with real keybo
 - The output of a command in progress is not stored: it is lost if LocalPilot stops suddenly. Programs that write neither UTF-8 nor the OEM code page show wrong accents.
 - Secret variables are recognised by usual names and forms only. A tool that needs one of them fails.
 - Dark theme only. Shortcuts cannot be configured yet.
-- Interface in English and French. Tool results and exports are in English; errors stored by earlier versions stay in French. An error already displayed keeps its language until the next refresh.
+- Interface in English, French, Spanish and Brazilian Portuguese (the last two not read by a native speaker yet). Tool results and exports are in English; errors stored by earlier versions stay in French. An error already displayed keeps its language until the next refresh.
 - Partial clones (`--filter`): old changes whose content was not downloaded are not shown, since reading never contacts a server.
 - Git: no push, pull, merge, partial commit, staging area in the interface. Terminals open in the project folder, not in the copy of a session. `git clean -ffdx` in the project deletes the copies. A file changed on the disk between the display of its diff and your own commit is committed as it is then (the commits of the agent check it). Stopping LocalPilot during a commit may leave `.git/index.lock`.
 - The git state is computed on demand (opening of the page, of the project, refresh button): the disk is not watched. On a very large repository, `git status` may exceed 10 s: the state is then `unavailable`.

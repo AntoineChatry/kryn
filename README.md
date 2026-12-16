@@ -21,7 +21,7 @@ Open source, local-first desktop application to run and orchestrate AI agents
 >   your own, each with its instructions, the tools it may use and, if you want, its model;
 > - a session can work in its own copy of the project (Git worktree, its own branch). Only there, the
 >   Autonomous level lets it change files without asking; commands still ask, except those you allowed;
-> - interface in English and French.
+> - interface in English, French, Spanish and Brazilian Portuguese.
 >
 > OpenRouter, DeepSeek, DeepInfra and Refuseless can be set up with your own API key (not tried with a real key yet).
 > See [docs/DESIGN.md](docs/DESIGN.md) for the design and

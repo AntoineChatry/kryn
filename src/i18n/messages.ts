@@ -2,9 +2,11 @@
 // shown in the interface are recognised and translated here; the others stay in English.
 // To translate them: copy fr.messages.json, its keys are the texts of the Rust sources.
 import i18next from "i18next";
+import es from "./es.messages.json";
 import fr from "./fr.messages.json";
+import pt from "./pt.messages.json";
 
-export const MESSAGES: Record<string, Record<string, string>> = { fr };
+export const MESSAGES: Record<string, Record<string, string>> = { fr, es, pt };
 
 const VARIABLE = /\{\w*\}/g;
 

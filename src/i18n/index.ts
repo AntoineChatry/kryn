@@ -2,11 +2,15 @@
 // i18n.test.ts checks that every file has the same texts and variables.
 import i18next, { t } from "i18next";
 import en from "./en.json";
+import es from "./es.json";
 import fr from "./fr.json";
+import pt from "./pt.json";
 
 export const LANGUAGES = {
   en: { name: "English", texts: en },
   fr: { name: "Français", texts: fr },
+  es: { name: "Español", texts: es },
+  pt: { name: "Português", texts: pt },
 };
 export type Language = keyof typeof LANGUAGES;
 

@@ -233,7 +233,7 @@
     "deleteTextWithKey": "La configuration est supprimée de LocalPilot, ainsi que sa clé API dans le Gestionnaire d'identification Windows. Le serveur et ses modèles ne sont pas touchés."
   },
   "models": {
-    "providerDisabled": "Fournisseur désactivé : ses modèles ne sont demandés que si vous cliquez sur « Tester ».",
+    "providerDisabled": "Fournisseur désactivé : ses modèles ne sont demandés que si vous cliquez sur « Tester la connexion ».",
     "title": "Modèles",
     "loading": "Chargement des modèles…",
     "none": "Le serveur ne déclare aucun modèle.",

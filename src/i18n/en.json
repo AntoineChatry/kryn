@@ -233,7 +233,7 @@
     "deleteTextWithKey": "The configuration is deleted from LocalPilot, and its API key from the Windows Credential Manager. The server and its models are not affected."
   },
   "models": {
-    "providerDisabled": "Provider turned off: its models are only requested if you click “Test”.",
+    "providerDisabled": "Provider turned off: its models are only requested if you click “Test the connection”.",
     "title": "Models",
     "loading": "Loading the models…",
     "none": "The server declares no model.",

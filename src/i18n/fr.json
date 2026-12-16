@@ -38,7 +38,7 @@
     "request": "Demande",
     "requestHint": "Que voulez-vous faire ?",
     "ask": "Demander un plan",
-    "modelHint": "Les tâches utilisent le modèle de leur agent, ou celui-ci s'il n'en a pas. Vous pouvez le changer pour chaque tâche. Le modèle doit savoir utiliser des outils.",
+    "modelHint": "Les tâches utilisent le modèle de leur agent, ou de son type de tâche, ou sinon celui-ci. Vous pouvez le changer pour chaque tâche. Le modèle doit savoir utiliser des outils.",
     "notCommitted_one": "{{count}} modification du projet n'est pas commitée : les tâches ne la verront pas.",
     "notCommitted_other": "{{count}} modifications du projet ne sont pas commitées : les tâches ne les verront pas.",
     "title": "Titre",
@@ -441,6 +441,21 @@
     "loadingGroup": "{{name}} (chargement…)",
     "loaded": "● chargé"
   },
+  "routing": {
+    "title": "Modèles par type de tâche",
+    "intro": "Le type d'une tâche est le rôle de l'agent qui la fait. Par exemple : un modèle de raisonnement pour la planification, un autre pour le code.",
+    "order": "Pour une nouvelle session ou les tâches d'un plan, Kryn propose le modèle de l'agent, sinon celui de son type de tâche, sinon le modèle par défaut. Vous pouvez toujours en choisir un autre. Une session ne change jamais de modèle toute seule.",
+    "none": "modèle habituel",
+    "clear": "Revenir au modèle habituel",
+    "own": "Ne s'applique pas à : {{names}} (modèle attitré)",
+    "source": {
+      "picked": "Modèle choisi ici.",
+      "agent": "Modèle de cet agent.",
+      "role": "Modèle du type de tâche « {{role}} » (écran Agents).",
+      "default": "Modèle par défaut.",
+      "last": "Dernier modèle utilisé."
+    }
+  },
   "agents": {
     "external": "Outils MCP",
     "externalCount": "{{count}} sur {{total}} choisis",
@@ -459,7 +474,7 @@
     "instructionsHint": "Données au modèle au début de chaque requête, en plus de celles de Kryn et du projet.",
     "model": "Modèle",
     "noModel": "Pas de modèle attitré",
-    "modelHint": "Facultatif : proposé à la création d'une session, où vous pouvez en choisir un autre.",
+    "modelHint": "Facultatif. Sans lui, ses sessions se voient proposer le modèle de son type de tâche, ou celui par défaut. Vous pouvez en choisir un autre à leur création.",
     "tools": "Outils autorisés",
     "level": "Niveau de permission",
     "levelHint": "Niveau de départ de ses sessions. Il se change dans chaque session.",

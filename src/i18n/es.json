@@ -38,7 +38,7 @@
     "request": "Petición",
     "requestHint": "¿Qué quieres hacer?",
     "ask": "Pedir un plan",
-    "modelHint": "Las tareas usan el modelo de su agente, o este si no tiene ninguno. Puedes cambiarlo en cada tarea. El modelo debe poder usar herramientas.",
+    "modelHint": "Las tareas usan el modelo de su agente, o el de su tipo de tarea, o si no este. Puedes cambiarlo en cada tarea. El modelo debe saber usar herramientas.",
     "notCommitted_one": "{{count}} cambio del proyecto no está en un commit: las tareas no lo verán.",
     "notCommitted_other": "{{count}} cambios del proyecto no están en un commit: las tareas no los verán.",
     "title": "Título",
@@ -441,6 +441,21 @@
     "loadingGroup": "{{name}} (cargando…)",
     "loaded": "● cargado"
   },
+  "routing": {
+    "title": "Modelos por tipo de tarea",
+    "intro": "El tipo de una tarea es el rol del agente que la hace. Por ejemplo: un modelo de razonamiento para la planificación, otro para el código.",
+    "order": "Para una sesión nueva o las tareas de un plan, Kryn propone el modelo del agente, si no el de su tipo de tarea, si no el modelo predeterminado. Siempre puedes elegir otro. Una sesión nunca cambia de modelo por sí sola.",
+    "none": "modelo habitual",
+    "clear": "Volver al modelo habitual",
+    "own": "No se aplica a: {{names}} (modelo propio)",
+    "source": {
+      "picked": "Modelo elegido aquí.",
+      "agent": "Modelo de este agente.",
+      "role": "Modelo del tipo de tarea «{{role}}» (pantalla Agentes).",
+      "default": "Modelo predeterminado.",
+      "last": "Último modelo usado."
+    }
+  },
   "agents": {
     "external": "Herramientas MCP",
     "externalCount": "{{count}} de {{total}} elegidas",
@@ -459,7 +474,7 @@
     "instructionsHint": "Se dan al modelo al inicio de cada solicitud, además de las de Kryn y las del proyecto.",
     "model": "Modelo",
     "noModel": "Sin modelo propio",
-    "modelHint": "Opcional: se propone al crear una sesión, donde puedes elegir otro.",
+    "modelHint": "Opcional. Sin él, a sus sesiones se les propone el modelo de su tipo de tarea, o el predeterminado. Puedes elegir otro al crearlas.",
     "tools": "Herramientas permitidas",
     "level": "Nivel de permiso",
     "levelHint": "Nivel con el que empiezan sus sesiones. Se puede cambiar en cada sesión.",

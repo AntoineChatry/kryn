@@ -1,4 +1,4 @@
-import { Copy, Plus, RotateCcw, Trash2, UsersRound, X } from "lucide-react";
+import { Copy, Plus, RotateCcw, Trash2, UsersRound, Waypoints, X } from "lucide-react";
 import { useState } from "react";
 import { SectionCard } from "@/components/layout/SectionCard";
 import {
@@ -15,12 +15,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ModelPicker } from "@/features/sessions/ModelPicker";
 import { t } from "@/i18n";
+import { agentModel } from "@/lib/agent-model";
 import { errorMessage, ipc, type Agent, type AgentSpec } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
 import { isExternal, visibleLines, visibleText } from "@/lib/tool-calls";
 import { useAgents } from "@/stores/agents";
 import { useMcp } from "@/stores/mcp";
 import { agentDescription, AgentTile, roleColor, ROLES } from "./identity";
+import { RoutingCard } from "./RoutingCard";
 
 const label = "text-muted-foreground";
 const chosen = "bg-primary/12 text-primary hover:bg-primary/18 hover:text-primary";
@@ -49,6 +51,7 @@ function AgentCard({
   unsaved: boolean;
   onSelect(): void;
 }) {
+  const model = agentModel(agent, useAgents((s) => s.routes));
   return (
     <button
       type="button"
@@ -60,7 +63,7 @@ function AgentCard({
       <AgentTile role={agent.role} />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate font-medium">{agent.name}</span>
-        <span className="truncate text-xs text-muted-foreground">{agent.model ?? t("agents.anyModel")}</span>
+        <span className="truncate text-xs text-muted-foreground">{model?.model.model ?? t("agents.anyModel")}</span>
         {unsaved && <span className="text-xs text-warn">{t("agents.unsaved")}</span>}
         <span className="mt-1.5 line-clamp-2 text-xs text-muted-foreground">{agentDescription(agent)}</span>
       </span>
@@ -369,7 +372,7 @@ function AgentForm({
 
 export function AgentsPage() {
   const { agents, edits, edit } = useAgents();
-  const [selected, setSelected] = useState<number | "new" | null>(edits.new ? "new" : (agents[0]?.id ?? null));
+  const [selected, setSelected] = useState<number | "new" | "models" | null>(edits.new ? "new" : (agents[0]?.id ?? null));
   const agent = agents.find((a) => a.id === selected) ?? null;
 
   return (
@@ -381,10 +384,19 @@ export function AgentsPage() {
             <Plus /> {t("agents.new")}
           </Button>
         </div>
+        <Button
+          variant="ghost"
+          aria-pressed={selected === "models"}
+          className={cn("justify-start", selected === "models" && chosen)}
+          onClick={() => setSelected("models")}
+        >
+          <Waypoints /> {t("routing.title")}
+        </Button>
         {agents.map((a) => (
           <AgentCard key={a.id} agent={a} selected={agent?.id === a.id} unsaved={edits[a.id] !== undefined} onSelect={() => setSelected(a.id)} />
         ))}
       </div>
+      {selected === "models" && <RoutingCard />}
       {(agent || selected === "new") && (
         <AgentForm
           key={agent?.id ?? "new"}

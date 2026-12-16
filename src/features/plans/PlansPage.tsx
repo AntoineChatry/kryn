@@ -16,13 +16,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { StatusPill, type StatusTone } from "@/components/ui/status-pill";
 import { AgentTile } from "@/features/agents/identity";
-import { ModelPicker } from "@/features/sessions/ModelPicker";
+import { ModelOrigin, ModelPicker } from "@/features/sessions/ModelPicker";
+import { usualModel } from "@/features/sessions/useChatModels";
 import { t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
+import { agentModel } from "@/lib/agent-model";
 import { relativeTime } from "@/lib/format";
 import { ipc, type Plan, type PlanTask, type TaskInput } from "@/lib/ipc";
 import { blockers, content, hasFailed, needs, planState, removeTask, toInput, type PlanState } from "@/lib/plans";
-import { KEYS, settings } from "@/lib/settings";
 import { cn } from "@/lib/utils";
 import { useAgents } from "@/stores/agents";
 import { usePlans } from "@/stores/plans";
@@ -73,17 +74,15 @@ function NotCommitted() {
 }
 
 function NewPlan() {
-  const agents = useAgents((s) => s.agents);
+  const { agents, routes } = useAgents();
   const { request, setRequest, create } = usePlans();
   const [agentId, setAgentId] = useState(() => (agents.find((a) => a.role === "planner") ?? agents[0])?.id ?? null);
   const [picked, setPicked] = useState<LastModel | null>(null);
   const [busy, setBusy] = useState(false);
   const agent = agents.find((a) => a.id === agentId);
-  const own = agent && agent.providerId !== null && agent.model !== null ? { providerId: agent.providerId, model: agent.model } : null;
-  const [usual] = useState(
-    () => settings.get<LastModel | null>(KEYS.defaultModel, null) ?? settings.get<LastModel | null>(KEYS.lastModel, null),
-  );
-  const choice = picked ?? own ?? usual;
+  const [usual] = useState(usualModel);
+  const proposed = agentModel(agent ?? null, routes) ?? usual;
+  const choice = picked ?? proposed?.model ?? null;
   const submit = async () => {
     if (!choice || agentId === null) return;
     setBusy(true);
@@ -111,12 +110,16 @@ function NewPlan() {
           className={textarea}
         />
         <div className="flex flex-wrap items-center gap-2">
-          <AgentSelect value={agentId} onChange={(id) => setAgentId(id)} />
+          <AgentSelect value={agentId} onChange={(id) => {
+            setAgentId(id);
+            setPicked(null);
+          }} />
           <ModelPicker value={choice} onChange={setPicked} />
           <Button type="submit" size="sm" disabled={busy || !choice || agentId === null || !request.trim()}>
             {t("plans.ask")}
           </Button>
         </div>
+        {choice && <ModelOrigin source={picked ? null : (proposed?.source ?? null)} role={agent?.role} />}
         <p className="text-xs text-muted-foreground">{t("plans.modelHint")}</p>
         <NotCommitted />
       </form>
@@ -162,7 +165,8 @@ function TaskEditor({
   onChange(c: Partial<TaskInput>): void;
   onRemove(): void;
 }) {
-  const role = useAgents((s) => s.agents.find((a) => a.id === task.agentId)?.role) ?? "custom";
+  const { agents, routes } = useAgents();
+  const role = agents.find((a) => a.id === task.agentId)?.role ?? "custom";
   return (
     <li className="flex gap-2.5 px-3 py-2.5">
       <TaskNumber n={number} />
@@ -191,7 +195,11 @@ function TaskEditor({
           className={textarea}
         />
         <div className="flex flex-wrap items-center gap-2">
-          <AgentSelect value={task.agentId} name={name} onChange={(agentId) => onChange({ agentId })} />
+          <AgentSelect value={task.agentId} name={name} onChange={(agentId) =>
+              // With the model of this agent, if it has one, shown next to it.
+              onChange({ agentId, ...agentModel(agents.find((a) => a.id === agentId) ?? null, routes)?.model })
+            }
+          />
           <ModelPicker value={task} onChange={(v) => onChange(v)} />
         </div>
         {all.length > 1 && (
@@ -329,7 +337,7 @@ function TaskRow({ plan, task }: { plan: Plan; task: PlanTask }) {
 }
 
 function PlanDetail({ plan }: { plan: Plan }) {
-  const agents = useAgents((s) => s.agents);
+  const { agents, routes } = useAgents();
   const { edits, edit, save, act, select } = usePlans();
   const [autonomous, setAutonomous] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -346,8 +354,8 @@ function PlanDetail({ plan }: { plan: Plan }) {
   };
   const addTask = () => {
     const agent = agents.find((a) => a.role === "coder") ?? agents[0];
-    const model = shown.tasks.at(-1) ?? settings.get<LastModel | null>(KEYS.defaultModel, null) ?? settings.get<LastModel | null>(KEYS.lastModel, null);
     if (!agent) return;
+    const model = agentModel(agent, routes)?.model ?? shown.tasks.at(-1) ?? usualModel()?.model;
     change({
       tasks: [
         ...shown.tasks,

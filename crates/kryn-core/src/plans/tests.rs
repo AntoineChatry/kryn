@@ -99,6 +99,23 @@ fn dependencies() {
 }
 
 #[test]
+fn each_task_gets_the_model_of_its_agent_or_of_its_type() {
+    let e = env();
+    let (coder, tester) = (e.agent(Role::Coder), e.agent(Role::Tester));
+    routing::set(&e.st.config, Role::Coder, Some((e.provider, "code"))).unwrap();
+    routing::set(&e.st.config, Role::Tester, Some((e.provider, "tests"))).unwrap();
+    let mut own = agents::get(&e.st.config, tester).unwrap().spec;
+    (own.provider_id, own.model) = (Some(e.provider), Some("own".into()));
+    agents::save(&e.st.config, Some(tester), &own).unwrap();
+    let id = e.plan().0.id;
+    let task = |agent: &str| json!({"title": "T", "instructions": "i", "agent": agent, "depends_on": []});
+    propose(e.db(), id, &json!({"title": "P", "tasks": [task("Coder"), task("Tester"), task("Reviewer")]})).unwrap();
+    let tasks = get(e.db(), id).unwrap().tasks;
+    assert_eq!(tasks[0].agent_id, coder);
+    assert_eq!(tasks.iter().map(|t| t.model.as_str()).collect::<Vec<_>>(), ["code", "own", "m"]);
+}
+
+#[test]
 fn proposals_are_checked_and_can_be_replaced() {
     let e = env();
     let (p, launch) = e.plan();

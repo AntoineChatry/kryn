@@ -208,11 +208,11 @@ Each step adds its tables with a new migration. The schema below is the target; 
 - `providers(id, kind, name, base_url, secret_ref NULL, enabled, extra JSON, created_at)`
 - `model_params(provider_id, model, params JSON)`
 - `agents(id, name, role, description, system_prompt, provider_id NULL, model NULL, tools JSON, permission_level, preset, updated_at)`
-- `routing(task_kind PK, provider_id, model)` (MVP 4)
-- `mcp_servers(id, name, command, args JSON, env JSON (names only), secret_ref, enabled, tools JSON)`
+- `routing(role PK, provider_id, model)`: the type of a task is the role of the agent that does it
+- `mcp_servers(id, name, url NULL, command, args JSON, env JSON (names only, headers of a remote server), secret_ref, revision, enabled, tools JSON)`
 
 **`data.db`** (data):
-- `projects`, `sessions`, `messages`, `tool_calls`, `file_changes`
+- `projects`, `sessions`, `messages`, `tool_calls`, `file_changes`, `call_files`
 - `events(id, session_id NULL, ts, kind, payload JSON)`: activity journal (Dashboard, Logs)
 - `tasks(id, plan_id, title, agent_id, session_id NULL, status, depends_on JSON, result JSON)` (MVP 3)
 
@@ -567,7 +567,7 @@ Points raised by impact analysis:
 
 **MVP 3: multi-agent**: 3.1 agents CRUD + 6 presets (done); 3.2 worktrees per session (done); 3.3 parallel sessions + concurrency limit per provider (done); 3.4 plans and tasks (DAG, human approval) (done); 3.5 Reviewer on worktree diffs, comparison per agent, confirmed merge (done).
 
-**MVP 4: extensibility**: 4.1 MCP stdio client (`rmcp`) with start, stop, exposed tools, activation per agent and Execute risk by default (done); 4.2 ACP client (paused, see §11); 4.3 routing by type of task, with visible switches; 4.4 OpenAI, Anthropic and Google connectors (official API key only); 4.5 monitoring (provider metrics, `sysinfo`, optional PDH GPU) and Logs screen.
+**MVP 4: extensibility**: 4.1 MCP stdio client (`rmcp`) with start, stop, exposed tools, activation per agent and Execute risk by default, then remote servers (HTTP, OAuth) and undoing the files of the project that a call changed (done); 4.2 ACP client (paused, see §11); 4.3 routing by type of task, chosen in Agents and shown where it applies; no switch during a session (done); 4.4 OpenAI, Anthropic and Google connectors (official API key only); 4.5 monitoring (provider metrics, `sysinfo`, optional PDH GPU) and Logs screen.
 
 ---
 

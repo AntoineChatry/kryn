@@ -37,7 +37,7 @@ impl Role {
     const ALL: [Self; 7] =
         [Self::Planner, Self::Coder, Self::Reviewer, Self::Debugger, Self::Researcher, Self::Tester, Self::Custom];
 
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Planner => "planner",
             Self::Coder => "coder",
@@ -50,7 +50,7 @@ impl Role {
     }
 
     /// The role only gives a colour and an icon: an unknown one (newer version) is custom.
-    fn parse(s: &str) -> Self {
+    pub(crate) fn parse(s: &str) -> Self {
         Self::ALL.into_iter().find(|r| r.as_str() == s).unwrap_or(Self::Custom)
     }
 }

@@ -14,6 +14,7 @@ pub mod plans;
 pub mod process;
 pub mod projects;
 pub mod providers;
+pub mod routing;
 pub mod secrets;
 pub mod sensitive;
 pub mod session_export;

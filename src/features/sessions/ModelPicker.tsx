@@ -1,6 +1,19 @@
 import { t } from "@/i18n";
+import type { ModelSource } from "@/lib/agent-model";
+import type { AgentRole } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
 import { modelKey, parseModelKey, useChatModels } from "./useChatModels";
+
+/** Why this model is proposed. `null`: the user picked it here. */
+export function ModelOrigin({ source, role }: { source: ModelSource | null; role?: AgentRole }) {
+  return (
+    <span className="text-xs text-muted-foreground">
+      {source === "role" && role
+        ? t("routing.source.role", { role: t(`agents.roleName.${role}`) })
+        : t(`routing.source.${source ?? "picked"}`)}
+    </span>
+  );
+}
 
 /**
  * Native select grouped by provider. The current value stays selectable even if the

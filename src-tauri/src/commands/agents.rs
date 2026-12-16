@@ -1,4 +1,5 @@
-use kryn_core::agents::{self, Agent, AgentSpec};
+use kryn_core::agents::{self, Agent, AgentSpec, Role};
+use kryn_core::routing::{self, Route};
 use kryn_core::tools::{self, ToolInfo};
 use kryn_core::Result;
 use tauri::State;
@@ -31,4 +32,25 @@ pub async fn agents_save(state: State<'_, AppState>, id: Option<i64>, spec: Agen
 #[tauri::command]
 pub async fn agents_delete(state: State<'_, AppState>, id: i64) -> Result<()> {
     with_storage(&state, move |s| agents::delete(&s.config, id)).await
+}
+
+/// Model of each type of task (role of an agent).
+#[tauri::command]
+pub async fn routing_list(state: State<'_, AppState>) -> Result<Vec<Route>> {
+    with_storage(&state, |s| routing::list(&s.config)).await
+}
+
+/// Without a provider or a model: back to the default one.
+#[tauri::command]
+pub async fn routing_set(
+    state: State<'_, AppState>,
+    role: Role,
+    provider_id: Option<i64>,
+    model: Option<String>,
+) -> Result<Vec<Route>> {
+    with_storage(&state, move |s| {
+        routing::set(&s.config, role, provider_id.zip(model.as_deref()))?;
+        routing::list(&s.config)
+    })
+    .await
 }

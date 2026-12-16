@@ -17,6 +17,7 @@ use serde_json::{json, Value};
 use crate::error::{CoreError, Result};
 use crate::git::{merge, read::Repo, snapshot};
 use crate::permissions::{PermissionLevel, Risk};
+use crate::routing;
 use crate::sessions::{self, json_col, Session};
 use crate::storage::{Db, Storage};
 use crate::mcp;
@@ -293,9 +294,9 @@ pub fn create(
 
     let mut listed = String::new();
     let mut candidates = vec![];
+    let routes = routing::list(&st.config)?;
     for a in agents::list(&st.config)?.into_iter().filter(|a| a.id != agent) {
-        let own = a.spec.provider_id.zip(a.spec.model.clone());
-        let (provider_id, model) = own.unwrap_or((provider, model.to_owned()));
+        let (provider_id, model) = routing::model_of(&a, &routes).unwrap_or((provider, model.to_owned()));
         let provider_name = providers::get(&st.config, provider_id)?.name;
         let line = format!("- “{}”: {}. {}", a.spec.name, abilities(&a.spec.tools), a.spec.description);
         listed.push_str(line.trim_end());

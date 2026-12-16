@@ -38,7 +38,7 @@
     "request": "Request",
     "requestHint": "What do you want to get done?",
     "ask": "Ask for a plan",
-    "modelHint": "The tasks use the model of their agent, or this one if it has none. You can change it for each task. The model must be able to use tools.",
+    "modelHint": "The tasks use the model of their agent, or of its type of task, or this one otherwise. You can change it for each task. The model must be able to use tools.",
     "notCommitted_one": "{{count}} change of the project is not committed: the tasks will not see it.",
     "notCommitted_other": "{{count}} changes of the project are not committed: the tasks will not see them.",
     "title": "Title",
@@ -441,6 +441,21 @@
     "loadingGroup": "{{name}} (loading…)",
     "loaded": "● loaded"
   },
+  "routing": {
+    "title": "Models by type of task",
+    "intro": "The type of a task is the role of the agent that does it. For example: a reasoning model for planning, another one for code.",
+    "order": "For a new session or the tasks of a plan, Kryn proposes the model of the agent, otherwise the one of its type of task, otherwise the default model. You can always choose another one. A session never changes its model by itself.",
+    "none": "usual model",
+    "clear": "Go back to the usual model",
+    "own": "Does not apply to: {{names}} (own model)",
+    "source": {
+      "picked": "Model chosen here.",
+      "agent": "Model of this agent.",
+      "role": "Model of the type of task “{{role}}” (Agents screen).",
+      "default": "Default model.",
+      "last": "Last model used."
+    }
+  },
   "agents": {
     "external": "MCP tools",
     "externalCount": "{{count}} of {{total}} chosen",
@@ -459,7 +474,7 @@
     "instructionsHint": "Given to the model at the start of each request, in addition to those of Kryn and of the project.",
     "model": "Model",
     "noModel": "No model of its own",
-    "modelHint": "Optional: proposed when you create a session, where you can choose another one.",
+    "modelHint": "Optional. Without it, its sessions are proposed the model of its type of task, or the default one. You can choose another one when you create them.",
     "tools": "Tools allowed",
     "level": "Permission level",
     "levelHint": "Level its sessions start with. It can be changed in each session.",

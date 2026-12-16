@@ -28,7 +28,9 @@ Open source, local-first desktop application to run and orchestrate AI agents
 > - plans: an agent cuts your request into tasks, you change and approve them, then each one is done by an
 >   agent in its own copy of the project, in the order of their dependencies. A Reviewer can read what
 >   the others changed. You compare the results by agent, then merge the ones you choose into your branch, after a preview;
-> - MCP servers (local programs): you add them, choose which of their tools each agent may use, and confirm the calls;
+> - MCP servers (local programs or remote): you add them, choose which of their tools each agent may use, and confirm
+>   the calls. The files of the project that a local one changed can be put back;
+> - a model for each type of task (planning, code, review…), proposed for new sessions and plans;
 > - interface in English, French, Spanish and Brazilian Portuguese.
 >
 > OpenRouter, DeepSeek, DeepInfra and Refuseless can be set up with your own API key (not tried with a real key yet).

@@ -14,6 +14,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { agentDescription, agentName, AgentTile, roleColor } from "@/features/agents/identity";
 import { t } from "@/i18n";
+import { agentModel } from "@/lib/agent-model";
 import { relativeTime, sessionTitle } from "@/lib/format";
 import { useRequest } from "@/features/git/files";
 import { ipc, type Agent, type Session, type Worktree, type WorktreeState } from "@/lib/ipc";
@@ -25,7 +26,8 @@ import { useAgents } from "@/stores/agents";
 import { useUi } from "@/stores/ui";
 import { Conversation } from "./Conversation";
 import { Inspector } from "./Inspector";
-import { ModelPicker } from "./ModelPicker";
+import { ModelOrigin, ModelPicker } from "./ModelPicker";
+import { usualModel } from "./useChatModels";
 
 const STATUS_DOT: Record<Session["status"], string> = {
   idle: "bg-muted-foreground/40",
@@ -40,16 +42,13 @@ const QUEUED_DOT = "bg-ok/40";
 
 function NewSession({ onCancel }: { onCancel?: () => void }) {
   const create = useSessions((s) => s.create);
-  const agents = useAgents((s) => s.agents);
+  const { agents, routes } = useAgents();
   const [agent, setAgent] = useState<Agent | null>(null);
   /** Model picked here, for the agent shown. */
   const [picked, setPicked] = useState<LastModel | null>(null);
-  // Default model (star in Providers) first, otherwise the last one used.
-  const [usual] = useState(
-    () => settings.get<LastModel | null>(KEYS.defaultModel, null) ?? settings.get<LastModel | null>(KEYS.lastModel, null),
-  );
-  const own = agent && agent.providerId !== null && agent.model !== null ? { providerId: agent.providerId, model: agent.model } : null;
-  const choice = picked ?? own ?? usual;
+  const [usual] = useState(usualModel);
+  const proposed = agentModel(agent, routes) ?? usual;
+  const choice = picked ?? proposed?.model ?? null;
   const git = useProjects((s) => (s.currentId === null ? undefined : s.git[s.currentId]));
   const repo = git && !git.loading && "status" in git && git.status.state === "repo" && git.status.head !== null ? git.status : null;
   const [ownCopy, setOwnCopy] = useState(false);
@@ -116,6 +115,7 @@ function NewSession({ onCancel }: { onCancel?: () => void }) {
           </Button>
         )}
       </div>
+      {choice && <ModelOrigin source={picked ? null : (proposed?.source ?? null)} role={agent?.role} />}
       {error && <p className="text-xs text-destructive select-text">{error}</p>}
     </div>
   );

@@ -1,4 +1,5 @@
 {
+  "The role “Other” is not a type of task: choose the model in each agent.": "El rol «Otro» no es un tipo de tarea: elige el modelo en cada agente.",
   "The context (num_ctx) can only be set for Ollama: in LM Studio, it is chosen when the model is loaded.": "El contexto (num_ctx) solo se puede configurar para Ollama: en LM Studio, se elige al cargar el modelo.",
   "Context (num_ctx): between 256 and 2,097,152 tokens.": "Contexto (num_ctx): entre 256 y 2.097.152 tokens.",
   "Idle timeout: between 10 and 3600 seconds.": "Límite de inactividad: entre 10 y 3600 segundos.",

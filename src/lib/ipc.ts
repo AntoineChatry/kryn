@@ -158,6 +158,13 @@ export interface Agent extends AgentSpec {
   preset: AgentRole | null;
 }
 
+/** Model proposed for a type of task: the role of the agent that does it. */
+export interface Route {
+  role: AgentRole;
+  providerId: number;
+  model: string;
+}
+
 export type SessionAgent = Pick<Agent, "id" | "name" | "role" | "systemPrompt" | "tools">;
 
 /** What the agent may do in a session. */
@@ -573,6 +580,9 @@ export const ipc = {
   agentsTools: () => invoke<ToolInfo[]>("agents_tools"),
   agentsSave: (id: number | null, spec: AgentSpec) => invoke<Agent>("agents_save", { id, spec }),
   agentsDelete: (id: number) => invoke<void>("agents_delete", { id }),
+  routingList: () => invoke<Route[]>("routing_list"),
+  routingSet: (role: AgentRole, model: Omit<Route, "role"> | null) =>
+    invoke<Route[]>("routing_set", { role, providerId: model?.providerId ?? null, model: model?.model ?? null }),
   mcpList: () => invoke<McpServer[]>("mcp_list"),
   /** Starts it (again) if it is turned on. Returns its id. */
   mcpSave: (input: McpInput) => invoke<number>("mcp_save", { input }),

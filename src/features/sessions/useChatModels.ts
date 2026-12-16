@@ -1,6 +1,9 @@
 import { useEffect } from "react";
+import type { Proposed } from "@/lib/agent-model";
 import type { ModelInfo, ProviderConfig } from "@/lib/ipc";
+import { KEYS, settings } from "@/lib/settings";
 import { useProviders } from "@/stores/providers";
+import type { LastModel } from "@/stores/sessions";
 
 export interface ProviderModels {
   provider: ProviderConfig;
@@ -43,4 +46,12 @@ export function parseModelKey(key: string): { providerId: number; model: string 
   const i = key.indexOf("::");
   if (i < 0) return null;
   return { providerId: Number(key.slice(0, i)), model: key.slice(i + 2) };
+}
+
+/** Default model (star in Providers), otherwise the last one used. */
+export function usualModel(): Proposed | null {
+  const chosen = settings.get<LastModel | null>(KEYS.defaultModel, null);
+  if (chosen) return { model: chosen, source: "default" };
+  const last = settings.get<LastModel | null>(KEYS.lastModel, null);
+  return last && { model: last, source: "last" };
 }

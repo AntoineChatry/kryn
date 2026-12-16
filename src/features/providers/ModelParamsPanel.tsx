@@ -64,6 +64,7 @@ export function ModelParamsPanel({ provider, model }: { provider: ProviderConfig
         >
           <p className="text-xs text-muted-foreground">
             {provider.kind === "ollama" ? t("params.emptyOllama") : t("params.emptyOpenai")}
+            {provider.kind === "anthropic" && ` ${t("params.anthropicSampling")}`}
           </p>
           <div className="grid grid-cols-[180px_140px_1fr] items-center gap-x-3 gap-y-2">
             {fields.map((f) => (

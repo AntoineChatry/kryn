@@ -320,9 +320,12 @@
     "deleteText": "The server is stopped, and the values of its variables are deleted. The agents lose its tools. The program itself is not uninstalled."
   },
   "providers": {
+    "officialAddressHint": "Address of the official API: {{address}}.",
+    "keyNeeded": "None: the server will refuse every request.",
+    "keyOfficial": "The key is created in the developer console of the company, and billed by use. The sign-in of a subscription cannot be used here.",
     "title": "Providers",
     "none": "No provider set up.",
-    "noneHint": "Add an Ollama or OpenAI-compatible server (LM Studio, llama.cpp, vLLM…). Kryn creates none by itself.",
+    "noneHint": "Add a server of your own (Ollama, LM Studio, llama.cpp, vLLM…) or an online provider with its API key. Kryn creates none by itself.",
     "new": "New provider",
     "preset": "Preset",
     "presetOther": "Other (OpenAI-compatible)",
@@ -392,6 +395,7 @@
     "hide": "Hide"
   },
   "params": {
+    "anthropicSampling": "Anthropic no longer accepts Temperature nor Top P.",
     "title": "Parameters · {{model}}",
     "emptyOllama": "An empty field is not sent: the server's value applies (Modelfile or Ollama's default).",
     "emptyOpenai": "An empty field is not sent: the server's value applies (server preset).",

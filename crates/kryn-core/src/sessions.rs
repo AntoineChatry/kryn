@@ -22,12 +22,13 @@ use serde_json::json;
 pub use tokio_util::sync::CancellationToken;
 
 use crate::error::{CoreError, Result};
-use crate::llm::chat::{chat_stream, ChatMessage, ChatRequest, Delta, Finish};
+use crate::llm::chat::{chat_stream, ChatMessage, ChatRequest, Delta, Finish, ToolCall};
 use crate::llm::{self, Endpoint, HttpClient};
 use crate::model_params::ModelParams;
 use crate::git::worktree::{self, Worktree, WorktreeState};
 use crate::permissions::{PermissionLevel, Risk};
 use crate::plans::{self, PROPOSE_PLAN};
+use crate::providers::ProviderKind;
 use crate::projects::Project;
 use crate::slots::{Refused, Slots};
 use crate::storage::{events, Db};
@@ -210,8 +211,11 @@ pub(crate) struct Stored {
 #[derive(Serialize, Deserialize)]
 struct ReasoningDetails {
     destination: String,
-    /// Opaque blocks (OpenRouter), also only given back to the same model.
+    /// Opaque blocks (`ChatOutcome::reasoning_details`), also only given back to the same model.
     items: Vec<serde_json::Value>,
+    /// The API that wrote them. `None`: before step 4.4, the OpenAI-compatible one.
+    #[serde(default)]
+    kind: Option<ProviderKind>,
 }
 
 fn stored_from_row(r: &Row<'_>) -> rusqlite::Result<Stored> {
@@ -688,9 +692,10 @@ fn build_context(
     session: &Session,
     history: &[Stored],
     tools: Option<PermissionLevel>,
-    destination: &str,
+    ep: &Endpoint,
     model: &str,
 ) -> Vec<ChatMessage> {
+    let destination = ep.base_url.as_str();
     let mut out = vec![ChatMessage::System(system_prompt(project, instr, session, tools))];
     // Told where it happened, between two turns: what was read before is out of date. Past
     // messages stay the same, so the prompt cache of the provider still serves.
@@ -723,7 +728,14 @@ fn build_context(
         if msg.tool_calls.is_empty() && (failed || msg.content.trim().is_empty()) {
             continue;
         }
+        let kept = reasoning
+            .as_ref()
+            .filter(|r| r.destination == destination && r.kind.unwrap_or(ProviderKind::Openai) == ep.kind)
+            .filter(|_| msg.model.as_deref() == Some(model))
+            .map_or_else(Vec::new, |r| r.items.clone());
         if tools.is_none() {
+            // With calls, they are told as text: the blocks no longer match.
+            let kept = if msg.tool_calls.is_empty() { kept } else { vec![] };
             let mut content = msg.content.clone();
             for c in &msg.tool_calls {
                 content.push_str(&format!(
@@ -733,25 +745,26 @@ fn build_context(
                     c.result_for_model(destination)
                 ));
             }
-            out.push(ChatMessage::Assistant { content: content.trim_start().to_owned(), tool_calls: vec![], reasoning: None, reasoning_details: vec![] });
+            out.push(ChatMessage::Assistant { content: content.trim_start().to_owned(), tool_calls: vec![], reasoning: None, reasoning_details: kept });
             continue;
         }
+        // Some servers number their calls again in each answer, others refuse the same id twice.
+        let renamed = kept.is_empty() && !matches!(ep.kind, ProviderKind::Ollama | ProviderKind::Openai);
+        let place = out.len();
+        let id = |n: usize, c: &ToolCallRecord| Some(if renamed { format!("call_{place}_{n}") } else { c.call_id.clone() });
         out.push(ChatMessage::Assistant {
             content: msg.content.clone(),
-            tool_calls: msg.tool_calls.iter().map(|c| c.request(destination)).collect(),
+            tool_calls: msg.tool_calls.iter().enumerate().map(|(n, c)| ToolCall { id: id(n, c), ..c.request(destination) }).collect(),
             // DeepSeek refuses a request with tools if the reasoning of a past answer is
             // missing. That of another server is not sent: the field is then empty.
             reasoning: llm::is_deepseek(destination).then(|| {
                 let same = reasoning.as_ref().is_some_and(|r| r.destination == destination);
                 msg.reasoning.clone().filter(|_| same).unwrap_or_default()
             }),
-            reasoning_details: reasoning
-                .as_ref()
-                .filter(|r| r.destination == destination && msg.model.as_deref() == Some(model))
-                .map_or_else(Vec::new, |r| r.items.clone()),
+            reasoning_details: kept,
         });
-        out.extend(msg.tool_calls.iter().map(|c| ChatMessage::Tool {
-            id: Some(c.call_id.clone()),
+        out.extend(msg.tool_calls.iter().enumerate().map(|(n, c)| ChatMessage::Tool {
+            id: id(n, c),
             name: c.tool.clone(),
             content: c.result_for_model(destination),
         }));
@@ -955,7 +968,7 @@ async fn turn(
         };
         let req = ChatRequest {
             model: session.model.clone(),
-            messages: build_context(project, instr.as_ref(), &session, &stored(db, session_id)?, with_tools.then_some(level), &ep.base_url, &session.model),
+            messages: build_context(project, instr.as_ref(), &session, &stored(db, session_id)?, with_tools.then_some(level), ep, &session.model),
             params: params.clone(),
             tools: declarations.clone(),
         };
@@ -1101,10 +1114,12 @@ async fn stream_answer(
     let (msg_status, session_status, error, metrics) = match result {
         Ok(out) => {
             calls = out.tool_calls;
-            // Without a call, the next request does not need the blocks.
-            let items = if calls.is_empty() { vec![] } else { out.reasoning_details };
+            // Without a call, the next request does not need the blocks, except where they are
+            // the whole answer.
+            let whole = !matches!(ep.kind, ProviderKind::Ollama | ProviderKind::Openai);
+            let items = if calls.is_empty() && !whole { vec![] } else { out.reasoning_details };
             if !items.is_empty() || !reasoning_all.is_empty() {
-                let r = ReasoningDetails { destination: ep.base_url.clone(), items };
+                let r = ReasoningDetails { destination: ep.base_url.clone(), items, kind: Some(ep.kind) };
                 reasoning_details = Some(serde_json::to_string(&r)?);
             }
             let u = out.usage;
@@ -1174,7 +1189,6 @@ mod tests {
     use super::*;
     use crate::llm::http_client;
     use crate::projects;
-    use crate::providers::ProviderKind;
     use crate::storage::Storage;
     use crate::tool_calls::Answer;
 
@@ -1196,6 +1210,10 @@ mod tests {
     /// Without an agent, in the project folder.
     fn plain(e: &Env) -> Session {
         create(&e.st.data, e.project.id, 1, "Ollama", "m", None).unwrap()
+    }
+
+    fn nowhere(base_url: &str) -> Endpoint {
+        Endpoint { kind: ProviderKind::Ollama, base_url: base_url.into(), api_key: None }
     }
 
     fn ollama_ep(server: &MockServer) -> Endpoint {
@@ -1275,7 +1293,7 @@ mod tests {
             mk("assistant", "partial", "cancelled", vec![]),
             mk("user", "q3", "done", vec![]),
         ];
-        let ctx = build_context(&e.project, Some(&instr), &plain(&e), &history, None, "", "m");
+        let ctx = build_context(&e.project, Some(&instr), &plain(&e), &history, None, &nowhere(""), "m");
         let ChatMessage::System(sys) = &ctx[0] else { panic!("{ctx:?}") };
         assert!(sys.contains("<project_instructions>\nUse tabs.\n</project_instructions>"));
         assert!(sys.contains(&e.project.path) && sys.contains("You cannot read files"));
@@ -1448,11 +1466,11 @@ mod tests {
         assert_eq!(get(&e.st.data, id).unwrap().status, "cancelled");
         let h = stored(&e.st.data, id).unwrap();
         assert_eq!(h[1].msg.tool_calls[0].status, "cancelled");
-        let ctx = build_context(&e.project, None, &plain(&e), &h, Some(PermissionLevel::Confirm), "", "m");
+        let ctx = build_context(&e.project, None, &plain(&e), &h, Some(PermissionLevel::Confirm), &nowhere(""), "m");
         assert!(matches!(&ctx[3], ChatMessage::Tool { content, .. } if content.starts_with("Not completed")), "{ctx:?}");
 
         // With a model that has no tools, the same history holds no call.
-        let ctx = build_context(&e.project, None, &plain(&e), &h, None, "", "m");
+        let ctx = build_context(&e.project, None, &plain(&e), &h, None, &nowhere(""), "m");
         assert_eq!(ctx.len(), 3);
         let ChatMessage::Assistant { content, tool_calls, .. } = &ctx[2] else { panic!("{ctx:?}") };
         assert!(tool_calls.is_empty());
@@ -2084,6 +2102,67 @@ mod tests {
         assert_eq!(reasonings(&sent[4]), ["thought 1", "thought 2", "thought 3", ""]);
     }
 
+    /// Its answers go back whole, with their signature, also those without a call.
+    #[tokio::test]
+    async fn a_session_with_anthropic() {
+        let e = env();
+        std::fs::write(Path::new(&e.project.path).join("a.txt"), "hello").unwrap();
+        let server = MockServer::start().await;
+        let thinking = |n: usize| json!({"type": "thinking", "thinking": format!("t{n}"), "signature": format!("S{n}")});
+        let call = json!({"type": "tool_use", "id": "toolu_1", "name": "read_file", "input": {"path": "a.txt"}});
+        let text = json!({"type": "text", "text": "ok"});
+        let seen = Seen::default();
+        let (seen2, call2, text2) = (seen.clone(), call.clone(), text.clone());
+        Mock::given(method("POST")).and(path("/v1/messages"))
+            .respond_with(move |r: &Request| {
+                let mut seen = seen2.lock().unwrap();
+                seen.push(serde_json::from_slice(&r.body).unwrap());
+                let n = seen.len();
+                let events = [
+                    json!({"type": "content_block_start", "index": 0, "content_block": thinking(n)}),
+                    json!({"type": "content_block_start", "index": 1, "content_block": if n == 1 { &call2 } else { &text2 }}),
+                    json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"input_tokens": 3, "output_tokens": 2}}),
+                    json!({"type": "message_stop"}),
+                ];
+                let body: String = events.iter().map(|c| format!("data: {c}\n\n")).collect();
+                ResponseTemplate::new(200).set_body_raw(body, "text/event-stream")
+            })
+            .mount(&server).await;
+        let id = create(&e.st.data, e.project.id, 1, "Anthropic", "claude-x", None).unwrap().id;
+        let ep = Endpoint { kind: ProviderKind::Anthropic, base_url: server.uri(), api_key: Some("k".into()) };
+        for _ in 0..2 {
+            run_turn(&e.st.data, &http_client(), &ep, &ModelParams::default(), &e.project, id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
+                .await
+                .unwrap();
+        }
+        let sent = seen.lock().unwrap().clone();
+        assert_eq!(sent.len(), 3);
+        let m = &sent[2]["messages"];
+        assert_eq!(m[1], json!({"role": "assistant", "content": [thinking(1), call]}));
+        assert_eq!((&m[2]["content"][0]["tool_use_id"], &m[2]["content"][0]["type"]), (&json!("toolu_1"), &json!("tool_result")));
+        assert_eq!(m[3], json!({"role": "assistant", "content": [thinking(2), text]}));
+        // Nothing before changed: the signatures and the cache stay valid.
+        for (before, after) in [(0, 1), (1, 2)] {
+            let old = sent[before]["messages"].as_array().unwrap();
+            assert_eq!(sent[after]["messages"].as_array().unwrap()[..old.len()], old[..]);
+            assert_eq!((&sent[before]["system"], &sent[before]["tools"]), (&sent[after]["system"], &sent[after]["tools"]));
+        }
+        let told = |tools, ep: &Endpoint, model: &str| build_context(&e.project, None, &get(&e.st.data, id).unwrap(), &stored(&e.st.data, id).unwrap(), tools, ep, model);
+        // Without tools: whole too, except the answer whose call is told as text.
+        let ctx = format!("{:?}", told(None, &ep, "claude-x"));
+        assert!(ctx.contains("S2") && !ctx.contains("S1"), "{ctx}");
+        // Another model: told again, the call and its result under a new id.
+        let ctx = told(Some(PermissionLevel::Confirm), &ep, "claude-y");
+        let ChatMessage::Assistant { tool_calls, reasoning_details, .. } = &ctx[2] else { panic!("{ctx:?}") };
+        let ChatMessage::Tool { id: result, .. } = &ctx[3] else { panic!("{ctx:?}") };
+        assert_eq!((tool_calls[0].id.as_deref(), result.as_deref()), (Some("call_2_0"), Some("call_2_0")));
+        assert!(reasoning_details.is_empty());
+        // Another API on the same server: told again, without what it would not understand.
+        let other = Endpoint { kind: ProviderKind::Openai, ..ep };
+        let ctx = build_context(&e.project, None, &get(&e.st.data, id).unwrap(), &stored(&e.st.data, id).unwrap(), Some(PermissionLevel::Confirm), &other, "claude-x");
+        assert!(!format!("{ctx:?}").contains("S1"));
+    }
+
     /// Server like OpenRouter: declares tools in `/models`, gives reasoning blocks.
     #[tokio::test]
     async fn tools_with_a_remote_openai_compatible_server() {
@@ -2458,7 +2537,7 @@ mod tests {
         let sent = sent.to_string();
         assert!(!sent.contains("MARK") && !sent.contains("48151623") && sent.contains(".env changed"), "{sent}");
         let history = stored(db, id).unwrap();
-        let as_text = format!("{:?}", build_context(&e.project, None, &plain(&e), &history, None, "http://third", "m"));
+        let as_text = format!("{:?}", build_context(&e.project, None, &plain(&e), &history, None, &nowhere("http://third"), "m"));
         assert!(!as_text.contains("MARK") && !as_text.contains("48151623") && as_text.contains("past_tool_call"), "{as_text}");
     }
 

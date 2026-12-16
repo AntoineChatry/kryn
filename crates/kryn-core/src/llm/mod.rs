@@ -6,15 +6,21 @@
 //! An `enum` dispatch over the two API families is used instead of a trait object:
 //! the set is finite and `async fn` in traits is not dyn-compatible.
 
+pub mod anthropic;
 pub mod chat;
+pub mod google;
 mod http;
 pub mod ollama;
 pub mod openai;
+pub mod responses;
 
+use std::collections::HashMap;
 use std::net::IpAddr;
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
+use serde_json::Value;
 
 use crate::error::Result;
 
@@ -34,6 +40,25 @@ pub struct Endpoint {
 impl Endpoint {
     pub fn new(cfg: &ProviderConfig, api_key: Option<String>) -> Self {
         Self { kind: cfg.kind, base_url: cfg.base_url.clone(), api_key }
+    }
+
+    /// Adds the API key, the way each API expects it.
+    fn authorize(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        let req = if self.kind == ProviderKind::Anthropic { req.header("anthropic-version", anthropic::VERSION) } else { req };
+        let Some(key) = &self.api_key else { return req };
+        let name = match self.kind {
+            ProviderKind::Anthropic => "x-api-key",
+            ProviderKind::Google => "x-goog-api-key",
+            _ => return req.bearer_auth(key),
+        };
+        // A key that cannot be sent is not sent: the server then says that it is missing.
+        match reqwest::header::HeaderValue::from_str(key) {
+            Ok(mut v) => {
+                v.set_sensitive(true);
+                req.header(name, v)
+            }
+            Err(_) => req,
+        }
     }
 }
 
@@ -81,6 +106,24 @@ pub struct ModelInfo {
     pub note: Option<String>,
 }
 
+impl ModelInfo {
+    fn named(id: String, kind: ModelKind) -> Self {
+        Self {
+            id,
+            display_name: None,
+            kind,
+            context_length: None,
+            supports_tools: None,
+            tools_setting: None,
+            supports_vision: None,
+            loaded: None,
+            size_bytes: None,
+            details: None,
+            note: None,
+        }
+    }
+}
+
 /// A model currently loaded in memory.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -107,8 +150,16 @@ pub struct ProviderRuntime {
 
 /// Shared HTTP client. No overall timeout on the client (chat streams are long):
 /// every request sets its own.
+///
+/// Redirections stay on the same server: only `Authorization` is removed by the library
+/// when they go elsewhere, not the headers where Anthropic and Google expect the key.
 pub fn http_client() -> reqwest::Client {
+    let redirects = reqwest::redirect::Policy::custom(|a| {
+        let same = a.previous().first().is_some_and(|first| first.origin() == a.url().origin());
+        if same && a.previous().len() <= 10 { a.follow() } else { a.stop() }
+    });
     reqwest::Client::builder()
+        .redirect(redirects)
         .connect_timeout(Duration::from_secs(3))
         .user_agent(concat!("Kryn/", env!("CARGO_PKG_VERSION")))
         .build()
@@ -121,6 +172,7 @@ pub async fn health(client: &reqwest::Client, ep: &Endpoint) -> Health {
     let res = match ep.kind {
         ProviderKind::Ollama => ollama::health(client, ep).await,
         ProviderKind::Openai => openai::health(client, ep).await,
+        _ => list_models(client, ep).await.map(|m| (None, m.len())),
     };
     let latency_ms = start.elapsed().as_millis() as u64;
     match res {
@@ -139,6 +191,9 @@ pub async fn list_models(client: &reqwest::Client, ep: &Endpoint) -> Result<Vec<
     match ep.kind {
         ProviderKind::Ollama => ollama::list_models(client, ep).await,
         ProviderKind::Openai => openai::list_models(client, ep).await,
+        ProviderKind::Anthropic => anthropic::list_models(client, ep).await,
+        ProviderKind::Responses => responses::list_models(client, ep).await,
+        ProviderKind::Google => google::list_models(client, ep).await,
     }
 }
 
@@ -147,7 +202,23 @@ pub async fn supports_tools(client: &reqwest::Client, ep: &Endpoint, model: &str
     match ep.kind {
         ProviderKind::Ollama => Ok(ollama::supports_tools(client, ep, model).await),
         ProviderKind::Openai => openai::supports_tools(client, ep, model).await,
+        ProviderKind::Anthropic => Ok(Some(true)),
+        ProviderKind::Responses => Ok(responses::tools(model)),
+        ProviderKind::Google => Ok(google::tools(model)),
     }
+}
+
+/// What the server says of one model (`url`), asked once. Null if it does not answer: the
+/// request to the model will tell why.
+async fn described(client: &reqwest::Client, ep: &Endpoint, url: String) -> Value {
+    static KNOWN: LazyLock<Mutex<HashMap<String, Value>>> = LazyLock::new(Mutex::default);
+    let known = || KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(v) = known().get(&url) {
+        return v.clone();
+    }
+    let Ok(v) = http::get_json::<Value>(client, &url, ep).await else { return Value::Null };
+    known().insert(url, v.clone());
+    v
 }
 
 pub(crate) fn has_host(base_url: &str, host: &str) -> bool {
@@ -176,6 +247,8 @@ pub async fn runtime(client: &reqwest::Client, cfg: &ProviderConfig, ep: &Endpoi
     let res = match ep.kind {
         ProviderKind::Ollama => ollama::loaded_models(client, ep).await.map(Some),
         ProviderKind::Openai => openai::loaded_models(client, ep).await,
+        // Nothing to load there.
+        _ => list_models(client, ep).await.map(|_| None),
     };
     let (reachable, error, loaded) = match res {
         Ok(loaded) => (true, None, loaded),

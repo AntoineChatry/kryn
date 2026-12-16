@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
-use super::Endpoint;
+use super::{anthropic, google, responses, Endpoint};
 use crate::error::{CoreError, Result};
 use crate::model_params::{ModelParams, Reasoning};
 use crate::providers::ProviderKind;
@@ -39,7 +39,8 @@ pub enum ChatMessage {
         tool_calls: Vec<ToolCall>,
         /// Text of the reasoning, for a server that wants it back.
         reasoning: Option<String>,
-        /// `ChatOutcome::reasoning_details` of this answer, given back unchanged.
+        /// `ChatOutcome::reasoning_details` of this answer, given back unchanged. For OpenAI,
+        /// Anthropic and Google: the whole answer, as their API wrote it.
         reasoning_details: Vec<Value>,
     },
     /// Result of a call of the previous assistant message.
@@ -66,20 +67,24 @@ impl ChatMessage {
             }
             Self::Tool { id, name, content } => match kind {
                 ProviderKind::Ollama => json!({ "role": "tool", "tool_name": name, "content": content }),
-                ProviderKind::Openai => json!({ "role": "tool", "tool_call_id": id, "content": content }),
+                _ => json!({ "role": "tool", "tool_call_id": id, "content": content }),
             },
         }
     }
 }
 
 impl ToolCall {
+    /// Servers reject a history whose arguments are not an object. The error result that
+    /// follows tells the model what was wrong.
+    pub(super) fn object(&self) -> Value {
+        if self.arguments.is_object() { self.arguments.clone() } else { json!({}) }
+    }
+
     fn to_json(&self, kind: ProviderKind) -> Value {
-        // Servers reject a history whose arguments are not an object. The error result
-        // that follows tells the model what was wrong.
-        let args = if self.arguments.is_object() { self.arguments.clone() } else { json!({}) };
+        let args = self.object();
         match kind {
             ProviderKind::Ollama => json!({ "function": { "name": self.name, "arguments": args } }),
-            ProviderKind::Openai => json!({
+            _ => json!({
                 "id": self.id,
                 "type": "function",
                 "function": { "name": self.name, "arguments": args.to_string() }
@@ -138,7 +143,8 @@ pub struct ChatOutcome {
     /// Empty when cancelled: a call may be incomplete.
     pub tool_calls: Vec<ToolCall>,
     /// Reasoning blocks (OpenRouter) that the server wants back with the tool calls: they
-    /// hold signatures or encrypted data, and some models refuse calls without them.
+    /// hold signatures or encrypted data, and some models refuse calls without them. For
+    /// OpenAI, Anthropic and Google: the whole answer, as their API wrote it.
     pub reasoning_details: Vec<Value>,
 }
 
@@ -175,7 +181,7 @@ fn continues(last: &serde_json::Map<String, Value>, part: &serde_json::Map<Strin
 
 /// A whole tool call (Ollama) or a fragment of one (OpenAI).
 #[derive(Debug, PartialEq)]
-struct CallPart {
+pub(super) struct CallPart {
     index: Option<u64>,
     id: Option<String>,
     name: Option<String>,
@@ -183,6 +189,11 @@ struct CallPart {
 }
 
 impl CallPart {
+    pub(super) fn whole(id: Option<&str>, name: &Value, arguments: &Value) -> Self {
+        let name = Some(name.as_str().unwrap_or_default().to_owned());
+        Self { index: None, id: id.map(str::to_owned), name, arguments: Some(arguments.clone()) }
+    }
+
     fn parse(v: &Value) -> Self {
         let f = v.get("function");
         Self {
@@ -280,7 +291,7 @@ impl LineBuffer {
 
 /// What one line of the stream means.
 #[derive(Debug, PartialEq)]
-enum Event {
+pub(super) enum Event {
     Deltas(Vec<Delta>),
     ToolCalls(Vec<CallPart>),
     ReasoningDetails(Vec<Value>),
@@ -290,7 +301,48 @@ enum Event {
     Done { reason: Option<String>, usage: Option<Usage> },
 }
 
-fn stream_error(v: &Value) -> Option<String> {
+/// Reads the stream of an answer.
+pub(super) trait Reader: Send {
+    fn line(&mut self, line: &str) -> Result<Vec<Event>>;
+
+    /// The server closed the stream.
+    fn close(&mut self) -> Vec<Event> {
+        vec![]
+    }
+}
+
+impl Reader for fn(&str) -> Result<Vec<Event>> {
+    fn line(&mut self, line: &str) -> Result<Vec<Event>> {
+        self(line)
+    }
+}
+
+/// The JSON of a `data:` line; blank separators, comments and `event:` lines have none.
+pub(super) fn sse_data(line: &str) -> Result<Option<Value>> {
+    match line.strip_prefix("data:").map(str::trim) {
+        None | Some("" | "[DONE]") => Ok(None),
+        Some(data) => {
+            serde_json::from_str(data).map(Some).map_err(|e| CoreError::Provider(format!("Unreadable SSE stream: {e}")))
+        }
+    }
+}
+
+/// The raw text if it is not valid JSON.
+pub(super) fn parse_arguments(s: &str) -> Value {
+    if s.trim().is_empty() { json!({}) } else { serde_json::from_str(s).unwrap_or_else(|_| s.into()) }
+}
+
+pub(super) fn merge_system(messages: &[ChatMessage]) -> Option<String> {
+    let parts: Vec<&str> = messages.iter().filter_map(|m| if let ChatMessage::System(s) = m { Some(s.as_str()) } else { None }).collect();
+    (!parts.is_empty()).then(|| parts.join("\n\n"))
+}
+
+/// Whether a kept answer holds the calls whose results follow.
+pub(super) fn same_calls<'a>(names: impl Iterator<Item = &'a Value>, calls: &[ToolCall]) -> bool {
+    names.map(|n| n.as_str().unwrap_or_default()).eq(calls.iter().map(|c| c.name.as_str()))
+}
+
+pub(super) fn stream_error(v: &Value) -> Option<String> {
     let e = v.get("error").filter(|e| !e.is_null())?;
     let text = e
         .as_str()
@@ -417,8 +469,22 @@ fn asks_for_cache(base_url: &str, model: &str) -> bool {
     super::has_host(base_url, "openrouter.ai") && model.trim_start_matches('~').starts_with("anthropic/")
 }
 
-fn request(client: &reqwest::Client, ep: &Endpoint, req: &ChatRequest) -> (String, reqwest::RequestBuilder) {
+/// `model`: what the server says of the model (`described`).
+fn request(client: &reqwest::Client, ep: &Endpoint, req: &ChatRequest, model: &Value) -> (String, reqwest::RequestBuilder) {
     let p = &req.params;
+    let ready = match ep.kind {
+        ProviderKind::Anthropic => Some((anthropic::chat_url(ep), anthropic::body(req, model))),
+        ProviderKind::Responses => Some((responses::chat_url(ep), responses::body(req))),
+        ProviderKind::Google => Some((google::chat_url(ep, &req.model), google::body(req, model))),
+        ProviderKind::Ollama | ProviderKind::Openai => None,
+    };
+    if let Some((url, body)) = ready {
+        let mut rb = client.post(&url).json(&body);
+        if body.pointer("/thinking/block_binding").is_some() {
+            rb = rb.header("anthropic-beta", anthropic::BETA);
+        }
+        return (url, ep.authorize(rb));
+    }
     let messages: Vec<Value> = req.messages.iter().map(|m| m.to_json(ep.kind)).collect();
     let (url, mut body) = match ep.kind {
         ProviderKind::Ollama => {
@@ -442,7 +508,7 @@ fn request(client: &reqwest::Client, ep: &Endpoint, req: &ChatRequest) -> (Strin
             }
             (format!("{}/api/chat", ep.base_url), body)
         }
-        ProviderKind::Openai => {
+        _ => {
             let mut body = json!({
                 "model": req.model,
                 "messages": messages,
@@ -472,10 +538,7 @@ fn request(client: &reqwest::Client, ep: &Endpoint, req: &ChatRequest) -> (Strin
     if !req.tools.is_empty() {
         body["tools"] = req.tools.clone().into();
     }
-    let mut rb = client.post(&url).json(&body);
-    if let Some(k) = &ep.api_key {
-        rb = rb.bearer_auth(k);
-    }
+    let rb = ep.authorize(client.post(&url).json(&body));
     (url, rb)
 }
 
@@ -489,9 +552,21 @@ pub async fn chat_stream(
 ) -> Result<ChatOutcome> {
     let start = Instant::now();
     let idle = Duration::from_secs(req.params.timeout_secs());
-    let (url, rb) = request(client, ep, req);
     let cancelled = |usage| ChatOutcome { finish: Finish::Cancelled, usage, first_token_ms: None, tool_calls: vec![], reasoning_details: vec![] };
 
+    let about = match ep.kind {
+        ProviderKind::Anthropic => Some(anthropic::model_url(ep, &req.model)),
+        ProviderKind::Google => Some(google::model_url(ep, &req.model)),
+        _ => None,
+    };
+    let model = match about {
+        None => Value::Null,
+        Some(url) => tokio::select! {
+            _ = cancel.cancelled() => return Ok(cancelled(Usage::default())),
+            v = super::described(client, ep, url) => v,
+        },
+    };
+    let (url, rb) = request(client, ep, req, &model);
     let mut resp = tokio::select! {
         _ = cancel.cancelled() => return Ok(cancelled(Usage::default())),
         r = tokio::time::timeout(idle, rb.send()) => match r {
@@ -511,9 +586,12 @@ pub async fn chat_stream(
         return Err(CoreError::Provider(format!("{url} answered HTTP {}: {}", status.as_u16(), detail.trim())));
     }
 
-    let parse: fn(&str) -> Result<Vec<Event>> = match ep.kind {
-        ProviderKind::Ollama => parse_ollama_line,
-        ProviderKind::Openai => parse_sse_line,
+    let mut reader: Box<dyn Reader> = match ep.kind {
+        ProviderKind::Ollama => Box::new(parse_ollama_line as fn(&str) -> Result<Vec<Event>>),
+        ProviderKind::Anthropic => Box::<anthropic::Stream>::default(),
+        ProviderKind::Responses => Box::<responses::Stream>::default(),
+        ProviderKind::Google => Box::<google::Stream>::default(),
+        ProviderKind::Openai => Box::new(parse_sse_line as fn(&str) -> Result<Vec<Event>>),
     };
     let mut lines = LineBuffer::default();
     let mut usage = Usage::default();
@@ -532,6 +610,7 @@ pub async fn chat_stream(
                         on_delta(d);
                     }
                 }
+                Event::ToolCalls(parts) if parts.is_empty() => {}
                 Event::ToolCalls(parts) => {
                     first_token_ms.get_or_insert_with(|| start.elapsed().as_millis() as u64);
                     parts.into_iter().for_each(|p| calls.push(p));
@@ -567,11 +646,14 @@ pub async fn chat_stream(
         };
         let Some(bytes) = chunk else { break };
         for line in lines.push(&bytes) {
-            handle(parse(&line)?, &mut usage, &mut reason, &mut done);
+            handle(reader.line(&line)?, &mut usage, &mut reason, &mut done);
         }
     }
     if let Some(rest) = lines.rest() {
-        handle(parse(&rest)?, &mut usage, &mut reason, &mut done);
+        handle(reader.line(&rest)?, &mut usage, &mut reason, &mut done);
+    }
+    if !done {
+        handle(reader.close(), &mut usage, &mut reason, &mut done);
     }
     if !done {
         return Err(CoreError::Provider("The stream ended without an end mark: the answer may be incomplete.".into()));
@@ -595,7 +677,7 @@ mod tests {
     fn ep(kind: ProviderKind, server: &MockServer) -> Endpoint {
         let base = match kind {
             ProviderKind::Ollama => server.uri(),
-            ProviderKind::Openai => format!("{}/v1", server.uri()),
+            _ => format!("{}/v1", server.uri()),
         };
         Endpoint { kind, base_url: base, api_key: None }
     }
@@ -787,7 +869,7 @@ mod tests {
 
     fn sent(kind: ProviderKind, req: &ChatRequest) -> Value {
         let ep = Endpoint { kind, base_url: "http://127.0.0.1:1".into(), api_key: None };
-        let (_, rb) = request(&http_client(), &ep, req);
+        let (_, rb) = request(&http_client(), &ep, req, &Value::Null);
         let built = rb.build().unwrap();
         serde_json::from_slice(built.body().unwrap().as_bytes().unwrap()).unwrap()
     }
@@ -876,7 +958,7 @@ mod tests {
         let body = |base_url: &str, model: &str| -> Value {
             let ep = Endpoint { kind: ProviderKind::Openai, base_url: base_url.into(), api_key: None };
             let req = ChatRequest { model: model.into(), messages: vec![], params: ModelParams::default(), tools: vec![] };
-            let built = request(&reqwest::Client::new(), &ep, &req).1.build().unwrap();
+            let built = request(&reqwest::Client::new(), &ep, &req, &Value::Null).1.build().unwrap();
             serde_json::from_slice(built.body().unwrap().as_bytes().unwrap()).unwrap()
         };
         let or = "https://openrouter.ai/api/v1";

@@ -56,14 +56,14 @@ fn url(ep: &Endpoint, path: &str) -> String {
 }
 
 pub async fn health(client: &reqwest::Client, ep: &Endpoint) -> Result<(Option<String>, usize)> {
-    let key = ep.api_key.as_deref();
+    let key = ep;
     let v: Version = get_json(client, &url(ep, "/api/version"), key).await?;
     let tags: Tags = get_json(client, &url(ep, "/api/tags"), key).await?;
     Ok((Some(v.version), tags.models.len()))
 }
 
 pub async fn loaded_models(client: &reqwest::Client, ep: &Endpoint) -> Result<Vec<LoadedModel>> {
-    let ps: Ps = get_json(client, &url(ep, "/api/ps"), ep.api_key.as_deref()).await?;
+    let ps: Ps = get_json(client, &url(ep, "/api/ps"), ep).await?;
     Ok(ps
         .models
         .into_iter()
@@ -75,7 +75,7 @@ pub async fn loaded_models(client: &reqwest::Client, ep: &Endpoint) -> Result<Ve
 /// and `/api/ps` (loaded). A model that `/api/show` refuses to describe is still
 /// listed, with a note.
 pub async fn list_models(client: &reqwest::Client, ep: &Endpoint) -> Result<Vec<ModelInfo>> {
-    let key = ep.api_key.as_deref();
+    let key = ep;
     let tags: Tags = get_json(client, &url(ep, "/api/tags"), key).await?;
     let loaded: Vec<String> = loaded_models(client, ep).await?.into_iter().map(|m| m.id).collect();
 
@@ -133,7 +133,7 @@ pub async fn list_models(client: &reqwest::Client, ep: &Endpoint) -> Result<Vec<
 
 pub async fn supports_tools(client: &reqwest::Client, ep: &Endpoint, model: &str) -> Option<bool> {
     let show: Show =
-        post_json(client, &url(ep, "/api/show"), ep.api_key.as_deref(), &json!({ "model": model })).await.ok()?;
+        post_json(client, &url(ep, "/api/show"), ep, &json!({ "model": model })).await.ok()?;
     Some(show.capabilities?.iter().any(|c| c == "tools"))
 }
 

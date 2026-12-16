@@ -40,18 +40,29 @@ import { ModelParamsPanel } from "./ModelParamsPanel";
 const KIND_LABEL: Record<ProviderKind, string> = {
   ollama: "Ollama",
   openai: "OpenAI-compatible",
+  responses: "OpenAI",
+  anthropic: "Anthropic",
+  google: "Google",
 };
 
 /** Usual addresses. They only fill the form: nothing is created automatically. */
 const PRESETS: { label: string | null; input: Omit<ProviderInput, "id" | "enabled" | "maxParallel"> }[] = [
   { label: "Ollama", input: { kind: "ollama", name: "Ollama", baseUrl: "http://127.0.0.1:11434" } },
   { label: "LM Studio", input: { kind: "openai", name: "LM Studio", baseUrl: "http://127.0.0.1:1234/v1" } },
+  { label: "OpenAI", input: { kind: "responses", name: "OpenAI", baseUrl: "https://api.openai.com/v1" } },
+  { label: "Anthropic", input: { kind: "anthropic", name: "Anthropic", baseUrl: "https://api.anthropic.com" } },
+  { label: "Google", input: { kind: "google", name: "Google", baseUrl: "https://generativelanguage.googleapis.com/v1beta" } },
   { label: "OpenRouter", input: { kind: "openai", name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1" } },
   { label: "DeepSeek", input: { kind: "openai", name: "DeepSeek", baseUrl: "https://api.deepseek.com" } },
   { label: "DeepInfra", input: { kind: "openai", name: "DeepInfra", baseUrl: "https://api.deepinfra.com/v1/openai" } },
   { label: "Refuseless", input: { kind: "openai", name: "Refuseless", baseUrl: "https://api.refuseless.com/v1" } },
   { label: null, input: { kind: "openai", name: "", baseUrl: "" } },
 ];
+
+/** The address of the preset is the only one that the company documents. */
+const official = (kind: ProviderKind) => kind !== "ollama" && kind !== "openai";
+const addressOf = (kind: ProviderKind) =>
+  PRESETS.find((p) => p.input.kind === kind)?.input.baseUrl ?? "";
 
 const label = "text-muted-foreground";
 
@@ -119,7 +130,7 @@ function ProviderForm({
       )}
       <span className={label}>{t("providers.type")}</span>
       <div className="flex gap-1">
-        {(["ollama", "openai"] as const).map((k) => (
+        {(Object.keys(KIND_LABEL) as ProviderKind[]).map((k) => (
           <Button
             key={k}
             type="button"
@@ -140,14 +151,16 @@ function ProviderForm({
         <Input
           id="pv-url"
           value={form.baseUrl}
-          placeholder={form.kind === "ollama" ? "http://127.0.0.1:11434" : "http://127.0.0.1:1234/v1"}
+          placeholder={addressOf(form.kind)}
           onChange={(e) => setForm({ ...form, baseUrl: e.target.value })}
           className="max-w-[420px] font-mono text-xs select-text"
         />
         <span className="text-xs text-muted-foreground">
           {form.kind === "ollama"
             ? t("providers.ollamaAddressHint")
-            : t("providers.openaiAddressHint")}
+            : official(form.kind)
+              ? t("providers.officialAddressHint", { address: addressOf(form.kind) })
+              : t("providers.openaiAddressHint")}
         </span>
         {hasSecret && origin(form.baseUrl) !== null && origin(form.baseUrl) !== origin(initial.baseUrl) && (
           <span className="text-xs text-warn">{t("providers.keyWillBeDeleted")}</span>
@@ -205,7 +218,9 @@ function SecretSection({ provider }: { provider: ProviderConfig }) {
           ? t("providers.keyStored")
           : provider.kind === "ollama"
             ? t("providers.keyNoneOllama")
-            : t("providers.keyNone")}
+            : official(provider.kind)
+              ? t("providers.keyNeeded")
+              : t("providers.keyNone")}
       </span>
       <span />
       <form
@@ -232,6 +247,12 @@ function SecretSection({ provider }: { provider: ProviderConfig }) {
           </Button>
         )}
       </form>
+      {official(provider.kind) && (
+        <>
+          <span />
+          <span className="text-xs text-muted-foreground">{t("providers.keyOfficial")}</span>
+        </>
+      )}
       {error && <p className="col-span-2 text-destructive select-text">{error}</p>}
     </div>
   );

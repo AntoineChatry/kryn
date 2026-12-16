@@ -76,7 +76,7 @@ Density only changes the Tailwind spacing variable (`--spacing`: 0.2 rem in comp
 
 | Crate | Role |
 |---|---|
-| `crates/kryn-core` | Business logic, no Tauri dependency. Modules: `error`, `storage`, `projects`, `git`, `providers` (configuration), `secrets` (Credential Manager), `llm` (Ollama and OpenAI-compatible clients, streaming chat), `sessions` (sessions, messages, turn, project instructions), `plans` (plans, tasks and their order), `model_params` (generation parameters per model), `session_export` (Markdown, JSON), `paths` (checks of the paths given by a model), `permissions` (`decide`), `sensitive` (secret files, masking of `.env`), `tools`, `process` (running a program and stopping all it started), `terminal` (shells of the user in a pseudo console), `tool_calls` (decision, execution and journal of calls), `mcp` (configuration of the MCP servers; `mcp::client`: running or reaching them, calling their tools; `mcp::login`: signing in to a remote one), `routing` (model of each type of task), `diff` |
+| `crates/kryn-core` | Business logic, no Tauri dependency. Modules: `error`, `storage`, `projects`, `git`, `providers` (configuration), `secrets` (Credential Manager), `llm` (clients of the five APIs: `ollama`, `openai`, `responses`, `anthropic`, `google`; streaming chat), `sessions` (sessions, messages, turn, project instructions), `plans` (plans, tasks and their order), `model_params` (generation parameters per model), `session_export` (Markdown, JSON), `paths` (checks of the paths given by a model), `permissions` (`decide`), `sensitive` (secret files, masking of `.env`), `tools`, `process` (running a program and stopping all it started), `terminal` (shells of the user in a pseudo console), `tool_calls` (decision, execution and journal of calls), `mcp` (configuration of the MCP servers; `mcp::client`: running or reaching them, calling their tools; `mcp::login`: signing in to a remote one), `routing` (model of each type of task), `diff` |
 | `src-tauri` | Shell: `state.rs` (shared state), `commands/*` (IPC) |
 
 ## Storage (`kryn-core::storage`)
@@ -95,7 +95,7 @@ Density only changes the Tailwind spacing variable (`--spacing`: 0.2 rem in comp
 
 | Database | Version | Tables |
 |---|---|---|
-| config.db | 8 | `settings(key, value JSON, updated_at)` (keys `ui.*` and `models.default`); `providers(id, kind ollama\|openai, name UNIQUE COLLATE NOCASE, base_url, secret_ref, enabled, extra JSON, created_at, max_parallel)`; `model_params(provider_id → providers ON DELETE CASCADE, model, params JSON, updated_at)`, key (provider_id, model); `agents(id, name UNIQUE COLLATE NOCASE, role, description, system_prompt, provider_id → providers ON DELETE SET NULL, model, tools JSON, permission_level, preset UNIQUE, updated_at)`; `mcp_servers` (name, program and arguments, or address; names of the variables or headers, reference of their values, on or off, tools of the last start); `routing(role PK, provider_id → providers ON DELETE CASCADE, model)` |
+| config.db | 9 | `settings(key, value JSON, updated_at)` (keys `ui.*` and `models.default`); `providers(id, kind ollama\|openai\|responses\|anthropic\|google, name UNIQUE COLLATE NOCASE, base_url, secret_ref, enabled, extra JSON, created_at, max_parallel)`; `model_params(provider_id → providers ON DELETE CASCADE, model, params JSON, updated_at)`, key (provider_id, model); `agents(id, name UNIQUE COLLATE NOCASE, role, description, system_prompt, provider_id → providers ON DELETE SET NULL, model, tools JSON, permission_level, preset UNIQUE, updated_at)`; `mcp_servers` (name, program and arguments, or address; names of the variables or headers, reference of their values, on or off, tools of the last start); `routing(role PK, provider_id → providers ON DELETE CASCADE, model)` |
 | data.db | 14 | `events(id, ts, session_id, kind, payload JSON)` + index `events_ts`; `projects(id, name, path UNIQUE COLLATE NOCASE, created_at, last_opened_at)`; `sessions(id, project_id → projects ON DELETE CASCADE, title, provider_id, provider_name, model, status idle\|running\|error\|cancelled\|interrupted, created_at, updated_at, permission_level readonly\|confirm\|autonomous, agent JSON, worktree JSON)`; `allowed_commands(id, project_id → projects ON DELETE CASCADE, command JSON, created_at)`, unique (project_id, command); `messages(id, session_id → sessions ON DELETE CASCADE, role user\|assistant, content, reasoning, attachments JSON, status streaming\|done\|cancelled\|error\|interrupted, error, provider_name, model, metrics JSON, created_at, finished_at, reasoning_details)`; `tool_calls(id, session_id → sessions ON DELETE CASCADE, message_id → messages ON DELETE CASCADE, call_id, tool, args JSON, risk, decision allow\|deny, decided_by policy\|user, status pending\|awaiting\|running\|done\|error\|denied\|cancelled\|interrupted, result, started_at, ended_at, target, reason, scope once\|session\|masked, destination, copied)`; `plans` and `tasks` (see `migrations/data/0013_plans.sql`); `file_changes(tool_call_id PK → tool_calls ON DELETE CASCADE, path, before_text, after_text, undone_at)`; `call_files(tool_call_id → tool_calls ON DELETE CASCADE, path, kind created\|changed\|deleted, kept, before_content, after_content, undone_at)`, key (tool_call_id, path) |
 
 JSON columns have a `CHECK (json_valid(...))` constraint, except `reasoning_details`. Tables are `STRICT`.
@@ -158,7 +158,7 @@ If the storage cannot be opened, the application still starts: `app_status.stora
 | `sessions_active` | — | `Session[]` generating an answer, all projects (Dashboard) |
 | `sessions_export` | `id, format: markdown\|json, title` | `string \| null`: path written after the native "Save as" dialog (`null` if cancelled) |
 | `model_params_get` | `providerId, model` | `ModelParams` (empty if never set) |
-| `model_params_set` | `providerId, model, params` | `ModelParams`; ranges checked, `numCtx` refused for an OpenAI-compatible provider; empty parameters delete the row |
+| `model_params_set` | `providerId, model, params` | `ModelParams`; ranges checked, `numCtx` only for Ollama, no `temperature` nor `topP` for Anthropic; empty parameters delete the row |
 | `sessions_rename`, `sessions_set_model` | `id, title` / `id, providerId, model` | `Session` |
 | `sessions_set_permission_level` | `id, level: "readonly" \| "confirm"` | `Session`; refused during an answer |
 | `tool_calls_diff` | `id` | `FileDiff`: the change proposed by a call |
@@ -205,13 +205,16 @@ Native dialogs and Explorer go through `tauri-plugin-dialog` and `tauri-plugin-o
 
 ## Model providers
 
-- Two API families (`ProviderKind`): `ollama` (native API) and `openai` (OpenAI-compatible: LM Studio, llama.cpp, vLLM, OpenRouter…). No provider is created automatically.
+- Five APIs (`ProviderKind`): `ollama` (native API), `openai` (OpenAI-compatible: LM Studio, llama.cpp, vLLM, OpenRouter…), `responses` (OpenAI itself), `anthropic` and `google`. No provider is created automatically.
 - **On or off**: all providers stay registered, only those turned on are contacted and offered in sessions. A message to a provider turned off is refused. Its test and model list are only asked if the user clicks.
-- API keys: Windows Credential Manager through `keyring-core` + `windows-native-keyring-store` (entry `provider:<id>.dev.kryn.app`). `config.db` only holds the reference; the key is never sent to the frontend. It is sent to the server as `Authorization: Bearer`. When the address of a provider moves to another server (protocol, host or port), its key is deleted: it must be entered again.
+- API keys: Windows Credential Manager through `keyring-core` + `windows-native-keyring-store` (entry `provider:<id>.<identifier of the application>`, so that a build with another identifier does not touch the keys of this one; the tests have their own). One access at a time, and a deletion is checked: deletions made at the same time were seen to be lost without an error. `config.db` only holds the reference; the key is never sent to the frontend. It is sent to the server as `Authorization: Bearer`, `x-api-key` (Anthropic) or `x-goog-api-key` (Google). Redirections are only followed on the same server. When the address of a provider moves to another server (protocol, host or port), its key is deleted: it must be entered again.
 - HTTP: `reqwest` 0.13 with `native-tls` (SChannel, Windows certificate store; the default rustls would compile aws-lc), no system proxy. 3 s to connect, 10 s per metadata request.
 - **Ollama**: test = `/api/version` + `/api/tags`; models = `/api/tags`, then `/api/show` per model (capabilities `completion`/`tools`/`vision`/`embedding`, `*.context_length`) and `/api/ps` (loaded, `size_vram`). A model refused by `/api/show` (for example a retired cloud model) stays listed with a note.
 - **Prompt cache**: each request repeats the whole conversation and only adds to it, so that a provider can reuse what it has already read. Most do it by themselves; Claude models must be asked (`cache_control` at the root of the request, 5 minutes). It is only sent to OpenRouter for `anthropic/…` models: another server could refuse the field. Anthropic bills 1.25 times the price for what is put in cache and 0.1 for what is read from it. Tokens read from and put in the cache (`usage.prompt_tokens_details`) are shown in the Details tab when the server gives them.
 - **OpenAI-compatible**: the list is that of `{base}/models` (ids accepted by the API). If `{root}/api/v1/models` answers (LM Studio), it adds type (`llm`/`embedding`), context, capabilities (`vision`, `trained_for_tool_use`), size, loaded state. OpenRouter and DeepInfra describe their models in `/models`. Otherwise only ids are known and the interface shows "—".
+- **OpenAI** (`responses`): `/models` only gives ids. What a model does (chat, tools) is deduced from the family its name belongs to; an unknown name stays unknown.
+- **Anthropic**: `/v1/models` gives the context, the maximum output and the capabilities. Asked once per model while Kryn runs.
+- **Google**: `/v1beta/models` gives the context, the maximum output, whether the model thinks and whether it can chat.
 - Models that cannot chat (embedding, image…) are hidden by default, with a count and a button to show them.
 
 ## Chat sessions
@@ -230,6 +233,10 @@ Native dialogs and Explorer go through `tauri-plugin-dialog` and `tauri-plugin-o
 - Streaming:
   - Ollama: `POST /api/chat` in NDJSON; reasoning read from `message.thinking`;
   - OpenAI-compatible: `POST {base}/chat/completions` in SSE with `stream_options.include_usage`; reasoning read from `reasoning_content` or `reasoning`;
+  - OpenAI: `POST {base}/responses` in SSE, with `store: false`: OpenAI is asked not to keep the conversation, all of it is sent each time. The reasoning is not shown: its summary may need a verified organization;
+  - Anthropic: `POST {base}/v1/messages` in SSE, API version `2026-10-21`. Adaptive thinking with a readable summary if the model has it, otherwise no thinking. `max_tokens` is required: 64000 by default, or the maximum of the model if lower. Prompt cache asked;
+  - Google: `POST {base}/models/{model}:streamGenerateContent?alt=sse`, with the summary of the thoughts if the model thinks;
+  - a refusal or a blocked answer is shown as an error. Kryn never asks another model instead;
   - a stream that ends without an end mark is an error;
   - if nothing arrives during the idle timeout (300 s by default, set per model), the request fails.
 - Stop: one `CancellationToken` per session, in `AppState`, interrupts the HTTP request. If the model is loading, Ollama gives up loading too.
@@ -238,8 +245,9 @@ Native dialogs and Explorer go through `tauri-plugin-dialog` and `tauri-plugin-o
   - only the fields set are sent; otherwise the server value applies (Ollama Modelfile, LM Studio preset);
   - Ollama: `options.temperature`, `options.top_p`, `options.num_predict` (max output tokens), `options.num_ctx`;
   - OpenAI-compatible: `temperature`, `top_p`, `max_tokens`; no context (LM Studio sets it when loading the model);
+  - OpenAI: `temperature`, `top_p`, `max_output_tokens`; Anthropic: `max_tokens` only (it refuses the two others); Google: `temperature`, `topP`, `maxOutputTokens`;
   - the idle timeout stays on the client side;
-  - reasoning level, only sent when set: `think` (Ollama: `false` or the level), `reasoning_effort` (others). The levels of a model are not known in advance: the server may refuse one or ignore it. `xhigh` is not offered for Ollama, which refuses it (HTTP 400);
+  - reasoning level, only sent when set: `think` (Ollama: `false` or the level), `reasoning_effort` (OpenAI-compatible), `reasoning.effort` (OpenAI), `output_config.effort` (Anthropic), `thinkingLevel` (Google). The levels of a model are not known in advance: the server may refuse one or ignore it. `xhigh` is not offered for Ollama, which refuses it (HTTP 400);
   - the parameters sent are stored in the metrics of the answer (`metrics.params`) and shown in Details.
 - Default model: setting `models.default` (`{ providerId, model }`), preselected when creating a session; otherwise the last model used (`ui.lastModel`).
 - Export (`session_export`), always in English:
@@ -369,7 +377,8 @@ OpenRouter asks to give back the `reasoning_details` blocks with the tool call t
 - **Paths** (`paths::resolve_existing`): relative to the root, or absolute inside the project. Refused before any disk access: UNC, `\\?\`, `\\.\`, paths relative to a drive (`C:x`, `\x`), streams (`a:b`), reserved names (`CON`, `nul.txt`…), final dot or space, forbidden characters. Windows then resolves the path (`..`, links, junctions, short names) and the result must be under the root. An outside path is refused without reading the disk, so as not to reveal whether a file exists outside the project.
 - **Journal**: each state is written to `tool_calls` before it is shown. An answer and its calls are stored in the same transaction. At startup, unfinished calls become `interrupted`. If a database write fails during a turn, the session ends in `error` instead of staying `running` (at best: if the database answers again).
 - **History**: each call is sent back to the server with a result, even refused, cancelled or interrupted (servers refuse a call without a result). If the model chosen next has no tools, past calls are told to it as text (`<past_tool_call>`).
-- **Protocols**: Ollama sends each call whole (`message.tool_calls`, result as `role: tool` + `tool_name`); OpenAI-compatible sends the arguments in pieces marked by `index` (result as `role: tool` + `tool_call_id`).
+- **Protocols**: Ollama sends each call whole (`message.tool_calls`, result as `role: tool` + `tool_name`); OpenAI-compatible sends the arguments in pieces marked by `index` (result as `role: tool` + `tool_call_id`). OpenAI, Anthropic and Google have their own blocks for calls and results.
+- **Answers given back as they were**: the three of them sign or encrypt the reasoning and expect it unchanged with the calls. The answer is kept as the API wrote it (`reasoning_details`) and only goes back to the same address, the same API and the same model. For any other, it is written again from its text and its calls, without the reasoning and with new call ids (some servers use the same ones again). The same goes for an answer with calls when the model gets no tool any more.
 - **Prompt injection**: the system prompt asks to treat results as data. This is a mitigation; the barrier is `decide`, which does not depend on the text of the model.
 
 ## Copies of the project
@@ -408,9 +417,9 @@ OpenRouter asks to give back the `reasoning_details` blocks with the tool call t
 
 `npm run check` = TypeScript check + `vitest run` + `cargo clippy -D warnings` + `cargo test`.
 
-Frontend tests (vitest, 64): plans (state, changes of a draft, blocked tasks, removal of a task, files changed by several tasks, work that comes with another); calls sent in order, one at a time; keys typed while a terminal starts; commands shown with their arguments clearly separated, exit code; translations (see "Languages"); summary of tool arguments; parameter form (empty fields, decimal comma, integers, `num_ctx` for Ollama only, round trip); durations; settings cache (loading by prefix, grouped writes, immediate sending, deletion of a pending write, errors reported); event labels, relative time, git summary, sizes and contexts; application of deltas (UTF-16 positions, gap detected, input not modified).
+Frontend tests (vitest, 65): plans (state, changes of a draft, blocked tasks, removal of a task, files changed by several tasks, work that comes with another); calls sent in order, one at a time; keys typed while a terminal starts; commands shown with their arguments clearly separated, exit code; translations (see "Languages"); summary of tool arguments; parameter form (empty fields, decimal comma, integers, `num_ctx` for Ollama only, round trip); durations; settings cache (loading by prefix, grouped writes, immediate sending, deletion of a pending write, errors reported); event labels, relative time, git summary, sizes and contexts; application of deltas (UTF-16 positions, gap detected, input not modified).
 
-Core tests (238):
+Core tests (255):
 - limit of answers at the same time: order, change of the limit while waiting, stop in the queue, a session that waits for the user lets the others answer;
 - migrations: empty database, idempotence and increment, rollback of a failure, refusal of a future version;
 - opening: two separate files, pragmas, reopening; settings and events;
@@ -424,6 +433,7 @@ Core tests (238):
 - providers: addresses normalised and refused, creation, update, turned off, deletion, unique name, key reference never serialized;
 - secrets: real round trip in the Credential Manager (test entry deleted);
 - HTTP clients against a simulated server (`wiremock`) with real answers: Ollama, OpenAI-compatible, LM Studio, OpenRouter, DeepInfra, key sent, 401 explained, answer that is not JSON, unreachable server;
+- OpenAI, Anthropic and Google against a simulated server, with answers written from their documentation: models, request body, streams, calls, reasoning given back to the same model only, refusals, errors, key not sent to another server after a redirection;
 - streaming chat: real recorded streams (Ollama NDJSON, LM Studio SSE) cut byte by byte, CRLF, reasoning, errors in the stream, cut stream, HTTP error, stop in less than 3 s, request body;
 - sessions: creation, list, renaming, deletion and cascade; attachments; instructions; context; titles; recovery of interrupted answers; complete turn, provider error, stop;
 - agents: presets added once and kept when changed, validation, unique name, provider deleted; sessions keeping their copy, tools refused to the agent, level, system prompt, agent without tools;
@@ -472,6 +482,10 @@ Each step is also checked **in the running application**, driven with real keybo
 - Replacing a file loses its own permissions (those of the folder apply), its NTFS streams and its hard links. A race of a few milliseconds remains between the last comparison and the rename.
 - What the model writes in a secret file stays in the arguments of the call, so in `data.db` and the exports.
 - OpenRouter, DeepInfra and Refuseless were never tried with a real key: only the public model lists of OpenRouter and DeepInfra were read, conversations were tried on simulated servers. Without a key, `/models` of Refuseless answers with a Cloudflare check.
+- OpenAI, Anthropic and Google were never tried with a real key: the requests follow their documentation and were tried on simulated servers. Only the refusal of a request without a key was seen on the real ones.
+- OpenAI: the reasoning is not visible. A model with an unknown name gets no tool until the user sets it for the model.
+- Anthropic: the models without adaptive thinking (Haiku 4.5 and older) are used without thinking nor level. Most recent ones refuse the reasoning level `none`: the error of the server is shown.
+- Google: Kryn uses `generateContent`, which Google still supports but no longer puts forward: the Interactions API is its new default. A change may be needed one day.
 - With a remote provider, everything the agent reads in the project is sent to it (secret files still need an agreement).
 - `reasoning_content` is only sent back to DeepSeek itself: a reasoning model that requires it on another server, without `reasoning_details`, would refuse to go on after a tool call.
 - DeepSeek: never tried with a real key. In a session started with another server, past answers are sent with an empty reasoning, which its documentation does not mention. It ignores the temperature in its thinking mode, which the reasoning level `none` turns off according to its documentation.

@@ -320,9 +320,12 @@
     "deleteText": "O servidor é parado e os valores das suas variáveis são excluídos. Os agentes perdem suas ferramentas. O programa em si não é desinstalado."
   },
   "providers": {
+    "officialAddressHint": "Endereço da API oficial: {{address}}.",
+    "keyNeeded": "Nenhuma: o servidor recusará todas as solicitações.",
+    "keyOfficial": "A chave é criada no console de desenvolvedor da empresa e cobrada por uso. O login de uma assinatura não pode ser usado aqui.",
     "title": "Provedores",
     "none": "Nenhum provedor configurado.",
-    "noneHint": "Adicione um servidor Ollama ou compatível com OpenAI (LM Studio, llama.cpp, vLLM…). O Kryn não cria nenhum por conta própria.",
+    "noneHint": "Adicione seu próprio servidor (Ollama, LM Studio, llama.cpp, vLLM…) ou um provedor on-line com sua chave de API. O Kryn não cria nenhum por conta própria.",
     "new": "Novo provedor",
     "preset": "Predefinição",
     "presetOther": "Outro (compatível com OpenAI)",
@@ -392,6 +395,7 @@
     "hide": "Ocultar"
   },
   "params": {
+    "anthropicSampling": "A Anthropic não aceita mais Temperatura nem Top P.",
     "title": "Parâmetros · {{model}}",
     "emptyOllama": "Um campo vazio não é enviado: vale o valor do servidor (Modelfile ou padrão do Ollama).",
     "emptyOpenai": "Um campo vazio não é enviado: vale o valor do servidor (predefinição do servidor).",

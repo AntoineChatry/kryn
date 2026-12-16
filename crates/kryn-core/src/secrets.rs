@@ -6,9 +6,22 @@
 //!
 //! Calls are blocking (Win32): run them on a blocking thread from async code.
 
+use std::sync::OnceLock;
+
 use crate::error::{CoreError, Result};
 
-const SERVICE: &str = "dev.kryn.app";
+static SERVICE: OnceLock<String> = OnceLock::new();
+
+/// Identifier of the application, as its data folder: one built with another identifier must
+/// not touch the keys of this one, whose references are the same (`provider:1`).
+pub fn init(identifier: &str) {
+    let _ = SERVICE.set(identifier.to_owned());
+}
+
+#[cfg(windows)]
+fn service() -> &'static str {
+    SERVICE.get_or_init(|| if cfg!(test) { "dev.kryn.unit-tests" } else { "dev.kryn.app" }.to_owned())
+}
 
 /// Reference used for the API key of a provider.
 pub fn provider_ref(provider_id: i64) -> String {
@@ -17,7 +30,7 @@ pub fn provider_ref(provider_id: i64) -> String {
 
 #[cfg(windows)]
 mod imp {
-    use std::sync::Once;
+    use std::sync::{Mutex, MutexGuard, Once};
 
     use keyring_core::{Entry, Error};
 
@@ -25,13 +38,20 @@ mod imp {
 
     static INIT: Once = Once::new();
 
+    /// One access at a time: measured, deletions are lost without an error when others
+    /// happen at the same time, and the key stays there.
+    fn alone() -> MutexGuard<'static, ()> {
+        static LOCK: Mutex<()> = Mutex::new(());
+        LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn entry(reference: &str) -> Result<Entry> {
         INIT.call_once(|| match windows_native_keyring_store::Store::new() {
             Ok(store) => keyring_core::set_default_store(store),
             // Leaves no default store: `Entry::new` then reports NoDefaultStore.
             Err(e) => eprintln!("credential store unavailable: {e}"),
         });
-        Entry::new(SERVICE, reference).map_err(map)
+        Entry::new(service(), reference).map_err(map)
     }
 
     fn map(e: Error) -> CoreError {
@@ -39,10 +59,16 @@ mod imp {
     }
 
     pub fn set(reference: &str, value: &str) -> Result<()> {
+        let _alone = alone();
         entry(reference)?.set_password(value).map_err(map)
     }
 
     pub fn get(reference: &str) -> Result<Option<String>> {
+        let _alone = alone();
+        read(reference)
+    }
+
+    fn read(reference: &str) -> Result<Option<String>> {
         match entry(reference)?.get_password() {
             Ok(v) => Ok(Some(v)),
             Err(Error::NoEntry) => Ok(None),
@@ -51,9 +77,14 @@ mod imp {
     }
 
     pub fn delete(reference: &str) -> Result<()> {
+        let _alone = alone();
         match entry(reference)?.delete_credential() {
-            Ok(()) | Err(Error::NoEntry) => Ok(()),
-            Err(e) => Err(map(e)),
+            Ok(()) | Err(Error::NoEntry) => {}
+            Err(e) => return Err(map(e)),
+        }
+        match read(reference)? {
+            None => Ok(()),
+            Some(_) => Err(CoreError::Internal("Windows Credential Manager: the key is still there, delete it again.".into())),
         }
     }
 }

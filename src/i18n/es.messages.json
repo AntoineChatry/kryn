@@ -1,4 +1,8 @@
 {
+  "The safety filters of Anthropic stopped this answer ({why}). Reword the request or choose another model.": "Los filtros de seguridad de Anthropic detuvieron esta respuesta ({why}). Reformule la solicitud o elija otro modelo.",
+  "Google stopped this answer ({why}).": "Google detuvo esta respuesta ({why}).",
+  "The content filter of OpenAI stopped this answer.": "El filtro de contenido de OpenAI detuvo esta respuesta.",
+  "Anthropic no longer accepts Temperature nor Top P: leave them empty.": "Anthropic ya no acepta Temperatura ni Top P: déjelos vacíos.",
   "The role “Other” is not a type of task: choose the model in each agent.": "El rol «Otro» no es un tipo de tarea: elige el modelo en cada agente.",
   "The context (num_ctx) can only be set for Ollama: in LM Studio, it is chosen when the model is loaded.": "El contexto (num_ctx) solo se puede configurar para Ollama: en LM Studio, se elige al cargar el modelo.",
   "Context (num_ctx): between 256 and 2,097,152 tokens.": "Contexto (num_ctx): entre 256 y 2.097.152 tokens.",
@@ -66,6 +70,7 @@
   "Unsupported path: {e}": "Ruta no compatible: {e}",
   "The provider “{}” no longer exists: choose another model for this session.": "El proveedor “{}” ya no existe: elige otro modelo para esta sesión.",
   "An answer is already in progress in this session.": "Ya hay una respuesta en curso en esta sesión.",
+  "{url} answered HTTP {code}: it redirects to another server, which Kryn does not follow. Enter the final address.": "{url} respondió HTTP {code}: redirige a otro servidor, lo que Kryn no sigue. Introduzca la dirección final.",
   "{url} answered HTTP {code} (API key missing or refused): {detail}": "{url} respondió HTTP {code} (falta la clave de API o fue rechazada): {detail}",
   "{url} answered HTTP {code} (wrong address or API not supported): {detail}": "{url} respondió HTTP {code} (dirección incorrecta o API no compatible): {detail}",
   "{url} answered HTTP {code}: {detail}": "{url} respondió HTTP {code}: {detail}",

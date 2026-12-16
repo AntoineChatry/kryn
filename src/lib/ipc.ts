@@ -54,7 +54,8 @@ export type GitStatus =
   | { state: "notARepo" }
   | ({ state: "repo" } & RepoStatus);
 
-export type ProviderKind = "ollama" | "openai";
+/** "openai": OpenAI-compatible servers; "responses": OpenAI itself. */
+export type ProviderKind = "ollama" | "openai" | "responses" | "anthropic" | "google";
 
 export interface ProviderConfig {
   id: number;

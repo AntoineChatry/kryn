@@ -1,4 +1,8 @@
 {
+  "The safety filters of Anthropic stopped this answer ({why}). Reword the request or choose another model.": "Os filtros de segurança da Anthropic interromperam esta resposta ({why}). Reformule o pedido ou escolha outro modelo.",
+  "Google stopped this answer ({why}).": "O Google interrompeu esta resposta ({why}).",
+  "The content filter of OpenAI stopped this answer.": "O filtro de conteúdo da OpenAI interrompeu esta resposta.",
+  "Anthropic no longer accepts Temperature nor Top P: leave them empty.": "A Anthropic não aceita mais Temperatura nem Top P: deixe-os vazios.",
   "The role “Other” is not a type of task: choose the model in each agent.": "A função “Outro” não é um tipo de tarefa: escolha o modelo em cada agente.",
   "The context (num_ctx) can only be set for Ollama: in LM Studio, it is chosen when the model is loaded.": "O contexto (num_ctx) só pode ser configurado para o Ollama: no LM Studio, ele é escolhido ao carregar o modelo.",
   "Context (num_ctx): between 256 and 2,097,152 tokens.": "Contexto (num_ctx): entre 256 e 2.097.152 tokens.",
@@ -66,6 +70,7 @@
   "Unsupported path: {e}": "Caminho não compatível: {e}",
   "The provider “{}” no longer exists: choose another model for this session.": "O provedor “{}” não existe mais: escolha outro modelo para esta sessão.",
   "An answer is already in progress in this session.": "Já há uma resposta em andamento nesta sessão.",
+  "{url} answered HTTP {code}: it redirects to another server, which Kryn does not follow. Enter the final address.": "{url} respondeu HTTP {code}: ele redireciona para outro servidor, o que o Kryn não segue. Digite o endereço final.",
   "{url} answered HTTP {code} (API key missing or refused): {detail}": "{url} respondeu HTTP {code} (chave de API ausente ou recusada): {detail}",
   "{url} answered HTTP {code} (wrong address or API not supported): {detail}": "{url} respondeu HTTP {code} (endereço incorreto ou API não compatível): {detail}",
   "{url} answered HTTP {code}: {detail}": "{url} respondeu HTTP {code}: {detail}",

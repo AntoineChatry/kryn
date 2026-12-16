@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 
+use super::Endpoint;
 use crate::error::{CoreError, Result};
 
 /// Timeout for short metadata requests (version, model list, model details).
@@ -13,29 +14,26 @@ pub const META_TIMEOUT: Duration = Duration::from_secs(10);
 pub async fn get_json<T: DeserializeOwned>(
     client: &reqwest::Client,
     url: &str,
-    api_key: Option<&str>,
+    ep: &Endpoint,
 ) -> Result<T> {
-    send_json(client.get(url), url, api_key).await
+    send_json(client.get(url), url, ep).await
 }
 
 pub async fn post_json<T: DeserializeOwned>(
     client: &reqwest::Client,
     url: &str,
-    api_key: Option<&str>,
+    ep: &Endpoint,
     body: &serde_json::Value,
 ) -> Result<T> {
-    send_json(client.post(url).json(body), url, api_key).await
+    send_json(client.post(url).json(body), url, ep).await
 }
 
 async fn send_json<T: DeserializeOwned>(
-    mut req: reqwest::RequestBuilder,
+    req: reqwest::RequestBuilder,
     url: &str,
-    api_key: Option<&str>,
+    ep: &Endpoint,
 ) -> Result<T> {
-    if let Some(key) = api_key {
-        req = req.bearer_auth(key);
-    }
-    let resp = req.timeout(META_TIMEOUT).send().await.map_err(|e| request_error(url, &e))?;
+    let resp = ep.authorize(req).timeout(META_TIMEOUT).send().await.map_err(|e| request_error(url, &e))?;
     let status = resp.status();
     if !status.is_success() {
         let body = resp.text().await.unwrap_or_default();
@@ -75,6 +73,7 @@ fn status_error(url: &str, status: reqwest::StatusCode, body: &str) -> CoreError
     };
     let code = status.as_u16();
     CoreError::Provider(match code {
+        300..=399 => format!("{url} answered HTTP {code}: it redirects to another server, which Kryn does not follow. Enter the final address."),
         401 | 403 => format!("{url} answered HTTP {code} (API key missing or refused): {detail}"),
         404 => format!("{url} answered HTTP {code} (wrong address or API not supported): {detail}"),
         _ => format!("{url} answered HTTP {code}: {detail}"),

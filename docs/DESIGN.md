@@ -222,10 +222,14 @@ Planned: export of a session (Markdown and JSON), deletion (session, project or 
 
 ### 4.5 Model providers
 
-One enum, two API families today (`ollama`, `openai`), dispatching the same operations: connection test, list of the models really available, whether a model can call tools, streaming chat with cancellation. A model describes itself with optional fields (context length, tools, vision, loaded): `None` means "not reported", never a guess.
+One enum, five APIs (`ollama`, `openai`, `responses`, `anthropic`, `google`), dispatching the same operations: connection test, list of the models really available, whether a model can call tools, streaming chat with cancellation. A model describes itself with optional fields (context length, tools, vision, loaded): `None` means "not reported". Where the server only gives names (OpenAI, tools of Google), they are deduced from the family of the model; an unknown name stays `None`.
 
 - **Ollama**: native API (`/api/tags`, `/api/show` for capabilities and context, `/api/chat` in NDJSON, `/api/ps` for VRAM). `eval_count` and `eval_duration` give a real throughput.
-- **OpenAI-compatible**: `/v1/models`, then `/v1/chat/completions` in SSE with `stream_options.include_usage` (LM Studio since 0.3.18). Covers LM Studio, llama.cpp server, vLLM, OpenRouter and OpenAI. For LM Studio, `/api/v1/models` completes the information (loaded state, `max_context_length`, `trained_for_tool_use`).
+- **OpenAI-compatible**: `/v1/models`, then `/v1/chat/completions` in SSE with `stream_options.include_usage` (LM Studio since 0.3.18). Covers LM Studio, llama.cpp server, vLLM and OpenRouter. For LM Studio, `/api/v1/models` completes the information (loaded state, `max_context_length`, `trained_for_tool_use`).
+- **OpenAI, Anthropic, Google** (4.4): their own API, with the official key only. Why not their OpenAI-compatible addresses: the signed reasoning, the prompt cache and the description of the models would be lost, and the agent needs the first one between two tool calls.
+  - OpenAI: Responses API with `store: false`: OpenAI is asked not to store the conversation (its abuse logs may still keep it for up to 30 days). Consequence: all of it is sent each time.
+  - Anthropic: adaptive thinking, no other model asked after a refusal, because Kryn never changes the model by itself.
+  - Google: `generateContent` rather than the newer Interactions API, which keeps the conversation at Google by default. Consequence: to be changed if Google stops it one day.
 - **Why an `enum`**: `async fn` in traits are not *dyn-compatible* without `async-trait`. The number of providers is finite and known, so the `enum` is simpler and more readable.
 - **On or off**: the user registers all their providers, local and online, and turns on those they want. One that is off is neither contacted nor offered.
 - **Parameters**: `temperature`, `top_p`, `max_tokens` everywhere; `num_ctx` for Ollama only; timeout on the client side. Unsupported fields are **not shown**.
@@ -567,7 +571,7 @@ Points raised by impact analysis:
 
 **MVP 3: multi-agent**: 3.1 agents CRUD + 6 presets (done); 3.2 worktrees per session (done); 3.3 parallel sessions + concurrency limit per provider (done); 3.4 plans and tasks (DAG, human approval) (done); 3.5 Reviewer on worktree diffs, comparison per agent, confirmed merge (done).
 
-**MVP 4: extensibility**: 4.1 MCP stdio client (`rmcp`) with start, stop, exposed tools, activation per agent and Execute risk by default, then remote servers (HTTP, OAuth) and undoing the files of the project that a call changed (done); 4.2 ACP client (paused, see §11); 4.3 routing by type of task, chosen in Agents and shown where it applies; no switch during a session (done); 4.4 OpenAI, Anthropic and Google connectors (official API key only); 4.5 monitoring (provider metrics, `sysinfo`, optional PDH GPU) and Logs screen.
+**MVP 4: extensibility**: 4.1 MCP stdio client (`rmcp`) with start, stop, exposed tools, activation per agent and Execute risk by default, then remote servers (HTTP, OAuth) and undoing the files of the project that a call changed (done); 4.2 ACP client (paused, see §11); 4.3 routing by type of task, chosen in Agents and shown where it applies; no switch during a session (done); 4.4 OpenAI, Anthropic and Google connectors, official API key only (done, never tried with a real key); 4.5 monitoring (provider metrics, `sysinfo`, optional PDH GPU) and Logs screen.
 
 ---
 

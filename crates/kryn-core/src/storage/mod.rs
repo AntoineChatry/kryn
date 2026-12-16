@@ -30,6 +30,7 @@ pub const CONFIG_MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/config/0006_mcp_servers.sql"),
     include_str!("../../migrations/config/0007_remote_mcp.sql"),
     include_str!("../../migrations/config/0008_routing.sql"),
+    include_str!("../../migrations/config/0009_provider_kinds.sql"),
 ];
 pub const DATA_MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/data/0001_init.sql"),
@@ -159,6 +160,32 @@ mod tests {
         }
         let st = Storage::open(dir.path()).unwrap();
         assert_eq!(settings::get(&st.config, "k").unwrap(), Some(serde_json::json!(1)));
+    }
+
+    /// The table of the providers changes: what depends on it must not be lost.
+    #[test]
+    fn the_settings_of_the_providers_survive_step_4_4() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let mut c = Connection::open(dir.path().join(CONFIG_FILE)).unwrap();
+            c.pragma_update(None, "foreign_keys", true).unwrap();
+            migrate::migrate(&mut c, "config", &CONFIG_MIGRATIONS[..8]).unwrap();
+            c.execute_batch(
+                "INSERT INTO providers (id, kind, name, base_url, secret_ref, max_parallel) VALUES (7, 'ollama', 'O', 'http://h', 'provider:7', 2);
+                 INSERT INTO model_params (provider_id, model, params) VALUES (7, 'm', '{\"topP\":0.5}');
+                 INSERT INTO agents (name, role, description, system_prompt, provider_id, model, tools, permission_level)
+                 VALUES ('A', 'code', '', '', 7, 'm', '[]', 'readonly');",
+            )
+            .unwrap();
+        }
+        let st = Storage::open(dir.path()).unwrap();
+        let p = crate::providers::get(&st.config, 7).unwrap();
+        assert_eq!((p.kind, p.secret_ref.as_deref(), p.max_parallel), (crate::providers::ProviderKind::Ollama, Some("provider:7"), Some(2)));
+        assert_eq!(crate::model_params::get(&st.config, 7, "m").unwrap().top_p, Some(0.5));
+        let c = st.config.conn().unwrap();
+        let of_agent: Option<i64> = c.query_row("SELECT provider_id FROM agents WHERE name = 'A'", [], |r| r.get(0)).unwrap();
+        assert_eq!(of_agent, Some(7));
+        assert!(c.execute("UPDATE providers SET kind = 'unknown'", []).is_err());
     }
 
     #[test]

@@ -9,7 +9,7 @@ Open source, local-first desktop application to run and orchestrate AI agents
 >
 > What works today:
 > - local projects with their git state;
-> - Ollama and OpenAI-compatible providers, turned on and off one by one: connection test, model list, runtime state;
+> - Ollama, OpenAI-compatible servers, OpenAI, Anthropic and Google, turned on and off one by one: connection test, model list, runtime state;
 > - chat sessions per project: streaming, stop, history, Markdown, attached text files, project
 >   instructions (`.kryn/INSTRUCTIONS.md`), Markdown and JSON export;
 > - generation parameters per model, default model, dashboard;
@@ -33,7 +33,8 @@ Open source, local-first desktop application to run and orchestrate AI agents
 > - a model for each type of task (planning, code, review…), proposed for new sessions and plans;
 > - interface in English, French, Spanish and Brazilian Portuguese.
 >
-> OpenRouter, DeepSeek, DeepInfra and Refuseless can be set up with your own API key (not tried with a real key yet).
+> OpenAI, Anthropic, Google, OpenRouter, DeepSeek, DeepInfra and Refuseless can be set up with your own API key (not tried
+> with a real key yet, only with simulated servers). Subscriptions (ChatGPT, Claude, Gemini) cannot be used.
 > See [docs/DESIGN.md](docs/DESIGN.md) for the design and
 > [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for what is really implemented.
 

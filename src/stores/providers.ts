@@ -73,7 +73,12 @@ export const useProviders = create<ProvidersState>((set, get) => {
 
     async setSecret(id, value) {
       replace(await ipc.providersSetSecret(id, value));
-      void get().refreshRuntime();
+      // What was read with the previous key is out of date.
+      if (get().providers.find((p) => p.id === id)?.enabled) {
+        void get().test(id);
+        void get().loadModels(id);
+      }
+      void get().refreshRuntime(true);
     },
 
     async test(id) {

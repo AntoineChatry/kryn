@@ -17,6 +17,11 @@ pub enum ProviderKind {
     Ollama,
     /// OpenAI-compatible API (`/v1/*`): LM Studio, llama.cpp server, vLLM…
     Openai,
+    /// Responses API of OpenAI itself: its recent models refuse tools in the other one.
+    Responses,
+    Anthropic,
+    /// Gemini API (`generateContent`).
+    Google,
 }
 
 impl ProviderKind {
@@ -24,6 +29,9 @@ impl ProviderKind {
         match self {
             ProviderKind::Ollama => "ollama",
             ProviderKind::Openai => "openai",
+            ProviderKind::Responses => "responses",
+            ProviderKind::Anthropic => "anthropic",
+            ProviderKind::Google => "google",
         }
     }
 
@@ -31,6 +39,9 @@ impl ProviderKind {
         match s {
             "ollama" => Ok(ProviderKind::Ollama),
             "openai" => Ok(ProviderKind::Openai),
+            "responses" => Ok(ProviderKind::Responses),
+            "anthropic" => Ok(ProviderKind::Anthropic),
+            "google" => Ok(ProviderKind::Google),
             other => Err(rusqlite::Error::FromSqlConversionFailure(
                 0,
                 rusqlite::types::Type::Text,
@@ -278,6 +289,15 @@ mod tests {
         for bad in [0, MAX_PARALLEL + 1] {
             i.max_parallel = Some(bad);
             assert_eq!(upsert(&st.config, &i).unwrap_err().code(), "invalid_input", "{bad}");
+        }
+    }
+
+    #[test]
+    fn every_kind_is_stored() {
+        let (_t, st) = setup();
+        for kind in [ProviderKind::Ollama, ProviderKind::Openai, ProviderKind::Responses, ProviderKind::Anthropic, ProviderKind::Google] {
+            let id = upsert(&st.config, &ProviderInput { kind, ..input(kind.as_str(), "https://h") }).unwrap().id;
+            assert_eq!(get(&st.config, id).unwrap().kind, kind);
         }
     }
 

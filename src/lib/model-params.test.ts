@@ -26,6 +26,8 @@ describe("model params form", () => {
 
   it("Ollama has no xhigh level", () => {
     expect(reasoningFor("openai")).toContain("xhigh");
+    expect(reasoningFor("google")).toEqual(["low", "medium", "high"]);
+    expect(fieldsFor("anthropic").map((f) => f.key)).toEqual(["maxTokens", "timeoutSecs"]);
     expect(reasoningFor("ollama")).not.toContain("xhigh");
     expect(fromForm({ ...empty, reasoning: "xhigh" }, "ollama")).toEqual({ params: {} });
   });

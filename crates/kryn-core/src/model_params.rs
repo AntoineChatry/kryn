@@ -66,6 +66,9 @@ impl ModelParams {
     /// Checks ranges and that every field is supported by the provider kind.
     pub fn validate(&self, kind: ProviderKind) -> Result<()> {
         let bad = |m: &str| Err(CoreError::InvalidInput(m.into()));
+        if kind == ProviderKind::Anthropic && (self.temperature.is_some() || self.top_p.is_some()) {
+            return bad("Anthropic no longer accepts Temperature nor Top P: leave them empty.");
+        }
         if let Some(t) = self.temperature
             && !(0.0..=2.0).contains(&t)
         {

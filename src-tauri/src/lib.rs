@@ -26,6 +26,7 @@ pub fn run() {
         .setup(|app| {
             // %APPDATA%\<identifier>\ on Windows.
             let dir = app.path().app_data_dir()?;
+            kryn_core::secrets::init(&app.config().identifier);
             app.manage(AppState::init(&dir));
             commands::mcp::init(app.handle());
             Ok(())

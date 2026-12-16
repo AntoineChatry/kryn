@@ -38,11 +38,11 @@ pub async fn providers_upsert(
 #[tauri::command]
 pub async fn providers_delete(state: State<'_, AppState>, id: i64) -> Result<()> {
     with_storage(&state, move |s| {
-        let p = providers::delete(&s.config, id)?;
-        if let Some(r) = p.secret_ref {
+        // The key first: if it stays, the provider too, and the user can try again.
+        if let Some(r) = providers::get(&s.config, id)?.secret_ref {
             secrets::delete(&r)?;
         }
-        Ok(())
+        providers::delete(&s.config, id).map(|_| ())
     })
     .await?;
     state.slots.provider_changed(id);
@@ -134,7 +134,9 @@ pub async fn runtime_status(state: State<'_, AppState>, force: bool) -> Result<V
         let (local, r) = t.await.map_err(|e| CoreError::Internal(format!("runtime task failed: {e}")))?;
         let mut cache = state.remote_runtime()?;
         if cache.generation == generation {
-            if !local && r.reachable && r.loaded.is_none() {
+            // A refused key stays refused until it is changed, which empties this cache.
+            let refused = r.error.as_deref().is_some_and(|e| e.contains("(API key missing or refused)"));
+            if !local && (r.reachable && r.loaded.is_none() || refused) {
                 cache.known.insert(r.id, (Instant::now(), r.clone()));
             } else {
                 cache.known.remove(&r.id);

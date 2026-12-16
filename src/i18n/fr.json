@@ -320,9 +320,12 @@
     "deleteText": "Le serveur est arrêté et les valeurs de ses variables sont supprimées. Les agents perdent ses outils. Le programme lui-même n'est pas désinstallé."
   },
   "providers": {
+    "officialAddressHint": "Adresse de l'API officielle : {{address}}.",
+    "keyNeeded": "Aucune : le serveur refusera toutes les demandes.",
+    "keyOfficial": "La clé se crée dans la console développeur de l'entreprise et se paie à l'usage. La connexion d'un abonnement ne peut pas servir ici.",
     "title": "Fournisseurs",
     "none": "Aucun fournisseur configuré.",
-    "noneHint": "Ajoutez un serveur Ollama ou OpenAI-compatible (LM Studio, llama.cpp, vLLM…). Kryn n'en crée aucun automatiquement.",
+    "noneHint": "Ajoutez votre propre serveur (Ollama, LM Studio, llama.cpp, vLLM…) ou un fournisseur en ligne avec sa clé API. Kryn n'en crée aucun automatiquement.",
     "new": "Nouveau fournisseur",
     "preset": "Modèle",
     "presetOther": "Autre (OpenAI-compatible)",
@@ -392,6 +395,7 @@
     "hide": "Masquer"
   },
   "params": {
+    "anthropicSampling": "Anthropic n'accepte plus ni Température ni Top P.",
     "title": "Paramètres · {{model}}",
     "emptyOllama": "Un champ vide n'est pas envoyé : la valeur du serveur s'applique (Modelfile ou défaut d'Ollama).",
     "emptyOpenai": "Un champ vide n'est pas envoyé : la valeur du serveur s'applique (préréglage du serveur).",

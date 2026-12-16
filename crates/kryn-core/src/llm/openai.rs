@@ -90,12 +90,12 @@ fn lmstudio_url(ep: &Endpoint) -> String {
 }
 
 pub async fn health(client: &reqwest::Client, ep: &Endpoint) -> Result<(Option<String>, usize)> {
-    let m: Models = get_json(client, &models_url(ep), ep.api_key.as_deref()).await?;
+    let m: Models = get_json(client, &models_url(ep), ep).await?;
     Ok((None, m.data.len()))
 }
 
 async fn lmstudio(client: &reqwest::Client, ep: &Endpoint) -> Option<Vec<LmsModel>> {
-    get_json::<LmsModels>(client, &lmstudio_url(ep), ep.api_key.as_deref())
+    get_json::<LmsModels>(client, &lmstudio_url(ep), ep)
         .await
         .ok()
         .map(|m| m.models)
@@ -137,7 +137,7 @@ fn enrich(info: &mut ModelInfo, m: &LmsModel) {
 /// The list is the one of `/models` (the ids the chat API accepts), completed by
 /// LM Studio's details when that API answers.
 pub async fn list_models(client: &reqwest::Client, ep: &Endpoint) -> Result<Vec<ModelInfo>> {
-    let m: Models = get_json(client, &models_url(ep), ep.api_key.as_deref()).await?;
+    let m: Models = get_json(client, &models_url(ep), ep).await?;
     let extra: HashMap<String, LmsModel> = lmstudio(client, ep)
         .await
         .unwrap_or_default()
@@ -148,19 +148,7 @@ pub async fn list_models(client: &reqwest::Client, ep: &Endpoint) -> Result<Vec<
     Ok(m.data
         .into_iter()
         .map(|o| {
-            let mut info = ModelInfo {
-                id: o.id,
-                display_name: None,
-                kind: ModelKind::Unknown,
-                context_length: None,
-                supports_tools: None,
-                tools_setting: None,
-                supports_vision: None,
-                loaded: None,
-                size_bytes: None,
-                details: None,
-                note: None,
-            };
+            let mut info = ModelInfo::named(o.id, ModelKind::Unknown);
             describe(&mut info, &o.extra);
             if is_deepseek(&ep.base_url) {
                 info.supports_tools = Some(true);
@@ -176,7 +164,7 @@ pub async fn list_models(client: &reqwest::Client, ep: &Endpoint) -> Result<Vec<
 /// `Ok(None)`: the server answers but cannot tell which models are loaded.
 pub async fn loaded_models(client: &reqwest::Client, ep: &Endpoint) -> Result<Option<Vec<LoadedModel>>> {
     // Reachability is judged on the standard endpoint.
-    let _: Models = get_json(client, &models_url(ep), ep.api_key.as_deref()).await?;
+    let _: Models = get_json(client, &models_url(ep), ep).await?;
     Ok(lmstudio(client, ep).await.map(|models| {
         models
             .into_iter()
@@ -202,7 +190,7 @@ pub async fn supports_tools(client: &reqwest::Client, ep: &Endpoint, model: &str
         let caps = models.into_iter().find(|m| m.key == model).and_then(|m| m.capabilities);
         return Ok(caps.and_then(|c| capability(&c, "tool_use", "trained_for_tool_use")));
     }
-    let m: Models = get_json(client, &models_url(ep), ep.api_key.as_deref()).await?;
+    let m: Models = get_json(client, &models_url(ep), ep).await?;
     Ok(m.data.into_iter().find(|m| m.id == model).and_then(|m| {
         Some(m.extra.get("supported_parameters")?.as_array()?.iter().any(|p| p.as_str() == Some("tools")))
     }))

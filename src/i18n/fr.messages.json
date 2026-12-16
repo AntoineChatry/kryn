@@ -1,4 +1,8 @@
 {
+  "The safety filters of Anthropic stopped this answer ({why}). Reword the request or choose another model.": "Les filtres de sécurité d'Anthropic ont arrêté cette réponse ({why}). Reformulez la demande ou choisissez un autre modèle.",
+  "Google stopped this answer ({why}).": "Google a arrêté cette réponse ({why}).",
+  "The content filter of OpenAI stopped this answer.": "Le filtre de contenu d'OpenAI a arrêté cette réponse.",
+  "Anthropic no longer accepts Temperature nor Top P: leave them empty.": "Anthropic n'accepte plus ni Température ni Top P : laissez-les vides.",
   "The role “Other” is not a type of task: choose the model in each agent.": "Le rôle « Autre » n'est pas un type de tâche : choisissez le modèle dans chaque agent.",
   "The context (num_ctx) can only be set for Ollama: in LM Studio, it is chosen when the model is loaded.": "Le contexte (num_ctx) ne se règle que pour Ollama : pour LM Studio, il se choisit au chargement du modèle.",
   "Context (num_ctx): between 256 and 2,097,152 tokens.": "Contexte (num_ctx) : entre 256 et 2 097 152 tokens.",
@@ -66,6 +70,7 @@
   "Unsupported path: {e}": "Chemin non pris en charge : {e}",
   "The provider “{}” no longer exists: choose another model for this session.": "Le fournisseur « {} » n'existe plus : choisissez un autre modèle pour cette session.",
   "An answer is already in progress in this session.": "Une réponse est déjà en cours dans cette session.",
+  "{url} answered HTTP {code}: it redirects to another server, which Kryn does not follow. Enter the final address.": "{url} a répondu HTTP {code} : il redirige vers un autre serveur, ce que Kryn ne suit pas. Saisissez l'adresse finale.",
   "{url} answered HTTP {code} (API key missing or refused): {detail}": "{url} a répondu HTTP {code} (clé API absente ou refusée) : {detail}",
   "{url} answered HTTP {code} (wrong address or API not supported): {detail}": "{url} a répondu HTTP {code} (adresse incorrecte ou API non prise en charge) : {detail}",
   "{url} answered HTTP {code}: {detail}": "{url} a répondu HTTP {code} : {detail}",

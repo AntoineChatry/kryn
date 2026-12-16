@@ -25,6 +25,7 @@ pub const CONFIG_MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/config/0001_init.sql"),
     include_str!("../../migrations/config/0002_providers.sql"),
     include_str!("../../migrations/config/0003_model_params.sql"),
+    include_str!("../../migrations/config/0004_agents.sql"),
 ];
 pub const DATA_MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/data/0001_init.sql"),
@@ -37,6 +38,7 @@ pub const DATA_MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/data/0008_reasoning_details.sql"),
     include_str!("../../migrations/data/0009_default_title.sql"),
     include_str!("../../migrations/data/0010_undo.sql"),
+    include_str!("../../migrations/data/0011_session_agent.sql"),
 ];
 
 pub const CONFIG_FILE: &str = "config.db";
@@ -92,10 +94,9 @@ impl Storage {
     /// Opens (creating if needed) and migrates `config.db` and `data.db` in `dir`.
     pub fn open(dir: &Path) -> Result<Self> {
         std::fs::create_dir_all(dir)?;
-        Ok(Self {
-            config: Db::open(dir.join(CONFIG_FILE), "config", CONFIG_MIGRATIONS)?,
-            data: Db::open(dir.join(DATA_FILE), "data", DATA_MIGRATIONS)?,
-        })
+        let config = Db::open(dir.join(CONFIG_FILE), "config", CONFIG_MIGRATIONS)?;
+        crate::agents::add_presets(&config)?;
+        Ok(Self { config, data: Db::open(dir.join(DATA_FILE), "data", DATA_MIGRATIONS)? })
     }
 }
 

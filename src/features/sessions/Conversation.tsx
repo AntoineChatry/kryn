@@ -9,11 +9,13 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { StatusPill, type StatusTone } from "@/components/ui/status-pill";
+import { agentName, AgentTile } from "@/features/agents/identity";
 import { formatNumber, formatTime, t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
 import { formatBytes, sessionTitle } from "@/lib/format";
-import { errorMessage, ipc, type AttachmentMeta, type ExportFormat, type Message, type Session, type PermissionLevel } from "@/lib/ipc";
+import { errorMessage, ipc, type AttachmentMeta, type ExportFormat, type Message, type Session, type PermissionLevel, type SessionAgent } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
+import { useAgents } from "@/stores/agents";
 import { useCurrentProject } from "@/stores/projects";
 import { useSessions } from "@/stores/sessions";
 import { AGENT_TAB, useTerminals } from "@/stores/terminals";
@@ -78,7 +80,7 @@ function AttachmentChips({ items, onRemove }: { items: AttachmentMeta[]; onRemov
   );
 }
 
-function MessageView({ m }: { m: Message }) {
+function MessageView({ m, agent }: { m: Message; agent: SessionAgent | null }) {
   if (m.role === "user") {
     return (
       <div className="flex flex-col gap-1.5 rounded-lg bg-accent/40 px-3 py-2">
@@ -94,7 +96,7 @@ function MessageView({ m }: { m: Message }) {
   return (
     <div className="flex flex-col gap-1 px-3 py-1">
       <div className="text-[11px] font-medium text-muted-foreground">
-        {t("chat.assistant")} · {formatTime(m.createdAt)}
+        <span className="uppercase">{agentName(agent)}</span> · {formatTime(m.createdAt)}
         {m.model && <span className="font-normal"> · {m.model}</span>}
         {m.providerName && <span className="font-normal"> ({m.providerName})</span>}
       </div>
@@ -140,7 +142,11 @@ function Composer({ session }: { session: Session }) {
   const [notice, setNotice] = useState<string | null>(null);
   const ref = useRef<HTMLTextAreaElement>(null);
   const running = session.status === "running";
-  const tools = useSupportsTools(session.providerId, session.model);
+  const tools = useSupportsTools(session.providerId, session.model) && session.agent?.tools.length !== 0;
+  const catalogue = useAgents((s) => s.tools);
+  // The level only matters for an agent that can do more than read.
+  const canChange =
+    !session.agent || catalogue.some((x) => x.risk !== "read" && session.agent?.tools.includes(x.name));
 
   useEffect(() => {
     ref.current?.focus();
@@ -193,12 +199,21 @@ function Composer({ session }: { session: Session }) {
             <Paperclip /> {t("chat.attach")}
           </Button>
           <span
-            className="text-[11px] text-muted-foreground"
-            title={tools ? t("chat.toolsHint") : t("chat.noToolsHint")}
+            className="flex items-center gap-1.5 text-[11px] text-muted-foreground"
+            title={
+              session.agent?.tools.length === 0
+                ? t("chat.agentWithoutTools")
+                : !tools
+                  ? t("chat.noToolsHint")
+                  : session.agent
+                    ? t("chat.agentToolsHint", { tools: session.agent.tools.join(", ") })
+                    : t("chat.toolsHint")
+            }
           >
-            {tools ? t("chat.agent") : t("chat.agentNoTools")}
+            <AgentTile role={session.agent?.role ?? null} className="size-4 rounded-sm" />
+            {t(tools ? "chat.agent" : "chat.agentNoTools", { name: agentName(session.agent) })}
           </span>
-          {tools && (
+          {tools && canChange && (
             <select
               value={session.permissionLevel}
               disabled={running}
@@ -312,6 +327,10 @@ export function Conversation({ session }: { session: Session }) {
     <div className="flex h-full min-w-0 flex-col">
       <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-3 py-1.5">
         <Title session={session} />
+        <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground" title={session.agent?.systemPrompt}>
+          <AgentTile role={session.agent?.role ?? null} className="size-5 rounded" />
+          {agentName(session.agent)}
+        </span>
         <StatusPill tone={status.tone} label={status.label} className="shrink-0" />
         <div className="ml-auto flex min-w-0 items-center gap-2">
           <span className="text-[11px] text-muted-foreground">{t("chat.model")}</span>
@@ -366,7 +385,7 @@ export function Conversation({ session }: { session: Session }) {
               {t("chat.empty")}
             </p>
           )}
-          {messages?.map((m) => <MessageView key={m.id} m={m} />)}
+          {messages?.map((m) => <MessageView key={m.id} m={m} agent={session.agent} />)}
         </div>
       </div>
       {error && (

@@ -127,7 +127,32 @@ export interface Session {
   /** Running, but a tool call waits for the user's decision. */
   awaiting: boolean;
   permissionLevel: PermissionLevel;
+  /** Copy made at the creation; `null`: the general assistant, with every tool. */
+  agent: SessionAgent | null;
 }
+
+export type AgentRole = "planner" | "coder" | "reviewer" | "debugger" | "researcher" | "tester" | "custom";
+
+export interface AgentSpec {
+  name: string;
+  role: AgentRole;
+  /** Empty: the interface describes the role. */
+  description: string;
+  systemPrompt: string;
+  /** Model proposed for its sessions: both or none. */
+  providerId: number | null;
+  model: string | null;
+  tools: ToolInfo["name"][];
+  permissionLevel: PermissionLevel;
+}
+
+export interface Agent extends AgentSpec {
+  id: number;
+  /** Role of the preset it comes from; `null` for an agent of the user. */
+  preset: AgentRole | null;
+}
+
+export type SessionAgent = Pick<Agent, "id" | "name" | "role" | "systemPrompt" | "tools">;
 
 /** What the agent may do in a session. */
 export type PermissionLevel = "readonly" | "confirm";
@@ -364,8 +389,13 @@ export const ipc = {
   providersModels: (id: number) => invoke<ModelInfo[]>("providers_models", { id }),
   runtimeStatus: (force: boolean) => invoke<ProviderRuntime[]>("runtime_status", { force }),
   sessionsList: (projectId: number) => invoke<Session[]>("sessions_list", { projectId }),
-  sessionsCreate: (projectId: number, providerId: number, model: string) =>
-    invoke<Session>("sessions_create", { projectId, providerId, model }),
+  agentsList: () => invoke<Agent[]>("agents_list"),
+  agentsPresets: () => invoke<AgentSpec[]>("agents_presets"),
+  agentsTools: () => invoke<ToolInfo[]>("agents_tools"),
+  agentsSave: (id: number | null, spec: AgentSpec) => invoke<Agent>("agents_save", { id, spec }),
+  agentsDelete: (id: number) => invoke<void>("agents_delete", { id }),
+  sessionsCreate: (projectId: number, providerId: number, model: string, agentId: number | null) =>
+    invoke<Session>("sessions_create", { projectId, providerId, model, agentId }),
   sessionsMessages: (id: number) => invoke<Message[]>("sessions_messages", { id }),
   sessionsActive: () => invoke<Session[]>("sessions_active"),
   /** Native save dialog; resolves to the written path, or null if cancelled. */

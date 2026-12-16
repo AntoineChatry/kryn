@@ -76,6 +76,9 @@ pub fn export(db: &Db, session_id: i64, format: ExportFormat, exported_at: &str)
         ExportFormat::Markdown => {
             let mut out = format!("# {}\n\n", session.title);
             out += &format!("- Project: {} (`{}`)\n", project.name, project.path);
+            if let Some(a) = &session.agent {
+                out += &format!("- Agent: {}\n", a.name);
+            }
             out += &format!("- Session model: {} ({})\n", session.model, session.provider_name);
             out += &format!("- Created: {}\n", short_time(&session.created_at));
             out += &format!("- Exported: {} by LocalPilot {VERSION}\n", short_time(exported_at));
@@ -214,7 +217,7 @@ mod tests {
         let dir = tmp.path().join("proj");
         std::fs::create_dir(&dir).unwrap();
         let p = projects::add(&st.data, &dir).unwrap();
-        let s = sessions::create(&st.data, p.id, 1, "Ollama", "qwen2.5:3b").unwrap();
+        let s = sessions::create(&st.data, p.id, 1, "Ollama", "qwen2.5:3b", None).unwrap();
         sessions::rename(&st.data, s.id, "Fix: parser <v2>?").unwrap();
         let c = st.data.conn().unwrap();
         let att = serde_json::to_string(&[sessions::Attachment {

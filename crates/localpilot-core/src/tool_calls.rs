@@ -153,6 +153,8 @@ pub(crate) struct Runner<'a> {
     pub destination: &'a str,
     pub root: &'a Path,
     pub level: PermissionLevel,
+    /// Tools of the agent, `None` for all of them.
+    pub allowed: Option<&'a [String]>,
     pub policy: ProjectPolicy,
     pub confirmations: &'a Confirmations,
     pub cancel: &'a CancellationToken,
@@ -403,8 +405,17 @@ pub(crate) async fn run(
     let db = cx.db;
     db.conn()?.execute("UPDATE tool_calls SET destination = ?1 WHERE id = ?2", (cx.destination, call.id))?;
     // Before looking at the files: the answer must not depend on their content.
-    if let Some(spec) = tools::spec(&call.tool).filter(|s| s.risk != Risk::Read)
-        && let Decision::Deny { reason } = decide(cx.level, &cx.policy, spec.risk, Target::Other)
+    let refusal = |spec: &tools::ToolSpec| {
+        if !tools::is_allowed(cx.allowed, spec.name) {
+            return Some(format!("The agent of this session does not have the tool {}.", spec.name));
+        }
+        match decide(cx.level, &cx.policy, spec.risk, Target::Other) {
+            Decision::Deny { reason } if spec.risk != Risk::Read => Some(reason),
+            _ => None,
+        }
+    };
+    if let Some(spec) = tools::spec(&call.tool)
+        && let Some(reason) = refusal(spec)
     {
         db.conn()?.execute(
             "UPDATE tool_calls SET risk = ?1, decision = 'deny', decided_by = 'policy' WHERE id = ?2",

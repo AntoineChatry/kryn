@@ -1,0 +1,338 @@
+import { Copy, Plus, RotateCcw, Trash2, UsersRound, X } from "lucide-react";
+import { useState } from "react";
+import { SectionCard } from "@/components/layout/SectionCard";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { ModelPicker } from "@/features/sessions/ModelPicker";
+import { t } from "@/i18n";
+import { errorMessage, ipc, type Agent, type AgentSpec } from "@/lib/ipc";
+import { cn } from "@/lib/utils";
+import { useAgents } from "@/stores/agents";
+import { agentDescription, AgentTile, roleColor, ROLES } from "./identity";
+
+const label = "text-muted-foreground";
+const chosen = "bg-primary/12 text-primary hover:bg-primary/18 hover:text-primary";
+
+const EMPTY: AgentSpec = {
+  name: "",
+  role: "custom",
+  description: "",
+  systemPrompt: "",
+  providerId: null,
+  model: null,
+  tools: ["list_dir", "read_file", "search_code"],
+  permissionLevel: "confirm",
+};
+
+const specOf = ({ id: _id, preset: _preset, ...spec }: Agent): AgentSpec => spec;
+
+function AgentCard({
+  agent,
+  selected,
+  unsaved,
+  onSelect,
+}: {
+  agent: Agent;
+  selected: boolean;
+  unsaved: boolean;
+  onSelect(): void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      onClick={onSelect}
+      style={{ borderColor: roleColor(agent.role) }}
+      className={cn("flex gap-3 rounded-lg border bg-card/40 p-3 text-left hover:bg-accent/60", selected && "bg-accent")}
+    >
+      <AgentTile role={agent.role} />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate font-medium">{agent.name}</span>
+        <span className="truncate text-xs text-muted-foreground">{agent.model ?? t("agents.anyModel")}</span>
+        {unsaved && <span className="text-xs text-warn">{t("agents.unsaved")}</span>}
+        <span className="mt-1.5 line-clamp-2 text-xs text-muted-foreground">{agentDescription(agent)}</span>
+      </span>
+    </button>
+  );
+}
+
+/** `agent`: `null` for a new one. */
+function AgentForm({
+  agent,
+  onSaved,
+  onDuplicate,
+  onClosed,
+}: {
+  agent: Agent | null;
+  onSaved(a: Agent): void;
+  onDuplicate(spec: AgentSpec): void;
+  /** Deleted, or not created. */
+  onClosed(): void;
+}) {
+  const { tools, edits, edit, save, remove } = useAgents();
+  const key = agent?.id ?? "new";
+  const initial = agent ? specOf(agent) : EMPTY;
+  const form = edits[key] ?? initial;
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const dirty = JSON.stringify(form) !== JSON.stringify(initial);
+  const change = (c: Partial<AgentSpec>) => edit(key, { ...form, ...c });
+  const changes = tools.some((tool) => tool.risk !== "read" && form.tools.includes(tool.name));
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      onSaved(await save(agent?.id ?? null, form));
+      setError(null);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const original = async () => {
+    try {
+      const preset = (await ipc.agentsPresets()).find((p) => p.role === agent?.preset);
+      if (preset) edit(key, preset);
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  };
+
+  return (
+    <SectionCard
+      icon={agent ? UsersRound : Plus}
+      title={agent ? agent.name : t("agents.new")}
+      actions={
+        agent && (
+          <>
+            {agent.preset && (
+              <Button size="sm" variant="ghost" onClick={() => void original()} title={t("agents.originalHint")}>
+                <RotateCcw /> {t("agents.original")}
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={edits.new !== undefined}
+              title={edits.new && t("agents.duplicateBlocked")}
+              onClick={() => onDuplicate(form)}
+            >
+              <Copy /> {t("agents.duplicate")}
+            </Button>
+            {!agent.preset && (
+              <Button size="sm" variant="destructive" onClick={() => setConfirm(true)}>
+                <Trash2 /> {t("common.delete")}
+              </Button>
+            )}
+          </>
+        )
+      }
+    >
+      <form onSubmit={submit} className="grid grid-cols-[120px_minmax(0,1fr)] items-start gap-x-4 gap-y-3 px-3 py-3">
+        <label htmlFor="ag-name" className={cn(label, "pt-1.5")}>{t("agents.name")}</label>
+        <Input
+          id="ag-name"
+          autoFocus={!agent}
+          value={form.name}
+          maxLength={60}
+          onChange={(e) => change({ name: e.target.value })}
+          className="max-w-[420px] select-text"
+        />
+
+        <span className={cn(label, "pt-1.5")}>{t("agents.role")}</span>
+        <div className="flex flex-wrap gap-1">
+          {ROLES.map((r) => (
+            <Button
+              key={r}
+              type="button"
+              size="sm"
+              variant="ghost"
+              aria-pressed={form.role === r}
+              className={cn(form.role === r && chosen)}
+              onClick={() => change({ role: r })}
+            >
+              <span className="size-2.5 rounded-[3px]" style={{ backgroundColor: roleColor(r) }} />
+              {t(`agents.roleName.${r}`)}
+            </Button>
+          ))}
+        </div>
+
+        <label htmlFor="ag-description" className={cn(label, "pt-1.5")}>{t("agents.description")}</label>
+        <Input
+          id="ag-description"
+          value={form.description}
+          maxLength={300}
+          placeholder={t(`agents.roleDescription.${form.role}`)}
+          onChange={(e) => change({ description: e.target.value })}
+          className="select-text"
+        />
+
+        <label htmlFor="ag-prompt" className={cn(label, "pt-1.5")}>{t("agents.instructions")}</label>
+        <div className="flex flex-col gap-1">
+          <textarea
+            id="ag-prompt"
+            value={form.systemPrompt}
+            rows={8}
+            maxLength={20_000}
+            onChange={(e) => change({ systemPrompt: e.target.value })}
+            className="w-full resize-y rounded-md border border-input bg-input/30 px-2.5 py-2 leading-relaxed outline-none select-text focus-visible:border-ring"
+          />
+          <span className="text-xs text-muted-foreground">{t("agents.instructionsHint")}</span>
+        </div>
+
+        <span className={cn(label, "pt-1.5")}>{t("agents.model")}</span>
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center gap-2">
+            <ModelPicker
+              value={form.providerId !== null && form.model !== null ? { providerId: form.providerId, model: form.model } : null}
+              onChange={(v) => change(v)}
+            />
+            {form.model !== null && (
+              <Button type="button" size="sm" variant="ghost" onClick={() => change({ providerId: null, model: null })}>
+                <X /> {t("agents.noModel")}
+              </Button>
+            )}
+          </div>
+          <span className="text-xs text-muted-foreground">{t("agents.modelHint")}</span>
+        </div>
+
+        <span className={label}>{t("agents.tools")}</span>
+        <div className="flex flex-col gap-1.5">
+          {tools.map((tool) => (
+            <label key={tool.name} className="flex items-baseline gap-2">
+              <input
+                type="checkbox"
+                checked={form.tools.includes(tool.name)}
+                onChange={(e) =>
+                  change({
+                    // Order of the catalogue, as saved.
+                    tools: tools
+                      .map((x) => x.name)
+                      .filter((n) => (n === tool.name ? e.target.checked : form.tools.includes(n))),
+                  })
+                }
+                className="translate-y-0.5 accent-primary"
+              />
+              <span className="w-28 shrink-0 font-mono text-xs">{tool.name}</span>
+              <span className="text-xs text-muted-foreground">{t(`inspector.toolInfo.${tool.name}`)}</span>
+            </label>
+          ))}
+        </div>
+
+        {changes && (
+          <>
+            <span className={cn(label, "pt-1.5")}>{t("agents.level")}</span>
+            <div className="flex flex-col gap-1">
+              <div className="flex gap-1">
+                {(["readonly", "confirm"] as const).map((l) => (
+                  <Button
+                    key={l}
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    aria-pressed={form.permissionLevel === l}
+                    className={cn(form.permissionLevel === l && chosen)}
+                    onClick={() => change({ permissionLevel: l })}
+                  >
+                    {t(`chat.${l}`)}
+                  </Button>
+                ))}
+              </div>
+              <span className="text-xs text-muted-foreground">{t("agents.levelHint")}</span>
+            </div>
+          </>
+        )}
+
+        {error && <p className="col-span-2 text-destructive select-text">{error}</p>}
+        <div className="col-span-2 flex items-center gap-3">
+          <Button type="submit" size="sm" disabled={busy || !form.name.trim() || (agent !== null && !dirty)}>
+            {agent ? t("common.save") : t("common.create")}
+          </Button>
+          {(!agent || dirty) && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                edit(key, null);
+                setError(null);
+                if (!agent) onClosed();
+              }}
+            >
+              {agent ? t("agents.discard") : t("common.cancel")}
+            </Button>
+          )}
+          {agent && <span className="text-xs text-muted-foreground">{t("agents.savedHint")}</span>}
+        </div>
+      </form>
+
+      <AlertDialog open={confirm} onOpenChange={setConfirm}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("agents.deleteTitle", { name: agent?.name ?? "" })}</AlertDialogTitle>
+            <AlertDialogDescription>{t("agents.deleteText")}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => {
+                if (agent) remove(agent.id).then(onClosed, (e) => setError(errorMessage(e)));
+              }}
+            >
+              {t("common.delete")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </SectionCard>
+  );
+}
+
+export function AgentsPage() {
+  const { agents, edits, edit } = useAgents();
+  const [selected, setSelected] = useState<number | "new" | null>(edits.new ? "new" : (agents[0]?.id ?? null));
+  const agent = agents.find((a) => a.id === selected) ?? null;
+
+  return (
+    <div className="grid grid-cols-[280px_minmax(0,1fr)] items-start gap-4 p-4">
+      <div className="flex flex-col gap-2">
+        <div className="flex h-8 items-center">
+          <h2 className="text-[15px] font-semibold">{t("nav.agents")}</h2>
+          <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setSelected("new")}>
+            <Plus /> {t("agents.new")}
+          </Button>
+        </div>
+        {agents.map((a) => (
+          <AgentCard key={a.id} agent={a} selected={agent?.id === a.id} unsaved={edits[a.id] !== undefined} onSelect={() => setSelected(a.id)} />
+        ))}
+      </div>
+      {(agent || selected === "new") && (
+        <AgentForm
+          key={agent?.id ?? "new"}
+          agent={agent}
+          onSaved={(a) => setSelected(a.id)}
+          onDuplicate={(s) => {
+            edit("new", { ...s, name: t("agents.copyName", { name: s.name }).slice(0, 60) });
+            setSelected("new");
+          }}
+          onClosed={() => setSelected(agents[0]?.id ?? null)}
+        />
+      )}
+    </div>
+  );
+}

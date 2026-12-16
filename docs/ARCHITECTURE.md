@@ -18,8 +18,9 @@ This document describes **what is implemented**. The target and the reasons are 
 | `src/features/git/GitPage.tsx`, `files.tsx` | Git screen of the current project: changes and commit, history, branches; file name and diff, also used by the question before a commit of the agent |
 | `src/features/providers/ProvidersPage.tsx` | Provider list with a switch to turn each one on or off, form (type, name, address; presets only fill the form), API key, connection test, model table (click = model parameters, star = default model), confirmed deletion |
 | `src/features/providers/ModelParamsPanel.tsx`, `src/lib/model-params.ts` | Generation parameters of a model: empty fields = value of the server, decimal comma accepted, `num_ctx` shown for Ollama only, back to the server values |
+| `src/features/agents/AgentsPage.tsx`, `identity.tsx`, `src/stores/agents.ts` | Agents: cards, form (name, role, instructions, model, tools, level), duplicate, original settings of a preset, confirmed deletion; changes not saved are kept until the application closes; tile, colour and name of an agent, used on the other screens |
 | `src/stores/providers.ts` | Provider state (zustand): configuration, test result, models, runtime state |
-| `src/features/sessions/SessionsPage.tsx` | Agent workspace: nested `Group` (session list 230 px, conversation, inspector 300 px; layout kept in `ui.layout.workspace`), session creation (model choice, last choice kept in `ui.lastModel`), confirmed deletion |
+| `src/features/sessions/SessionsPage.tsx` | Agent workspace: nested `Group` (session list 230 px, conversation, inspector 300 px; layout kept in `ui.layout.workspace`), session creation (agent, then model: that of the agent, the default one or the last choice, kept in `ui.lastModel`), confirmed deletion |
 | `src/features/sessions/Conversation.tsx` | Header (title that can be renamed, status, model picker), messages (Markdown, collapsible reasoning, tool calls, errors, stops, metrics), input area (Enter sends, Shift+Enter adds a line, attached files, Stop) |
 | `src/features/sessions/ToolCallView.tsx`, `DiffView.tsx` | A tool call: state, arguments, result, question to the user; diff of a proposed change |
 | `src/features/terminal/BottomPanel.tsx`, `src/stores/terminals.ts` | Bottom panel, on every screen: tab of the agent commands (Sessions screen) and one tab per terminal of the user |
@@ -39,7 +40,7 @@ This document describes **what is implemented**. The target and the reasons are 
 | `src/components/ui/` | shadcn/ui components (Radix, `radix-nova` style), theme in `globals.css`; `status-pill.tsx` (DESIGN §5.0), `switch.tsx` |
 | `src/components/layout/SectionCard.tsx` | Bordered panel with an icon + title header (DESIGN §5.0) |
 
-Existing screens: **Dashboard**, **Projects**, **Sessions**, **Git**, **Providers** and **Settings**. The other sidebar entries come with their feature (DESIGN I9). There is no separate "Models" screen: the model list, parameters and default model are in Providers.
+Existing screens: **Dashboard**, **Projects**, **Sessions**, **Git**, **Agents**, **Providers** and **Settings**. The other sidebar entries come with their feature (DESIGN I9). There is no separate "Models" screen: the model list, parameters and default model are in Providers.
 
 Top bar: current project and branch (or "No project open"), title of the view, real state (ready, storage unavailable or failed save), access to Settings. The model of a session is shown in the conversation header.
 
@@ -67,7 +68,7 @@ Density only changes the Tailwind spacing variable (`--spacing`: 0.2 rem in comp
 
 ### Shortcuts
 
-`Ctrl+\`` (the key left of `1`, `Ctrl+²` on a French keyboard): show or hide the bottom panel · `Ctrl+B`: show or hide the sidebar · `Ctrl+1`: Dashboard · `Ctrl+2`: Projects · `Ctrl+3`: Sessions · `Ctrl+4`: Git · `Ctrl+5`: Providers · `Ctrl+,`: Settings. While typing in a terminal, only the first one is for LocalPilot.
+`Ctrl+\`` (the key left of `1`, `Ctrl+²` on a French keyboard): show or hide the bottom panel · `Ctrl+B`: show or hide the sidebar · `Ctrl+1`: Dashboard · `Ctrl+2`: Projects · `Ctrl+3`: Sessions · `Ctrl+4`: Git · `Ctrl+5`: Agents · `Ctrl+6`: Providers · `Ctrl+,`: Settings. While typing in a terminal, only the first one is for LocalPilot.
 
 ## Crates
 
@@ -92,8 +93,8 @@ Density only changes the Tailwind spacing variable (`--spacing`: 0.2 rem in comp
 
 | Database | Version | Tables |
 |---|---|---|
-| config.db | 3 | `settings(key, value JSON, updated_at)` (keys `ui.*` and `models.default`); `providers(id, kind ollama\|openai, name UNIQUE COLLATE NOCASE, base_url, secret_ref, enabled, extra JSON, created_at)`; `model_params(provider_id → providers ON DELETE CASCADE, model, params JSON, updated_at)`, key (provider_id, model) |
-| data.db | 10 | `events(id, ts, session_id, kind, payload JSON)` + index `events_ts`; `projects(id, name, path UNIQUE COLLATE NOCASE, created_at, last_opened_at)`; `sessions(id, project_id → projects ON DELETE CASCADE, title, provider_id, provider_name, model, status idle\|running\|error\|cancelled\|interrupted, created_at, updated_at, permission_level readonly\|confirm)`; `messages(id, session_id → sessions ON DELETE CASCADE, role user\|assistant, content, reasoning, attachments JSON, status streaming\|done\|cancelled\|error\|interrupted, error, provider_name, model, metrics JSON, created_at, finished_at, reasoning_details)`; `tool_calls(id, session_id → sessions ON DELETE CASCADE, message_id → messages ON DELETE CASCADE, call_id, tool, args JSON, risk, decision allow\|deny, decided_by policy\|user, status pending\|awaiting\|running\|done\|error\|denied\|cancelled\|interrupted, result, started_at, ended_at, target, reason, scope once\|session\|masked, destination)`; `file_changes(tool_call_id PK → tool_calls ON DELETE CASCADE, path, before_text, after_text, undone_at)` |
+| config.db | 4 | `settings(key, value JSON, updated_at)` (keys `ui.*` and `models.default`); `providers(id, kind ollama\|openai, name UNIQUE COLLATE NOCASE, base_url, secret_ref, enabled, extra JSON, created_at)`; `model_params(provider_id → providers ON DELETE CASCADE, model, params JSON, updated_at)`, key (provider_id, model); `agents(id, name UNIQUE COLLATE NOCASE, role, description, system_prompt, provider_id → providers ON DELETE SET NULL, model, tools JSON, permission_level, preset UNIQUE, updated_at)` |
+| data.db | 11 | `events(id, ts, session_id, kind, payload JSON)` + index `events_ts`; `projects(id, name, path UNIQUE COLLATE NOCASE, created_at, last_opened_at)`; `sessions(id, project_id → projects ON DELETE CASCADE, title, provider_id, provider_name, model, status idle\|running\|error\|cancelled\|interrupted, created_at, updated_at, permission_level readonly\|confirm, agent JSON)`; `messages(id, session_id → sessions ON DELETE CASCADE, role user\|assistant, content, reasoning, attachments JSON, status streaming\|done\|cancelled\|error\|interrupted, error, provider_name, model, metrics JSON, created_at, finished_at, reasoning_details)`; `tool_calls(id, session_id → sessions ON DELETE CASCADE, message_id → messages ON DELETE CASCADE, call_id, tool, args JSON, risk, decision allow\|deny, decided_by policy\|user, status pending\|awaiting\|running\|done\|error\|denied\|cancelled\|interrupted, result, started_at, ended_at, target, reason, scope once\|session\|masked, destination)`; `file_changes(tool_call_id PK → tool_calls ON DELETE CASCADE, path, before_text, after_text, undone_at)` |
 
 JSON columns have a `CHECK (json_valid(...))` constraint, except `reasoning_details`. Tables are `STRICT`.
 
@@ -135,7 +136,12 @@ If the storage cannot be opened, the application still starts: `app_status.stora
 | `providers_models` | `id` | `ModelInfo[]`, with `toolsSetting` (choice of the user); `provider` error if the server does not answer |
 | `runtime_status` | `force` | `ProviderRuntime[]` of the providers turned on, asked in parallel (loaded models: size, VRAM, loaded context). The state of a reachable remote server is kept 10 minutes, unless `force` (Dashboard button) |
 | `sessions_list` | `projectId` | `Session[]`, last activity first |
-| `sessions_create` | `projectId, providerId, model` | `Session` |
+| `agents_list` | — | `Agent[]`, presets first |
+| `agents_presets` | — | `AgentSpec[]`: original settings of the presets |
+| `agents_tools` | — | `ToolInfo[]`: every tool an agent can have |
+| `agents_save` | `id \| null, spec` | `Agent`; unique name, known tools, existing provider, `readonly` or `confirm` |
+| `agents_delete` | `id` | —; refused for a preset |
+| `sessions_create` | `projectId, providerId, model, agentId \| null` | `Session` |
 | `sessions_messages` | `id` | `Message[]` (attachments: name, path, size; their content stays on the Rust side) |
 | `sessions_active` | — | `Session[]` generating an answer, all projects (Dashboard) |
 | `sessions_export` | `id, format: markdown\|json, title` | `string \| null`: path written after the native "Save as" dialog (`null` if cancelled) |
@@ -202,7 +208,7 @@ Native dialogs and Explorer go through `tauri-plugin-dialog` and `tauri-plugin-o
   4. ends the message as `done`, `cancelled` or `error` with its metrics;
   5. if the answer has tool calls, runs them and goes back to 2 (see "Tools and permissions").
 - Context sent:
-  - a system prompt (project, path, with or without tools, Markdown), followed by `.localpilot/INSTRUCTIONS.md` if it exists (cut at 64 KB);
+  - a system prompt (name of the agent, project, path, with or without tools, Markdown), then the instructions of the agent, followed by `.localpilot/INSTRUCTIONS.md` if it exists (cut at 64 KB);
   - then the history: failed or empty answers left out, stopped answers kept;
   - attached files come first in the user message (`<attached_file name path>`), with their content at the time of sending.
 - Streaming:
@@ -220,13 +226,22 @@ Native dialogs and Explorer go through `tauri-plugin-dialog` and `tauri-plugin-o
   - the parameters sent are stored in the metrics of the answer (`metrics.params`) and shown in Details.
 - Default model: setting `models.default` (`{ providerId, model }`), preselected when creating a session; otherwise the last model used (`ui.lastModel`).
 - Export (`session_export`), always in English:
-  - Markdown: header (project, model, dates in UTC), messages with attached files (`<details>`, code block with a fence longer than any run of backticks in the file), reasoning, tool calls, stops and errors, metrics and parameters;
-  - JSON (`format: "localpilot.session"`, `version: 1`): everything, content of attached files included;
+  - Markdown: header (project, agent, model, dates in UTC), messages with attached files (`<details>`, code block with a fence longer than any run of backticks in the file), reasoning, tool calls, stops and errors, metrics and parameters;
+  - JSON (`format: "localpilot.session"`, `version: 1`): everything, content of attached files and instructions of the agent included;
   - project instructions are not exported: they are read again at each turn and may have changed;
   - proposed file name: title without the characters forbidden by Windows, 60 characters at most, never a reserved name (`CON`, `COM1`…).
 - Metrics:
   - input and output tokens given by the server; time to first token and total time measured by LocalPilot;
   - throughput: `server` if the server gives its generation time (Ollama `eval_duration`), otherwise `measured` (tokens of the server divided by the time after the first token).
+
+### Agents
+
+- An agent (`agents.rs`, `config.db`) has a name, a role (colour and icon only), instructions, a list of allowed tools, a starting permission level and, optionally, a model.
+- Six presets, one per role, are added at startup if they are missing. They can be changed but not deleted; "Original settings" puts the values of `presets()` back in the form. Their description is that of the role, translated by the interface; their instructions are in English, the model answers in the language of the user.
+- **A session keeps a copy of its agent** (`sessions.agent`, JSON) made when it is created: changing or deleting an agent does not change the sessions it started, and the beginning of the requests stays the same, so the prompt cache still serves. The agent of a session does not change; its model and its level do.
+- Without an agent (`NULL`, "Assistant"): every tool, and the same system prompt as before.
+- The tools an agent does not have are not declared, **and a call to one of them is refused** before anything is read (`tool_calls::run`). Raising the level of the session does not give it more tools.
+- Deleting a provider takes away the model of the agents that used it.
 
 ## Tools and permissions
 
@@ -318,7 +333,7 @@ OpenRouter asks to give back the `reasoning_details` blocks with the tool call t
 
 Frontend tests (vitest, 45): calls sent in order, one at a time; keys typed while a terminal starts; commands shown with their arguments clearly separated, exit code; translations (see "Languages"); summary of tool arguments; parameter form (empty fields, decimal comma, integers, `num_ctx` for Ollama only, round trip); durations; settings cache (loading by prefix, grouped writes, immediate sending, deletion of a pending write, errors reported); event labels, relative time, git summary, sizes and contexts; application of deltas (UTF-16 positions, gap detected, input not modified).
 
-Core tests (169):
+Core tests (175):
 - migrations: empty database, idempotence and increment, rollback of a failure, refusal of a future version;
 - opening: two separate files, pragmas, reopening; settings and events;
 - projects: adding, duplicate (case ignored), missing folder or file refused, order, removal without touching the disk, journal;
@@ -330,6 +345,7 @@ Core tests (169):
 - HTTP clients against a simulated server (`wiremock`) with real answers: Ollama, OpenAI-compatible, LM Studio, OpenRouter, DeepInfra, key sent, 401 explained, answer that is not JSON, unreachable server;
 - streaming chat: real recorded streams (Ollama NDJSON, LM Studio SSE) cut byte by byte, CRLF, reasoning, errors in the stream, cut stream, HTTP error, stop in less than 3 s, request body;
 - sessions: creation, list, renaming, deletion and cascade; attachments; instructions; context; titles; recovery of interrupted answers; complete turn, provider error, stop;
+- agents: presets added once and kept when changed, validation, unique name, provider deleted; sessions keeping their copy, tools refused to the agent, level, system prompt, agent without tools;
 - model parameters: ranges, `num_ctx` refused outside Ollama, cascade, names in each API, nothing sent when nothing is set, idle timeout;
 - export: Markdown, complete JSON, tool calls, safe file names on Windows;
 - paths: inside and outside the project, neighbour folder with the same prefix, UNC, `\\?\`, streams, reserved names, real junctions;
@@ -358,9 +374,11 @@ Each step is also checked **in the running application**, driven with real keybo
 - Project instructions are edited in the default editor, not in LocalPilot. `.localpilot/project.toml` (preferred model, rules) does not exist yet.
 - Parameters are set per model, not per session nor per project. Only temperature, top_p, max output tokens, `num_ctx` (Ollama) and idle timeout are offered (no seed, top_k, penalties, stop sequences).
 - The Dashboard has no "Running tasks" (orchestration: MVP 3), system RAM or GPU % (monitoring: MVP 4).
-- The export holds neither the system prompt nor the project instructions in force at each answer.
+- The export holds neither the whole system prompt nor the project instructions in force at each answer.
 - The history is not cut: beyond the loaded context, the server cuts (Ollama keeps the end, LM Studio may refuse).
-- A single agent, "Assistant", which reads and changes files and runs commands. It has no tool to delete or rename a file.
+- One agent per session; agents do not work together yet. None has a tool to delete or rename a file, nor access to the internet.
+- An agent whose model cannot call tools only answers with text: the interface shows "(no tools)" in the session, not when it is created.
+- A preset already in the database does not follow the improvements of later versions: "Original settings" applies them.
 - Undoing a change only works while the file is as the change left it, the last change first. Changes of secret files (not kept) and those made by commands cannot be undone, and an undone change cannot be put back. The folders created for a file stay. Only the session of the change is told of the undo, not the others of the project.
 - Replacing a file loses its own permissions (those of the folder apply), its NTFS streams and its hard links. A race of a few milliseconds remains between the last comparison and the rename.
 - What the model writes in a secret file stays in the arguments of the call, so in `data.db` and the exports.

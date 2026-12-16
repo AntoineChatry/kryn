@@ -1,6 +1,7 @@
 import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { agentName } from "@/features/agents/identity";
 import { formatNumber, t } from "@/i18n";
 import { formatBytes, formatContext, formatShare, relativeTime } from "@/lib/format";
 import { errorMessage, ipc, type ModelParams, type ProjectInstructions, type Session } from "@/lib/ipc";
@@ -122,7 +123,7 @@ function DetailsTab({ session }: { session: Session }) {
     <>
       <Section title={t("inspector.session")}>
         <dl className="grid grid-cols-[120px_1fr] gap-x-3 gap-y-1.5 text-xs">
-          <Row label={t("inspector.agent")}>Assistant</Row>
+          <Row label={t("inspector.agent")}>{agentName(session.agent)}</Row>
           <Row label={t("inspector.model")}>{session.model}</Row>
           <Row label={t("inspector.provider")}>{provider ? `${session.providerName} (${provider.kind === "ollama" ? "Ollama" : "OpenAI-compatible"})` : t("inspector.providerDeleted", { name: session.providerName })}</Row>
           <Row label={t("inspector.status")}>{sessionStatus(session).label}</Row>

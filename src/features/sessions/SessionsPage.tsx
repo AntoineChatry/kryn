@@ -12,13 +12,15 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { agentDescription, agentName, AgentTile, roleColor } from "@/features/agents/identity";
 import { t } from "@/i18n";
 import { relativeTime, sessionTitle } from "@/lib/format";
-import type { Session } from "@/lib/ipc";
+import type { Agent, Session } from "@/lib/ipc";
 import { KEYS, settings } from "@/lib/settings";
 import { cn } from "@/lib/utils";
 import { useCurrentProject } from "@/stores/projects";
 import { type LastModel, useSessions } from "@/stores/sessions";
+import { useAgents } from "@/stores/agents";
 import { useUi } from "@/stores/ui";
 import { Conversation } from "./Conversation";
 import { Inspector } from "./Inspector";
@@ -34,19 +36,52 @@ const STATUS_DOT: Record<Session["status"], string> = {
 
 function NewSession({ onCancel }: { onCancel?: () => void }) {
   const create = useSessions((s) => s.create);
+  const agents = useAgents((s) => s.agents);
+  const [agent, setAgent] = useState<Agent | null>(null);
+  /** Model picked here, for the agent shown. */
+  const [picked, setPicked] = useState<LastModel | null>(null);
   // Default model (star in Providers) first, otherwise the last one used.
-  const [choice, setChoice] = useState<LastModel | null>(
+  const [usual] = useState(
     () => settings.get<LastModel | null>(KEYS.defaultModel, null) ?? settings.get<LastModel | null>(KEYS.lastModel, null),
   );
+  const own = agent && agent.providerId !== null && agent.model !== null ? { providerId: agent.providerId, model: agent.model } : null;
+  const choice = picked ?? own ?? usual;
   return (
-    <div className="flex flex-col gap-3 p-6">
+    <div className="flex h-full flex-col gap-3 p-6">
       <h2 className="text-[15px] font-semibold">{t("sessions.new")}</h2>
+      <p className="text-muted-foreground">{t("sessions.chooseAgent")}</p>
+      <div className="grid min-h-0 grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-2 overflow-y-auto">
+        {[null, ...agents].map((a) => {
+          const on = agent?.id === a?.id;
+          return (
+            <button
+              key={a?.id ?? 0}
+              type="button"
+              aria-pressed={on}
+              onClick={() => {
+                setAgent(a);
+                setPicked(null);
+              }}
+              style={on ? { borderColor: roleColor(a?.role ?? null) } : undefined}
+              className={cn("flex items-start gap-2.5 rounded-lg border p-2.5 text-left hover:bg-accent/60", on && "bg-accent")}
+            >
+              <AgentTile role={a?.role ?? null} className="size-7" />
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate font-medium">{agentName(a)}</span>
+                <span className="line-clamp-2 text-xs text-muted-foreground">
+                  {a ? agentDescription(a) : t("agents.assistantDescription")}
+                </span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
       <p className="text-muted-foreground">
         {t("sessions.chooseModel")}
       </p>
       <div className="flex items-center gap-2">
-        <ModelPicker value={choice} onChange={setChoice} className="h-8 max-w-[420px] text-[13px]" />
-        <Button disabled={!choice} onClick={() => choice && create(choice.providerId, choice.model)}>
+        <ModelPicker value={choice} onChange={setPicked} className="h-8 max-w-[420px] text-[13px]" />
+        <Button disabled={!choice} onClick={() => choice && create(choice.providerId, choice.model, agent?.id ?? null)}>
           {t("common.create")}
         </Button>
         {onCancel && (
@@ -76,7 +111,7 @@ function SessionList({ onNew }: { onNew(): void }) {
             <button
               type="button"
               onClick={() => select(s.id)}
-              title={`${sessionTitle(s.title)}\n${s.model} · ${t(`sessions.status.${s.status}`)}`}
+              title={`${sessionTitle(s.title)}\n${agentName(s.agent)} · ${s.model} · ${t(`sessions.status.${s.status}`)}`}
               className={cn(
                 "flex w-full flex-col gap-0.5 px-3 py-1.5 text-left hover:bg-accent/60",
                 s.id === selectedId && "bg-primary/10",
@@ -87,7 +122,12 @@ function SessionList({ onNew }: { onNew(): void }) {
                 <span className="truncate pr-5">{sessionTitle(s.title)}</span>
               </span>
               <span className="truncate pl-3.5 text-[11px] text-muted-foreground">
-                {s.awaiting ? <span className="text-warn">{t("sessions.awaiting")}</span> : s.model} ·{" "}
+                {s.awaiting ? (
+                  <span className="text-warn">{t("sessions.awaiting")}</span>
+                ) : (
+                  [s.agent?.name, s.model].filter(Boolean).join(" · ")
+                )}{" "}
+                ·{" "}
                 {relativeTime(s.updatedAt)}
               </span>
             </button>

@@ -2,6 +2,7 @@ import { Activity, Cpu, FolderGit2, History, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { SectionCard } from "@/components/layout/SectionCard";
 import { Button } from "@/components/ui/button";
+import { agentName } from "@/features/agents/identity";
 import { formatDateTime, t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
 import { describeEvent, formatBytes, formatContext, formatElapsed, relativeTime, sessionTitle } from "@/lib/format";
@@ -67,7 +68,7 @@ function ActiveSessions() {
                 className="border-b border-border last:border-0 hover:bg-accent/60"
               >
                 <td className="truncate px-3 py-1.5">{sessionTitle(s.title)}</td>
-                <td className="px-3 py-1.5">Assistant</td>
+                <td className="truncate px-3 py-1.5">{agentName(s.agent)}</td>
                 <td className="truncate px-3 py-1.5" title={`${s.model} (${s.providerName})`}>
                   {s.model}
                 </td>

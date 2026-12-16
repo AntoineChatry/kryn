@@ -3,7 +3,7 @@ import type { Language } from "@/i18n";
 import type { AppStatus } from "@/lib/ipc";
 
 /** Screens that actually exist. Add an entry only when its page is implemented. */
-export type View = "dashboard" | "projects" | "sessions" | "git" | "providers" | "settings";
+export type View = "dashboard" | "projects" | "sessions" | "git" | "agents" | "providers" | "settings";
 export type Density = "compact" | "comfortable";
 
 interface UiState {

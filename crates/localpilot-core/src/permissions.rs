@@ -11,6 +11,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::error::{CoreError, Result};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Risk {
@@ -38,6 +40,25 @@ pub enum PermissionLevel {
     ReadOnly,
     Confirm,
     Autonomous,
+}
+
+impl PermissionLevel {
+    /// As kept in the databases, for the levels that can be chosen.
+    pub fn stored(self) -> Result<&'static str> {
+        match self {
+            Self::ReadOnly => Ok("readonly"),
+            Self::Confirm => Ok("confirm"),
+            Self::Autonomous => Err(CoreError::InvalidInput("The Autonomous level is not available yet.".into())),
+        }
+    }
+
+    /// Unknown value (newer version): the safest one.
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "confirm" => Self::Confirm,
+            _ => Self::ReadOnly,
+        }
+    }
 }
 
 /// Permissions granted by the user for one project.

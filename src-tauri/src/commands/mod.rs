@@ -1,4 +1,5 @@
 //! IPC commands, one module per domain (docs/DESIGN.md §4.8).
+pub mod agents;
 pub mod app;
 pub mod events;
 pub mod git;

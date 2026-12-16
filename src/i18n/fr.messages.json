@@ -89,5 +89,12 @@
   "Git made no commit.": "Git n'a créé aucun commit.",
   "Invalid branch name: {name}": "Nom de branche invalide : {name}",
   "Branch not found: {name}": "Branche introuvable : {name}",
-  "Git does not know your name and email: set user.name and user.email with git config in a terminal.": "Git ne connaît pas votre nom et votre email : définissez user.name et user.email avec git config dans un terminal."
+  "Git does not know your name and email: set user.name and user.email with git config in a terminal.": "Git ne connaît pas votre nom et votre email : définissez user.name et user.email avec git config dans un terminal.",
+  "Agent {id} not found.": "Agent {id} introuvable.",
+  "The name of an agent has at most 60 characters, on one line.": "Le nom d'un agent a 60 caractères au plus, sur une ligne.",
+  "The description of an agent has at most 300 characters.": "La description d'un agent a 300 caractères au plus.",
+  "The instructions of an agent have at most 20,000 characters.": "Les instructions d'un agent ont 20 000 caractères au plus.",
+  "Unknown tool: {unknown}.": "Outil inconnu : {unknown}.",
+  "An agent is already named “{}”.": "Un agent s'appelle déjà « {} ».",
+  "A preset agent cannot be deleted, only changed.": "Un agent prédéfini ne peut pas être supprimé, seulement modifié."
 }

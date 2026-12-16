@@ -8,6 +8,7 @@ import {
   PanelLeftClose,
   Server,
   Settings,
+  UsersRound,
   type LucideIcon,
 } from "lucide-react";
 import { t } from "@/i18n";
@@ -30,6 +31,7 @@ const PRIMARY: NavItem[] = [
   { view: "projects", icon: FolderGit2 },
   { view: "sessions", icon: MessagesSquare },
   { view: "git", icon: GitCommitHorizontal },
+  { view: "agents", icon: UsersRound },
   { view: "providers", icon: Server },
 ];
 

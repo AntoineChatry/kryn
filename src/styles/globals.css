@@ -49,6 +49,15 @@
   --paused: #f59e0b;
   --info: #4a9df0;
 
+  /* Roles of the agents (DESIGN §5.0). A status is never read on them. */
+  --role-planner: #5458c3;
+  --role-coder: #23b27a;
+  --role-reviewer: #7c5ce0;
+  --role-debugger: #e0506a;
+  --role-researcher: #22b8cf;
+  --role-tester: #e58a2e;
+  --role-custom: #5f7191;
+
   color-scheme: dark;
 }
 

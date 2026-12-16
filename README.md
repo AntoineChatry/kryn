@@ -17,6 +17,8 @@ Open source, local-first desktop application to run and orchestrate AI agents
 > - your own terminals (PowerShell) in tabs, in the folder of the project. The agent has no access to them;
 > - Git screen: changes, history, branches (create, switch), commit of the files you choose, after a
 >   confirmation. The agent can look at the changes and propose a commit, always confirmed by you;
+> - agents: six presets (Planner, Coder, Reviewer, Debugger, Researcher, Tester) that you can change, and
+>   your own, each with its instructions, the tools it may use and, if you want, its model;
 > - interface in English and French.
 >
 > OpenRouter, DeepSeek, DeepInfra and Refuseless can be set up with your own API key (not tried with a real key yet).

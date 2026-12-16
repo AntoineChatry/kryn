@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { translateMessage } from "@/i18n/messages";
 import { errorMessage, ipc, type AttachmentMeta, type Message, type PermissionLevel, type Session, type SessionEvent } from "@/lib/ipc";
 import { KEYS, settings } from "@/lib/settings";
+import { useAgents } from "./agents";
 import { applyDelta, upsertMessage } from "./session-messages";
 
 export interface LastModel {
@@ -25,7 +26,7 @@ interface SessionsState {
 
   loadProject(projectId: number | null): Promise<void>;
   select(id: number | null): Promise<void>;
-  create(providerId: number, model: string): Promise<Session | null>;
+  create(providerId: number, model: string, agentId: number | null): Promise<Session | null>;
   send(text: string, attachments: AttachmentMeta[]): Promise<boolean>;
   cancel(id: number): Promise<void>;
   remove(id: number): Promise<void>;
@@ -85,12 +86,15 @@ export const useSessions = create<SessionsState>((set, get) => {
       }
     },
 
-    async create(providerId, model) {
+    async create(providerId, model, agentId) {
       const pid = get().projectId;
       if (pid === null) return null;
       try {
-        const s = await ipc.sessionsCreate(pid, providerId, model);
-        settings.set(KEYS.lastModel, { providerId, model } satisfies LastModel);
+        const s = await ipc.sessionsCreate(pid, providerId, model, agentId);
+        // The model of an agent is not a choice for the other sessions.
+        const agent = useAgents.getState().agents.find((a) => a.id === agentId);
+        if (agent?.providerId !== providerId || agent.model !== model)
+          settings.set(KEYS.lastModel, { providerId, model } satisfies LastModel);
         set((st) => ({ sessions: [s, ...st.sessions], messages: { ...st.messages, [s.id]: [] } }));
         await get().select(s.id);
         return s;

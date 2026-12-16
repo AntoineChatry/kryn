@@ -207,7 +207,7 @@ Each step adds its tables with a new migration. The schema below is the target; 
 - `settings(key PK, value JSON)`: language, density, shortcuts, layout
 - `providers(id, kind, name, base_url, secret_ref NULL, enabled, extra JSON, created_at)`
 - `model_params(provider_id, model, params JSON)`
-- `agents(id, name, description, role, system_prompt, provider_id, model, params JSON, tools JSON, permission_level, builtin, updated_at)` (MVP 3; in MVP 1-2, a single "Assistant" agent)
+- `agents(id, name, role, description, system_prompt, provider_id NULL, model NULL, tools JSON, permission_level, preset, updated_at)`
 - `routing(task_kind PK, provider_id, model)` (MVP 4)
 - `mcp_servers(id, name, command, args JSON, env_refs JSON, enabled)` (MVP 4)
 
@@ -317,7 +317,7 @@ A mix of two reference mock-ups (called concept and concept2 below, not publishe
 - **Readable navigation**: the sidebar entries stay larger (15 px, 20 px icons) than the rest of the interface (13 px).
 - **Identity of agents (concept2)**: solid square tile in the colour of the role with a white glyph, name, then model as a subtitle. **Agent cards have a border in the colour of the role**.
 
-  Proposed role colours for MVP 3:
+  Role colours:
 
   | Role | Colour |
   |---|---|
@@ -556,9 +556,10 @@ Points raised by impact analysis:
 - **2.4**: done (see ARCHITECTURE). Decisions: no shell; agreement once or for the session, compared whole (`decide` too: allowing "cargo test" by prefix would allow `cargo test --config …`, which runs anything). The list of allowed commands per project (§5.4, §5.6) only serves the Autonomous level: postponed to 3.2, and not to be read from the `project.toml` of a cloned repository.
 - **2.5**: done (see ARCHITECTURE). Decisions: one shell, PowerShell 7 or the one of Windows; tabs not restored after a restart; one bottom panel, on all screens, shared with the commands of the agent.
 - **2.6**: done (see ARCHITECTURE). `git diff` may run `diff.external` and `textconv`: disabled. Decisions: a commit takes whole files as they are on the disk, without a staging area to manage; hooks run as in a terminal; merges, partial commits, push and pull stay in the terminal.
+- **3.1**: done (see ARCHITECTURE). Decisions: the agent is chosen when the session is created and does not change (the mock-up of §5.2 had a menu): another agent is another session, and each answer has a clear author; no generation parameters per agent, those of the model serve; presets can be changed, not deleted; "Assistant" stays as the choice without a role.
 - **3.2**: `decide` allows Autonomous writes on any ordinary file: require a worktree.
 
-**MVP 3: multi-agent**: 3.1 agents CRUD + 6 presets; 3.2 worktrees per session; 3.3 parallel sessions + concurrency limit per provider; 3.4 plans and tasks (DAG, human approval); 3.5 Reviewer on worktree diffs, comparison per agent, confirmed merge.
+**MVP 3: multi-agent**: 3.1 agents CRUD + 6 presets (done); 3.2 worktrees per session; 3.3 parallel sessions + concurrency limit per provider; 3.4 plans and tasks (DAG, human approval); 3.5 Reviewer on worktree diffs, comparison per agent, confirmed merge.
 
 **MVP 4: extensibility**: 4.1 MCP stdio client (`rmcp`) with start, stop, exposed tools, activation per agent and Execute risk by default; 4.2 ACP client (paused, see §11); 4.3 routing by type of task, with visible switches; 4.4 OpenAI, Anthropic and Google connectors (official API key only); 4.5 monitoring (provider metrics, `sysinfo`, optional PDH GPU) and Logs screen.
 

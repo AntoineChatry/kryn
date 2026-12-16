@@ -3,6 +3,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import { isLanguage, setLanguage, systemLanguage, t } from "@/i18n";
 import { errorMessage, ipc } from "@/lib/ipc";
 import { KEYS, settings } from "@/lib/settings";
+import { useAgents } from "@/stores/agents";
 import { useProjects } from "@/stores/projects";
 import { listen } from "@tauri-apps/api/event";
 import type { SessionEvent } from "@/lib/ipc";
@@ -39,6 +40,7 @@ export default function App() {
         useTerminals.setState({ open: settings.get(KEYS.terminalOpen, true) });
         await useProjects.getState().load();
         await useProviders.getState().load();
+        await useAgents.getState().load();
       }
       setReady(true);
     })().catch((e) => setFatal(errorMessage(e)));

@@ -38,12 +38,27 @@ pub struct ToolSpec {
 pub const SPECS: &[ToolSpec] = &[fs::LIST_DIR, fs::READ_FILE, search::SEARCH_CODE, write::EDIT_FILE, write::WRITE_FILE, command::RUN_COMMAND, git::GIT_DIFF, git::GIT_COMMIT];
 
 /// Tools worth declaring for a project: each one takes room in every request.
-pub fn offered(root: &Path, level: PermissionLevel) -> impl Iterator<Item = &'static ToolSpec> {
+/// `allowed`: the tools of the agent, `None` for all of them.
+pub fn offered<'a>(
+    root: &Path,
+    level: PermissionLevel,
+    allowed: Option<&'a [String]>,
+) -> impl Iterator<Item = &'static ToolSpec> + use<'a> {
     let repository = root.ancestors().any(|d| d.join(".git").exists());
     SPECS
         .iter()
         .filter(move |s| repository || !matches!(s.name, "git_diff" | "git_commit"))
         .filter(move |s| level != PermissionLevel::ReadOnly || s.risk == Risk::Read)
+        .filter(move |s| is_allowed(allowed, s.name))
+}
+
+pub fn is_allowed(allowed: Option<&[String]>, name: &str) -> bool {
+    allowed.is_none_or(|a| a.iter().any(|t| t == name))
+}
+
+/// Every tool an agent can have, for the user.
+pub fn all() -> Vec<ToolInfo> {
+    SPECS.iter().map(ToolSpec::info).collect()
 }
 
 /// A tool the agent has in a session, for the user.
@@ -54,6 +69,10 @@ pub struct ToolInfo {
 }
 
 impl ToolSpec {
+    pub fn info(&self) -> ToolInfo {
+        ToolInfo { name: self.name, risk: self.risk.as_str() }
+    }
+
     /// Declaration in the format shared by Ollama and OpenAI-compatible servers.
     pub fn declaration(&self) -> Value {
         json!({

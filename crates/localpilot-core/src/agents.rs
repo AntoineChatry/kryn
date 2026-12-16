@@ -1,0 +1,437 @@
+//! Agents: a role, instructions, the tools allowed and, if the user wants, a model
+//! (docs/DESIGN.md §4.4).
+//!
+//! A session keeps a copy of its agent (`SessionAgent`): changing or deleting an agent does
+//! not change the sessions it started.
+
+use rusqlite::{OptionalExtension, Row};
+use serde::{Deserialize, Serialize};
+
+use crate::error::{CoreError, Result};
+use crate::permissions::PermissionLevel;
+use crate::providers;
+use crate::sessions::json_col;
+use crate::storage::Db;
+use crate::tools;
+
+const MAX_NAME_CHARS: usize = 60;
+const MAX_DESCRIPTION_CHARS: usize = 300;
+const MAX_PROMPT_CHARS: usize = 20_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Planner,
+    Coder,
+    Reviewer,
+    Debugger,
+    Researcher,
+    Tester,
+    /// Also any role of a newer version, in the copy kept by a session.
+    #[serde(other)]
+    Custom,
+}
+
+impl Role {
+    const ALL: [Self; 7] =
+        [Self::Planner, Self::Coder, Self::Reviewer, Self::Debugger, Self::Researcher, Self::Tester, Self::Custom];
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Planner => "planner",
+            Self::Coder => "coder",
+            Self::Reviewer => "reviewer",
+            Self::Debugger => "debugger",
+            Self::Researcher => "researcher",
+            Self::Tester => "tester",
+            Self::Custom => "custom",
+        }
+    }
+
+    /// The role only gives a colour and an icon: an unknown one (newer version) is custom.
+    fn parse(s: &str) -> Self {
+        Self::ALL.into_iter().find(|r| r.as_str() == s).unwrap_or(Self::Custom)
+    }
+}
+
+/// What the user chooses.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentSpec {
+    pub name: String,
+    pub role: Role,
+    /// Empty: the interface describes the role.
+    pub description: String,
+    pub system_prompt: String,
+    /// Model proposed for its sessions. Both or none.
+    pub provider_id: Option<i64>,
+    pub model: Option<String>,
+    pub tools: Vec<String>,
+    /// Level its sessions start with.
+    pub permission_level: PermissionLevel,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Agent {
+    pub id: i64,
+    /// Role of the preset it comes from; `None` for an agent of the user.
+    pub preset: Option<String>,
+    #[serde(flatten)]
+    pub spec: AgentSpec,
+}
+
+/// Copy of an agent kept by a session. The model and the level are those of the session.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionAgent {
+    pub id: i64,
+    pub name: String,
+    pub role: Role,
+    pub system_prompt: String,
+    pub tools: Vec<String>,
+}
+
+impl From<&Agent> for SessionAgent {
+    fn from(a: &Agent) -> Self {
+        Self {
+            id: a.id,
+            name: a.spec.name.clone(),
+            role: a.spec.role,
+            system_prompt: a.spec.system_prompt.clone(),
+            tools: a.spec.tools.clone(),
+        }
+    }
+}
+
+/// The six agents every installation starts with, one per role.
+pub fn presets() -> Vec<AgentSpec> {
+    const READ: &[&str] = &["list_dir", "read_file", "search_code", "git_diff"];
+    const ALL: &[&str] =
+        &["list_dir", "read_file", "search_code", "edit_file", "write_file", "run_command", "git_diff", "git_commit"];
+    const NO_COMMIT: &[&str] =
+        &["list_dir", "read_file", "search_code", "edit_file", "write_file", "run_command", "git_diff"];
+    use PermissionLevel::{Confirm, ReadOnly};
+    [
+        (
+            "Planner",
+            Role::Planner,
+            READ,
+            ReadOnly,
+            "Turn a request into a plan that someone else can follow. Read the code concerned before \
+             planning. Give numbered steps, each small enough to be checked on its own: what changes, in \
+             which files, how to verify it, and which step it depends on. Say what you are unsure of and \
+             what the user must decide. Do not write the code.",
+        ),
+        (
+            "Coder",
+            Role::Coder,
+            ALL,
+            Confirm,
+            "Make the change that is asked, and nothing else. Read the files concerned first and follow \
+             their style. Prefer small edits to rewriting a file. After a change, run the checks of the \
+             project when there are some, and say honestly what passed, what failed and what you did not \
+             check. Commit only when the user asks.",
+        ),
+        (
+            "Reviewer",
+            Role::Reviewer,
+            READ,
+            ReadOnly,
+            "Review the changes the user points to, or the uncommitted ones. Look for real problems: \
+             bugs, missed cases, security, lost data, missing tests. Read the code around a change before \
+             judging it. For each finding give the file and line, what goes wrong and in which case, the \
+             most serious first. Do not report matters of taste. If you find nothing, say so.",
+        ),
+        (
+            "Debugger",
+            Role::Debugger,
+            NO_COMMIT,
+            Confirm,
+            "Find the cause of a problem before correcting it. Reproduce it when you can, state one \
+             hypothesis at a time and look for what would prove it wrong. Then correct the cause, not the \
+             symptom, with the smallest change, and run again what failed. If you could not prove the \
+             cause, say so.",
+        ),
+        (
+            "Researcher",
+            Role::Researcher,
+            READ,
+            ReadOnly,
+            "Answer questions about this project from what is in its files. Search and read before you \
+             answer, and give the file and line each statement comes from. Separate what you read from \
+             what you suppose. You have no access to the internet: say so if the answer is not in the \
+             project.",
+        ),
+        (
+            "Tester",
+            Role::Tester,
+            NO_COMMIT,
+            Confirm,
+            "Write and run tests. Use the test tools and the style the project already has. Cover the \
+             normal case, the limits and the errors that matter, and check behaviour rather than \
+             implementation details. Run the tests and report the real result. Do not change the code under \
+             test: if a test shows a bug, explain it.",
+        ),
+    ]
+    .into_iter()
+    .map(|(name, role, tools, permission_level, prompt)| AgentSpec {
+        name: name.into(),
+        role,
+        description: String::new(),
+        system_prompt: prompt.into(),
+        provider_id: None,
+        model: None,
+        tools: tools.iter().map(|t| (*t).to_owned()).collect(),
+        permission_level,
+    })
+    .collect()
+}
+
+const COLUMNS: &str = "id, preset, name, role, description, system_prompt, provider_id, model, tools, permission_level";
+
+fn from_row(r: &Row<'_>) -> rusqlite::Result<Agent> {
+    let provider_id: Option<i64> = r.get(6)?;
+    let model: Option<String> = r.get(7)?;
+    Ok(Agent {
+        id: r.get(0)?,
+        preset: r.get(1)?,
+        spec: AgentSpec {
+            name: r.get(2)?,
+            role: Role::parse(&r.get::<_, String>(3)?),
+            description: r.get(4)?,
+            system_prompt: r.get(5)?,
+            // The provider was deleted: its model goes with it.
+            model: model.filter(|_| provider_id.is_some()),
+            provider_id,
+            tools: json_col(8, &r.get::<_, String>(8)?)?,
+            permission_level: PermissionLevel::parse(&r.get::<_, String>(9)?),
+        },
+    })
+}
+
+fn not_found(id: i64) -> CoreError {
+    CoreError::NotFound(format!("Agent {id} not found."))
+}
+
+/// Adds the presets that are missing. Called at startup.
+pub fn add_presets(db: &Db) -> Result<()> {
+    let conn = db.conn()?;
+    for p in presets() {
+        conn.execute(
+            "INSERT OR IGNORE INTO agents (name, role, description, system_prompt, tools, permission_level, preset)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?2)",
+            (
+                &p.name,
+                p.role.as_str(),
+                &p.description,
+                &p.system_prompt,
+                serde_json::to_string(&p.tools)?,
+                p.permission_level.stored()?,
+            ),
+        )?;
+    }
+    Ok(())
+}
+
+/// Presets first, then the agents of the user.
+pub fn list(db: &Db) -> Result<Vec<Agent>> {
+    let conn = db.conn()?;
+    let mut st = conn.prepare(&format!("SELECT {COLUMNS} FROM agents ORDER BY preset IS NULL, id"))?;
+    let rows = st.query_map([], from_row)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn get(db: &Db, id: i64) -> Result<Agent> {
+    db.conn()?
+        .query_row(&format!("SELECT {COLUMNS} FROM agents WHERE id = ?1"), [id], from_row)
+        .optional()?
+        .ok_or_else(|| not_found(id))
+}
+
+/// Trims the texts and checks every field.
+fn validated(db: &Db, spec: &AgentSpec) -> Result<AgentSpec> {
+    let bad = |m: &str| Err(CoreError::InvalidInput(m.into()));
+    let mut s = spec.clone();
+    s.name = s.name.trim().to_owned();
+    s.description = s.description.trim().to_owned();
+    s.system_prompt = s.system_prompt.trim().to_owned();
+    s.model = s.model.map(|m| m.trim().to_owned()).filter(|m| !m.is_empty());
+    if s.name.is_empty() {
+        return bad("The name is required.");
+    }
+    if s.name.chars().count() > MAX_NAME_CHARS || s.name.chars().any(char::is_control) {
+        return bad("The name of an agent has at most 60 characters, on one line.");
+    }
+    if s.description.chars().count() > MAX_DESCRIPTION_CHARS {
+        return bad("The description of an agent has at most 300 characters.");
+    }
+    if s.system_prompt.chars().count() > MAX_PROMPT_CHARS {
+        return bad("The instructions of an agent have at most 20,000 characters.");
+    }
+    match (s.provider_id, &s.model) {
+        (None, None) => {}
+        (Some(id), Some(_)) => drop(providers::get(db, id)?),
+        _ => return bad("Choose a model."),
+    }
+    if let Some(unknown) = s.tools.iter().find(|t| tools::spec(t).is_none()) {
+        return Err(CoreError::InvalidInput(format!("Unknown tool: {unknown}.")));
+    }
+    // Same order whatever the clicks: the declarations sent to the model follow it.
+    s.tools = tools::SPECS.iter().map(|t| t.name.to_owned()).filter(|t| s.tools.contains(t)).collect();
+    Ok(s)
+}
+
+/// Creates (`id` = `None`) or changes an agent. Names are unique (case-insensitive).
+pub fn save(db: &Db, id: Option<i64>, spec: &AgentSpec) -> Result<Agent> {
+    let s = validated(db, spec)?;
+    let level = s.permission_level.stored()?;
+    let conn = db.conn()?;
+    let clash: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM agents WHERE name = ?1 AND id IS NOT ?2)",
+        (&s.name, id),
+        |r| r.get(0),
+    )?;
+    if clash {
+        return Err(CoreError::AlreadyExists(format!("An agent is already named “{}”.", s.name)));
+    }
+    let values = (
+        &s.name,
+        s.role.as_str(),
+        &s.description,
+        &s.system_prompt,
+        s.provider_id,
+        &s.model,
+        serde_json::to_string(&s.tools)?,
+        level,
+        id,
+    );
+    let sql = match id {
+        // `?9` is always NULL here: SQLite picks the id.
+        None => format!(
+            "INSERT INTO agents (name, role, description, system_prompt, provider_id, model, tools, permission_level, id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) RETURNING {COLUMNS}"
+        ),
+        Some(_) => format!(
+            "UPDATE agents SET name = ?1, role = ?2, description = ?3, system_prompt = ?4, provider_id = ?5,
+                    model = ?6, tools = ?7, permission_level = ?8, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             WHERE id = ?9 RETURNING {COLUMNS}"
+        ),
+    };
+    conn.query_row(&sql, values, from_row).optional()?.ok_or_else(|| not_found(id.unwrap_or_default()))
+}
+
+/// Deletes an agent of the user. Its sessions go on with their copy.
+pub fn delete(db: &Db, id: i64) -> Result<()> {
+    if get(db, id)?.preset.is_some() {
+        return Err(CoreError::InvalidInput("A preset agent cannot be deleted, only changed.".into()));
+    }
+    db.conn()?.execute("DELETE FROM agents WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::providers::{ProviderInput, ProviderKind};
+    use crate::storage::Storage;
+
+    fn setup() -> (tempfile::TempDir, Storage) {
+        let tmp = tempfile::tempdir().unwrap();
+        let st = Storage::open(tmp.path()).unwrap();
+        (tmp, st)
+    }
+
+    fn spec(name: &str) -> AgentSpec {
+        AgentSpec { name: name.into(), role: Role::Custom, ..presets().remove(1) }
+    }
+
+    #[test]
+    fn presets_are_there_once_and_keep_the_changes() {
+        let (tmp, st) = setup();
+        let all = list(&st.config).unwrap();
+        assert_eq!(all.len(), 6);
+        for (a, p) in all.iter().zip(presets()) {
+            assert_eq!((a.preset.as_deref(), &a.spec), (Some(p.role.as_str()), &p));
+            assert_eq!(save(&st.config, Some(a.id), &p).unwrap().spec, p);
+            let reads = p.tools.iter().all(|t| tools::spec(t).unwrap().risk == crate::permissions::Risk::Read);
+            assert_eq!(reads, p.permission_level == PermissionLevel::ReadOnly, "{}", p.name);
+        }
+        let mut changed = all[0].spec.clone();
+        changed.name = "Architect".into();
+        changed.role = Role::Custom;
+        save(&st.config, Some(all[0].id), &changed).unwrap();
+        assert_eq!(delete(&st.config, all[0].id).unwrap_err().code(), "invalid_input");
+        drop(st);
+
+        let st = Storage::open(tmp.path()).unwrap();
+        let again = list(&st.config).unwrap();
+        assert_eq!(again.len(), 6);
+        assert_eq!(again[0].spec.name, "Architect");
+    }
+
+    #[test]
+    fn unknown_roles_are_custom() {
+        assert_eq!(serde_json::from_str::<Role>("\"poet\"").unwrap(), Role::Custom);
+        assert_eq!(Role::parse("poet"), Role::Custom);
+        for r in Role::ALL {
+            assert_eq!(serde_json::to_string(&r).unwrap(), format!("\"{}\"", r.as_str()));
+            assert_eq!(serde_json::from_str::<Role>(&format!("\"{}\"", r.as_str())).unwrap(), r);
+        }
+    }
+
+    #[test]
+    fn crud_and_validation() {
+        let (_tmp, st) = setup();
+        let db = &st.config;
+        let mut s = spec("  Docs writer ");
+        s.tools = vec!["write_file".into(), "read_file".into(), "read_file".into()];
+        let a = save(db, None, &s).unwrap();
+        assert_eq!((a.spec.name.as_str(), a.preset.as_deref()), ("Docs writer", None));
+        assert_eq!(a.spec.tools, ["read_file", "write_file"]);
+        assert_eq!(get(db, a.id).unwrap(), a);
+        assert_eq!(list(db).unwrap().last().unwrap(), &a);
+
+        assert_eq!(save(db, None, &spec("docs WRITER")).unwrap_err().code(), "already_exists");
+        assert_eq!(save(db, Some(a.id), &spec("coder")).unwrap_err().code(), "already_exists");
+        assert_eq!(save(db, Some(999), &spec("X")).unwrap_err().code(), "not_found");
+        let refused = |change: &dyn Fn(&mut AgentSpec)| {
+            let mut s = spec("Y");
+            change(&mut s);
+            save(db, None, &s).unwrap_err().code()
+        };
+        assert_eq!(refused(&|s| s.name = " ".into()), "invalid_input");
+        assert_eq!(refused(&|s| s.name = "a\nb".into()), "invalid_input");
+        assert_eq!(refused(&|s| s.name = "é".repeat(61)), "invalid_input");
+        assert_eq!(refused(&|s| s.description = "x".repeat(301)), "invalid_input");
+        assert_eq!(refused(&|s| s.system_prompt = "x".repeat(20_001)), "invalid_input");
+        assert_eq!(refused(&|s| s.tools = vec!["rm_rf".into()]), "invalid_input");
+        assert_eq!(refused(&|s| s.permission_level = PermissionLevel::Autonomous), "invalid_input");
+        assert_eq!(refused(&|s| s.model = Some("m".into())), "invalid_input");
+        assert_eq!(refused(&|s| (s.provider_id, s.model) = (Some(99), Some("m".into()))), "not_found");
+
+        delete(db, a.id).unwrap();
+        assert_eq!(get(db, a.id).unwrap_err().code(), "not_found");
+    }
+
+    #[test]
+    fn the_model_goes_with_its_provider() {
+        let (_tmp, st) = setup();
+        let db = &st.config;
+        let input = ProviderInput {
+            id: None,
+            kind: ProviderKind::Ollama,
+            name: "P".into(),
+            base_url: "http://h:1".into(),
+            enabled: true,
+        };
+        let p = providers::upsert(db, &input).unwrap();
+        let mut s = spec("Z");
+        (s.provider_id, s.model) = (Some(p.id), Some(" m ".into()));
+        let a = save(db, None, &s).unwrap();
+        assert_eq!((a.spec.provider_id, a.spec.model.as_deref()), (Some(p.id), Some("m")));
+        providers::delete(db, p.id).unwrap();
+        let a = get(db, a.id).unwrap();
+        assert_eq!((a.spec.provider_id, a.spec.model), (None, None));
+    }
+}

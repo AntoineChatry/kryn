@@ -1,6 +1,7 @@
 //! LocalPilot core. Contains all business logic and never depends on Tauri,
 //! so it can be tested with `cargo test` without a WebView (see docs/DESIGN.md, D1).
 
+pub mod agents;
 pub mod diff;
 pub mod error;
 pub mod git;

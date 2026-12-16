@@ -10,7 +10,7 @@ use localpilot_core::diff::FileDiff;
 use localpilot_core::permissions::PermissionLevel;
 use localpilot_core::tool_calls::{self, Answer};
 use localpilot_core::tools::ToolInfo;
-use localpilot_core::{projects, providers, secrets, CoreError, Result};
+use localpilot_core::{agents, projects, providers, secrets, CoreError, Result};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_dialog::DialogExt;
@@ -32,11 +32,13 @@ pub async fn sessions_create(
     project_id: i64,
     provider_id: i64,
     model: String,
+    agent_id: Option<i64>,
 ) -> Result<Session> {
     with_storage(&state, move |s| {
         projects::get(&s.data, project_id)?;
         let p = providers::get(&s.config, provider_id)?;
-        sessions::create(&s.data, project_id, provider_id, &p.name, &model)
+        let agent = agent_id.map(|id| agents::get(&s.config, id)).transpose()?;
+        sessions::create(&s.data, project_id, provider_id, &p.name, &model, agent.as_ref())
     })
     .await
 }

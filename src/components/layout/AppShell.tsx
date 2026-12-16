@@ -3,6 +3,7 @@ import { Group, Panel, Separator, usePanelRef, type Layout } from "react-resizab
 import { DashboardPage } from "@/features/dashboard/DashboardPage";
 import { GitPage } from "@/features/git/GitPage";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
+import { AgentsPage } from "@/features/agents/AgentsPage";
 import { ProvidersPage } from "@/features/providers/ProvidersPage";
 import { SessionsPage } from "@/features/sessions/SessionsPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
@@ -91,6 +92,7 @@ export function AppShell() {
                 {view === "projects" && <ProjectsPage />}
                 {view === "sessions" && <SessionsPage />}
                 {view === "git" && <GitPage />}
+                {view === "agents" && <AgentsPage />}
                 {view === "providers" && <ProvidersPage />}
                 {view === "settings" && <SettingsPage />}
               </main>

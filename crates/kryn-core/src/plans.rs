@@ -19,6 +19,7 @@ use crate::git::{merge, read::Repo, snapshot};
 use crate::permissions::{PermissionLevel, Risk};
 use crate::sessions::{self, json_col, Session};
 use crate::storage::{Db, Storage};
+use crate::mcp;
 use crate::tools::{self, ToolSpec};
 use crate::{agents, projects, providers};
 
@@ -260,6 +261,9 @@ fn abilities(tools: &[String]) -> String {
     }
     if tools.iter().any(|t| t == "run_command") {
         can.push("runs commands");
+    }
+    if tools.iter().any(|t| mcp::is_external(t)) {
+        can.push("uses tools of MCP servers");
     }
     if can.len() == 1 { "only reads the project".into() } else { can.join(", ") }
 }

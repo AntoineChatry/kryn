@@ -1,4 +1,5 @@
 import {
+  Blocks,
   Bot,
   FolderGit2,
   GitBranch,
@@ -35,6 +36,7 @@ const PRIMARY: NavItem[] = [
   { view: "git", icon: GitCommitHorizontal },
   { view: "agents", icon: UsersRound },
   { view: "providers", icon: Server },
+  { view: "mcp", icon: Blocks },
 ];
 
 /** Runtime state of the enabled providers, from runtime_status. */

@@ -52,7 +52,7 @@ Published versions, checked on crates.io and npm on 2026-12-15:
 | `ignore` (walker that respects `.gitignore`) | 0.4.35 | Active |
 | `similar` (diff) | 3.3 | Active |
 | `ts-rs` | 12.0 | Stable |
-| `rmcp` (official MCP SDK) | 3.14 | Active (MVP 4) |
+| `rmcp` (official MCP SDK) | 3.15 | Used since 4.1 |
 | `agent-client-protocol` | 5.9 | Active (see I1) |
 | `sysinfo` | 0.40 | RAM and CPU (monitoring) |
 | React / Vite / Tailwind | 19.3 / 8.4 / 4.3 | Stable |
@@ -209,7 +209,7 @@ Each step adds its tables with a new migration. The schema below is the target; 
 - `model_params(provider_id, model, params JSON)`
 - `agents(id, name, role, description, system_prompt, provider_id NULL, model NULL, tools JSON, permission_level, preset, updated_at)`
 - `routing(task_kind PK, provider_id, model)` (MVP 4)
-- `mcp_servers(id, name, command, args JSON, env_refs JSON, enabled)` (MVP 4)
+- `mcp_servers(id, name, command, args JSON, env JSON (names only), secret_ref, enabled, tools JSON)`
 
 **`data.db`** (data):
 - `projects`, `sessions`, `messages`, `tool_calls`, `file_changes`
@@ -562,10 +562,12 @@ Points raised by impact analysis:
 - **3.2**: done (see ARCHITECTURE). Decisions: the copy is chosen when the session is created; Autonomous only in a copy, raised by the user session by session, never by an agent; the allowed commands are kept in `data.db`, not in a file of the project, which a cloned repository could bring; no automatic deletion of a copy.
 - **3.4**: done (see ARCHITECTURE). Decisions: the planner proposes through a tool, not a text to parse; a dependent task starts from a local commit of the work it needs, so the copies it reads never change; "done" is the end of the answer, not a check of the work; nothing goes on by itself after a restart; merging stays manual until 3.5.
 - **3.5**: done (see ARCHITECTURE). Decisions: the Reviewer gets the commits of each task and reads them with `git_diff`, without a new tool; its opinion blocks nothing, the user decides; a real merge and not a squash, so that Git knows what is already merged when a copy goes on; nothing is started if there is a conflict, rather than leaving the project in the middle of a merge; the branch that receives the work is the one of the project, chosen in the Git screen.
+- **After 3.5**: a copy moves to the commit of the work given to another task (3.4 left it where it was): going on with a task no longer conflicts with those that started from it, unless both change the same lines.
+- **4.1**: done (see ARCHITECTURE). Decisions: tools chosen one by one per agent, none for the general assistant; every call asked, the hints of the server ignored; agreement for the session on the tool and not on its arguments, which change at each call; a failed server blocks the answer instead of removing its tools silently; nothing restarts by itself.
 
 **MVP 3: multi-agent**: 3.1 agents CRUD + 6 presets (done); 3.2 worktrees per session (done); 3.3 parallel sessions + concurrency limit per provider (done); 3.4 plans and tasks (DAG, human approval) (done); 3.5 Reviewer on worktree diffs, comparison per agent, confirmed merge (done).
 
-**MVP 4: extensibility**: 4.1 MCP stdio client (`rmcp`) with start, stop, exposed tools, activation per agent and Execute risk by default; 4.2 ACP client (paused, see §11); 4.3 routing by type of task, with visible switches; 4.4 OpenAI, Anthropic and Google connectors (official API key only); 4.5 monitoring (provider metrics, `sysinfo`, optional PDH GPU) and Logs screen.
+**MVP 4: extensibility**: 4.1 MCP stdio client (`rmcp`) with start, stop, exposed tools, activation per agent and Execute risk by default (done); 4.2 ACP client (paused, see §11); 4.3 routing by type of task, with visible switches; 4.4 OpenAI, Anthropic and Google connectors (official API key only); 4.5 monitoring (provider metrics, `sysinfo`, optional PDH GPU) and Logs screen.
 
 ---
 

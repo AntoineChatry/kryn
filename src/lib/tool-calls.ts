@@ -39,6 +39,14 @@ export function parseCommand(call: { tool: string; target: string | null }): Com
   return isCommand(call) && call.target !== null ? (JSON.parse(call.target) as Command) : null;
 }
 
+/** Tool of an MCP server (`server__tool`). */
+export const isExternal = (tool: string) => tool.includes("__");
+
+/** `null`: another tool, or the call was invalid. */
+export function parseExternal(call: { tool: string; target: string | null }): { server: string; tool: string } | null {
+  return isExternal(call.tool) && call.target !== null ? (JSON.parse(call.target) as { server: string; tool: string }) : null;
+}
+
 /** A commit proposed by the agent. */
 export interface ProposedCommit {
   message: string;
@@ -72,3 +80,6 @@ const INVISIBLE =
 export function visibleText(text: string): string {
   return text.replace(INVISIBLE, (c) => `⟨U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}⟩`);
 }
+
+/** Same, for a text whose lines are kept. */
+export const visibleLines = (text: string) => text.split(/\r?\n/).map(visibleText).join("\n");

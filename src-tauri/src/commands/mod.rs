@@ -3,6 +3,7 @@ pub mod agents;
 pub mod app;
 pub mod events;
 pub mod git;
+pub mod mcp;
 pub mod plans;
 pub mod projects;
 pub mod providers;

@@ -4,6 +4,7 @@ import { isLanguage, setLanguage, systemLanguage, t } from "@/i18n";
 import { errorMessage, ipc } from "@/lib/ipc";
 import { KEYS, settings } from "@/lib/settings";
 import { useAgents } from "@/stores/agents";
+import { useMcp } from "@/stores/mcp";
 import { usePlans } from "@/stores/plans";
 import { useProjects } from "@/stores/projects";
 import { listen } from "@tauri-apps/api/event";
@@ -42,6 +43,7 @@ export default function App() {
         await useProjects.getState().load();
         await useProviders.getState().load();
         await useAgents.getState().load();
+        await useMcp.getState().load();
       }
       setReady(true);
     })().catch((e) => setFatal(errorMessage(e)));
@@ -58,9 +60,11 @@ export default function App() {
       if (e.payload.type === "status") void usePlans.getState().refresh();
     });
     const offPlans = listen("kryn://plan", () => void usePlans.getState().refresh());
+    const offMcp = listen("kryn://mcp", () => void useMcp.getState().load());
     return () => {
       void off.then((f) => f());
       void offPlans.then((f) => f());
+      void offMcp.then((f) => f());
     };
   }, []);
 

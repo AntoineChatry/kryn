@@ -108,7 +108,7 @@ fn proposals_are_checked_and_can_be_replaced() {
     assert!(launch.text.ends_with("Request:\nDo it all\nwith care"));
     let s = sessions::get(e.db(), launch.session_id).unwrap();
     assert_eq!((s.permission_level, s.title.as_str()), (PermissionLevel::ReadOnly, "Do it all"));
-    let tools = sessions::tools(e.db(), s.id).unwrap();
+    let tools = sessions::tools(e.db(), &Default::default(), s.id).unwrap();
     assert!(tools.iter().any(|t| t.name == "propose_plan"));
 
     let task = |agent: &str, deps: Value| json!({"title": "T", "instructions": "i", "agent": agent, "depends_on": deps});

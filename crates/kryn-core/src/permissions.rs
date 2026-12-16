@@ -120,6 +120,8 @@ pub enum Target<'a> {
     Secret(&'a Path),
     /// Program and arguments, without a shell.
     Command(&'a [String]),
+    /// A tool of an MCP server: what it really does is not known.
+    External,
     Other,
 }
 
@@ -162,6 +164,7 @@ pub fn decide(level: PermissionLevel, policy: &ProjectPolicy, risk: Risk, target
         (_, Risk::Write) if matches!(target, Target::Secret(_)) => {
             ask("Change to a file that probably contains secrets.")
         }
+        (_, _) if target == Target::External => ask("Tool of an MCP server: Kryn does not know what it really does."),
         (_, Risk::Critical) => ask("Critical action: always confirmed."),
         (Confirm, Risk::Write) => ask("File change."),
         (Confirm, Risk::Execute) => ask("Runs with your own rights."),

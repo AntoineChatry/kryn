@@ -1,4 +1,4 @@
-import { FilePen, GitCommitHorizontal, ShieldAlert, SquareTerminal, Wrench } from "lucide-react";
+import { Blocks, FilePen, GitCommitHorizontal, ShieldAlert, SquareTerminal, Wrench } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { StatusPill, type StatusTone } from "@/components/ui/status-pill";
@@ -7,7 +7,7 @@ import { translateMessage } from "@/i18n/messages";
 import { Rich } from "@/i18n/Rich";
 import { formatElapsed } from "@/lib/format";
 import { errorMessage, ipc, type Session, type ToolAnswer, type ToolCall } from "@/lib/ipc";
-import { commandLine, exitCode, isChange, isCommand, parseCommand, parseCommit, summarizeArgs, visibleText } from "@/lib/tool-calls";
+import { commandLine, exitCode, isChange, isCommand, isExternal, parseCommand, parseCommit, parseExternal, summarizeArgs, visibleLines, visibleText } from "@/lib/tool-calls";
 import { FileChanges, FileName } from "@/features/git/files";
 import { useSessions } from "@/stores/sessions";
 import { DiffView } from "./DiffView";
@@ -188,6 +188,78 @@ function CommandConfirmation({ call, session }: { call: ToolCall; session: Sessi
   );
 }
 
+/** The question asked before a call to an MCP server. */
+function ExternalConfirmation({ call }: { call: ToolCall }) {
+  const { busy, error, answer } = useAnswer(call);
+  const [note, setNote] = useState("");
+  const [ready, setReady] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const external = parseExternal(call);
+
+  useEffect(() => {
+    box.current?.scrollIntoView({ block: "nearest" });
+    // The delay absorbs a double click on the previous question.
+    const timer = setTimeout(() => setReady(true), 400);
+    return () => clearTimeout(timer);
+  }, []);
+  if (!external) return null;
+
+  return (
+    <div ref={box} className="flex flex-col gap-2 rounded-md border border-warn/40 bg-warn/8 px-3 py-2 text-xs">
+      <div className="flex items-center gap-2 font-medium">
+        <Blocks className="size-4 shrink-0 text-warn" />
+        <span className="min-w-0 break-all select-text">
+          <Rich
+            text={t("tools.externalQuestion")}
+            parts={{
+              tool: <span className="font-mono">{visibleText(external.tool)}</span>,
+              server: <span className="font-mono">{visibleText(external.server)}</span>,
+            }}
+          />
+        </span>
+      </div>
+      <p className="text-muted-foreground">{t("tools.externalConsequence", { destination: call.destination ?? "?" })}</p>
+      {/* Never cut: all that the server will get. */}
+      <pre className="rounded-md bg-accent/40 p-2 font-mono break-all whitespace-pre-wrap select-text">
+        {visibleLines(call.argsText ?? JSON.stringify(call.args, null, 2))}
+      </pre>
+      <form
+        className="flex flex-wrap items-center gap-1.5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void answer("deny", note);
+        }}
+      >
+        <Button type="button" size="xs" disabled={busy || !ready} onClick={() => answer("once")}>
+          {t("tools.allowOnce")}
+        </Button>
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          disabled={busy || !ready}
+          onClick={() => answer("session")}
+          title={t("tools.allowExternalSessionHint")}
+        >
+          {t("tools.allowExternalSession")}
+        </Button>
+        <Button type="submit" size="xs" variant="destructive" disabled={busy}>
+          {t("tools.refuse")}
+        </Button>
+        <input
+          value={note}
+          maxLength={500}
+          disabled={busy}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder={t("tools.refusalNote")}
+          className="h-6 min-w-40 flex-1 rounded-md border border-input bg-input/20 px-2 outline-none select-text placeholder:text-muted-foreground focus:border-ring"
+        />
+      </form>
+      {error && <p className="text-destructive">{error}</p>}
+    </div>
+  );
+}
+
 /** The question asked before a commit. */
 function CommitConfirmation({ call, session }: { call: ToolCall; session: Session }) {
   const { busy, error, answer } = useAnswer(call);
@@ -320,6 +392,7 @@ export function ToolCallView({ call, session }: { call: ToolCall; session: Sessi
   const output = useSessions((s) => s.outputs[call.id]);
   if (call.status === "awaiting") {
     if (change) return <ChangeConfirmation call={call} />;
+    if (isExternal(call.tool)) return <ExternalConfirmation call={call} />;
     if (parseCommit(call)) return <CommitConfirmation call={call} session={session} />;
     return isCommand(call) ? <CommandConfirmation call={call} session={session} /> : <ReadConfirmation call={call} />;
   }
@@ -331,6 +404,8 @@ export function ToolCallView({ call, session }: { call: ToolCall; session: Sessi
       <summary className="flex cursor-default flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1.5">
         {command ? (
           <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground" />
+        ) : isExternal(call.tool) ? (
+          <Blocks className="size-3.5 shrink-0 text-muted-foreground" />
         ) : (
           <Wrench className="size-3.5 shrink-0 text-muted-foreground" />
         )}
@@ -351,6 +426,9 @@ export function ToolCallView({ call, session }: { call: ToolCall; session: Sessi
       <div className="flex flex-col gap-2 border-t border-border px-2 py-2">
         {change && call.status === "interrupted" && call.startedAt && (
           <p className="text-warn">{t("tools.maybeWritten")}</p>
+        )}
+        {isExternal(call.tool) && call.status === "interrupted" && call.startedAt && (
+          <p className="text-warn">{t("tools.externalInterrupted")}</p>
         )}
         {command && call.status === "interrupted" && call.startedAt && (
           <p className="text-warn">{t("tools.commandInterrupted")}</p>

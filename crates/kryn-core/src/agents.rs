@@ -8,6 +8,7 @@ use rusqlite::{OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, Result};
+use crate::mcp;
 use crate::permissions::PermissionLevel;
 use crate::providers;
 use crate::sessions::json_col;
@@ -278,11 +279,17 @@ fn validated(db: &Db, spec: &AgentSpec) -> Result<AgentSpec> {
     if s.permission_level == PermissionLevel::Autonomous {
         return bad("An agent cannot start its sessions at the Autonomous level.");
     }
-    if let Some(unknown) = s.tools.iter().find(|t| tools::spec(t).is_none()) {
+    // One that its MCP server no longer offers is kept: it may come back.
+    let servers = mcp::list(db)?;
+    let exists = |t: &str| tools::spec(t).is_some() || servers.iter().any(|s| mcp::server_of(t) == Some(&s.name));
+    if let Some(unknown) = s.tools.iter().find(|t| !exists(t)) {
         return Err(CoreError::InvalidInput(format!("Unknown tool: {unknown}.")));
     }
     // Same order whatever the clicks: the declarations sent to the model follow it.
-    s.tools = tools::SPECS.iter().map(|t| t.name.to_owned()).filter(|t| s.tools.contains(t)).collect();
+    let mut external: Vec<String> = s.tools.iter().filter(|t| mcp::is_external(t)).cloned().collect();
+    external.sort();
+    external.dedup();
+    s.tools = tools::SPECS.iter().map(|t| t.name.to_owned()).filter(|t| s.tools.contains(t)).chain(external).collect();
     Ok(s)
 }
 

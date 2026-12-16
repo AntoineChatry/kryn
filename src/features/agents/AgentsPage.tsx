@@ -17,7 +17,9 @@ import { ModelPicker } from "@/features/sessions/ModelPicker";
 import { t } from "@/i18n";
 import { errorMessage, ipc, type Agent, type AgentSpec } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
+import { isExternal, visibleText } from "@/lib/tool-calls";
 import { useAgents } from "@/stores/agents";
+import { useMcp } from "@/stores/mcp";
 import { agentDescription, AgentTile, roleColor, ROLES } from "./identity";
 
 const label = "text-muted-foreground";
@@ -80,6 +82,7 @@ function AgentForm({
   onClosed(): void;
 }) {
   const { tools, edits, edit, save, remove } = useAgents();
+  const servers = useMcp((s) => s.servers);
   const key = agent?.id ?? "new";
   const initial = agent ? specOf(agent) : EMPTY;
   const form = edits[key] ?? initial;
@@ -88,7 +91,11 @@ function AgentForm({
   const [confirm, setConfirm] = useState(false);
   const dirty = JSON.stringify(form) !== JSON.stringify(initial);
   const change = (c: Partial<AgentSpec>) => edit(key, { ...form, ...c });
-  const changes = tools.some((tool) => tool.risk !== "read" && form.tools.includes(tool.name));
+  const external = form.tools.filter(isExternal);
+  const changes = external.length > 0 || tools.some((tool) => tool.risk !== "read" && form.tools.includes(tool.name));
+  // Same order as saved: those of Kryn, then those of the servers by name.
+  const setExternal = (names: string[]) =>
+    change({ tools: [...form.tools.filter((n) => !isExternal(n)), ...[...new Set(names)].sort()] });
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -220,9 +227,12 @@ function AgentForm({
                 onChange={(e) =>
                   change({
                     // Order of the catalogue, as saved.
-                    tools: tools
-                      .map((x) => x.name)
-                      .filter((n) => (n === tool.name ? e.target.checked : form.tools.includes(n))),
+                    tools: [
+                      ...tools
+                        .map((x) => x.name)
+                        .filter((n) => (n === tool.name ? e.target.checked : form.tools.includes(n))),
+                      ...external,
+                    ],
                   })
                 }
                 className="translate-y-0.5 accent-primary"
@@ -232,6 +242,57 @@ function AgentForm({
             </label>
           ))}
         </div>
+
+        {servers.length > 0 && (
+          <>
+            <span className={label}>{t("agents.external")}</span>
+            <div className="flex flex-col gap-2">
+              {servers.map((s) => {
+                const own = external.filter((n) => n.startsWith(`${s.name}__`));
+                const offered = s.tools.filter((tool) => tool.usable);
+                const gone = own.filter((n) => !offered.some((tool) => tool.name === n));
+                return (
+                  <details key={s.id} className="rounded-md border border-border">
+                    <summary className="flex items-center gap-2 px-2 py-1.5">
+                      <span className="font-medium">{s.name}</span>
+                      <span className="text-xs text-muted-foreground">
+                        {t("agents.externalCount", { count: own.length, total: offered.length })}
+                        {!s.enabled && ` · ${t("agents.externalOff")}`}
+                      </span>
+                    </summary>
+                    <div className="flex flex-col gap-1.5 border-t border-border px-2 py-2">
+                      <div className="flex gap-1">
+                        <Button type="button" size="xs" variant="outline" onClick={() => setExternal([...external, ...offered.map((x) => x.name)])}>
+                          {t("agents.externalAll")}
+                        </Button>
+                        <Button type="button" size="xs" variant="outline" onClick={() => setExternal(external.filter((n) => !own.includes(n)))}>
+                          {t("agents.externalNone")}
+                        </Button>
+                      </div>
+                      {[...offered, ...gone.map((name) => ({ name, original: name.slice(s.name.length + 2), description: t("agents.externalGone") }))].map((tool) => (
+                        <label key={tool.name} className="flex items-baseline gap-2">
+                          <input
+                            type="checkbox"
+                            checked={own.includes(tool.name)}
+                            onChange={(e) =>
+                              setExternal(e.target.checked ? [...external, tool.name] : external.filter((n) => n !== tool.name))
+                            }
+                            className="translate-y-0.5 accent-primary"
+                          />
+                          <span className="w-52 shrink-0 font-mono text-xs break-all">{visibleText(tool.original)}</span>
+                          <span className="line-clamp-2 text-xs text-muted-foreground" title={visibleText(tool.description)}>
+                            {visibleText(tool.description)}
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  </details>
+                );
+              })}
+              <span className="text-xs text-muted-foreground">{t("agents.externalHint")}</span>
+            </div>
+          </>
+        )}
 
         {changes && (
           <>
@@ -253,6 +314,9 @@ function AgentForm({
                 ))}
               </div>
               <span className="text-xs text-muted-foreground">{t("agents.levelHint")}</span>
+              {external.length > 0 && form.permissionLevel === "readonly" && (
+                <span className="text-xs text-warn">{t("agents.externalReadonly")}</span>
+              )}
             </div>
           </>
         )}

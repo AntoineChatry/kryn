@@ -15,6 +15,7 @@ mod search;
 mod text_edit;
 pub(crate) mod write;
 
+use std::borrow::Cow;
 use std::path::Path;
 
 use serde::de::DeserializeOwned;
@@ -23,9 +24,12 @@ use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
 use crate::error::{CoreError, Result};
+use crate::mcp::client::{Call, Offered};
 use crate::permissions::{PermissionLevel, Risk, Target};
 use crate::plans::PROPOSE_PLAN;
 use crate::sensitive::{is_env_file, is_sensitive};
+
+pub use command::installed_program;
 
 pub struct ToolSpec {
     pub name: &'static str,
@@ -57,7 +61,7 @@ pub fn is_allowed(allowed: Option<&[String]>, name: &str) -> bool {
     allowed.is_none_or(|a| a.iter().any(|t| t == name))
 }
 
-/// Every tool an agent can have, for the user.
+/// Every tool of Kryn an agent can have, for the user.
 pub fn all() -> Vec<ToolInfo> {
     SPECS.iter().map(ToolSpec::info).collect()
 }
@@ -65,13 +69,21 @@ pub fn all() -> Vec<ToolInfo> {
 /// A tool the agent has in a session, for the user.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ToolInfo {
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
     pub risk: &'static str,
+    /// Only for a tool of an MCP server, as it describes it.
+    pub description: Option<String>,
+}
+
+impl From<Offered> for ToolInfo {
+    fn from(o: Offered) -> Self {
+        Self { name: o.tool.name.into(), risk: Risk::Execute.as_str(), description: Some(o.tool.description) }
+    }
 }
 
 impl ToolSpec {
     pub fn info(&self) -> ToolInfo {
-        ToolInfo { name: self.name, risk: self.risk.as_str() }
+        ToolInfo { name: self.name.into(), risk: self.risk.as_str(), description: None }
     }
 
     /// Declaration in the format shared by Ollama and OpenAI-compatible servers.
@@ -99,6 +111,8 @@ pub enum Action {
     Command(command::RunCommand),
     GitDiff(git::Diff),
     GitCommit(git::Commit),
+    /// Tool of an MCP server. Not from `prepare`: see `tool_calls::run`.
+    External(Call),
 }
 
 impl Action {
@@ -117,6 +131,7 @@ impl Action {
             Self::GitDiff(d) if d.secret => Target::Secret(&d.rel),
             Self::GitDiff(d) => Target::Path(&d.rel),
             Self::GitCommit(_) => Target::Other,
+            Self::External(_) => Target::External,
         }
     }
 
@@ -132,13 +147,14 @@ impl Action {
         match self {
             Self::Command(c) => Some(c.target()),
             Self::GitCommit(c) => Some(c.target()),
+            Self::External(c) => Some(c.target()),
             _ => None,
         }
     }
 
     /// Whether the history must say how it ended, even when the user stops.
     pub fn must_end(&self) -> bool {
-        matches!(self, Self::Change(_) | Self::Command(_) | Self::GitCommit(_))
+        matches!(self, Self::Change(_) | Self::Command(_) | Self::GitCommit(_) | Self::External(_))
     }
 
     pub fn change(&self) -> Option<&write::Change> {
@@ -167,6 +183,7 @@ impl Action {
             Self::Command(c) => c.execute(stop, live),
             Self::GitDiff(d) => d.execute(),
             Self::GitCommit(c) => c.execute(),
+            Self::External(c) => c.execute(stop),
         }
     }
 }

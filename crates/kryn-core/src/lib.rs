@@ -6,6 +6,7 @@ pub mod diff;
 pub mod error;
 pub mod git;
 pub mod llm;
+pub mod mcp;
 pub mod model_params;
 pub mod paths;
 pub mod permissions;

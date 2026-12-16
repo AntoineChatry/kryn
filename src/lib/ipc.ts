@@ -147,7 +147,8 @@ export interface AgentSpec {
   /** Model proposed for its sessions: both or none. */
   providerId: number | null;
   model: string | null;
-  tools: ToolInfo["name"][];
+  /** Tools of Kryn, then those of MCP servers (`server__tool`). */
+  tools: string[];
   permissionLevel: PermissionLevel;
 }
 
@@ -344,6 +345,8 @@ export interface ToolCall {
   tool: string;
   /** As written by the model; a string if it was not valid JSON. */
   args: unknown;
+  /** Same as text, exact, while the user is asked about a call to an MCP server. */
+  argsText?: string;
   /** `null` when the call was invalid. */
   risk: "read" | "write" | "execute" | "critical" | null;
   decision: "allow" | "deny" | null;
@@ -368,6 +371,49 @@ export interface ToolCall {
 export interface ToolInfo {
   name: "list_dir" | "read_file" | "search_code" | "edit_file" | "write_file" | "run_command" | "git_diff" | "git_commit" | "propose_plan";
   risk: "read" | "write" | "execute" | "critical";
+  description: null;
+}
+
+/** Tool of an MCP server, described by it. */
+export interface ExternalToolInfo {
+  name: string;
+  risk: "execute";
+  description: string;
+}
+
+export interface McpTool {
+  /** For the model: `server__tool`. */
+  name: string;
+  original: string;
+  description: string;
+  /** `false`: model providers would refuse its name or its arguments. */
+  usable: boolean;
+}
+
+export interface McpServer {
+  id: number;
+  name: string;
+  command: string;
+  args: string[];
+  /** Names of the environment variables: the values are never sent back. */
+  env: string[];
+  enabled: boolean;
+  /** Tools of its last start. */
+  tools: McpTool[];
+  state: "stopped" | "starting" | "ready" | "failed";
+  error: string | null;
+  /** What it wrote on its error output. */
+  log: string;
+}
+
+export interface McpInput {
+  id: number | null;
+  name: string;
+  command: string;
+  args: string[];
+  /** `null`: keep the stored value. */
+  env: { name: string; value: string | null }[];
+  enabled: boolean;
 }
 
 export type ToolAnswer = "once" | "session" | "project" | "masked" | "deny";
@@ -519,6 +565,11 @@ export const ipc = {
   agentsTools: () => invoke<ToolInfo[]>("agents_tools"),
   agentsSave: (id: number | null, spec: AgentSpec) => invoke<Agent>("agents_save", { id, spec }),
   agentsDelete: (id: number) => invoke<void>("agents_delete", { id }),
+  mcpList: () => invoke<McpServer[]>("mcp_list"),
+  /** Starts it (again) if it is turned on. Returns its id. */
+  mcpSave: (input: McpInput) => invoke<number>("mcp_save", { input }),
+  mcpRestart: (id: number) => invoke<void>("mcp_restart", { id }),
+  mcpDelete: (id: number) => invoke<void>("mcp_delete", { id }),
   sessionsCreate: (projectId: number, providerId: number, model: string, agentId: number | null, ownCopy: boolean) =>
     invoke<Session>("sessions_create", { projectId, providerId, model, agentId, ownCopy }),
   sessionsMessages: (id: number) => invoke<Message[]>("sessions_messages", { id }),
@@ -548,7 +599,7 @@ export const ipc = {
   toolCallsDiff: (id: number) => invoke<FileDiff>("tool_calls_diff", { id }),
   /** Returns the message of the call. */
   toolCallsUndo: (id: number) => invoke<Message>("tool_calls_undo", { id }),
-  sessionsTools: (id: number) => invoke<ToolInfo[]>("sessions_tools", { id }),
+  sessionsTools: (id: number) => invoke<(ToolInfo | ExternalToolInfo)[]>("sessions_tools", { id }),
   sessionsPickAttachments: (startDir: string | null) =>
     invoke<PickedAttachments>("sessions_pick_attachments", { startDir, title: t("dialogs.attachFiles") }),
   plansList: (projectId: number) => invoke<Plan[]>("plans_list", { projectId }),

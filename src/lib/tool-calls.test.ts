@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { commandLine, exitCode, parseCommand, summarizeArgs, visibleText, sessionFiles } from "./tool-calls";
+import { commandLine, exitCode, parseCommand, parseExternal, summarizeArgs, visibleText, sessionFiles } from "./tool-calls";
+
+describe("parseExternal", () => {
+  it("only reads the calls to MCP servers", () => {
+    expect(parseExternal({ tool: "a__b", target: '{"server":"a","id":1,"tool":"b"}' })).toMatchObject({ server: "a", tool: "b" });
+    expect(parseExternal({ tool: "a__b", target: null })).toBeNull();
+    expect(parseExternal({ tool: "read_file", target: "a__b" })).toBeNull();
+  });
+});
 
 describe("summarizeArgs", () => {
   it("shows the values of an object", () => {

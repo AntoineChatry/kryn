@@ -5,7 +5,7 @@ import { useRequest } from "@/features/git/files";
 import { formatTime, t } from "@/i18n";
 import { formatBytes } from "@/lib/format";
 import { ipc, type Message, type Session, type ToolCall } from "@/lib/ipc";
-import { commandLine, isChange, parseCommand, sessionFiles, visibleText } from "@/lib/tool-calls";
+import { commandLine, isChange, parseCommand, parseExternal, sessionFiles, visibleText } from "@/lib/tool-calls";
 import { useSessions } from "@/stores/sessions";
 import { DiffView } from "./DiffView";
 import { Empty, Section } from "./inspector-parts";
@@ -140,7 +140,9 @@ export function ToolsTab({ session }: { session: Session }) {
                     <span className="text-[11px] text-muted-foreground">{t(`tools.risk.${tool.risk}`)}</span>
                     {count > 0 && <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">{t("inspector.calls", { count })}</span>}
                   </div>
-                  <p className="text-[11px] text-muted-foreground">{t(`inspector.toolInfo.${tool.name}`)}</p>
+                  <p className="line-clamp-3 text-[11px] text-muted-foreground" title={tool.description === null ? undefined : visibleText(tool.description)}>
+                    {tool.description === null ? t(`inspector.toolInfo.${tool.name}`) : visibleText(tool.description)}
+                  </p>
                 </li>
               );
             })}
@@ -154,9 +156,10 @@ export function ToolsTab({ session }: { session: Session }) {
           <ul className="flex flex-col gap-1.5 text-xs">
             {[...allowed].map(([key, c]) => {
               const command = parseCommand(c);
+              const external = parseExternal(c);
               return (
                 <li key={key} className="min-w-0">
-                  <div className="font-mono break-all select-text">{command ? commandLine(command) : visibleText(c.target ?? "")}</div>
+                  <div className="font-mono break-all select-text">{command ? commandLine(command) : visibleText(external ? `${external.server} · ${external.tool}` : (c.target ?? ""))}</div>
                   <div className="text-[11px] break-all text-muted-foreground">{t("inspector.allowedFor", { tool: c.tool, destination: c.destination ?? "?" })}</div>
                 </li>
               );

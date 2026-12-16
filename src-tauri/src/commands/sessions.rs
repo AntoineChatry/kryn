@@ -200,7 +200,8 @@ pub async fn tool_calls_undo(state: State<'_, AppState>, id: i64) -> Result<Mess
 /// The tools of a session, if its model can use them.
 #[tauri::command]
 pub async fn sessions_tools(state: State<'_, AppState>, id: i64) -> Result<Vec<ToolInfo>> {
-    with_storage(&state, move |s| sessions::tools(&s.data, id)).await
+    let servers = state.mcp.clone();
+    with_storage(&state, move |s| sessions::tools(&s.data, &servers, id)).await
 }
 
 /// What the agent may do in the session.
@@ -265,6 +266,7 @@ pub async fn send(app: &AppHandle, id: i64, text: String, attachments: Vec<Strin
     let storage = state.storage()?;
     let http = state.http.clone();
     let confirmations = state.confirmations.clone();
+    let servers = state.mcp.clone();
     let slots = state.slots.clone();
     slots.set_limit(provider.id, provider.parallel());
     let app = app.clone();
@@ -274,7 +276,7 @@ pub async fn send(app: &AppHandle, id: i64, text: String, attachments: Vec<Strin
             let _ = emit_app.emit(SESSION_EVENT, ev);
         };
         let res = sessions::run_turn(
-            &storage.data, &http, &ep, &params, &project, id, &text, atts, &confirmations, &slots, &token, &emit,
+            &storage.data, &http, &ep, &params, &project, id, &text, atts, &confirmations, &servers, &slots, &token, &emit,
         )
         .await;
         let failed = res.err().map(|e| e.to_string());

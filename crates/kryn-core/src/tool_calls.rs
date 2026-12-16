@@ -16,6 +16,8 @@ use tokio_util::sync::CancellationToken;
 use crate::diff::{file_diff, FileDiff};
 use crate::error::{CoreError, Result};
 use crate::llm::chat::ToolCall;
+use crate::mcp;
+use crate::mcp::client::{Call, Offered, Servers};
 use crate::paths::display_rel;
 use crate::permissions::{allow_command, decide, effective_risk, Decision, PermissionLevel, ProjectPolicy, Risk, Target};
 use crate::plans::{self, PROPOSE_PLAN};
@@ -176,6 +178,9 @@ pub(crate) struct Runner<'a> {
     pub level: PermissionLevel,
     /// Tools of the agent, `None` for all of them.
     pub allowed: Option<&'a [String]>,
+    pub servers: &'a Servers,
+    /// Tools of the MCP servers given to the model.
+    pub external: &'a [Offered],
     /// Plan this session proposes the tasks of.
     pub plan: Option<i64>,
     pub project_id: i64,
@@ -193,6 +198,10 @@ pub struct ToolCallRecord {
     pub call_id: String,
     pub tool: String,
     pub args: Value,
+    /// Same, as text, while the user is asked about a call to an MCP server: the numbers of
+    /// the interface are less precise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub args_text: Option<String>,
     /// read | write | execute | critical; `None` if the call was invalid.
     pub risk: Option<String>,
     /// allow | deny; `None` if the call was invalid or never examined.
@@ -227,6 +236,7 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<ToolCallRecord> {
     let tool: String = r.get(3)?;
     let target: Option<String> = r.get(11)?;
     let (status, started_at): (String, Option<String>) = (r.get(7)?, r.get(9)?);
+    let args: Value = crate::sessions::json_col(4, &r.get::<_, String>(4)?)?;
     let written = status == "done" || (status == "interrupted" && started_at.is_some());
     Ok(ToolCallRecord {
         undoable: written && r.get::<_, Option<bool>>(15)? == Some(true),
@@ -235,12 +245,13 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<ToolCallRecord> {
         message_id: r.get(1)?,
         call_id: r.get(2)?,
         maskable: tool == "read_file" && target.as_deref().is_some_and(|t| is_env_file(Path::new(t))),
+        args_text: (status == "awaiting" && mcp::is_external(&tool)).then(|| format!("{args:#}")),
         tool,
         target,
         reason: r.get(12)?,
         scope: r.get(13)?,
         destination: r.get(14)?,
-        args: crate::sessions::json_col(4, &r.get::<_, String>(4)?)?,
+        args,
         risk: r.get(5)?,
         decision: r.get(6)?,
         status,
@@ -255,13 +266,18 @@ impl ToolCallRecord {
         self.tool == "run_command"
     }
 
+    fn is_external(&self) -> bool {
+        mcp::is_external(&self.tool)
+    }
+
     /// Whether the call may hold the content of a secret file, for a server that is not the
-    /// one it was written on. A command may have printed anything. A call that failed early has no target: it is not trusted,
-    /// since its path may be anything (other argument name, unknown tool…).
+    /// one it was written on. A command may have printed anything, an MCP server given anything. A call that failed early has
+    /// no target: it is not trusted, since its path may be anything (other argument name, unknown tool…).
     fn is_withheld(&self, destination: &str) -> bool {
         let reads = tools::spec(&self.tool).is_some_and(|s| s.risk == Risk::Read);
         let ordinary = match self.tool.as_str() {
             "run_command" => false,
+            _ if self.is_external() => false,
             // A commit only holds a message and names, unless a hook refused it: its output.
             "git_commit" => self.status != "error",
             _ => self.target.as_deref().is_some_and(|t| !is_sensitive(Path::new(t))),
@@ -282,7 +298,7 @@ impl ToolCallRecord {
     pub(crate) fn args_for_model(&self, destination: &str) -> Value {
         match (self.is_withheld(destination), &self.target) {
             (false, _) => self.args.clone(),
-            (true, Some(path)) if !self.is_command() && self.tool != "git_commit" => serde_json::json!({ "path": path }),
+            (true, Some(path)) if !self.is_command() && !self.is_external() && self.tool != "git_commit" => serde_json::json!({ "path": path }),
             (true, _) => serde_json::json!({}),
         }
     }
@@ -303,9 +319,9 @@ impl ToolCallRecord {
             && matches!(self.risk.as_deref(), Some("write" | "critical"))
     }
 
-    /// A command that did something and did not end by itself.
+    /// A command, or a call to an MCP server, that did something and did not end by itself.
     fn command_stopped(&self) -> bool {
-        self.is_command() && self.started_at.is_some() && matches!(self.status.as_str(), "cancelled" | "interrupted")
+        (self.is_command() || self.is_external()) && self.started_at.is_some() && matches!(self.status.as_str(), "cancelled" | "interrupted")
     }
 
     /// What the model is told. Every call gets a result, or servers refuse the history.
@@ -320,11 +336,17 @@ impl ToolCallRecord {
         if self.is_command() && self.is_withheld(destination) && self.started_at.is_some() && self.status != "denied" {
             return "Not available: this command was run with another model server.".into();
         }
+        if self.is_external() && self.is_withheld(destination) && self.started_at.is_some() && self.status != "denied" {
+            return "Not available: this tool was called with another model server.".into();
+        }
         match self.status.as_str() {
             "done" => r.to_owned(),
             "error" if self.is_withheld(destination) => "Error: the call failed.".into(),
             "error" => format!("Error: {r}"),
             "denied" => format!("Denied, the tool was not executed: {r}"),
+            _ if self.command_stopped() && self.is_external() => {
+                format!("The call was stopped before its end, it may have had effects. {r}")
+            }
             _ if self.command_stopped() => format!("The command was stopped before its end, it may have had effects. {r}"),
             _ if self.tool == "git_commit" && self.may_have_written() => {
                 "Interrupted: the commit may have been made or not, check with git_diff.".into()
@@ -469,7 +491,11 @@ pub(crate) async fn run(
         )?;
         return finish(db, call.id, "denied", &reason);
     }
-    let prepared = {
+    let external = cx.external.iter().find(|o| o.tool.name == call.tool);
+    let prepared = if let Some(o) = external {
+        Call::prepare(cx.servers, o, &call.args)
+            .map(|c| (tools::Prepared { risk: Risk::Execute, action: tools::Action::External(c) }, None))
+    } else {
         let (name, args, root) = (call.tool.clone(), call.args.clone(), PathBuf::from(cx.root));
         tokio::select! {
             _ = cx.cancel.cancelled() => return Ok(()),
@@ -585,7 +611,7 @@ pub(crate) async fn run(
 
     let masked = answer == Some(Answer::Masked);
     let stop = cx.cancel.clone();
-    let command = action.command().is_some();
+    let command = action.command().is_some() || external.is_some();
     // Not abandoned when the user stops: the history must say whether the file changed, and
     // what a command did.
     let must_end = action.must_end();
@@ -624,6 +650,7 @@ mod tests {
     #[test]
     fn the_message_of_a_hook_stays_with_its_server() {
         let call = |status: &str, result: &str| ToolCallRecord {
+            args_text: None,
             id: 1,
             message_id: 1,
             call_id: "c".into(),

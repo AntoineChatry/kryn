@@ -65,6 +65,11 @@ export const SHORTCUTS: Shortcut[] = [
     match: ctrl("7"),
   },
   {
+    keys: "Ctrl+8",
+    action: { type: "go", view: "mcp" },
+    match: ctrl("8"),
+  },
+  {
     keys: "Ctrl+,",
     action: { type: "go", view: "settings" },
     match: ctrl(","),

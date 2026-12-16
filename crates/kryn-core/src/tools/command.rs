@@ -87,6 +87,17 @@ fn candidates(base: &Path) -> impl Iterator<Item = PathBuf> + '_ {
     is_runnable(base).then(|| base.to_owned()).into_iter().chain(RUNNABLE.iter().map(move |e| with(e)))
 }
 
+/// Program chosen by the user: in the folders of PATH, or by its full path.
+pub fn installed_program(program: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    // Joining a full path gives this path.
+    std::env::split_paths(&path)
+        .filter(|d| d.is_absolute() && (Path::new(program).is_absolute() || !program.contains(['/', '\\', ':'])))
+        .flat_map(|d| candidates(&d.join(program)).collect::<Vec<_>>())
+        // Not `is_file`: the programs of the Microsoft Store are links it cannot follow.
+        .find(|p| std::fs::symlink_metadata(p).is_ok_and(|m| !m.is_dir()))
+}
+
 /// An installed program is looked for in the folders of PATH only: Windows would also look
 /// in the current folder, where a project could place its own `git.exe`.
 fn find_program(root: &Path, program: &str) -> Result<PathBuf> {
@@ -101,12 +112,7 @@ fn find_program(root: &Path, program: &str) -> Result<PathBuf> {
         }
         return Err(error.unwrap_or_else(|| bad(format!("“{program}” is not a program."))));
     }
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path)
-        .filter(|d| d.is_absolute())
-        .flat_map(|d| candidates(&d.join(program)).collect::<Vec<_>>())
-        // Not `is_file`: the programs of the Microsoft Store are links it cannot follow.
-        .find(|p| std::fs::symlink_metadata(p).is_ok_and(|m| !m.is_dir()))
+    installed_program(program)
         .ok_or_else(|| {
             let in_project = candidates(Path::new(program)).any(|c| root.join(c).is_file());
             let hint = if in_project {

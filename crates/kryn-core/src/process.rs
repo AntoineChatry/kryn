@@ -13,13 +13,15 @@ use std::time::{Duration, Instant};
 
 use tokio_util::sync::CancellationToken;
 
+pub(crate) use imp::Job;
+
 /// Bytes of output kept: the beginning, and the end where errors usually are.
 const HEAD: usize = 6 * 1024;
 const TAIL: usize = 14 * 1024;
 /// How often the output in progress is reported.
 const LIVE: Duration = Duration::from_millis(200);
 /// Time left to the processes to disappear once ended, and to the output to be read.
-const GRACE: Duration = Duration::from_secs(5);
+pub(crate) const GRACE: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum End {
@@ -45,23 +47,11 @@ pub fn run(
     stop: &CancellationToken,
     live: &dyn Fn(String),
 ) -> io::Result<Outcome> {
-    let (mut reader, writer) = io::pipe()?;
+    let (reader, writer) = io::pipe()?;
     let mut cmd = Command::new(program);
     cmd.args(args).current_dir(cwd).stdin(Stdio::null()).stdout(writer.try_clone()?).stderr(writer);
-    for (name, value) in std::env::vars_os() {
-        if is_secret_variable(&name.to_string_lossy(), &value.to_string_lossy()) {
-            cmd.env_remove(name);
-        }
-    }
-    // Many installed tools are batch files that call "node" or "python": without this, cmd
-    // would first run the file of that name in the current folder, which the user never saw.
-    cmd.env("NoDefaultCurrentDirectoryInExePath", "1");
-    // Python writes in the encoding of the system when its output is not a console, and
-    // fails on the characters it does not have.
-    if std::env::var_os("PYTHONIOENCODING").is_none() {
-        cmd.env("PYTHONIOENCODING", "utf-8");
-    }
-    let job = imp::Job::new()?;
+    safe_environment(&mut cmd);
+    let job = Job::new()?;
     let start = Instant::now();
     let mut child = job.spawn(&mut cmd)?;
     // Holds the writing end of the pipe: reading would never end.
@@ -72,11 +62,7 @@ pub fn run(
     let written = output.clone();
     std::thread::spawn(move || {
         let _done = done;
-        let mut buf = [0; 8192];
-        while let Ok(n @ 1..) = reader.read(&mut buf) {
-            let Ok(mut o) = written.lock() else { return };
-            o.push(&buf[..n]);
-        }
+        collect(reader, &written);
     });
     let text = |only_if_changed: bool| {
         let mut o = output.lock().unwrap_or_else(|e| e.into_inner());
@@ -108,6 +94,32 @@ pub fn run(
     Ok(Outcome { end: end?, duration, output: text(false).unwrap_or_default() })
 }
 
+/// Environment of the programs Kryn starts: that of the user, without what looks secret.
+pub(crate) fn safe_environment(cmd: &mut Command) {
+    for (name, value) in std::env::vars_os() {
+        if is_secret_variable(&name.to_string_lossy(), &value.to_string_lossy()) {
+            cmd.env_remove(name);
+        }
+    }
+    // Many installed tools are batch files that call "node" or "python": without this, cmd
+    // would first run the file of that name in the current folder, which the user never saw.
+    cmd.env("NoDefaultCurrentDirectoryInExePath", "1");
+    // Python writes in the encoding of the system when its output is not a console, and
+    // fails on the characters it does not have.
+    if std::env::var_os("PYTHONIOENCODING").is_none() {
+        cmd.env("PYTHONIOENCODING", "utf-8");
+    }
+}
+
+/// Blocking: returns at the end of `from`.
+pub(crate) fn collect(mut from: impl Read, to: &Mutex<Output>) {
+    let mut buf = [0; 8192];
+    while let Ok(n @ 1..) = from.read(&mut buf) {
+        let Ok(mut o) = to.lock() else { return };
+        o.push(&buf[..n]);
+    }
+}
+
 /// Variables that commands do not get: the usual names of keys and passwords, addresses
 /// with a user or a key, and connection strings with a password.
 fn is_secret_variable(name: &str, value: &str) -> bool {
@@ -126,8 +138,9 @@ fn is_secret_variable(name: &str, value: &str) -> bool {
         || (name.contains('_') && name.split('_').any(|w| WORDS.contains(&w)))
 }
 
+/// Beginning and end of what a program writes.
 #[derive(Default)]
-struct Output {
+pub(crate) struct Output {
     head: Vec<u8>,
     tail: VecDeque<u8>,
     /// Bytes lost between the two.
@@ -136,7 +149,7 @@ struct Output {
 }
 
 impl Output {
-    fn push(&mut self, bytes: &[u8]) {
+    pub fn push(&mut self, bytes: &[u8]) {
         self.changed = true;
         let (first, rest) = bytes.split_at(bytes.len().min(HEAD - self.head.len()));
         self.head.extend_from_slice(first);
@@ -146,7 +159,7 @@ impl Output {
         self.skipped += extra;
     }
 
-    fn text(&self) -> String {
+    pub fn text(&self) -> String {
         let tail: Vec<u8> = self.tail.iter().copied().collect();
         if self.skipped == 0 {
             return clean(&[self.head.as_slice(), &tail].concat());

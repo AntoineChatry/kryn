@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
 use kryn_core::llm::{self, HttpClient, ProviderRuntime};
+use kryn_core::mcp::client::Servers;
 use kryn_core::sessions::{self, CancellationToken};
 use kryn_core::plans;
 use kryn_core::slots::Slots;
@@ -45,6 +46,10 @@ pub struct AppState {
     pub confirmations: Arc<Confirmations>,
     /// Answers generated at the same time by each provider.
     pub slots: Arc<Slots>,
+    /// MCP servers turned on.
+    pub mcp: Servers,
+    /// Held while a server is saved, deleted or started: what runs is what is stored.
+    pub mcp_changes: tauri::async_runtime::Mutex<()>,
     /// Terminals of the user.
     pub terminals: Arc<Terminals>,
     /// Held while tasks of plans start or stop.
@@ -67,6 +72,8 @@ impl AppState {
             remote_runtime: Mutex::default(),
             confirmations: Arc::default(),
             slots: Arc::default(),
+            mcp: Servers::default(),
+            mcp_changes: tauri::async_runtime::Mutex::new(()),
             terminals: Arc::default(),
             plans: tauri::async_runtime::Mutex::new(()),
         }

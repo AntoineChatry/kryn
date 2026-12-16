@@ -20,6 +20,7 @@ This document describes **what is implemented**. The target and the reasons are 
 | `src/features/providers/ProvidersPage.tsx` | Provider list with a switch to turn each one on or off, form (type, name, address; presets only fill the form), API key, connection test, model table (click = model parameters, star = default model), confirmed deletion |
 | `src/features/providers/ModelParamsPanel.tsx`, `src/lib/model-params.ts` | Generation parameters of a model: empty fields = value of the server, decimal comma accepted, `num_ctx` shown for Ollama only, back to the server values |
 | `src/features/agents/AgentsPage.tsx`, `identity.tsx`, `src/stores/agents.ts` | Agents: cards, form (name, role, instructions, model, tools, level), duplicate, original settings of a preset, confirmed deletion; changes not saved are kept until the application closes; tile, colour and name of an agent, used on the other screens |
+| `src/features/mcp/McpPage.tsx`, `src/stores/mcp.ts` | MCP servers: list with a switch, form (name, program, arguments, variables), state, error, tools, messages of the server, restart, confirmed deletion |
 | `src/stores/providers.ts` | Provider state (zustand): configuration, test result, models, runtime state |
 | `src/features/sessions/SessionsPage.tsx` | Agent workspace: nested `Group` (session list 230 px, conversation, inspector 300 px; layout kept in `ui.layout.workspace`), session creation (agent, then model: that of the agent, the default one or the last choice, kept in `ui.lastModel`), confirmed deletion |
 | `src/features/sessions/Conversation.tsx` | Header (title that can be renamed, status, model picker), messages (Markdown, collapsible reasoning, tool calls, errors, stops, metrics), input area (Enter sends, Shift+Enter adds a line, attached files, Stop) |
@@ -69,13 +70,13 @@ Density only changes the Tailwind spacing variable (`--spacing`: 0.2 rem in comp
 
 ### Shortcuts
 
-`Ctrl+\`` (the key left of `1`, `Ctrl+²` on a French keyboard): show or hide the bottom panel · `Ctrl+B`: show or hide the sidebar · `Ctrl+1`: Dashboard · `Ctrl+2`: Projects · `Ctrl+3`: Sessions · `Ctrl+4`: Git · `Ctrl+5`: Agents · `Ctrl+6`: Providers · `Ctrl+7`: Plans · `Ctrl+,`: Settings. While typing in a terminal, only the first one is for Kryn.
+`Ctrl+\`` (the key left of `1`, `Ctrl+²` on a French keyboard): show or hide the bottom panel · `Ctrl+B`: show or hide the sidebar · `Ctrl+1`: Dashboard · `Ctrl+2`: Projects · `Ctrl+3`: Sessions · `Ctrl+4`: Git · `Ctrl+5`: Agents · `Ctrl+6`: Providers · `Ctrl+7`: Plans · `Ctrl+8`: MCP servers · `Ctrl+,`: Settings. While typing in a terminal, only the first one is for Kryn.
 
 ## Crates
 
 | Crate | Role |
 |---|---|
-| `crates/kryn-core` | Business logic, no Tauri dependency. Modules: `error`, `storage`, `projects`, `git`, `providers` (configuration), `secrets` (Credential Manager), `llm` (Ollama and OpenAI-compatible clients, streaming chat), `sessions` (sessions, messages, turn, project instructions), `plans` (plans, tasks and their order), `model_params` (generation parameters per model), `session_export` (Markdown, JSON), `paths` (checks of the paths given by a model), `permissions` (`decide`), `sensitive` (secret files, masking of `.env`), `tools`, `process` (running a program and stopping all it started), `terminal` (shells of the user in a pseudo console), `tool_calls` (decision, execution and journal of calls), `diff` |
+| `crates/kryn-core` | Business logic, no Tauri dependency. Modules: `error`, `storage`, `projects`, `git`, `providers` (configuration), `secrets` (Credential Manager), `llm` (Ollama and OpenAI-compatible clients, streaming chat), `sessions` (sessions, messages, turn, project instructions), `plans` (plans, tasks and their order), `model_params` (generation parameters per model), `session_export` (Markdown, JSON), `paths` (checks of the paths given by a model), `permissions` (`decide`), `sensitive` (secret files, masking of `.env`), `tools`, `process` (running a program and stopping all it started), `terminal` (shells of the user in a pseudo console), `tool_calls` (decision, execution and journal of calls), `mcp` (configuration of the MCP servers; `mcp::client`: running them, calling their tools), `diff` |
 | `src-tauri` | Shell: `state.rs` (shared state), `commands/*` (IPC) |
 
 ## Storage (`kryn-core::storage`)
@@ -94,7 +95,7 @@ Density only changes the Tailwind spacing variable (`--spacing`: 0.2 rem in comp
 
 | Database | Version | Tables |
 |---|---|---|
-| config.db | 5 | `settings(key, value JSON, updated_at)` (keys `ui.*` and `models.default`); `providers(id, kind ollama\|openai, name UNIQUE COLLATE NOCASE, base_url, secret_ref, enabled, extra JSON, created_at, max_parallel)`; `model_params(provider_id → providers ON DELETE CASCADE, model, params JSON, updated_at)`, key (provider_id, model); `agents(id, name UNIQUE COLLATE NOCASE, role, description, system_prompt, provider_id → providers ON DELETE SET NULL, model, tools JSON, permission_level, preset UNIQUE, updated_at)` |
+| config.db | 6 | `settings(key, value JSON, updated_at)` (keys `ui.*` and `models.default`); `providers(id, kind ollama\|openai, name UNIQUE COLLATE NOCASE, base_url, secret_ref, enabled, extra JSON, created_at, max_parallel)`; `model_params(provider_id → providers ON DELETE CASCADE, model, params JSON, updated_at)`, key (provider_id, model); `agents(id, name UNIQUE COLLATE NOCASE, role, description, system_prompt, provider_id → providers ON DELETE SET NULL, model, tools JSON, permission_level, preset UNIQUE, updated_at)`; `mcp_servers` (name, program, arguments, names of the variables, reference of their values, on or off, tools of the last start) |
 | data.db | 13 | `events(id, ts, session_id, kind, payload JSON)` + index `events_ts`; `projects(id, name, path UNIQUE COLLATE NOCASE, created_at, last_opened_at)`; `sessions(id, project_id → projects ON DELETE CASCADE, title, provider_id, provider_name, model, status idle\|running\|error\|cancelled\|interrupted, created_at, updated_at, permission_level readonly\|confirm\|autonomous, agent JSON, worktree JSON)`; `allowed_commands(id, project_id → projects ON DELETE CASCADE, command JSON, created_at)`, unique (project_id, command); `messages(id, session_id → sessions ON DELETE CASCADE, role user\|assistant, content, reasoning, attachments JSON, status streaming\|done\|cancelled\|error\|interrupted, error, provider_name, model, metrics JSON, created_at, finished_at, reasoning_details)`; `tool_calls(id, session_id → sessions ON DELETE CASCADE, message_id → messages ON DELETE CASCADE, call_id, tool, args JSON, risk, decision allow\|deny, decided_by policy\|user, status pending\|awaiting\|running\|done\|error\|denied\|cancelled\|interrupted, result, started_at, ended_at, target, reason, scope once\|session\|masked, destination)`; `plans` and `tasks` (see `migrations/data/0013_plans.sql`); `file_changes(tool_call_id PK → tool_calls ON DELETE CASCADE, path, before_text, after_text, undone_at)` |
 
 JSON columns have a `CHECK (json_valid(...))` constraint, except `reasoning_details`. Tables are `STRICT`.
@@ -142,9 +143,12 @@ If the storage cannot be opened, the application still starts: `app_status.stora
 | `sessions_list` | `projectId` | `Session[]`, last activity first |
 | `agents_list` | — | `Agent[]`, presets first |
 | `agents_presets` | — | `AgentSpec[]`: original settings of the presets |
-| `agents_tools` | — | `ToolInfo[]`: every tool an agent can have |
-| `agents_save` | `id \| null, spec` | `Agent`; unique name, known tools, existing provider, `readonly` or `confirm` |
+| `agents_tools` | — | `ToolInfo[]`: every tool of Kryn an agent can have |
+| `agents_save` | `id \| null, spec` | `Agent`; unique name, known tools (or `server__tool` of an existing MCP server), existing provider, `readonly` or `confirm` |
 | `agents_delete` | `id` | —; refused for a preset |
+| `mcp_list` | — | `McpServer[]`: configuration (names of the variables, never their values), state, error, tools, messages |
+| `mcp_save` | `input {id\|null, name, command, args, env: [{name, value\|null}], enabled}` | the id; `null` keeps a stored value. The server is started again if it is on, stopped otherwise |
+| `mcp_restart`, `mcp_delete` | `id` | — |
 | `sessions_create` | `projectId, providerId, model, agentId \| null` | `Session` |
 | `sessions_messages` | `id` | `Message[]` (attachments: name, path, size; their content stays on the Rust side) |
 | `sessions_active` | — | `Session[]` generating an answer, all projects (Dashboard) |
@@ -259,7 +263,7 @@ Native dialogs and Explorer go through `tauri-plugin-dialog` and `tauri-plugin-o
 - **Proposal**: the plan has its own session, read-only, with one more tool, `propose_plan`. It only stores a draft, checked by Kryn (20 tasks at most, known agents, no loop in the dependencies). A new proposal replaces the draft; once the plan is approved or refused the tool is refused.
 - **Approval**: nothing starts before it. The user can change the title, the instructions, the agent, the model and the dependencies of each task, add or remove tasks, refuse, or talk with the planner.
 - **A task is a session in its own copy of the project**, so the rules on tools, confirmations, copies and the limit of answers are those of every session. "Let the agents change files without asking" gives the Autonomous level to the tasks whose agent may write; commands and commits still ask.
-- **Order**: a task starts when all those it depends on are done. Its copy starts from their work: Kryn makes a commit of each copy (`git/snapshot.rs`: temporary index, `commit-tree`) and merges them with `git merge-tree` (Git 2.38 or later). Files, index and branches of the copies it reads do not change. A conflict is the error of the task. These commits hold every file Git does not ignore. A copy with new or changed files that may hold secrets, or with another repository inside, is refused: the user deletes, ignores or commits them.
+- **Order**: a task starts when all those it depends on are done. Its copy starts from their work: Kryn makes a commit of each copy (`git/snapshot.rs`: temporary index, `commit-tree`) and merges them with `git merge-tree` (Git 2.38 or later). The branch of each copy it reads moves to that commit, without any file changing: if the user goes on with a task afterwards, its new work comes after what was given, and both can be merged. The Git screen then only shows what is new in that copy; "Results" still shows everything. A conflict is the error of the task. These commits hold every file Git does not ignore. A copy with new or changed files that may hold secrets, or with another repository inside, is refused: the user deletes, ignores or commits them.
 - **What the agent receives**: its instructions, the request, and for each task it depends on the last answer (6,000 characters) the names of the changed files (100) and both commits its work lies between, which `git_diff` takes: a Reviewer reads the real changes of each task. The answer is replaced by a note if it goes to another model server after a command or a secret file, in this task or those before it.
 - **"Done" means that the agent ended with an answer**, not that Kryn checked its work. An error, a stop, an empty answer or one cut at the limit of tokens blocks the tasks that depend on it, until "Try again" ends well or the user, who may talk with the agent in its session, chooses "Mark as done". A task whose session was deleted can be done again.
 - **Stop** ends the answers in progress, at once, and no other task starts. After a restart the plan is stopped and its running tasks are interrupted: nothing goes on without "Resume".
@@ -289,6 +293,18 @@ Eight tools. The two Git ones are only declared if the project is in a repositor
 | `git_diff(path?, commits?)` | changed files since the last commit, or between two commits (`a..b`), or the changes of one of them | 200 files; 24 KB |
 | `git_commit(message, paths)` | commits whole changed files | 4000 characters of message |
 | `run_command(program, args?, cwd?, timeout_s?)` | runs a program and gives its exit code and output | 120 s by default, 1800 at most; 8000 characters of arguments; output: first 6 KB and last 14 KB |
+
+### MCP servers
+
+`mcp.rs`, `mcp/client.rs` (official SDK `rmcp`): programs added by the user that give more tools to the agents. They are **not trusted**.
+
+- **Running**: a server that is on starts with Kryn and stops with it, with all the programs it started (job object, also after a crash of Kryn). It is found like a command (`PATH`, no shell), works in the folder of the user, and does not get the variables of the user that look like secrets. The ones added in its form are given to it; their values are in the Credential Manager, `config.db` only has their names.
+- **Failure**: a program that does not start, does not answer as an MCP server (120 s, the time of a first download) or stops is shown as failed with the reason and the end of its error output. Nothing restarts by itself. An agent that has tools of a failed server does not answer: it would otherwise work without them, silently. If the server is off, its tools are just not given.
+- **Choice per agent**: tools are ticked one by one in Agents. The general assistant has none. A tool added later by a server is given to nobody. Deleting a server takes its tools away from the agents and from the sessions.
+- **Names**: the model sees `server__tool`, 64 characters at most. A tool whose name cannot be written this way, or whose arguments a provider would refuse (invalid schema, more than 32 KB), is shown as not usable. 500 tools at most per server, 16 MB per message, and a server that keeps saying that its tools changed is asked every 2 s at most.
+- **Permissions**: every call is *Execute* and asked, at the Autonomous level too: once, or for the session (this tool of this server, whatever its arguments, until its program, arguments or variables change). A read-only session has no MCP tools. What the server says of its own tools (`readOnlyHint`) is ignored.
+- **The question** shows the server, the tool and all the arguments, never cut. The result is bounded like that of a command, kept in the history, and not sent to another model server than the one agreed.
+- **Offered to the servers**: nothing (no sampling, no questions to the user, no list of folders).
 
 ### Reasoning and tool calls
 
@@ -384,9 +400,9 @@ OpenRouter asks to give back the `reasoning_details` blocks with the tool call t
 
 `npm run check` = TypeScript check + `vitest run` + `cargo clippy -D warnings` + `cargo test`.
 
-Frontend tests (vitest, 63): plans (state, changes of a draft, blocked tasks, removal of a task, files changed by several tasks, work that comes with another); calls sent in order, one at a time; keys typed while a terminal starts; commands shown with their arguments clearly separated, exit code; translations (see "Languages"); summary of tool arguments; parameter form (empty fields, decimal comma, integers, `num_ctx` for Ollama only, round trip); durations; settings cache (loading by prefix, grouped writes, immediate sending, deletion of a pending write, errors reported); event labels, relative time, git summary, sizes and contexts; application of deltas (UTF-16 positions, gap detected, input not modified).
+Frontend tests (vitest, 64): plans (state, changes of a draft, blocked tasks, removal of a task, files changed by several tasks, work that comes with another); calls sent in order, one at a time; keys typed while a terminal starts; commands shown with their arguments clearly separated, exit code; translations (see "Languages"); summary of tool arguments; parameter form (empty fields, decimal comma, integers, `num_ctx` for Ollama only, round trip); durations; settings cache (loading by prefix, grouped writes, immediate sending, deletion of a pending write, errors reported); event labels, relative time, git summary, sizes and contexts; application of deltas (UTF-16 positions, gap detected, input not modified).
 
-Core tests (215):
+Core tests (229):
 - limit of answers at the same time: order, change of the limit while waiting, stop in the queue, a session that waits for the user lets the others answer;
 - migrations: empty database, idempotence and increment, rollback of a failure, refusal of a future version;
 - opening: two separate files, pragmas, reopening; settings and events;
@@ -395,7 +411,7 @@ Core tests (215):
 - Git screen: every kind of change, sub-folder of a repository, diffs (hunks, binary, encodings, lines that look like headers, size limit), history, traps in the configuration, commit of the chosen files only, refusal by a hook, missing identity, merge, branches;
 - Git tools: paths, secret files, content changed after the question, commit asked every time;
 - copies of a project (real repositories): creation, nothing seen from the project, deletion refused or accepted, commits kept, file in use, ignored files, branch shown in the project, copy locked, moved, unfinished or deleted by hand, repository gone, sub-folder of a repository; Autonomous session: what is asked and what is not, undo in the copy;
-- plans (real repositories): proposal checked and replaced, loops, order, work of several tasks merged, conflict, failure, retry and mark as done, secret files, answers kept from another server, stop, restart, provider replaced;
+- plans (real repositories): proposal checked and replaced, loops, order, work of several tasks merged, task continued after others started from it, conflict, failure, retry and mark as done, secret files, answers kept from another server, stop, restart, provider replaced;
 - merge of the copies (real repositories): work of each one, preview without any change, merge that brings exactly what was shown, strategies of the configuration ignored, work that goes on after a merge, failure in the middle with a file in use, refusals (conflict, file changed, new, ignored or hidden in the project, hook, submodule, names that differ by their case, no branch, merge in progress, anything changed since the preview);
 - providers: addresses normalised and refused, creation, update, turned off, deletion, unique name, key reference never serialized;
 - secrets: real round trip in the Credential Manager (test entry deleted);
@@ -409,6 +425,7 @@ Core tests (215):
 - permissions: complete table level × risk × target, allowed commands compared whole;
 - tools: invalid calls refused with a reason, declared schema matching the implementation, limits, encodings, line endings, regular expressions, junctions;
 - commands (real processes): program found in `PATH` or in the project, trap in the current folder, exit code, time limit, stop, processes left in the background, encodings, bounded output, secret variables, agreement for the session, output kept from another server;
+- MCP servers (a real program that speaks the protocol): configuration, values kept out of the database, start, tools, call, error, stop, program that dies or is not a server, tools given to the chosen agents only;
 - terminals (real shells): typing, accents, size, exit code, closing with the running programs, endless output paused then stopped by Ctrl+C;
 - secret files: names recognised and not recognised, masking without any value;
 - confirmations: each answer, memory limited to the file and the session, impossible choice refused, double answer, stop while waiting;
@@ -422,6 +439,7 @@ Each step is also checked **in the running application**, driven with real keybo
 - Terminals: PowerShell only (type `cmd` or `bash` to get another one); tabs and their content are not restored after a restart; the environment is that of Kryn when it started; no search, no clickable plain addresses. Pasting several lines runs them at once, without a warning.
 - A command has the rights of the user, network included. Only processes it starts itself are stopped: not what it asks a service to run (Docker, WSL, scheduled tasks).
 - The output of a command in progress is not stored: it is lost if Kryn stops suddenly. Programs that write neither UTF-8 nor the OEM code page show wrong accents.
+- MCP servers: only programs started by Kryn (stdio), not remote servers. They have the rights of the user, network included, and are not isolated. They do not know the project nor the copy of a session, and Kryn can neither show nor undo what they change. Resources and prompts are not used; images they answer are not given to the model.
 - Secret variables are recognised by usual names and forms only. A tool that needs one of them fails.
 - Dark theme only. Shortcuts cannot be configured yet.
 - Interface in English, French, Spanish and Brazilian Portuguese (the last two not read by a native speaker yet). Tool results and exports are in English; errors stored by earlier versions stay in French. An error already displayed keeps its language until the next refresh.
@@ -430,13 +448,13 @@ Each step is also checked **in the running application**, driven with real keybo
 - The git state is computed on demand (opening of the page, of the project, refresh button): the disk is not watched. On a very large repository, `git status` may exceed 10 s: the state is then `unavailable`.
 - Project instructions are edited in the default editor, not in Kryn. `.kryn/project.toml` (preferred model, rules) does not exist yet.
 - Parameters are set per model, not per session nor per project. Only temperature, top_p, max output tokens, `num_ctx` (Ollama), idle timeout and reasoning level are offered (no seed, top_k, penalties, stop sequences).
-- Plans: a task does not see what is not committed in the project. If the user goes on with a task after another one started from its work, both works may conflict when they are merged together. A conflict between two tasks is not solved by Kryn: merge one, then the other in a terminal. The review is the answer of an agent: it blocks nothing.
+- Plans: a task does not see what is not committed in the project. A conflict between two tasks is not solved by Kryn: merge one, then the other in a terminal. The review is the answer of an agent: it blocks nothing.
 - The Dashboard has no system RAM or GPU % (monitoring: MVP 4).
 - The export holds neither the whole system prompt nor the project instructions in force at each answer.
 - The history is not cut: beyond the loaded context, the server cuts (Ollama keeps the end, LM Studio may refuse).
 - Sessions that work in the project folder share its files: two of them may change the same one (a proposal is refused if its file changed in the meantime, nothing is merged). A copy per session avoids it.
 - Answers at the same time: the limit only counts those of Kryn. The server may make them wait too, or load several models in turn. The sessions side by side are not remembered after a restart. Messages not sent are kept while Kryn runs, not after.
-- One agent per session; agents do not work together yet. None has a tool to delete or rename a file, nor access to the internet.
+- One agent per session; agents do not work together yet. None of the tools of Kryn deletes or renames a file, nor reads the internet (an MCP server can).
 - An agent whose model cannot call tools only answers with text: the interface shows "(no tools)" in the session, not when it is created.
 - A preset already in the database does not follow the improvements of later versions: "Original settings" applies them.
 - Undoing a change only works while the file is as the change left it, the last change first. Changes of secret files (not kept) and those made by commands cannot be undone, and an undone change cannot be put back. The folders created for a file stay. Only the session of the change is told of the undo, not the others of the project.

@@ -27,6 +27,7 @@ pub fn run() {
             // %APPDATA%\<identifier>\ on Windows.
             let dir = app.path().app_data_dir()?;
             app.manage(AppState::init(&dir));
+            commands::mcp::init(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -58,6 +59,10 @@ pub fn run() {
             commands::agents::agents_tools,
             commands::agents::agents_save,
             commands::agents::agents_delete,
+            commands::mcp::mcp_list,
+            commands::mcp::mcp_save,
+            commands::mcp::mcp_restart,
+            commands::mcp::mcp_delete,
             commands::sessions::sessions_list,
             commands::sessions::sessions_create,
             commands::sessions::sessions_messages,

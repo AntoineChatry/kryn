@@ -1,13 +1,14 @@
 //! Model providers configuration, stored in `config.db` (docs/DESIGN.md §4.5).
 //!
 //! Only the configuration lives here. Talking to the servers is in `llm`, API keys in
-//! `secrets` (the table only holds a reference to the Credential Manager entry).
+//! `secrets` (the table only holds a reference to an item of the vault).
 
 use rusqlite::{OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, Result};
 use crate::llm;
+use crate::secrets;
 use crate::storage::Db;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,6 +161,18 @@ pub fn check_enabled(p: &ProviderConfig) -> Result<()> {
     )))
 }
 
+/// Protocol, host and port of an address: what an API key is bound to.
+pub fn origin(url: &str) -> Option<String> {
+    reqwest::Url::parse(url).ok().map(|u| u.origin().ascii_serialization())
+}
+
+/// API key of a provider, from the vault. Blocking.
+pub fn key(p: &ProviderConfig) -> Result<Option<String>> {
+    let Some(r) = &p.secret_ref else { return Ok(None) };
+    let missing = || CoreError::NotFound(format!("The key of “{}” is no longer in the vault: enter it again.", p.name));
+    secrets::get(r, origin(&p.base_url).as_deref())?.ok_or_else(missing).map(Some)
+}
+
 /// Protocol, host and port: what an API key is given to.
 pub(crate) fn same_server(a: &str, b: &str) -> bool {
     match (reqwest::Url::parse(a), reqwest::Url::parse(b)) {
@@ -231,7 +244,7 @@ pub fn upsert(db: &Db, input: &ProviderInput) -> Result<ProviderConfig> {
     Ok(row)
 }
 
-/// Records (or clears) the Credential Manager reference of a provider.
+/// Records (or clears) the reference of the key of a provider in the vault.
 pub fn set_secret_ref(db: &Db, id: i64, secret_ref: Option<&str>) -> Result<ProviderConfig> {
     let conn = db.conn()?;
     conn.query_row(

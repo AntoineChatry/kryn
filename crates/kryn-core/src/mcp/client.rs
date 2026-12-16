@@ -695,7 +695,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn fake(st: &Storage, name: &str, behaviour: &str) -> McpServer {
-        // The behaviour goes through cmd: a variable would be kept in the Credential Manager.
+        // The behaviour goes through cmd: a variable would be kept in the vault.
         let exe = std::env::current_exe().unwrap().display().to_string();
         let run = format!("set KRYN_FAKE_MCP={behaviour}&& {exe} mcp::client::tests::fake_server --exact --nocapture");
         let args = vec!["/d".into(), "/c".into(), run];

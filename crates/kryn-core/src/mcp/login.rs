@@ -2,7 +2,7 @@
 //! protocol itself is in the official SDK).
 //!
 //! The user signs in in their browser: Kryn never sees a password. It gets a token made for
-//! this server, kept in the Credential Manager under the address of the server, so that it
+//! this server, kept in the vault under the address of the server, so that it
 //! is never given to another one.
 
 use std::time::Duration;
@@ -24,22 +24,23 @@ const WAIT: Duration = Duration::from_secs(300);
 const READ: Duration = Duration::from_secs(10);
 const MAX_REQUEST: usize = 16 * 1024;
 
-/// Token of a server, in the Credential Manager.
+/// Token of a server, in the vault: its reference, and the address it is bound to.
 #[derive(Clone)]
-struct Vault(String);
+struct Token(String, String);
 
-impl Vault {
+impl Token {
     /// `None` for a local server.
     fn of(server: &McpServer) -> Option<Self> {
-        Some(Self(format!("mcp-login:{}:{}", server.secret_ref, server.origin()?)))
+        let origin = server.origin()?;
+        Some(Self(format!("mcp-login:{}:{origin}", server.secret_ref), origin))
     }
 
     async fn run<T: Send + 'static>(
         &self,
-        f: impl FnOnce(&str) -> Result<T> + Send + 'static,
+        f: impl FnOnce(&str, &str) -> Result<T> + Send + 'static,
     ) -> std::result::Result<T, AuthError> {
-        let reference = self.0.clone();
-        tokio::task::spawn_blocking(move || f(&reference))
+        let Self(reference, origin) = self.clone();
+        tokio::task::spawn_blocking(move || f(&reference, &origin))
             .await
             .map_err(|e| AuthError::CredentialStoreError(e.to_string()))?
             .map_err(|e| AuthError::CredentialStoreError(e.to_string()))
@@ -47,31 +48,43 @@ impl Vault {
 }
 
 #[async_trait::async_trait]
-impl CredentialStore for Vault {
+impl CredentialStore for Token {
     async fn load(&self) -> std::result::Result<Option<StoredCredentials>, AuthError> {
-        let text = self.run(secrets::get_long).await?;
+        let text = self.run(|r, to| secrets::get(r, Some(to))).await?;
         // Not readable: as if the user had never signed in.
         Ok(text.and_then(|t| serde_json::from_str(&t).ok()))
     }
 
     async fn save(&self, credentials: StoredCredentials) -> std::result::Result<(), AuthError> {
         let text = serde_json::to_string(&credentials).map_err(|e| AuthError::CredentialStoreError(e.to_string()))?;
-        self.run(move |r| secrets::set_long(r, &text)).await
+        self.run(move |r, to| secrets::set(r, Some(to), &text)).await
     }
 
     async fn clear(&self) -> std::result::Result<(), AuthError> {
-        self.run(secrets::delete_long).await
+        self.run(|r, _| secrets::delete(r)).await
     }
+}
+
+/// Where the token of a remote server is in the vault, if the user signed in.
+pub(super) fn reference(server: &McpServer) -> Option<String> {
+    Token::of(server).map(|t| t.0)
 }
 
 /// Whether the user signed in to this server. Blocking.
 pub fn signed_in(server: &McpServer) -> Result<bool> {
-    Vault::of(server).map_or(Ok(false), |v| Ok(secrets::get(&v.0)?.is_some()))
+    Token::of(server).map_or(Ok(false), |t| Ok(secrets::get(&t.0, Some(&t.1))?.is_some()))
 }
 
 /// Forgets the token of a server. Blocking.
 pub fn sign_out(server: &McpServer) -> Result<()> {
-    Vault::of(server).map_or(Ok(()), |v| secrets::delete_long(&v.0))
+    Token::of(server).map_or(Ok(()), |t| secrets::delete(&t.0))
+}
+
+/// Same, for a server that is already deleted or moved.
+pub(super) fn forget(server: &McpServer) {
+    if let Some(t) = Token::of(server) {
+        secrets::forget(&t.0);
+    }
 }
 
 /// To call once the user signed in: what they agreed to with another account no longer
@@ -87,8 +100,10 @@ pub fn applied(db: &Db, server: &McpServer) -> Result<()> {
 
 /// For the connection: `None` if the user never signed in.
 pub(super) async fn manager(server: &McpServer, url: &str) -> std::result::Result<Option<AuthorizationManager>, AuthError> {
-    let Some(vault) = Vault::of(server) else { return Ok(None) };
-    if vault.load().await?.is_none() {
+    let Some(vault) = Token::of(server) else { return Ok(None) };
+    // A vault that does not open must not stop the servers that need no sign-in: the others
+    // will ask for it.
+    if !matches!(vault.load().await, Ok(Some(_))) {
         return Ok(None);
     }
     let mut manager = AuthorizationManager::new(url).await?;
@@ -113,7 +128,7 @@ pub async fn sign_in(
     stop: &CancellationToken,
 ) -> Result<()> {
     let bad = |m: &str| CoreError::InvalidInput(m.into());
-    let (Some(url), Some(vault)) = (&server.url, Vault::of(server)) else {
+    let (Some(url), Some(vault)) = (&server.url, Token::of(server)) else {
         return Err(bad("A local server has no sign-in."));
     };
     let wait = async {
@@ -228,7 +243,6 @@ mod tests {
             ResponseTemplate::new(201).set_body_json(v)
         };
         Mock::given(method("POST")).and(path("/register")).respond_with(register).mount(&s).await;
-        // Longer than what one entry of the Credential Manager holds.
         let token = json!({ "access_token": "t".repeat(4000), "token_type": "Bearer", "expires_in": 3600, "refresh_token": "r" });
         Mock::given(method("POST")).and(path("/token")).respond_with(reply(token)).mount(&s).await;
         let mcp = |r: &Request| {
@@ -274,7 +288,6 @@ mod tests {
         }
     }
 
-    /// Uses the real Credential Manager, under a random reference.
     #[tokio::test(flavor = "multi_thread")]
     async fn sign_in_then_out() {
         let tmp = tempfile::tempdir().unwrap();
@@ -312,7 +325,7 @@ mod tests {
         let moved = added(&st, Some(s.id), "http://127.0.0.1:9/mcp".into());
         assert!(!signed_in(&moved).unwrap() && !signed_in(&s).unwrap());
         // Signed in to a server that was moved in the meantime.
-        Vault::of(&s).unwrap().save(StoredCredentials::new("c".into(), None, vec![], None)).await.unwrap();
+        Token::of(&s).unwrap().save(StoredCredentials::new("c".into(), None, vec![], None)).await.unwrap();
         assert!(applied(&st.config, &s).is_err() && !signed_in(&s).unwrap());
 
         let s = added(&st, Some(s.id), format!("{}/mcp", web.uri()));

@@ -26,7 +26,7 @@ pub fn run() {
         .setup(|app| {
             // %APPDATA%\<identifier>\ on Windows.
             let dir = app.path().app_data_dir()?;
-            kryn_core::secrets::init(&app.config().identifier);
+            kryn_core::secrets::init(&dir, &app.config().identifier);
             app.manage(AppState::init(&dir));
             commands::mcp::init(app.handle());
             Ok(())
@@ -34,6 +34,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::app::app_status,
             commands::app::open_external,
+            commands::vault::vault_status,
+            commands::vault::vault_move_key,
+            commands::vault::vault_remove,
+            commands::vault::vault_start_over,
             commands::settings::settings_get,
             commands::settings::settings_set,
             commands::settings::settings_delete,

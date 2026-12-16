@@ -48,7 +48,8 @@ Published versions, checked on crates.io and npm on 2026-12-15:
 | `reqwest` | 0.13 | Stable |
 | `tokio`, `tokio-util` (CancellationToken) | 1.x / 0.7 | Stable |
 | `portable-pty` | 0.9.0 | Last published in 02/2025. Not used in the end, see §4.3 |
-| `keyring-core` + `windows-native-keyring-store` | 1.1 | Windows Credential Manager; what the `keyring` README recommends for an application |
+| `keyring-core` + `windows-native-keyring-store` | 1.1 | Windows Credential Manager; what the `keyring` README recommends for an application. Holds the key of the vault |
+| `chacha20poly1305` | 0.11 | RustCrypto. Encryption of the vault, the same on every system |
 | `ignore` (walker that respects `.gitignore`) | 0.4.35 | Active |
 | `similar` (diff) | 3.3 | Active |
 | `ts-rs` | 12.0 | Stable |
@@ -110,7 +111,7 @@ A command run by an agent has **the same rights as the user**. → Permissions a
 | End of support of Windows 10 | ⚠️ R1 | No more consumer fixes (consumer ESU ended in 10/2026). It does not block the application but is a security risk of the platform, mentioned in the README |
 | ConPTY (terminal) | ✅ | Available since Windows 10 1809 |
 | Job Objects (stopping process trees) | ✅ | Standard Win32 API, through `windows-sys` |
-| Credential Manager (API keys) | ✅ | Limit of about 2.5 KB per secret, enough for keys |
+| Credential Manager (key of the vault) | ✅ | Limit of about 2.5 KB per secret |
 | Git worktrees | ✅ | Beware of **long paths** (> 260 characters): `core.longpaths` must be enabled on worktrees, placed under a short path |
 | AMD GPU for Ollama | ⚠️ | The RX 7700 XT is in the ROCm list of the Ollama documentation, with Vulkan as a fallback. **Checked on 2026-12-15 (step 1.4)**: `qwen2.5:0.5b` loaded with `size_vram` = `size` (936 MB), entirely on the GPU |
 | Windows Sandbox / Hyper-V | ❌ | Absent from the Home edition (see I3) |
@@ -184,7 +185,7 @@ kryn/
 | Git | `git` command line (D2) | `git2` (libgit2): C build, partial worktrees, behaviour different from git (hooks, filters, longpaths). `gix`: writing is incomplete (commit, worktree add) |
 | User terminal | ConPTY through `windows-sys` + `@xterm/xterm` | `portable-pty` was planned: it looks for a `conpty.dll` by its name alone, so possibly in the current folder or in `PATH`, and is rarely maintained. The few calls needed are written directly |
 | Agent commands | `std::process` without a shell by default (program + arguments), Job Object, timeout, capped output | Required control. The user terminal and agent execution are **separate** |
-| Secrets | `keyring-core` + `windows-native-keyring-store` (Credential Manager) | The database only holds a reference (`secret_ref`) |
+| Secrets | Vault: a file encrypted with `chacha20poly1305`, its key in the Credential Manager (`keyring-core` + `windows-native-keyring-store`) or in a file | The database only holds a reference (`secret_ref`). See §4.4 |
 | Code search | `ignore` + `regex` | Respects `.gitignore`. No dependency on `rg.exe` |
 | Diff | `similar` on the Rust side for proposals; `git diff` for the state of the repository | Displayed by our own component. **Monaco rejected**: several MB for a simple diff viewer |
 | UI | React 19, Vite 8, Tailwind 4, shadcn/ui (Radix), Lucide | Required. shadcn copies the code of components, no black box |
@@ -219,6 +220,13 @@ Each step adds its tables with a new migration. The schema below is the target; 
 **Project**: `<project>/.kryn/project.toml` (rules, preferred model, allowed commands) and `.kryn/INSTRUCTIONS.md` (instructions sent to the model and visible in the Context tab).
 
 Planned: export of a session (Markdown and JSON), deletion (session, project or all data, by deleting `data.db`), backup (`VACUUM INTO` a chosen file).
+
+**Vault** (`vault/vault.json.enc`, decided on 2026-12-16): API keys, values of the MCP servers, sign-ins. Built into Kryn, without an external password manager.
+- One file, encrypted and authenticated (XChaCha20-Poly1305, random key of 256 bits). Only symmetric encryption: no public key, which is what quantum computers threaten.
+- Its key is in the Credential Manager by default, or in a file next to it, as the user chooses in Settings. The file makes a copy to another computer possible; consequence: whoever gets the folder opens the vault. Without a keychain (Linux, for now), it is the file.
+- Moving the key: written in the new place, read again and tried on the vault, then deleted from the old one. Interrupted, the vault still opens and doing it again ends the move.
+- Each value is bound to the server it was entered for, inside the encrypted file: changing the address in the database is not enough to send a key elsewhere.
+- What it does not protect from: a program run under the same user account can read the key, as it could read the Credential Manager before.
 
 ### 4.5 Model providers
 
@@ -571,7 +579,7 @@ Points raised by impact analysis:
 
 **MVP 3: multi-agent**: 3.1 agents CRUD + 6 presets (done); 3.2 worktrees per session (done); 3.3 parallel sessions + concurrency limit per provider (done); 3.4 plans and tasks (DAG, human approval) (done); 3.5 Reviewer on worktree diffs, comparison per agent, confirmed merge (done).
 
-**MVP 4: extensibility**: 4.1 MCP stdio client (`rmcp`) with start, stop, exposed tools, activation per agent and Execute risk by default, then remote servers (HTTP, OAuth) and undoing the files of the project that a call changed (done); 4.2 ACP client (paused, see §11); 4.3 routing by type of task, chosen in Agents and shown where it applies; no switch during a session (done); 4.4 OpenAI, Anthropic and Google connectors, official API key only (done, never tried with a real key); 4.5 monitoring (provider metrics, `sysinfo`, optional PDH GPU) and Logs screen.
+**MVP 4: extensibility**: 4.1 MCP stdio client (`rmcp`) with start, stop, exposed tools, activation per agent and Execute risk by default, then remote servers (HTTP, OAuth) and undoing the files of the project that a call changed (done); 4.2 ACP client (paused, see §11); 4.3 routing by type of task, chosen in Agents and shown where it applies; no switch during a session (done); 4.4 OpenAI, Anthropic and Google connectors, official API key only (done, never tried with a real key); vault of secrets built into Kryn (done, added on 2026-12-16); 4.5 monitoring (provider metrics, `sysinfo`, optional PDH GPU) and Logs screen.
 
 ---
 

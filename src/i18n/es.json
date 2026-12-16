@@ -270,6 +270,48 @@
     "dataFolder": "Carpeta de datos",
     "version": "Versión"
   },
+  "vault": {
+    "title": "Bóveda",
+    "intro": "Las claves de API, los valores de los servidores MCP y los inicios de sesión se cifran en un archivo de la carpeta de datos. Nunca se vuelven a mostrar, y cada uno solo se da al servidor para el que se introdujo.",
+    "key": "Clave de la bóveda",
+    "place": {
+      "keychain": "En el Administrador de credenciales de Windows",
+      "file": "En un archivo, junto a la bóveda",
+      "none": "Se crea con el primer secreto"
+    },
+    "fileHint": "Quien copie la carpeta de datos puede abrir la bóveda.",
+    "unfinished": "Se interrumpió un traslado de la clave: está en los dos lugares. Elija el que desea conservar.",
+    "toKeychain": "Guardarla en Windows",
+    "toFile": "Guardarla en un archivo",
+    "items": "Secretos",
+    "empty": "Ninguno por ahora. Vienen de las pantallas Proveedores y Servidores MCP.",
+    "apiKey": "Clave de API de {{name}}",
+    "value": "{{value}}, para el servidor MCP {{name}}",
+    "signIn": "Inicio de sesión en el servidor MCP {{name}}",
+    "unused": "Ya no se usa ({{reference}})",
+    "onlyFor": "Solo para {{to}}",
+    "local": "Para un programa de este equipo",
+    "startOver": "Empezar una bóveda nueva…",
+    "retry": "Reintentar",
+    "lostHint": "Si copió la carpeta de datos desde otro equipo u otra cuenta de Windows, la clave se quedó allí. Con una bóveda nueva, tendrá que introducir sus claves de nuevo.",
+    "ask": {
+      "file": {
+        "title": "¿Guardar la clave en un archivo?",
+        "text": "La bóveda podrá copiarse con su clave a otro equipo, pero quien obtenga la carpeta de datos podrá leer sus claves de API.",
+        "action": "Guardarla en un archivo"
+      },
+      "startOver": {
+        "title": "¿Empezar una bóveda nueva?",
+        "text": "Habrá que introducir de nuevo los secretos de la actual. El archivo anterior se conserva al lado, con un nombre que empieza por vault.json.enc.old.",
+        "action": "Empezar una bóveda nueva"
+      },
+      "remove": {
+        "title": "¿Eliminar este secreto?",
+        "text": "Ya nada lo usa. No se podrá recuperar.",
+        "action": "Eliminar"
+      }
+    }
+  },
   "mcp": {
     "place": "Ubicación",
     "placeLocal": "En este ordenador",
@@ -279,7 +321,7 @@
     "warningRemote": "Este servidor recibe los argumentos de cada llamada, por lo tanto quizá partes de su proyecto, y su modelo lee sus respuestas. Añada solo servidores de confianza.",
     "headers": "Encabezados",
     "addHeader": "Añadir un encabezado",
-    "headersHint": "Solo si el servidor le dio una clave, a menudo «Authorization» con «Bearer» seguido de la clave. Los valores se guardan en el Administrador de credenciales de Windows y nunca se vuelven a mostrar. Si el servidor tiene cuentas, añádalo y luego use «Iniciar sesión».",
+    "headersHint": "Solo si el servidor le dio una clave, a menudo «Authorization» con «Bearer» seguido de la clave. Los valores se guardan en la bóveda de Kryn y nunca se vuelven a mostrar. Si el servidor tiene cuentas, añádalo y luego use «Iniciar sesión».",
     "addAndConnect": "Añadir y conectar",
     "signIn": "Iniciar sesión",
     "signOut": "Cerrar sesión",
@@ -304,7 +346,7 @@
     "envValue": "Valor",
     "envStored": "Guardado, escriba para reemplazarlo",
     "addVariable": "Añadir una variable",
-    "envHint": "Los valores se guardan en el Administrador de credenciales de Windows y nunca se vuelven a mostrar. Sus propias variables que parecen claves no se dan al servidor: añada aquí las que necesite.",
+    "envHint": "Los valores se guardan en la bóveda de Kryn y nunca se vuelven a mostrar. Sus propias variables que parecen claves no se dan al servidor: añada aquí las que necesite.",
     "addAndStart": "Añadir e iniciar",
     "restart": "Reiniciar",
     "state": {"stopped": "desactivado", "starting": "iniciando…", "ready": "en marcha", "failed": "detenido por un error"},
@@ -342,7 +384,7 @@
     "reachable": "Accesible",
     "unreachable": "Inaccesible",
     "apiKey": "Clave de API",
-    "keyStored": "Guardada en el Administrador de credenciales de Windows (no se vuelve a mostrar nunca).",
+    "keyStored": "Guardada en la bóveda de Kryn (no se vuelve a mostrar nunca).",
     "keyNoneOllama": "Ninguna (no es necesaria para un servidor Ollama local).",
     "keyNone": "Ninguna (los servidores locales no suelen pedirla).",
     "replaceKey": "Reemplazar la clave…",
@@ -361,7 +403,7 @@
     "deleteEllipsis": "Eliminar…",
     "deleteTitle": "¿Eliminar “{{name}}”?",
     "deleteText": "La configuración se elimina de Kryn. El servidor y sus modelos no se ven afectados.",
-    "deleteTextWithKey": "La configuración se elimina de Kryn, y su clave de API del Administrador de credenciales de Windows. El servidor y sus modelos no se ven afectados."
+    "deleteTextWithKey": "La configuración se elimina de Kryn, y su clave de API de la bóveda. El servidor y sus modelos no se ven afectados."
   },
   "models": {
     "providerDisabled": "Proveedor desactivado: sus modelos solo se consultan si haces clic en “Probar la conexión”.",

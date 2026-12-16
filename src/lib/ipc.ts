@@ -15,6 +15,28 @@ export function errorMessage(e: unknown): string {
   return String(e);
 }
 
+export interface VaultItem {
+  reference: string;
+  /** Address of the only server it is given to; `null` for a local program. */
+  to: string | null;
+  /** Seconds since 1970. */
+  savedAt: number;
+  usedBy: { kind: "provider" | "value" | "signIn"; name: string; value: string | null } | null;
+}
+
+export type KeyPlace = "keychain" | "file";
+
+export interface VaultStatus {
+  keyPlace: KeyPlace | null;
+  /** The key is in both places. */
+  unfinished: boolean;
+  keychain: boolean;
+  error: string | null;
+  /** No key opens it: only a new vault helps. */
+  lost: boolean;
+  items: VaultItem[];
+}
+
 export interface AppStatus {
   version: string;
   dataDir: string;
@@ -566,6 +588,10 @@ export const ipc = {
   gitMerge: (project: number, sessions: number[], { branch, head, work }: MergePreview, message: string) =>
     invoke<{ head: string; files: number }>("git_merge", { project, sessions, agreed: { branch, head, work }, message }),
   gitSwitchBranch: (place: GitPlace, name: string) => invoke<void>("git_switch_branch", { ...place, name }),
+  vaultStatus: () => invoke<VaultStatus>("vault_status"),
+  vaultMoveKey: (to: KeyPlace) => invoke<void>("vault_move_key", { to }),
+  vaultRemove: (reference: string) => invoke<void>("vault_remove", { reference }),
+  vaultStartOver: () => invoke<void>("vault_start_over"),
   providersList: () => invoke<ProviderConfig[]>("providers_list"),
   providersUpsert: (input: ProviderInput) => invoke<ProviderConfig>("providers_upsert", { input }),
   providersDelete: (id: number) => invoke<void>("providers_delete", { id }),

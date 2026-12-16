@@ -31,6 +31,7 @@ Open source, local-first desktop application to run and orchestrate AI agents
 > - MCP servers (local programs or remote): you add them, choose which of their tools each agent may use, and confirm
 >   the calls. The files of the project that a local one changed can be put back;
 > - a model for each type of task (planning, code, review…), proposed for new sessions and plans;
+> - a vault for API keys and other secrets, encrypted on your computer; each one is only given to the server it was entered for;
 > - interface in English, French, Spanish and Brazilian Portuguese.
 >
 > OpenAI, Anthropic, Google, OpenRouter, DeepSeek, DeepInfra and Refuseless can be set up with your own API key (not tried
@@ -38,7 +39,7 @@ Open source, local-first desktop application to run and orchestrate AI agents
 > See [docs/DESIGN.md](docs/DESIGN.md) for the design and
 > [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for what is really implemented.
 
-Data is stored in `%APPDATA%\dev.kryn.app\` (`config.db`, `data.db`).
+Data is stored in `%APPDATA%\dev.kryn.app\` (`config.db`, `data.db`, `vault\`).
 
 ## Requirements (Windows 10/11, 64-bit)
 

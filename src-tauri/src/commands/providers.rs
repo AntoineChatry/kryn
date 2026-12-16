@@ -21,7 +21,7 @@ pub async fn providers_upsert(
         let before = input.id.map(|id| providers::get(&s.config, id)).transpose()?;
         let saved = providers::upsert(&s.config, &input)?;
         if let Some(r) = before.as_ref().and_then(|p| p.secret_ref.as_ref()).filter(|_| !saved.has_secret) {
-            secrets::delete(r)?;
+            secrets::forget(r);
         }
         Ok((before, saved))
     })
@@ -34,15 +34,14 @@ pub async fn providers_upsert(
     Ok(saved)
 }
 
-/// Deletes the provider and its API key from the Credential Manager.
+/// Deletes the provider and its API key.
 #[tauri::command]
 pub async fn providers_delete(state: State<'_, AppState>, id: i64) -> Result<()> {
     with_storage(&state, move |s| {
-        // The key first: if it stays, the provider too, and the user can try again.
-        if let Some(r) = providers::get(&s.config, id)?.secret_ref {
-            secrets::delete(&r)?;
+        if let Some(r) = providers::delete(&s.config, id)?.secret_ref {
+            secrets::forget(&r);
         }
-        providers::delete(&s.config, id).map(|_| ())
+        Ok(())
     })
     .await?;
     state.slots.provider_changed(id);
@@ -57,11 +56,11 @@ pub async fn providers_set_secret(
     value: Option<String>,
 ) -> Result<ProviderConfig> {
     let saved = with_storage(&state, move |s| {
-        providers::get(&s.config, id)?;
+        let to = providers::origin(&providers::get(&s.config, id)?.base_url);
         let r = secrets::provider_ref(id);
         match value {
             Some(v) => {
-                secrets::set(&r, &v)?;
+                secrets::set(&r, to.as_deref(), &v)?;
                 providers::set_secret_ref(&s.config, id, Some(&r))
             }
             None => {
@@ -76,14 +75,11 @@ pub async fn providers_set_secret(
     Ok(saved)
 }
 
-/// Configuration and endpoint (with the API key read from the Credential Manager).
+/// Configuration and endpoint (with the API key read from the vault).
 async fn endpoint(state: &AppState, id: i64) -> Result<(ProviderConfig, Endpoint)> {
     with_storage(state, move |s| {
         let cfg = providers::get(&s.config, id)?;
-        let key = match &cfg.secret_ref {
-            Some(r) => secrets::get(r)?,
-            None => None,
-        };
+        let key = providers::key(&cfg)?;
         let ep = Endpoint::new(&cfg, key);
         Ok((cfg, ep))
     })
@@ -120,7 +116,14 @@ pub async fn runtime_status(state: State<'_, AppState>, force: bool) -> Result<V
     let mut tasks = Vec::new();
     let mut out = Vec::new();
     for cfg in configs.into_iter().filter(|c| c.enabled) {
-        let (cfg, ep) = endpoint(&state, cfg.id).await?;
+        // Its key cannot be read: only this provider is told as out of reach.
+        let (cfg, ep) = match endpoint(&state, cfg.id).await {
+            Ok(found) => found,
+            Err(e) => {
+                out.push(ProviderRuntime { id: cfg.id, name: cfg.name, reachable: false, error: Some(e.to_string()), loaded: None });
+                continue;
+            }
+        };
         let known = state.remote_runtime()?.known.get(&cfg.id).filter(|(at, _)| !force && at.elapsed() < REMOTE_RUNTIME).cloned();
         if let Some((_, r)) = known {
             out.push(r);

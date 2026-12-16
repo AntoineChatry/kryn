@@ -8,6 +8,7 @@ import { describeShortcut, SHORTCUTS } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { useTerminals } from "@/stores/terminals";
 import { useUi, type Density } from "@/stores/ui";
+import { VaultSection } from "./VaultSection";
 
 const DENSITIES: Density[] = ["compact", "comfortable"];
 
@@ -105,6 +106,8 @@ export function SettingsPage() {
           </Button>
         </Row>
       </Section>
+
+      <VaultSection />
 
       <Section icon={Keyboard} title={t("settings.shortcuts")}>
         <table className="w-full text-left">

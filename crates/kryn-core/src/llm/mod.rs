@@ -29,7 +29,7 @@ pub use reqwest::Client as HttpClient;
 use crate::providers::{ProviderConfig, ProviderKind};
 
 /// What a request to a provider needs: kind, address and the API key (read from the
-/// Credential Manager by the caller, never stored in the database).
+/// vault by the caller, never stored in the database).
 #[derive(Debug, Clone)]
 pub struct Endpoint {
     pub kind: ProviderKind,

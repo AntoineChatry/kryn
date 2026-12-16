@@ -270,6 +270,48 @@
     "dataFolder": "Data folder",
     "version": "Version"
   },
+  "vault": {
+    "title": "Vault",
+    "intro": "API keys, values of the MCP servers and sign-ins are encrypted in a file of the data folder. They are never shown again, and each one is only given to the server it was entered for.",
+    "key": "Key of the vault",
+    "place": {
+      "keychain": "In the Windows Credential Manager",
+      "file": "In a file next to the vault",
+      "none": "Created with the first secret"
+    },
+    "fileHint": "Whoever copies the data folder can open the vault.",
+    "unfinished": "A move of the key was interrupted: it is in both places. Choose the one to keep.",
+    "toKeychain": "Keep it in Windows",
+    "toFile": "Keep it in a file",
+    "items": "Secrets",
+    "empty": "None yet. They come from the Providers and MCP servers screens.",
+    "apiKey": "API key of {{name}}",
+    "value": "{{value}}, for the MCP server {{name}}",
+    "signIn": "Sign-in to the MCP server {{name}}",
+    "unused": "No longer used ({{reference}})",
+    "onlyFor": "Only for {{to}}",
+    "local": "For a program of this computer",
+    "startOver": "Start a new vault…",
+    "retry": "Try again",
+    "lostHint": "If you copied the data folder from another computer or another Windows account, the key stayed there. With a new vault, you will have to enter your keys again.",
+    "ask": {
+      "file": {
+        "title": "Keep the key in a file?",
+        "text": "The vault can then be copied with its key to another computer, but whoever gets the data folder can read your API keys.",
+        "action": "Keep it in a file"
+      },
+      "startOver": {
+        "title": "Start a new vault?",
+        "text": "The secrets of the current one will have to be entered again. The old file is kept next to it, under a name that begins with vault.json.enc.old.",
+        "action": "Start a new vault"
+      },
+      "remove": {
+        "title": "Delete this secret?",
+        "text": "Nothing uses it any more. It cannot be recovered.",
+        "action": "Delete"
+      }
+    }
+  },
   "mcp": {
     "place": "Where it is",
     "placeLocal": "On this computer",
@@ -279,7 +321,7 @@
     "warningRemote": "This server receives the arguments of each call, so possibly parts of your project, and its answers are read by your model. Only add servers you trust.",
     "headers": "Headers",
     "addHeader": "Add a header",
-    "headersHint": "Only if the server gave you a key, often “Authorization” with “Bearer ” and the key. The values are kept in the Windows Credential Manager and are never shown again. If the server has accounts, add it, then use “Sign in”.",
+    "headersHint": "Only if the server gave you a key, often “Authorization” with “Bearer ” and the key. The values are kept in the vault of Kryn and are never shown again. If the server has accounts, add it, then use “Sign in”.",
     "addAndConnect": "Add and connect",
     "signIn": "Sign in",
     "signOut": "Sign out",
@@ -304,7 +346,7 @@
     "envValue": "Value",
     "envStored": "Stored, type to replace it",
     "addVariable": "Add a variable",
-    "envHint": "The values are kept in the Windows Credential Manager and are never shown again. Your own variables that look like keys are not given to the server: add here the ones it needs.",
+    "envHint": "The values are kept in the vault of Kryn and are never shown again. Your own variables that look like keys are not given to the server: add here the ones it needs.",
     "addAndStart": "Add and start",
     "restart": "Restart",
     "state": {"stopped": "off", "starting": "starting…", "ready": "running", "failed": "stopped by an error"},
@@ -342,7 +384,7 @@
     "reachable": "Reachable",
     "unreachable": "Unreachable",
     "apiKey": "API key",
-    "keyStored": "Stored in the Windows Credential Manager (never shown again).",
+    "keyStored": "Stored in the vault of Kryn (never shown again).",
     "keyNoneOllama": "None (not required for a local Ollama server).",
     "keyNone": "None (local servers usually ask for none).",
     "replaceKey": "Replace the key…",
@@ -361,7 +403,7 @@
     "deleteEllipsis": "Delete…",
     "deleteTitle": "Delete “{{name}}”?",
     "deleteText": "The configuration is deleted from Kryn. The server and its models are not affected.",
-    "deleteTextWithKey": "The configuration is deleted from Kryn, and its API key from the Windows Credential Manager. The server and its models are not affected."
+    "deleteTextWithKey": "The configuration is deleted from Kryn, and its API key from the vault. The server and its models are not affected."
   },
   "models": {
     "providerDisabled": "Provider turned off: its models are only requested if you click “Test the connection”.",

@@ -270,6 +270,48 @@
     "dataFolder": "Pasta de dados",
     "version": "Versão"
   },
+  "vault": {
+    "title": "Cofre",
+    "intro": "As chaves de API, os valores dos servidores MCP e os logins são criptografados em um arquivo da pasta de dados. Eles nunca são mostrados novamente, e cada um só é dado ao servidor para o qual foi digitado.",
+    "key": "Chave do cofre",
+    "place": {
+      "keychain": "No Gerenciador de Credenciais do Windows",
+      "file": "Em um arquivo, ao lado do cofre",
+      "none": "Criada com o primeiro segredo"
+    },
+    "fileHint": "Quem copiar a pasta de dados pode abrir o cofre.",
+    "unfinished": "Uma mudança da chave foi interrompida: ela está nos dois lugares. Escolha qual manter.",
+    "toKeychain": "Guardar no Windows",
+    "toFile": "Guardar em um arquivo",
+    "items": "Segredos",
+    "empty": "Nenhum por enquanto. Eles vêm das telas Provedores e Servidores MCP.",
+    "apiKey": "Chave de API de {{name}}",
+    "value": "{{value}}, para o servidor MCP {{name}}",
+    "signIn": "Login no servidor MCP {{name}}",
+    "unused": "Não é mais usado ({{reference}})",
+    "onlyFor": "Somente para {{to}}",
+    "local": "Para um programa deste computador",
+    "startOver": "Começar um novo cofre…",
+    "retry": "Tentar novamente",
+    "lostHint": "Se você copiou a pasta de dados de outro computador ou de outra conta do Windows, a chave ficou lá. Com um novo cofre, você terá que digitar suas chaves novamente.",
+    "ask": {
+      "file": {
+        "title": "Guardar a chave em um arquivo?",
+        "text": "O cofre poderá ser copiado com sua chave para outro computador, mas quem obtiver a pasta de dados poderá ler suas chaves de API.",
+        "action": "Guardar em um arquivo"
+      },
+      "startOver": {
+        "title": "Começar um novo cofre?",
+        "text": "Os segredos do cofre atual terão que ser digitados novamente. O arquivo antigo é mantido ao lado, com um nome que começa com vault.json.enc.old.",
+        "action": "Começar um novo cofre"
+      },
+      "remove": {
+        "title": "Excluir este segredo?",
+        "text": "Nada mais o usa. Ele não poderá ser recuperado.",
+        "action": "Excluir"
+      }
+    }
+  },
   "mcp": {
     "place": "Local",
     "placeLocal": "Neste computador",
@@ -279,7 +321,7 @@
     "warningRemote": "Este servidor recebe os argumentos de cada chamada, portanto talvez partes do seu projeto, e o seu modelo lê as respostas dele. Adicione apenas servidores confiáveis.",
     "headers": "Cabeçalhos",
     "addHeader": "Adicionar um cabeçalho",
-    "headersHint": "Somente se o servidor lhe deu uma chave, muitas vezes “Authorization” com “Bearer” seguido da chave. Os valores ficam no Gerenciador de Credenciais do Windows e nunca são mostrados novamente. Se o servidor tiver contas, adicione-o e depois use “Entrar”.",
+    "headersHint": "Somente se o servidor lhe deu uma chave, muitas vezes “Authorization” com “Bearer” seguido da chave. Os valores ficam no cofre do Kryn e nunca são mostrados novamente. Se o servidor tiver contas, adicione-o e depois use “Entrar”.",
     "addAndConnect": "Adicionar e conectar",
     "signIn": "Entrar",
     "signOut": "Sair",
@@ -304,7 +346,7 @@
     "envValue": "Valor",
     "envStored": "Salvo, digite para substituir",
     "addVariable": "Adicionar uma variável",
-    "envHint": "Os valores ficam no Gerenciador de Credenciais do Windows e nunca são mostrados novamente. Suas próprias variáveis que parecem chaves não são dadas ao servidor: adicione aqui as que ele precisa.",
+    "envHint": "Os valores ficam no cofre do Kryn e nunca são mostrados novamente. Suas próprias variáveis que parecem chaves não são dadas ao servidor: adicione aqui as que ele precisa.",
     "addAndStart": "Adicionar e iniciar",
     "restart": "Reiniciar",
     "state": {"stopped": "desativado", "starting": "iniciando…", "ready": "em execução", "failed": "parado por um erro"},
@@ -342,7 +384,7 @@
     "reachable": "Acessível",
     "unreachable": "Inacessível",
     "apiKey": "Chave de API",
-    "keyStored": "Armazenada no Gerenciador de Credenciais do Windows (nunca mais é exibida).",
+    "keyStored": "Armazenada no cofre do Kryn (nunca mais é exibida).",
     "keyNoneOllama": "Nenhuma (não é necessária para um servidor Ollama local).",
     "keyNone": "Nenhuma (servidores locais geralmente não pedem).",
     "replaceKey": "Substituir a chave…",
@@ -361,7 +403,7 @@
     "deleteEllipsis": "Excluir…",
     "deleteTitle": "Excluir “{{name}}”?",
     "deleteText": "A configuração é excluída do Kryn. O servidor e seus modelos não são afetados.",
-    "deleteTextWithKey": "A configuração é excluída do Kryn, e sua chave de API do Gerenciador de Credenciais do Windows. O servidor e seus modelos não são afetados."
+    "deleteTextWithKey": "A configuração é excluída do Kryn, e sua chave de API do cofre. O servidor e seus modelos não são afetados."
   },
   "models": {
     "providerDisabled": "Provedor desativado: seus modelos só são consultados se você clicar em “Testar a conexão”.",

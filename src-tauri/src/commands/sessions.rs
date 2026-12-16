@@ -11,7 +11,7 @@ use kryn_core::diff::FileDiff;
 use kryn_core::permissions::PermissionLevel;
 use kryn_core::tool_calls::{self, Answer};
 use kryn_core::tools::ToolInfo;
-use kryn_core::{agents, projects, providers, secrets, CoreError, Result};
+use kryn_core::{agents, projects, providers, CoreError, Result};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -242,10 +242,7 @@ pub async fn send(app: &AppHandle, id: i64, text: String, attachments: Vec<Strin
         providers::check_enabled(&cfg)?;
         // Before the message leaves the input: the copy may be missing.
         sessions::folder(&s.data, project.id, Some(id))?;
-        let key = match &cfg.secret_ref {
-            Some(r) => secrets::get(r)?,
-            None => None,
-        };
+        let key = providers::key(&cfg)?;
         let atts = attachments
             .iter()
             .map(|p| sessions::read_attachment(&PathBuf::from(p)))

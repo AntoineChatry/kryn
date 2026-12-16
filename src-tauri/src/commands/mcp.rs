@@ -61,8 +61,9 @@ fn apply(state: &AppState, st: &Arc<Storage>, server: McpServer) {
 pub async fn mcp_list(state: State<'_, AppState>) -> Result<Vec<ServerView>> {
     let running = state.mcp.clone();
     with_storage(&state, move |s| {
+        // A vault that does not open is told in the settings: the servers stay listed.
         let view = |server: McpServer| {
-            Ok(ServerView { status: running.status(server.id), signed_in: login::signed_in(&server)?, server })
+            Ok(ServerView { status: running.status(server.id), signed_in: login::signed_in(&server).unwrap_or(false), server })
         };
         mcp::list(&s.config)?.into_iter().map(view).collect()
     })

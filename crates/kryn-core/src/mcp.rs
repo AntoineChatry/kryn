@@ -32,8 +32,8 @@ const MAX_DESCRIPTION: usize = 4000;
 const MAX_SCHEMA: usize = 32 * 1024;
 /// Tools kept per server.
 const MAX_TOOLS: usize = 500;
-/// Characters of the value of a variable: the limit of the Credential Manager (2560 bytes).
-const MAX_VALUE: usize = 1280;
+/// Characters of the value of a variable.
+const MAX_VALUE: usize = 8192;
 
 /// Whether this is the name of a tool of an MCP server.
 pub fn is_external(tool: &str) -> bool {
@@ -152,16 +152,23 @@ impl McpServer {
         format!("mcp:{}:{variable}", self.secret_ref)
     }
 
-    /// Address of a remote server without its path, as shown with each call.
-    pub(crate) fn origin(&self) -> Option<String> {
-        reqwest::Url::parse(self.url.as_deref()?).ok().map(|u| u.origin().ascii_serialization())
+    /// What it has in the vault: the reference, and the variable or header (`None`: the sign-in).
+    pub fn secrets(&self) -> Vec<(String, Option<String>)> {
+        let values = self.env.iter().map(|n| (self.value_ref(n), Some(n.clone())));
+        values.chain(login::reference(self).map(|r| (r, None))).collect()
     }
 
-    /// Variables or headers with their values, from the Credential Manager.
+    /// Address of a remote server without its path, as shown with each call.
+    pub(crate) fn origin(&self) -> Option<String> {
+        providers::origin(self.url.as_deref()?)
+    }
+
+    /// Variables or headers with their values, from the vault.
     fn values(&self) -> Result<Vec<(String, String)>> {
+        let to = self.origin();
         self.env
             .iter()
-            .map(|n| match secrets::get(&self.value_ref(n))? {
+            .map(|n| match secrets::get(&self.value_ref(n), to.as_deref())? {
                 Some(v) => Ok((n.clone(), v)),
                 None => Err(CoreError::InvalidInput(format!("The value of “{n}” is missing: enter it again."))),
             })
@@ -228,7 +235,7 @@ fn validated(input: &McpInput) -> Result<McpInput> {
         }
         if v.value.as_ref().is_some_and(|v| v.encode_utf16().count() > MAX_VALUE) {
             return Err(CoreError::InvalidInput(format!(
-                "The value of “{}” is too long: Windows keeps at most {MAX_VALUE} characters.",
+                "The value of “{}” is too long: Kryn keeps at most {MAX_VALUE} characters.",
                 v.name
             )));
         }
@@ -287,19 +294,20 @@ pub fn save(db: &Db, input: &McpInput) -> Result<McpServer> {
         };
         let saved = conn.query_row(&sql, values, from_row)?;
         // Before the end of the transaction: without its values, the server is not saved.
+        let to = saved.origin();
         for v in &s.env {
             if let Some(value) = &v.value {
-                secrets::set(&saved.value_ref(&v.name), value)?;
+                secrets::set(&saved.value_ref(&v.name), to.as_deref(), value)?;
             }
         }
         conn.commit()?;
         saved
     };
     if let Some(b) = before.as_ref().filter(|_| !same_place) {
-        login::sign_out(b)?;
+        login::forget(b);
     }
     for (b, gone) in before.iter().flat_map(|b| b.env.iter().map(move |n| (b, n))).filter(|(_, n)| !same_place || !saved.env.contains(n)) {
-        secrets::delete(&b.value_ref(gone))?;
+        secrets::forget(&b.value_ref(gone));
     }
     Ok(saved)
 }
@@ -324,9 +332,9 @@ pub fn delete(st: &Storage, id: i64) -> Result<()> {
     tx.execute("DELETE FROM mcp_servers WHERE id = ?1", [id])?;
     tx.commit()?;
     drop(conn);
-    login::sign_out(&server)?;
+    login::forget(&server);
     for n in &server.env {
-        secrets::delete(&server.value_ref(n))?;
+        secrets::forget(&server.value_ref(n));
     }
     Ok(())
 }
@@ -408,8 +416,6 @@ mod tests {
         assert_eq!(list(db).unwrap(), [a]);
     }
 
-    /// Uses the real Credential Manager, under a random reference.
-    #[cfg(windows)]
     #[test]
     fn values_are_kept_outside_the_database() {
         let tmp = tempfile::tempdir().unwrap();
@@ -424,7 +430,7 @@ mod tests {
         // A value not entered again is kept, that of a variable removed is deleted.
         let s = save(db, &McpInput { id: Some(s.id), env: vec![var("A_KEY", None)], ..input("x") }).unwrap();
         assert_eq!(s.values().unwrap(), [("A_KEY".into(), "one-secret".into())]);
-        assert_eq!(secrets::get(&s.value_ref("B")).unwrap(), None);
+        assert_eq!(secrets::get(&s.value_ref("B"), None).unwrap(), None);
         // Too long: nothing is half saved.
         let long = vec![var("C", Some(&"x".repeat(MAX_VALUE + 1)))];
         assert!(refused(db, McpInput { env: long.clone(), ..input("long") }).contains("too long"));
@@ -441,7 +447,7 @@ mod tests {
         assert_eq!([again("-y", None, false), again("-y", None, true)], [0, 0]);
         assert_eq!([again("-z", None, true), again("-z", Some("other"), true)], [1, 2]);
         delete(&st, s.id).unwrap();
-        assert_eq!(secrets::get(&s.value_ref("A_KEY")).unwrap(), None);
+        assert_eq!(secrets::get(&s.value_ref("A_KEY"), None).unwrap(), None);
         assert!(s.values().unwrap_err().to_string().contains("missing"));
     }
 
@@ -457,8 +463,6 @@ mod tests {
         }
     }
 
-    /// Uses the real Credential Manager, under a random reference.
-    #[cfg(windows)]
     #[test]
     fn a_key_stays_with_its_server() {
         let tmp = tempfile::tempdir().unwrap();
@@ -477,8 +481,8 @@ mod tests {
         assert!(refused(db, remote(Some(s.id), "https://b.example/mcp", None)).contains("Enter the value"));
         let old = get(db, s.id).unwrap().value_ref("X-Api-Key");
         let moved = save(db, &remote(Some(s.id), "https://b.example/mcp", Some("k2"))).unwrap();
-        assert_eq!(secrets::get(&old).unwrap(), None);
-        assert_eq!(secrets::get(&moved.value_ref("X-Api-Key")).unwrap().as_deref(), Some("k2"));
+        assert_eq!(secrets::get(&old, Some("https://a.example")).unwrap(), None);
+        assert_eq!(secrets::get(&moved.value_ref("X-Api-Key"), Some("https://b.example")).unwrap().as_deref(), Some("k2"));
         let local = McpInput { url: None, ..remote(Some(s.id), "", None) };
         assert!(refused(db, local).contains("variable"));
         delete(&st, s.id).unwrap();

@@ -35,6 +35,7 @@ This document describes **what is implemented**. The target and the reasons are 
 | `src/i18n/` | Translations, see "Languages" |
 | `src/lib/format.ts` | Event labels, relative time, git summary, sizes, context (k tokens) |
 | `src/features/settings/SettingsPage.tsx` | Language, density, layout reset, shortcuts, data folder |
+| `src/features/settings/VaultSection.tsx` | Vault: where its key is and moving it, what each secret is for (never its value), deleting one that nothing uses, new vault when the key is lost |
 | `src/lib/settings-cache.ts` | Settings cache: synchronous reads, writes grouped by key (300 ms), errors reported |
 | `src/lib/settings.ts` | The cache connected to the IPC; `KEYS`; pending writes sent when the window closes |
 | `src/lib/shortcuts.ts` | Single list of shortcuts (handler and display in Settings) |
@@ -76,12 +77,12 @@ Density only changes the Tailwind spacing variable (`--spacing`: 0.2 rem in comp
 
 | Crate | Role |
 |---|---|
-| `crates/kryn-core` | Business logic, no Tauri dependency. Modules: `error`, `storage`, `projects`, `git`, `providers` (configuration), `secrets` (Credential Manager), `llm` (clients of the five APIs: `ollama`, `openai`, `responses`, `anthropic`, `google`; streaming chat), `sessions` (sessions, messages, turn, project instructions), `plans` (plans, tasks and their order), `model_params` (generation parameters per model), `session_export` (Markdown, JSON), `paths` (checks of the paths given by a model), `permissions` (`decide`), `sensitive` (secret files, masking of `.env`), `tools`, `process` (running a program and stopping all it started), `terminal` (shells of the user in a pseudo console), `tool_calls` (decision, execution and journal of calls), `mcp` (configuration of the MCP servers; `mcp::client`: running or reaching them, calling their tools; `mcp::login`: signing in to a remote one), `routing` (model of each type of task), `diff` |
+| `crates/kryn-core` | Business logic, no Tauri dependency. Modules: `error`, `storage`, `projects`, `git`, `providers` (configuration), `secrets` (vault; `secrets::keychain`: Credential Manager), `llm` (clients of the five APIs: `ollama`, `openai`, `responses`, `anthropic`, `google`; streaming chat), `sessions` (sessions, messages, turn, project instructions), `plans` (plans, tasks and their order), `model_params` (generation parameters per model), `session_export` (Markdown, JSON), `paths` (checks of the paths given by a model), `permissions` (`decide`), `sensitive` (secret files, masking of `.env`), `tools`, `process` (running a program and stopping all it started), `terminal` (shells of the user in a pseudo console), `tool_calls` (decision, execution and journal of calls), `mcp` (configuration of the MCP servers; `mcp::client`: running or reaching them, calling their tools; `mcp::login`: signing in to a remote one), `routing` (model of each type of task), `diff` |
 | `src-tauri` | Shell: `state.rs` (shared state), `commands/*` (IPC) |
 
 ## Storage (`kryn-core::storage`)
 
-- Folder: `%APPDATA%\dev.kryn.app\`, with two files, `config.db` and `data.db`.
+- Folder: `%APPDATA%\dev.kryn.app\`, with two databases, `config.db` and `data.db`, and the vault (`vault/`, see below).
 - Opening (`Storage::open`): creates the folder, then for each database: `journal_mode=WAL` (checked), `foreign_keys=ON`, `synchronous=NORMAL`, `busy_timeout=5s`, and the migrations.
 - Migrations (`storage/migrate.rs`):
   - files `migrations/{config,data}/NNNN_*.sql`, embedded at compile time and listed in `CONFIG_MIGRATIONS` and `DATA_MIGRATIONS`;
@@ -133,9 +134,13 @@ If the storage cannot be opened, the application still starts: `app_status.stora
 | `git_work` | `project, session` | `{ from, to, files: [{ …change, added, removed }], total }` |
 | `git_merge_preview` | `project, sessions` | `{ branch, head, work, result, files, total, conflicts, inTheWay, done }` |
 | `git_merge` | `project, sessions, agreed {branch, head, work}, message` | `{ head, files }` |
+| `vault_status` | — | `{ keyPlace: keychain \| file \| null, unfinished, keychain, error, lost, items: [{ reference, to, savedAt, usedBy }] }`, never a value. Takes in the keys saved before the vault |
+| `vault_move_key` | `to` | — |
+| `vault_remove` | `reference` | —; refused for a secret in use |
+| `vault_start_over` | — | —; refused if the vault is not lost |
 | `providers_list` | — | `ProviderConfig[]` (`hasSecret` tells whether a key is stored; the key is never sent back) |
 | `providers_upsert` | `input {id\|null, kind, name, baseUrl, enabled, maxParallel\|null}` | `ProviderConfig`; http(s) address checked and without final `/`, unique name, `maxParallel` from 1 to 32 (`null`: default) |
-| `providers_delete` | `id` | — (also deletes the key from the Credential Manager) |
+| `providers_delete` | `id` | — (also deletes the key from the vault) |
 | `providers_set_secret` | `id, value \| null` | `ProviderConfig` (`null` deletes the key) |
 | `providers_test` | `id` | `Health {ok, version, modelCount, latencyMs, error}` (a failure is not an IPC error) |
 | `providers_models` | `id` | `ModelInfo[]`, with `toolsSetting` (choice of the user); `provider` error if the server does not answer |
@@ -203,11 +208,24 @@ Native dialogs and Explorer go through `tauri-plugin-dialog` and `tauri-plugin-o
 - Also refused, to be done in a terminal: commit during a merge, a cherry-pick or a revert, files in conflict, repositories inside the project. A repository whose configuration designates the files of another folder is not read.
 - Journal: `git.committed` (`{ id, name, head }`).
 
+## Vault
+
+`secrets.rs`, folder `vault` of the data folder:
+
+- `vault.json.enc`: the beginning of the file names its format, then the nonce (24 random bytes, new at each save), then the items encrypted with XChaCha20-Poly1305. Replaced at once (temporary file then rename): a crash leaves the old one or the new one.
+- The key (256 random bits) is in the Credential Manager, entry `vault.key.<identifier of the application>`, or in `vault.key`. If the Credential Manager does not answer when the vault is created, it goes to the file, and Settings say so: an entry that could not be read is never replaced.
+- `vault.lock`: one access at a time, also between two Kryn opened on the same folder.
+- A vault that does not open (key lost, file changed) is never replaced: every access fails with the reason, until the user starts a new one in Settings. This is only offered if everything could be read and no key opens it, not for a passing failure. The old file is then kept as `vault.json.enc.old` (then `.old2`…).
+- An item is only given for the address it was saved with (protocol, host and port). Values of a local MCP server have no address: they are given to the program.
+- API keys saved before the vault (Credential Manager, `provider:<id>.<identifier>`) are taken in the first time they are read, then deleted from there. If this deletion fails, the entry stays in the Credential Manager but is no longer used, also once the key is deleted in Kryn.
+- Deleting a provider or an MCP server works even if the vault does not open: its secrets then stay there, encrypted, and Settings list them as no longer used.
+- No tool gives a secret to the model. A command you allow could read the vault and its key, like any program of your account. If the data folder is itself inside an open project, `vault.key` is a secret file for `read_file` (it asks first) and is left out of the searches.
+
 ## Model providers
 
 - Five APIs (`ProviderKind`): `ollama` (native API), `openai` (OpenAI-compatible: LM Studio, llama.cpp, vLLM, OpenRouter…), `responses` (OpenAI itself), `anthropic` and `google`. No provider is created automatically.
 - **On or off**: all providers stay registered, only those turned on are contacted and offered in sessions. A message to a provider turned off is refused. Its test and model list are only asked if the user clicks.
-- API keys: Windows Credential Manager through `keyring-core` + `windows-native-keyring-store` (entry `provider:<id>.<identifier of the application>`, so that a build with another identifier does not touch the keys of this one; the tests have their own). One access at a time, and a deletion is checked: deletions made at the same time were seen to be lost without an error. `config.db` only holds the reference; the key is never sent to the frontend. It is sent to the server as `Authorization: Bearer`, `x-api-key` (Anthropic) or `x-goog-api-key` (Google). Redirections are only followed on the same server. When the address of a provider moves to another server (protocol, host or port), its key is deleted: it must be entered again.
+- API keys: in the vault (see "Vault"). `config.db` only holds the reference; the key is never sent to the frontend. It is sent to the server as `Authorization: Bearer`, `x-api-key` (Anthropic) or `x-goog-api-key` (Google). Redirections are only followed on the same server. When the address of a provider moves to another server (protocol, host or port), its key is deleted: it must be entered again.
 - HTTP: `reqwest` 0.13 with `native-tls` (SChannel, Windows certificate store; the default rustls would compile aws-lc), no system proxy. 3 s to connect, 10 s per metadata request.
 - **Ollama**: test = `/api/version` + `/api/tags`; models = `/api/tags`, then `/api/show` per model (capabilities `completion`/`tools`/`vision`/`embedding`, `*.context_length`) and `/api/ps` (loaded, `size_vram`). A model refused by `/api/show` (for example a retired cloud model) stays listed with a note.
 - **Prompt cache**: each request repeats the whole conversation and only adds to it, so that a provider can reuse what it has already read. Most do it by themselves; Claude models must be asked (`cache_control` at the root of the request, 5 minutes). It is only sent to OpenRouter for `anthropic/…` models: another server could refuse the field. Anthropic bills 1.25 times the price for what is put in cache and 0.1 for what is read from it. Tokens read from and put in the cache (`usage.prompt_tokens_details`) are shown in the Details tab when the server gives them.
@@ -311,9 +329,9 @@ Eight tools. The two Git ones are only declared if the project is in a repositor
 
 `mcp.rs`, `mcp/client.rs`, `mcp/login.rs` (official SDK `rmcp`): servers added by the user that give more tools to the agents, either programs of this computer or remote ones. They are **not trusted**.
 
-- **Local**: a server that is on starts with Kryn and stops with it, with all the programs it started (job object, also after a crash of Kryn). It is found like a command (`PATH`, no shell), works in the folder of the user, and does not get the variables of the user that look like secrets. The ones added in its form are given to it; their values are in the Credential Manager, `config.db` only has their names.
+- **Local**: a server that is on starts with Kryn and stops with it, with all the programs it started (job object, also after a crash of Kryn). It is found like a command (`PATH`, no shell), works in the folder of the user, and does not get the variables of the user that look like secrets. The ones added in its form are given to it; their values are in the vault, `config.db` only has their names.
 - **Remote** (Streamable HTTP): `https`, or `http` for this computer and the local network only. A redirection is only followed to the same server. The headers added in the form are kept like the variables. If the address moves to another server, its headers and its sign-in are deleted.
-- **Signing in** (OAuth 2.1 with PKCE, by the SDK): only when the user asks for it, in their browser, which comes back to a port of this computer opened for that time. The tokens are in the Credential Manager, tied to the address of the server.
+- **Signing in** (OAuth 2.1 with PKCE, by the SDK): only when the user asks for it, in their browser, which comes back to a port of this computer opened for that time. The tokens are in the vault, tied to the address of the server.
 - **Failure**: a program or an address that does not start, does not answer as an MCP server (120 s, the time of a first download) or stops is shown as failed with the reason and the end of its error output. Nothing restarts by itself. An agent that has tools of a failed server does not answer: it would otherwise work without them, silently. If the server is off, its tools are just not given.
 - **Choice per agent**: tools are ticked one by one in Agents. The general assistant has none. A tool added later by a server is given to nobody. Deleting a server takes its tools away from the agents and from the sessions.
 - **Names**: the model sees `server__tool`, 64 characters at most. A tool whose name cannot be written this way, or whose arguments a provider would refuse (invalid schema, more than 32 KB), is shown as not usable. 500 tools at most per server, 16 MB per message, and a server that keeps saying that its tools changed is asked every 2 s at most.
@@ -419,7 +437,7 @@ OpenRouter asks to give back the `reasoning_details` blocks with the tool call t
 
 Frontend tests (vitest, 65): plans (state, changes of a draft, blocked tasks, removal of a task, files changed by several tasks, work that comes with another); calls sent in order, one at a time; keys typed while a terminal starts; commands shown with their arguments clearly separated, exit code; translations (see "Languages"); summary of tool arguments; parameter form (empty fields, decimal comma, integers, `num_ctx` for Ollama only, round trip); durations; settings cache (loading by prefix, grouped writes, immediate sending, deletion of a pending write, errors reported); event labels, relative time, git summary, sizes and contexts; application of deltas (UTF-16 positions, gap detected, input not modified).
 
-Core tests (255):
+Core tests (262):
 - limit of answers at the same time: order, change of the limit while waiting, stop in the queue, a session that waits for the user lets the others answer;
 - migrations: empty database, idempotence and increment, rollback of a failure, refusal of a future version;
 - opening: two separate files, pragmas, reopening; settings and events;
@@ -431,7 +449,7 @@ Core tests (255):
 - plans (real repositories): proposal checked and replaced, loops, order, work of several tasks merged, task continued after others started from it, conflict, failure, retry and mark as done, secret files, answers kept from another server, stop, restart, provider replaced;
 - merge of the copies (real repositories): work of each one, preview without any change, merge that brings exactly what was shown, strategies of the configuration ignored, work that goes on after a merge, failure in the middle with a file in use, refusals (conflict, file changed, new, ignored or hidden in the project, hook, submodule, names that differ by their case, no branch, merge in progress, anything changed since the preview);
 - providers: addresses normalised and refused, creation, update, turned off, deletion, unique name, key reference never serialized;
-- secrets: real round trip in the Credential Manager (test entry deleted);
+- vault: nothing readable in the file, value bound to its server, changed file or lost key never replaced, accesses at the same time, key moved and interrupted move (real Credential Manager, entries deleted), Credential Manager out of order, for a moment or for good, keys from before the vault;
 - HTTP clients against a simulated server (`wiremock`) with real answers: Ollama, OpenAI-compatible, LM Studio, OpenRouter, DeepInfra, key sent, 401 explained, answer that is not JSON, unreachable server;
 - OpenAI, Anthropic and Google against a simulated server, with answers written from their documentation: models, request body, streams, calls, reasoning given back to the same model only, refusals, errors, key not sent to another server after a redirection;
 - streaming chat: real recorded streams (Ollama NDJSON, LM Studio SSE) cut byte by byte, CRLF, reasoning, errors in the stream, cut stream, HTTP error, stop in less than 3 s, request body;

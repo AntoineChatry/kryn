@@ -270,6 +270,48 @@
     "dataFolder": "Dossier des données",
     "version": "Version"
   },
+  "vault": {
+    "title": "Coffre",
+    "intro": "Les clés API, les valeurs des serveurs MCP et les connexions sont chiffrées dans un fichier du dossier de données. Elles ne sont jamais réaffichées, et chacune n'est donnée qu'au serveur pour lequel elle a été saisie.",
+    "key": "Clé du coffre",
+    "place": {
+      "keychain": "Dans le Gestionnaire d'identification Windows",
+      "file": "Dans un fichier, à côté du coffre",
+      "none": "Créée avec le premier secret"
+    },
+    "fileHint": "Quiconque copie le dossier de données peut ouvrir le coffre.",
+    "unfinished": "Un déplacement de la clé a été interrompu : elle est aux deux endroits. Choisissez celui à garder.",
+    "toKeychain": "La garder dans Windows",
+    "toFile": "La garder dans un fichier",
+    "items": "Secrets",
+    "empty": "Aucun pour l'instant. Ils viennent des écrans Fournisseurs et Serveurs MCP.",
+    "apiKey": "Clé API de {{name}}",
+    "value": "{{value}}, pour le serveur MCP {{name}}",
+    "signIn": "Connexion au serveur MCP {{name}}",
+    "unused": "Plus utilisé ({{reference}})",
+    "onlyFor": "Seulement pour {{to}}",
+    "local": "Pour un programme de cet ordinateur",
+    "startOver": "Commencer un nouveau coffre…",
+    "retry": "Réessayer",
+    "lostHint": "Si vous avez copié le dossier de données depuis un autre ordinateur ou un autre compte Windows, la clé est restée là-bas. Avec un nouveau coffre, vous devrez saisir vos clés à nouveau.",
+    "ask": {
+      "file": {
+        "title": "Garder la clé dans un fichier ?",
+        "text": "Le coffre pourra être copié avec sa clé sur un autre ordinateur, mais quiconque obtient le dossier de données pourra lire vos clés API.",
+        "action": "La garder dans un fichier"
+      },
+      "startOver": {
+        "title": "Commencer un nouveau coffre ?",
+        "text": "Les secrets du coffre actuel devront être saisis à nouveau. L'ancien fichier est gardé à côté, sous un nom qui commence par vault.json.enc.old.",
+        "action": "Commencer un nouveau coffre"
+      },
+      "remove": {
+        "title": "Supprimer ce secret ?",
+        "text": "Plus rien ne l'utilise. Il ne pourra pas être récupéré.",
+        "action": "Supprimer"
+      }
+    }
+  },
   "mcp": {
     "place": "Emplacement",
     "placeLocal": "Sur cet ordinateur",
@@ -279,7 +321,7 @@
     "warningRemote": "Ce serveur reçoit les arguments de chaque appel, donc peut-être des parties de votre projet, et votre modèle lit ses réponses. N'ajoutez que des serveurs de confiance.",
     "headers": "En-têtes",
     "addHeader": "Ajouter un en-tête",
-    "headersHint": "Seulement si le serveur vous a donné une clé, souvent « Authorization » avec « Bearer » suivi de la clé. Les valeurs sont gardées dans le Gestionnaire d'identification Windows et ne sont jamais réaffichées. Si le serveur a des comptes, ajoutez-le, puis utilisez « Se connecter ».",
+    "headersHint": "Seulement si le serveur vous a donné une clé, souvent « Authorization » avec « Bearer » suivi de la clé. Les valeurs sont gardées dans le coffre de Kryn et ne sont jamais réaffichées. Si le serveur a des comptes, ajoutez-le, puis utilisez « Se connecter ».",
     "addAndConnect": "Ajouter et relier",
     "signIn": "Se connecter",
     "signOut": "Se déconnecter",
@@ -304,7 +346,7 @@
     "envValue": "Valeur",
     "envStored": "Enregistrée, saisissez pour la remplacer",
     "addVariable": "Ajouter une variable",
-    "envHint": "Les valeurs sont gardées dans le Gestionnaire d'identification Windows et ne sont jamais réaffichées. Vos propres variables qui ressemblent à des clés ne sont pas données au serveur : ajoutez ici celles dont il a besoin.",
+    "envHint": "Les valeurs sont gardées dans le coffre de Kryn et ne sont jamais réaffichées. Vos propres variables qui ressemblent à des clés ne sont pas données au serveur : ajoutez ici celles dont il a besoin.",
     "addAndStart": "Ajouter et démarrer",
     "restart": "Redémarrer",
     "state": {"stopped": "désactivé", "starting": "démarrage…", "ready": "en marche", "failed": "arrêté par une erreur"},
@@ -342,7 +384,7 @@
     "reachable": "Joignable",
     "unreachable": "Injoignable",
     "apiKey": "Clé API",
-    "keyStored": "Enregistrée dans le Gestionnaire d'identification Windows (jamais réaffichée).",
+    "keyStored": "Enregistrée dans le coffre de Kryn (jamais réaffichée).",
     "keyNoneOllama": "Aucune (non requise pour un serveur Ollama local).",
     "keyNone": "Aucune (les serveurs locaux n'en demandent généralement pas).",
     "keyWillBeDeleted": "Autre serveur : la clé API enregistrée sera effacée à l'enregistrement. Ressaisissez-la si elle y est toujours valable.",
@@ -361,7 +403,7 @@
     "deleteEllipsis": "Supprimer…",
     "deleteTitle": "Supprimer « {{name}} » ?",
     "deleteText": "La configuration est supprimée de Kryn. Le serveur et ses modèles ne sont pas touchés.",
-    "deleteTextWithKey": "La configuration est supprimée de Kryn, ainsi que sa clé API dans le Gestionnaire d'identification Windows. Le serveur et ses modèles ne sont pas touchés."
+    "deleteTextWithKey": "La configuration est supprimée de Kryn, ainsi que sa clé API dans le coffre de Kryn. Le serveur et ses modèles ne sont pas touchés."
   },
   "models": {
     "providerDisabled": "Fournisseur désactivé : ses modèles ne sont demandés que si vous cliquez sur « Tester la connexion ».",

@@ -18,6 +18,7 @@ use crate::error::{CoreError, Result};
 use crate::llm::chat::ToolCall;
 use crate::paths::display_rel;
 use crate::permissions::{allow_command, decide, effective_risk, Decision, PermissionLevel, ProjectPolicy, Risk, Target};
+use crate::plans::{self, PROPOSE_PLAN};
 use crate::sessions::{message, Message};
 use crate::sensitive::{is_env_file, is_sensitive};
 use crate::storage::Db;
@@ -175,6 +176,8 @@ pub(crate) struct Runner<'a> {
     pub level: PermissionLevel,
     /// Tools of the agent, `None` for all of them.
     pub allowed: Option<&'a [String]>,
+    /// Plan this session proposes the tasks of.
+    pub plan: Option<i64>,
     pub project_id: i64,
     pub confirmations: &'a Confirmations,
     pub cancel: &'a CancellationToken,
@@ -266,6 +269,16 @@ impl ToolCallRecord {
         self.destination.as_deref() != Some(destination) && !reads && !ordinary
     }
 
+    /// The user agreed to send the content of this file to the server of then.
+    fn is_agreed_content(&self) -> bool {
+        self.risk.as_deref() == Some("read") && matches!(self.scope.as_deref(), Some("once" | "session"))
+    }
+
+    /// Whether an answer written after this call may repeat what another server must not get.
+    pub(crate) fn is_private(&self, destination: &str) -> bool {
+        self.is_withheld(destination) || (self.is_agreed_content() && self.destination.as_deref() != Some(destination))
+    }
+
     pub(crate) fn args_for_model(&self, destination: &str) -> Value {
         match (self.is_withheld(destination), &self.target) {
             (false, _) => self.args.clone(),
@@ -301,9 +314,7 @@ impl ToolCallRecord {
     /// later when the session has moved to another one.
     pub(crate) fn result_for_model(&self, destination: &str) -> String {
         let r = self.result.as_deref().unwrap_or_default();
-        let agreed_content =
-            self.risk.as_deref() == Some("read") && matches!(self.scope.as_deref(), Some("once" | "session"));
-        if agreed_content && self.status == "done" && self.destination.as_deref() != Some(destination) {
+        if self.is_agreed_content() && self.status == "done" && self.destination.as_deref() != Some(destination) {
             return "Not available: the user allowed this file for another model server only.".into();
         }
         if self.is_command() && self.is_withheld(destination) && self.started_at.is_some() && self.status != "denied" {
@@ -426,6 +437,19 @@ pub(crate) async fn run(
     // Read for each call: the user may have just allowed a command.
     let policy = ProjectPolicy::load(db, cx.project_id, cx.root)?;
     db.conn()?.execute("UPDATE tool_calls SET destination = ?1 WHERE id = ?2", (cx.destination, call.id))?;
+    if let Some(plan) = cx.plan.filter(|_| call.tool == PROPOSE_PLAN.name) {
+        // Nothing to decide: the user answers about the plan itself.
+        db.conn()?.execute(
+            &format!(
+                "UPDATE tool_calls SET risk = ?1, decision = 'allow', decided_by = 'policy', started_at = {NOW} WHERE id = ?2"
+            ),
+            (PROPOSE_PLAN.risk.as_str(), call.id),
+        )?;
+        return match plans::propose(db, plan, &call.args) {
+            Ok(text) => finish(db, call.id, "done", &text),
+            Err(e) => finish(db, call.id, "error", &e.to_string()),
+        };
+    }
     // Before looking at the files: the answer must not depend on their content.
     let refusal = |spec: &tools::ToolSpec| {
         if !tools::is_allowed(cx.allowed, spec.name) {

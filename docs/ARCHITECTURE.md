@@ -12,8 +12,9 @@ This document describes **what is implemented**. The target and the reasons are 
 | `src/App.tsx` | Startup: `app_status`, loading of the `ui.*` settings, projects and providers, then the shell; listens to `kryn://session` events; refreshes the runtime state every 30 s and at the end of each answer |
 | `src/components/layout/AppShell.tsx` | Horizontal `Group` (`react-resizable-panels` v4): sidebar in pixels (240 by default, 180–360, 48 when collapsed) + central area, itself above the bottom panel. Shortcuts |
 | `src/components/layout/Sidebar.tsx`, `TopBar.tsx` | Navigation, state of the providers turned on (reachable, loaded models, VRAM) and "Current project" card at the bottom of the sidebar, top bar (current project and branch) |
-| `src/features/dashboard/DashboardPage.tsx` | Active sessions (generating an answer, all projects; live duration; click = open the session), recent projects (last 5 opened), model servers (reachable, loaded models, VRAM, loaded context), recent activity (`events` journal) |
+| `src/features/dashboard/DashboardPage.tsx` | Active sessions (generating an answer, all projects; live duration; click = open the session), plans under way, recent projects (last 5 opened), model servers (reachable, loaded models, VRAM, loaded context), recent activity (`events` journal) |
 | `src/features/projects/ProjectsPage.tsx` | Project list (name, path, git state, last opening), details and actions, confirmation before removal |
+| `src/features/plans/PlansPage.tsx`, `src/stores/plans.ts`, `src/lib/plans.ts` | Plans of the current project: request, draft to change and approve, progress of the tasks; refreshed by `kryn://plan` events |
 | `src/stores/projects.ts` | Project state (zustand): list, current project, git state per project, last error |
 | `src/features/git/GitPage.tsx`, `files.tsx` | Git screen of the current project: changes and commit, history, branches; file name and diff, also used by the question before a commit of the agent |
 | `src/features/providers/ProvidersPage.tsx` | Provider list with a switch to turn each one on or off, form (type, name, address; presets only fill the form), API key, connection test, model table (click = model parameters, star = default model), confirmed deletion |
@@ -68,13 +69,13 @@ Density only changes the Tailwind spacing variable (`--spacing`: 0.2 rem in comp
 
 ### Shortcuts
 
-`Ctrl+\`` (the key left of `1`, `Ctrl+²` on a French keyboard): show or hide the bottom panel · `Ctrl+B`: show or hide the sidebar · `Ctrl+1`: Dashboard · `Ctrl+2`: Projects · `Ctrl+3`: Sessions · `Ctrl+4`: Git · `Ctrl+5`: Agents · `Ctrl+6`: Providers · `Ctrl+,`: Settings. While typing in a terminal, only the first one is for Kryn.
+`Ctrl+\`` (the key left of `1`, `Ctrl+²` on a French keyboard): show or hide the bottom panel · `Ctrl+B`: show or hide the sidebar · `Ctrl+1`: Dashboard · `Ctrl+2`: Projects · `Ctrl+3`: Sessions · `Ctrl+4`: Git · `Ctrl+5`: Agents · `Ctrl+6`: Providers · `Ctrl+7`: Plans · `Ctrl+,`: Settings. While typing in a terminal, only the first one is for Kryn.
 
 ## Crates
 
 | Crate | Role |
 |---|---|
-| `crates/kryn-core` | Business logic, no Tauri dependency. Modules: `error`, `storage`, `projects`, `git`, `providers` (configuration), `secrets` (Credential Manager), `llm` (Ollama and OpenAI-compatible clients, streaming chat), `sessions` (sessions, messages, turn, project instructions), `model_params` (generation parameters per model), `session_export` (Markdown, JSON), `paths` (checks of the paths given by a model), `permissions` (`decide`), `sensitive` (secret files, masking of `.env`), `tools`, `process` (running a program and stopping all it started), `terminal` (shells of the user in a pseudo console), `tool_calls` (decision, execution and journal of calls), `diff` |
+| `crates/kryn-core` | Business logic, no Tauri dependency. Modules: `error`, `storage`, `projects`, `git`, `providers` (configuration), `secrets` (Credential Manager), `llm` (Ollama and OpenAI-compatible clients, streaming chat), `sessions` (sessions, messages, turn, project instructions), `plans` (plans, tasks and their order), `model_params` (generation parameters per model), `session_export` (Markdown, JSON), `paths` (checks of the paths given by a model), `permissions` (`decide`), `sensitive` (secret files, masking of `.env`), `tools`, `process` (running a program and stopping all it started), `terminal` (shells of the user in a pseudo console), `tool_calls` (decision, execution and journal of calls), `diff` |
 | `src-tauri` | Shell: `state.rs` (shared state), `commands/*` (IPC) |
 
 ## Storage (`kryn-core::storage`)
@@ -94,7 +95,7 @@ Density only changes the Tailwind spacing variable (`--spacing`: 0.2 rem in comp
 | Database | Version | Tables |
 |---|---|---|
 | config.db | 5 | `settings(key, value JSON, updated_at)` (keys `ui.*` and `models.default`); `providers(id, kind ollama\|openai, name UNIQUE COLLATE NOCASE, base_url, secret_ref, enabled, extra JSON, created_at, max_parallel)`; `model_params(provider_id → providers ON DELETE CASCADE, model, params JSON, updated_at)`, key (provider_id, model); `agents(id, name UNIQUE COLLATE NOCASE, role, description, system_prompt, provider_id → providers ON DELETE SET NULL, model, tools JSON, permission_level, preset UNIQUE, updated_at)` |
-| data.db | 12 | `events(id, ts, session_id, kind, payload JSON)` + index `events_ts`; `projects(id, name, path UNIQUE COLLATE NOCASE, created_at, last_opened_at)`; `sessions(id, project_id → projects ON DELETE CASCADE, title, provider_id, provider_name, model, status idle\|running\|error\|cancelled\|interrupted, created_at, updated_at, permission_level readonly\|confirm\|autonomous, agent JSON, worktree JSON)`; `allowed_commands(id, project_id → projects ON DELETE CASCADE, command JSON, created_at)`, unique (project_id, command); `messages(id, session_id → sessions ON DELETE CASCADE, role user\|assistant, content, reasoning, attachments JSON, status streaming\|done\|cancelled\|error\|interrupted, error, provider_name, model, metrics JSON, created_at, finished_at, reasoning_details)`; `tool_calls(id, session_id → sessions ON DELETE CASCADE, message_id → messages ON DELETE CASCADE, call_id, tool, args JSON, risk, decision allow\|deny, decided_by policy\|user, status pending\|awaiting\|running\|done\|error\|denied\|cancelled\|interrupted, result, started_at, ended_at, target, reason, scope once\|session\|masked, destination)`; `file_changes(tool_call_id PK → tool_calls ON DELETE CASCADE, path, before_text, after_text, undone_at)` |
+| data.db | 13 | `events(id, ts, session_id, kind, payload JSON)` + index `events_ts`; `projects(id, name, path UNIQUE COLLATE NOCASE, created_at, last_opened_at)`; `sessions(id, project_id → projects ON DELETE CASCADE, title, provider_id, provider_name, model, status idle\|running\|error\|cancelled\|interrupted, created_at, updated_at, permission_level readonly\|confirm\|autonomous, agent JSON, worktree JSON)`; `allowed_commands(id, project_id → projects ON DELETE CASCADE, command JSON, created_at)`, unique (project_id, command); `messages(id, session_id → sessions ON DELETE CASCADE, role user\|assistant, content, reasoning, attachments JSON, status streaming\|done\|cancelled\|error\|interrupted, error, provider_name, model, metrics JSON, created_at, finished_at, reasoning_details)`; `tool_calls(id, session_id → sessions ON DELETE CASCADE, message_id → messages ON DELETE CASCADE, call_id, tool, args JSON, risk, decision allow\|deny, decided_by policy\|user, status pending\|awaiting\|running\|done\|error\|denied\|cancelled\|interrupted, result, started_at, ended_at, target, reason, scope once\|session\|masked, destination)`; `plans` and `tasks` (see `migrations/data/0013_plans.sql`); `file_changes(tool_call_id PK → tool_calls ON DELETE CASCADE, path, before_text, after_text, undone_at)` |
 
 JSON columns have a `CHECK (json_valid(...))` constraint, except `reasoning_details`. Tables are `STRICT`.
 
@@ -152,6 +153,10 @@ If the storage cannot be opened, the application still starts: `app_status.stora
 | `tool_calls_diff` | `id` | `FileDiff`: the change proposed by a call |
 | `tool_calls_answer` | `id, answer: "once" \| "session" \| "masked" \| "deny", note` (reason of a refusal, 500 characters) | —; answers a waiting call. Refused if it no longer waits, or if the choice does not apply |
 | `sessions_send` | `id, text, attachments: string[]` | —; the answer arrives through `kryn://session` events. Refused if an answer is already in progress in the session, if an attached file is not UTF-8 text or exceeds 256 KB, if the provider was deleted or is turned off |
+| `plans_list`, `plans_under_way` | `projectId`; none | plans with their tasks; plans approved and not finished, all projects |
+| `plans_create` | `projectId, agentId, providerId, model, request` | the plan; its planner starts |
+| `plans_save`, `plans_approve`, `plans_refuse` | `id, title, tasks`; `id, autonomous`; `id` | on a draft only |
+| `plans_stop`, `plans_resume`, `plans_delete`, `plans_retry`, `plans_mark_done` | `id` (and `number` for the last two) | — |
 | `sessions_cancel` | `id` | — (the partial answer is kept) |
 | `sessions_delete` | `id` | — (stops the generation in progress, deletes the messages) |
 | `sessions_pick_attachments` | `startDir, title` | `{ files: AttachmentMeta[], errors: string[] }` (native multiple picker, files checked) |
@@ -243,6 +248,19 @@ Native dialogs and Explorer go through `tauri-plugin-dialog` and `tauri-plugin-o
 - A provider turned off, deleted, moved to another address or whose key changed gets nothing more from the turns already started: their next answer ends in error, and the user sends a message to go on.
 - While it waits, the session stays `running` in the database; the event `queued` lets the interface show "waiting for its turn". "Stop" leaves the queue: the session becomes `cancelled`, without an answer message.
 - Sessions screen: one session, or up to 4 side by side (`ui.sessions.view`). A click in the list adds a session; when there is no room, it replaces the selected one. The inspector and the bottom panel follow the selected session. Each tool call and each undo belongs to the session of its panel.
+
+### Plans
+
+`plans.rs`, `commands/plans.rs`, screen Plans. A request is cut into tasks by an agent, approved by the user, then carried out by other agents.
+
+- **Proposal**: the plan has its own session, read-only, with one more tool, `propose_plan`. It only stores a draft, checked by Kryn (20 tasks at most, known agents, no loop in the dependencies). A new proposal replaces the draft; once the plan is approved or refused the tool is refused.
+- **Approval**: nothing starts before it. The user can change the title, the instructions, the agent, the model and the dependencies of each task, add or remove tasks, refuse, or talk with the planner.
+- **A task is a session in its own copy of the project**, so the rules on tools, confirmations, copies and the limit of answers are those of every session. "Let the agents change files without asking" gives the Autonomous level to the tasks whose agent may write; commands and commits still ask.
+- **Order**: a task starts when all those it depends on are done. Its copy starts from their work: Kryn makes a commit of each copy (`git/snapshot.rs`: temporary index, `commit-tree`) and merges them with `git merge-tree` (Git 2.38 or later). Files, index and branches of the copies it reads do not change. A conflict is the error of the task. These commits hold every file Git does not ignore. A copy with new or changed files that may hold secrets, or with another repository inside, is refused: the user deletes, ignores or commits them.
+- **What the agent receives**: its instructions, the request, and for each task it depends on the last answer (6,000 characters) and the names of the changed files (100). The answer is replaced by a note if it goes to another model server after a command or a secret file, in this task or those before it.
+- **"Done" means that the agent ended with an answer**, not that Kryn checked its work. An error, a stop, an empty answer or one cut at the limit of tokens blocks the tasks that depend on it, until "Try again" ends well or the user, who may talk with the agent in its session, chooses "Mark as done". A task whose session was deleted can be done again.
+- **Stop** ends the answers in progress, at once, and no other task starts. After a restart the plan is stopped and its running tasks are interrupted: nothing goes on without "Resume".
+- Deleting a plan keeps its sessions and their copies.
 
 ### Agents
 
@@ -354,9 +372,9 @@ OpenRouter asks to give back the `reasoning_details` blocks with the tool call t
 
 `npm run check` = TypeScript check + `vitest run` + `cargo clippy -D warnings` + `cargo test`.
 
-Frontend tests (vitest, 56): calls sent in order, one at a time; keys typed while a terminal starts; commands shown with their arguments clearly separated, exit code; translations (see "Languages"); summary of tool arguments; parameter form (empty fields, decimal comma, integers, `num_ctx` for Ollama only, round trip); durations; settings cache (loading by prefix, grouped writes, immediate sending, deletion of a pending write, errors reported); event labels, relative time, git summary, sizes and contexts; application of deltas (UTF-16 positions, gap detected, input not modified).
+Frontend tests (vitest, 61): plans (state, changes of a draft, blocked tasks, removal of a task); calls sent in order, one at a time; keys typed while a terminal starts; commands shown with their arguments clearly separated, exit code; translations (see "Languages"); summary of tool arguments; parameter form (empty fields, decimal comma, integers, `num_ctx` for Ollama only, round trip); durations; settings cache (loading by prefix, grouped writes, immediate sending, deletion of a pending write, errors reported); event labels, relative time, git summary, sizes and contexts; application of deltas (UTF-16 positions, gap detected, input not modified).
 
-Core tests (196):
+Core tests (208):
 - limit of answers at the same time: order, change of the limit while waiting, stop in the queue, a session that waits for the user lets the others answer;
 - migrations: empty database, idempotence and increment, rollback of a failure, refusal of a future version;
 - opening: two separate files, pragmas, reopening; settings and events;
@@ -365,6 +383,7 @@ Core tests (196):
 - Git screen: every kind of change, sub-folder of a repository, diffs (hunks, binary, encodings, lines that look like headers, size limit), history, traps in the configuration, commit of the chosen files only, refusal by a hook, missing identity, merge, branches;
 - Git tools: paths, secret files, content changed after the question, commit asked every time;
 - copies of a project (real repositories): creation, nothing seen from the project, deletion refused or accepted, commits kept, file in use, ignored files, branch shown in the project, copy locked, moved, unfinished or deleted by hand, repository gone, sub-folder of a repository; Autonomous session: what is asked and what is not, undo in the copy;
+- plans (real repositories): proposal checked and replaced, loops, order, work of several tasks merged, conflict, failure, retry and mark as done, secret files, answers kept from another server, stop, restart, provider replaced;
 - providers: addresses normalised and refused, creation, update, turned off, deletion, unique name, key reference never serialized;
 - secrets: real round trip in the Credential Manager (test entry deleted);
 - HTTP clients against a simulated server (`wiremock`) with real answers: Ollama, OpenAI-compatible, LM Studio, OpenRouter, DeepInfra, key sent, 401 explained, answer that is not JSON, unreachable server;
@@ -398,7 +417,8 @@ Each step is also checked **in the running application**, driven with real keybo
 - The git state is computed on demand (opening of the page, of the project, refresh button): the disk is not watched. On a very large repository, `git status` may exceed 10 s: the state is then `unavailable`.
 - Project instructions are edited in the default editor, not in Kryn. `.kryn/project.toml` (preferred model, rules) does not exist yet.
 - Parameters are set per model, not per session nor per project. Only temperature, top_p, max output tokens, `num_ctx` (Ollama), idle timeout and reasoning level are offered (no seed, top_k, penalties, stop sequences).
-- The Dashboard has no "Running tasks" (orchestration: MVP 3), system RAM or GPU % (monitoring: MVP 4).
+- Plans: a task does not see what is not committed in the project. A Reviewer task only reads the files, not the diff of the tasks before it, and the results are merged by hand in a terminal (step 3.5).
+- The Dashboard has no system RAM or GPU % (monitoring: MVP 4).
 - The export holds neither the whole system prompt nor the project instructions in force at each answer.
 - The history is not cut: beyond the loaded context, the server cuts (Ollama keeps the end, LM Studio may refuse).
 - Sessions that work in the project folder share its files: two of them may change the same one (a proposal is refused if its file changed in the meantime, nothing is merged). A copy per session avoids it.

@@ -334,7 +334,7 @@ export interface ToolCall {
 }
 
 export interface ToolInfo {
-  name: "list_dir" | "read_file" | "search_code" | "edit_file" | "write_file" | "run_command" | "git_diff" | "git_commit";
+  name: "list_dir" | "read_file" | "search_code" | "edit_file" | "write_file" | "run_command" | "git_diff" | "git_commit" | "propose_plan";
   risk: "read" | "write" | "execute" | "critical";
 }
 
@@ -374,6 +374,47 @@ export type SessionEvent =
   /** All that the command of a call has displayed so far. */
   | { type: "output"; sessionId: number; callId: number; text: string }
   | { type: "failed"; sessionId: number; error: string };
+
+/** A request cut into tasks by an agent, done by others once approved. */
+export interface Plan {
+  id: number;
+  projectId: number;
+  title: string;
+  request: string;
+  status: "draft" | "approved" | "stopped" | "refused";
+  autonomous: boolean;
+  /** Session of the planner; `null` if it was deleted. */
+  sessionId: number | null;
+  /** The planner is answering. */
+  planning: boolean;
+  createdAt: string;
+  tasks: PlanTask[];
+}
+
+export interface TaskInput {
+  title: string;
+  instructions: string;
+  agentId: number;
+  providerId: number;
+  model: string;
+  /** Numbers of the tasks it waits for: their place in the plan, from 1. */
+  dependsOn: number[];
+}
+
+export interface PlanTask extends TaskInput {
+  number: number;
+  agentName: string;
+  providerName: string;
+  status: "waiting" | "running" | "done" | "error" | "cancelled" | "interrupted";
+  error: string | null;
+  sessionId: number | null;
+  startedAt: string | null;
+  endedAt: string | null;
+  /** Its session waits for a decision of the user. */
+  awaiting: boolean;
+  /** Last answer of its session, once done. */
+  answer: string | null;
+}
 
 export interface ProjectInstructions {
   path: string;
@@ -473,6 +514,21 @@ export const ipc = {
   sessionsTools: (id: number) => invoke<ToolInfo[]>("sessions_tools", { id }),
   sessionsPickAttachments: (startDir: string | null) =>
     invoke<PickedAttachments>("sessions_pick_attachments", { startDir, title: t("dialogs.attachFiles") }),
+  plansList: (projectId: number) => invoke<Plan[]>("plans_list", { projectId }),
+  /** Approved plans not finished, all projects. */
+  plansUnderWay: () => invoke<Plan[]>("plans_under_way"),
+  /** The tasks arrive when the agent answers (`kryn://plan` and session events). */
+  plansCreate: (projectId: number, agentId: number, providerId: number, model: string, request: string) =>
+    invoke<Plan>("plans_create", { projectId, agentId, providerId, model, request }),
+  plansSave: (id: number, title: string, tasks: TaskInput[]) => invoke<Plan>("plans_save", { id, title, tasks }),
+  plansApprove: (id: number, autonomous: boolean) => invoke<void>("plans_approve", { id, autonomous }),
+  plansRefuse: (id: number) => invoke<void>("plans_refuse", { id }),
+  plansStop: (id: number) => invoke<void>("plans_stop", { id }),
+  plansResume: (id: number) => invoke<void>("plans_resume", { id }),
+  plansRetry: (id: number, number: number) => invoke<void>("plans_retry", { id, number }),
+  plansMarkDone: (id: number, number: number) => invoke<void>("plans_mark_done", { id, number }),
+  plansDelete: (id: number) => invoke<void>("plans_delete", { id }),
+
   projectInstructions: (projectId: number) =>
     invoke<ProjectInstructions>("project_instructions", { projectId }),
   projectInstructionsEdit: (projectId: number) =>

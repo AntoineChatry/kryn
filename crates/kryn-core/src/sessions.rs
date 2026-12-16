@@ -27,6 +27,7 @@ use crate::llm::{self, Endpoint, HttpClient};
 use crate::model_params::ModelParams;
 use crate::git::worktree::{self, Worktree, WorktreeState};
 use crate::permissions::{PermissionLevel, Risk};
+use crate::plans::{self, PROPOSE_PLAN};
 use crate::projects::Project;
 use crate::slots::{Refused, Slots};
 use crate::storage::{events, Db};
@@ -270,7 +271,8 @@ pub fn create(
 }
 
 /// Gives a new session its own copy of the project, or deletes the session if it cannot.
-pub fn give_copy(db: &Db, session: &Session) -> Result<Session> {
+/// `start`: commit it starts from, the last one of the project by default.
+pub fn give_copy(db: &Db, session: &Session, start: Option<&str>) -> Result<Session> {
     let project = crate::projects::get(db, session.project_id)?;
     let store = |w: &Worktree| -> Result<()> {
         db.conn()?.execute("UPDATE sessions SET worktree = ?1 WHERE id = ?2", (serde_json::to_string(w)?, session.id))?;
@@ -278,7 +280,7 @@ pub fn give_copy(db: &Db, session: &Session) -> Result<Session> {
     };
     let made = worktree::plan(Path::new(&project.path), session.id).and_then(|planned| {
         store(&planned)?;
-        store(&worktree::create(Path::new(&project.path), &planned)?)?;
+        store(&worktree::create_from(Path::new(&project.path), &planned, start)?)?;
         get(db, session.id)
     });
     if made.is_err() {
@@ -403,6 +405,8 @@ pub fn delete(db: &Db, id: i64, lose_changes: bool) -> Result<()> {
         let project = crate::projects::get(db, s.project_id)?;
         worktree::remove(Path::new(&project.path), w, lose_changes)?;
     }
+    // Nothing would end its task any more.
+    db.conn()?.execute("UPDATE tasks SET status = 'interrupted' WHERE session_id = ?1 AND status = 'running'", [id])?;
     db.conn()?.execute("DELETE FROM sessions WHERE id = ?1", [id])?;
     events::append(db, None, "session.deleted", &json!({ "id": id, "title": s.title }))?;
     Ok(())
@@ -429,9 +433,13 @@ pub(crate) fn stored(db: &Db, session_id: i64) -> Result<Vec<Stored>> {
 pub fn tools(db: &Db, id: i64) -> Result<Vec<ToolInfo>> {
     let session = get(db, id)?;
     let root = folder(db, session.project_id, Some(id))?;
-    Ok(tools::offered(&root, session.permission_level, session.allowed_tools())
-        .map(ToolSpec::info)
-        .collect())
+    let plan = plans::made_by(db, id)?;
+    Ok(offered(&session, &root, plan).map(ToolSpec::info).collect())
+}
+
+/// `plan`: the one this session proposes the tasks of.
+fn offered<'a>(session: &'a Session, root: &Path, plan: Option<i64>) -> impl Iterator<Item = &'static ToolSpec> + use<'a> {
+    tools::offered(root, session.permission_level, session.allowed_tools()).chain(plan.map(|_| &PROPOSE_PLAN))
 }
 
 pub(crate) fn message(db: &Db, id: i64) -> Result<Message> {
@@ -830,7 +838,8 @@ async fn turn(
 
     // 2. Answers and tools.
     let level = session.permission_level;
-    let specs: Vec<_> = tools::offered(&root, level, session.allowed_tools()).collect();
+    let plan = plans::made_by(db, session_id)?;
+    let specs: Vec<_> = offered(&session, &root, plan).collect();
     let with_tools = match params.tools {
         // Nothing to offer: no need to ask the server.
         _ if specs.is_empty() => false,
@@ -853,6 +862,7 @@ async fn turn(
         root: &root,
         level,
         allowed: session.allowed_tools(),
+        plan,
         project_id: project.id,
         confirmations,
         cancel,
@@ -1323,6 +1333,35 @@ mod tests {
             })
             .collect();
         assert_eq!(statuses, ["running", "idle"]);
+    }
+
+    /// The planner has a tool the other sessions do not have.
+    #[tokio::test]
+    async fn a_planner_proposes_the_tasks_of_its_plan() {
+        let e = env();
+        let db = &e.st.data;
+        let args = json!({"title": "P", "tasks": [{"title": "T", "instructions": "i", "agent": "coder", "depends_on": []}]});
+        let (server, seen) =
+            tool_server(json!(["tools"]), vec![call_stream("propose_plan", args), STREAM.into()]).await;
+        let id = turn(&e, &server, &CancellationToken::new(), &|_| {}).await;
+        assert!(messages(db, id).unwrap()[1].tool_calls[0].result.as_deref().unwrap().contains("Unknown tool"));
+
+        seen.lock().unwrap().clear();
+        let s = set_permission_level(db, plain(&e).id, PermissionLevel::ReadOnly).unwrap();
+        db.conn().unwrap().execute(
+            "INSERT INTO plans (project_id, title, request, session_id, agents) VALUES (?1, 'x', 'x', ?2,
+             '[{\"id\":2,\"name\":\"Coder\",\"providerId\":1,\"providerName\":\"O\",\"model\":\"m\"}]')", (e.project.id, s.id)).unwrap();
+        run_turn(db, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, s.id, "x", vec![], &Confirmations::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
+            .await
+            .unwrap();
+        let c = &messages(db, s.id).unwrap()[1].tool_calls[0];
+        assert_eq!((c.status.as_str(), c.risk.as_deref(), c.decision.as_deref()), ("done", Some("read"), Some("allow")), "{c:?}");
+        let plan = plans::list(db, e.project.id).unwrap().remove(0);
+        assert_eq!((plan.title.as_str(), plan.tasks[0].agent_name.as_str()), ("P", "Coder"));
+        let seen = seen.lock().unwrap();
+        let names: Vec<_> = seen[0]["tools"].as_array().unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap()).collect();
+        assert!(names.contains(&"propose_plan") && !names.contains(&"edit_file"), "{names:?}");
+        assert!(seen[1]["messages"][3]["content"].as_str().unwrap().contains("not approved yet"));
     }
 
     #[tokio::test]
@@ -2346,7 +2385,7 @@ mod tests {
         let e = env();
         let db = &e.st.data;
         let dir = PathBuf::from(&e.project.path);
-        assert!(give_copy(db, &plain(&e)).is_err());
+        assert!(give_copy(db, &plain(&e), None).is_err());
         assert!(list(db, e.project.id).unwrap().is_empty());
         git(&dir, &["init", "-q", "-b", "main"]);
         for (k, v) in [("core.autocrlf", "false"), ("user.name", "t"), ("user.email", "t@t")] {
@@ -2359,7 +2398,7 @@ mod tests {
         let shared = plain(&e);
         let refused = set_permission_level(db, shared.id, PermissionLevel::Autonomous).unwrap_err();
         assert!(refused.to_string().contains("own copy"));
-        let s = give_copy(db, &plain(&e)).unwrap();
+        let s = give_copy(db, &plain(&e), None).unwrap();
         let copy = PathBuf::from(&s.worktree.as_ref().unwrap().path);
         assert_eq!(set_permission_level(db, s.id, PermissionLevel::Autonomous).unwrap().permission_level, PermissionLevel::Autonomous);
 
@@ -2397,7 +2436,7 @@ mod tests {
         assert!(system.contains(copy.to_str().unwrap()) && system.contains("branch agent/s") && system.contains("at once"), "{system}");
 
         // Allowed for the project: another Autonomous session does not ask, a Confirm one does.
-        let other = give_copy(db, &plain(&e)).unwrap();
+        let other = give_copy(db, &plain(&e), None).unwrap();
         set_permission_level(db, other.id, PermissionLevel::Autonomous).unwrap();
         let (done, _) = writing_turn(&e, &server, other.id, &[run(&["cmd"])], &cancel, &|_, _| panic!("no question")).await;
         assert_eq!(done[0].status, "done");

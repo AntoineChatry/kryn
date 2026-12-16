@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use kryn_core::llm::{self, HttpClient, ProviderRuntime};
 use kryn_core::sessions::{self, CancellationToken};
+use kryn_core::plans;
 use kryn_core::slots::Slots;
 use kryn_core::storage::Storage;
 use kryn_core::terminal::Terminals;
@@ -46,6 +47,8 @@ pub struct AppState {
     pub slots: Arc<Slots>,
     /// Terminals of the user.
     pub terminals: Arc<Terminals>,
+    /// Held while tasks of plans start or stop.
+    pub plans: tauri::async_runtime::Mutex<()>,
 }
 
 impl AppState {
@@ -53,6 +56,7 @@ impl AppState {
         let storage = Storage::open(dir).and_then(|s| {
             // What was generating when the app stopped is marked interrupted, never resumed.
             sessions::recover_interrupted(&s.data)?;
+            plans::recover_interrupted(&s.data)?;
             Ok(s)
         });
         Self {
@@ -64,6 +68,7 @@ impl AppState {
             confirmations: Arc::default(),
             slots: Arc::default(),
             terminals: Arc::default(),
+            plans: tauri::async_runtime::Mutex::new(()),
         }
     }
 

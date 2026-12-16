@@ -295,6 +295,10 @@ impl Repo {
         Ok(Some(name.trim().to_owned()).filter(|n| !n.is_empty()))
     }
 
+    pub(crate) fn has_commit(&self) -> Result<bool> {
+        Ok(self.head()?.is_some())
+    }
+
     /// `None` before the first commit.
     pub(super) fn head(&self) -> Result<Option<String>> {
         self.resolve("HEAD")

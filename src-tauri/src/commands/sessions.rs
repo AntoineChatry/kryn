@@ -13,10 +13,11 @@ use kryn_core::tool_calls::{self, Answer};
 use kryn_core::tools::ToolInfo;
 use kryn_core::{agents, projects, providers, secrets, CoreError, Result};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
+use super::plans;
 use crate::state::{with_storage, AppState};
 
 /// Event channel listened to by the frontend.
@@ -41,7 +42,7 @@ pub async fn sessions_create(
         let p = providers::get(&s.config, provider_id)?;
         let agent = agent_id.map(|id| agents::get(&s.config, id)).transpose()?;
         let session = sessions::create(&s.data, project_id, provider_id, &p.name, &model, agent.as_ref())?;
-        if own_copy { sessions::give_copy(&s.data, &session) } else { Ok(session) }
+        if own_copy { sessions::give_copy(&s.data, &session, None) } else { Ok(session) }
     })
     .await
 }
@@ -217,11 +218,16 @@ pub async fn sessions_set_permission_level(
 #[tauri::command]
 pub async fn sessions_send(
     app: AppHandle,
-    state: State<'_, AppState>,
     id: i64,
     text: String,
     attachments: Vec<String>,
 ) -> Result<()> {
+    send(&app, id, text, attachments).await
+}
+
+/// Also used for the tasks of a plan. Returns once the answer has started.
+pub async fn send(app: &AppHandle, id: i64, text: String, attachments: Vec<String>) -> Result<()> {
+    let state = app.state::<AppState>();
     let (project, ep, params, atts, provider) = with_storage(&state, move |s| {
         let session = sessions::get(&s.data, id)?;
         let project = projects::get(&s.data, session.project_id)?;
@@ -261,6 +267,7 @@ pub async fn sessions_send(
     let confirmations = state.confirmations.clone();
     let slots = state.slots.clone();
     slots.set_limit(provider.id, provider.parallel());
+    let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let emit_app = app.clone();
         let emit = move |ev: SessionEvent| {
@@ -270,12 +277,17 @@ pub async fn sessions_send(
             &storage.data, &http, &ep, &params, &project, id, &text, atts, &confirmations, &slots, &token, &emit,
         )
         .await;
-        if let Err(e) = res {
-            emit(SessionEvent::Failed { session_id: id, error: e.to_string() });
+        let failed = res.err().map(|e| e.to_string());
+        if let Some(error) = failed.clone() {
+            emit(SessionEvent::Failed { session_id: id, error });
         }
-        let state = tauri::Manager::state::<AppState>(&app);
-        if let Ok(mut runs) = state.runs() {
+        // Before the session is free: it may be deleted as soon as it is.
+        let plan = plans::session_ended(&app, id, failed).await;
+        if let Ok(mut runs) = app.state::<AppState>().runs() {
             runs.remove(&id);
+        }
+        if let Err(e) = plans::go_on(&app, plan).await {
+            emit(SessionEvent::Failed { session_id: id, error: e.to_string() });
         }
     });
     Ok(())

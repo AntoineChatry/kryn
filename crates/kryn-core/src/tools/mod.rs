@@ -24,6 +24,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::error::{CoreError, Result};
 use crate::permissions::{PermissionLevel, Risk, Target};
+use crate::plans::PROPOSE_PLAN;
 use crate::sensitive::{is_env_file, is_sensitive};
 
 pub struct ToolSpec {
@@ -170,12 +171,13 @@ impl Action {
     }
 }
 
+/// `propose_plan` included, which `prepare` does not know: see `tool_calls::run`.
 pub fn spec(name: &str) -> Option<&'static ToolSpec> {
-    SPECS.iter().find(|s| s.name == name)
+    SPECS.iter().chain([&PROPOSE_PLAN]).find(|s| s.name == name)
 }
 
 pub fn prepare(name: &str, args: &Value, root: &Path) -> Result<Prepared> {
-    let Some(spec) = spec(name) else {
+    let Some(spec) = SPECS.iter().find(|s| s.name == name) else {
         let known: Vec<&str> = SPECS.iter().map(|s| s.name).collect();
         return Err(CoreError::InvalidInput(format!(
             "Unknown tool “{name}”. Available tools: {}.",

@@ -1,4 +1,4 @@
-import { Activity, Cpu, FolderGit2, History, RefreshCw } from "lucide-react";
+import { Activity, Cpu, FolderGit2, History, ListTodo, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { SectionCard } from "@/components/layout/SectionCard";
 import { Button } from "@/components/ui/button";
@@ -6,15 +6,16 @@ import { agentName } from "@/features/agents/identity";
 import { formatDateTime, t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
 import { describeEvent, formatBytes, formatContext, formatElapsed, relativeTime, sessionTitle } from "@/lib/format";
-import { errorMessage, ipc, type EventRecord, type Session } from "@/lib/ipc";
+import { errorMessage, ipc, type EventRecord, type Plan, type Session } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
+import { usePlans } from "@/stores/plans";
 import { useProjects } from "@/stores/projects";
 import { useProviders } from "@/stores/providers";
 import { useSessions } from "@/stores/sessions";
 import { useUi } from "@/stores/ui";
 
-// Only sections backed by real data. Running tasks (MVP 3) and system
-// RAM / GPU (MVP 4 monitoring) are added with the features that produce them.
+// Only sections backed by real data. System RAM / GPU (MVP 4 monitoring) are added with
+// the features that produce them.
 
 function ActiveSessions() {
   const [active, setActive] = useState<Session[] | null>(null);
@@ -88,6 +89,46 @@ function ActiveSessions() {
           </tbody>
         </table>
       )}
+    </SectionCard>
+  );
+}
+
+/** Nothing is shown when no plan is under way. */
+function PlansUnderWay() {
+  const [plans, setPlans] = useState<Plan[]>([]);
+  const tick = usePlans((s) => s.tick);
+  const projects = useProjects((s) => s.projects);
+  const openProject = useProjects((s) => s.open);
+  const setView = useUi((s) => s.setView);
+
+  useEffect(() => {
+    // The error of the database is already shown by the sessions.
+    ipc.plansUnderWay().then(setPlans, () => setPlans([]));
+  }, [tick]);
+
+  const open = async (p: Plan) => {
+    await openProject(p.projectId);
+    await usePlans.getState().loadProject(p.projectId);
+    usePlans.getState().select(p.id);
+    setView("plans");
+  };
+
+  if (plans.length === 0) return null;
+  return (
+    <SectionCard icon={ListTodo} title={t("dashboard.plans")} className="xl:col-span-2">
+      <ul className="divide-y divide-border text-xs">
+        {plans.map((p) => (
+          <li key={p.id}>
+            <button type="button" onClick={() => void open(p)} className="flex w-full items-center gap-3 px-3 py-1.5 text-left hover:bg-accent/60">
+              <span className="min-w-0 flex-1 truncate">{p.title}</span>
+              <span className="shrink-0 text-muted-foreground">{projects.find((x) => x.id === p.projectId)?.name ?? "?"}</span>
+              <span className="w-28 shrink-0 text-right">
+                {t("dashboard.planTasks", { done: p.tasks.filter((x) => x.status === "done").length, total: p.tasks.length })}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
     </SectionCard>
   );
 }
@@ -177,6 +218,7 @@ export function DashboardPage() {
   return (
     <div className="grid grid-cols-1 gap-4 p-4 xl:grid-cols-2">
       <ActiveSessions />
+      <PlansUnderWay />
 
       <SectionCard icon={FolderGit2} title={t("dashboard.recentProjects")}>
         {recent.length === 0 ? (

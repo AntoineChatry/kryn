@@ -25,6 +25,8 @@ Open source, local-first desktop application to run and orchestrate AI agents
 >   Autonomous level lets it change files without asking; commands still ask, except those you allowed;
 > - several sessions at once, up to 4 side by side. Each provider has a limit of answers at the same time (1 by default
 >   for a local server): the other sessions wait for their turn;
+> - plans: an agent cuts your request into tasks, you change and approve them, then each one is done by an
+>   agent in its own copy of the project, in the order of their dependencies. The results are merged by hand for now;
 > - interface in English, French, Spanish and Brazilian Portuguese.
 >
 > OpenRouter, DeepSeek, DeepInfra and Refuseless can be set up with your own API key (not tried with a real key yet).

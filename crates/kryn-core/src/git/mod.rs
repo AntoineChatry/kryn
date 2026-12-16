@@ -4,6 +4,7 @@
 //! history, branches. `write`: commit and branches, only when the user asks.
 
 pub mod read;
+pub mod snapshot;
 pub mod worktree;
 pub mod write;
 
@@ -66,6 +67,15 @@ fn run_git_env(
     args: &[&str],
     extra_env: &[(&str, &str)],
 ) -> std::result::Result<Output, String> {
+    run_git_within(dir, args, extra_env, TIMEOUT)
+}
+
+fn run_git_within(
+    dir: &Path,
+    args: &[&str],
+    extra_env: &[(&str, &str)],
+    timeout: Duration,
+) -> std::result::Result<Output, String> {
     let mut cmd = Command::new("git");
     cmd.arg("-C")
         .arg(dir)
@@ -111,10 +121,10 @@ fn run_git_env(
     let status = loop {
         match child.try_wait() {
             Ok(Some(st)) => break st,
-            Ok(None) if start.elapsed() > TIMEOUT => {
+            Ok(None) if start.elapsed() > timeout => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("git did not answer within {} s", TIMEOUT.as_secs()));
+                return Err(format!("git did not answer within {} s", timeout.as_secs()));
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(15)),
             Err(e) => return Err(format!("error while waiting for git: {e}")),

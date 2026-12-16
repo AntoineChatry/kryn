@@ -4,6 +4,7 @@ import { isLanguage, setLanguage, systemLanguage, t } from "@/i18n";
 import { errorMessage, ipc } from "@/lib/ipc";
 import { KEYS, settings } from "@/lib/settings";
 import { useAgents } from "@/stores/agents";
+import { usePlans } from "@/stores/plans";
 import { useProjects } from "@/stores/projects";
 import { listen } from "@tauri-apps/api/event";
 import type { SessionEvent } from "@/lib/ipc";
@@ -53,8 +54,14 @@ export default function App() {
       useSessions.getState().apply(e.payload);
       // A turn may load or swap a model: refresh the runtime panel when it ends.
       if (e.payload.type === "status" && e.payload.status !== "running") void useProviders.getState().refreshRuntime();
+      // It may be the session of a plan.
+      if (e.payload.type === "status") void usePlans.getState().refresh();
     });
-    return () => void off.then((f) => f());
+    const offPlans = listen("kryn://plan", () => void usePlans.getState().refresh());
+    return () => {
+      void off.then((f) => f());
+      void offPlans.then((f) => f());
+    };
   }, []);
 
   useEffect(() => {

@@ -106,9 +106,14 @@ pub fn plan(project: &Path, id: i64) -> Result<Worktree> {
 
 /// Creates a planned copy, from the last commit. What is not committed is not in it.
 pub fn create(project: &Path, planned: &Worktree) -> Result<Worktree> {
+    create_from(project, planned, None)
+}
+
+/// Same, from a given commit (see `snapshot`).
+pub fn create_from(project: &Path, planned: &Worktree, start: Option<&str>) -> Result<Worktree> {
     let repo = Repo::open(project)?;
     let top = Path::new(&planned.top);
-    let made = run(&repo, &["worktree", "add", "--quiet", "--no-track", "-b", &planned.branch, &planned.top, "HEAD"])
+    let made = run(&repo, &["worktree", "add", "--quiet", "--no-track", "-b", &planned.branch, &planned.top, start.unwrap_or("HEAD")])
         .and_then(|()| {
             normalize_dir(&top.join(&repo.prefix))
                 .map_err(|_| bad("The folder of the project is not in the last commit of its repository.".into()))
@@ -118,6 +123,7 @@ pub fn create(project: &Path, planned: &Worktree) -> Result<Worktree> {
         Ok((path, top)) => Ok(Worktree {
             path: path.to_string_lossy().into_owned(),
             top: top.to_string_lossy().into_owned(),
+            base: start.map_or_else(|| planned.base.clone(), |s| s.chars().take(7).collect()),
             ..planned.clone()
         }),
         Err(e) => {
@@ -182,7 +188,7 @@ pub fn state(project: &Path, w: &Worktree) -> Result<WorktreeState> {
     })
 }
 
-fn git_dir(top: &Path) -> Result<PathBuf> {
+pub(super) fn git_dir(top: &Path) -> Result<PathBuf> {
     let out = read(top, &["rev-parse", "--absolute-git-dir"])?;
     if !out.status.success() {
         return Err(refusal(&out.stderr));

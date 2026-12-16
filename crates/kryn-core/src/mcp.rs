@@ -260,7 +260,7 @@ pub fn save(db: &Db, input: &McpInput) -> Result<McpServer> {
         .is_some_and(|b| b.url == s.url && b.command == s.command && b.args == s.args && b.env == names && s.env.iter().all(|v| v.value.is_none()));
     let revision = before.as_ref().map_or(1, |b| b.revision + i64::from(!runs_the_same));
     let values =
-        (&s.name, &s.command, serde_json::to_string(&s.args)?, serde_json::to_string(&names)?, s.enabled, s.id, revision, &s.url);
+        (&s.name, &s.command, serde_json::to_string(&s.args)?, serde_json::to_string(&names)?, s.enabled, s.id, revision, &s.url, same_place);
     let saved = {
         let mut conn = db.conn()?;
         let conn = conn.transaction()?;
@@ -276,10 +276,12 @@ pub fn save(db: &Db, input: &McpInput) -> Result<McpServer> {
             // `?6` is always NULL here: SQLite picks the id.
             None => format!(
                 "INSERT INTO mcp_servers (name, command, args, env, enabled, id, revision, url)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) RETURNING {COLUMNS}"
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 WHERE ?9 IS NOT NULL RETURNING {COLUMNS}"
             ),
+            // Other values for another place: if the end fails, the old ones are still there.
             Some(_) => format!(
-                "UPDATE mcp_servers SET name = ?1, command = ?2, args = ?3, env = ?4, enabled = ?5, revision = ?7, url = ?8
+                "UPDATE mcp_servers SET name = ?1, command = ?2, args = ?3, env = ?4, enabled = ?5, revision = ?7, url = ?8,
+                        secret_ref = CASE WHEN ?9 THEN secret_ref ELSE lower(hex(randomblob(8))) END
                  WHERE id = ?6 RETURNING {COLUMNS}"
             ),
         };
@@ -296,8 +298,8 @@ pub fn save(db: &Db, input: &McpInput) -> Result<McpServer> {
     if let Some(b) = before.as_ref().filter(|_| !same_place) {
         login::sign_out(b)?;
     }
-    for gone in before.iter().flat_map(|b| &b.env).filter(|n| !saved.env.contains(n)) {
-        secrets::delete(&saved.value_ref(gone))?;
+    for (b, gone) in before.iter().flat_map(|b| b.env.iter().map(move |n| (b, n))).filter(|(_, n)| !same_place || !saved.env.contains(n)) {
+        secrets::delete(&b.value_ref(gone))?;
     }
     Ok(saved)
 }
@@ -473,6 +475,10 @@ mod tests {
         assert_eq!((s.command.as_str(), s.args.len(), s.origin().as_deref()), ("", 0, Some("https://a.example")));
         assert_eq!(save(db, &remote(Some(s.id), "https://a.example/v2", None)).unwrap().revision, 2);
         assert!(refused(db, remote(Some(s.id), "https://b.example/mcp", None)).contains("Enter the value"));
+        let old = get(db, s.id).unwrap().value_ref("X-Api-Key");
+        let moved = save(db, &remote(Some(s.id), "https://b.example/mcp", Some("k2"))).unwrap();
+        assert_eq!(secrets::get(&old).unwrap(), None);
+        assert_eq!(secrets::get(&moved.value_ref("X-Api-Key")).unwrap().as_deref(), Some("k2"));
         let local = McpInput { url: None, ..remote(Some(s.id), "", None) };
         assert!(refused(db, local).contains("variable"));
         delete(&st, s.id).unwrap();

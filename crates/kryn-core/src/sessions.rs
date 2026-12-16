@@ -1705,6 +1705,7 @@ mod tests {
         }
         let touch = |fails: bool| ("fake__touch", json!({ "dir": root, "fails": fails }));
         let read = |name: &str| std::fs::read_to_string(root.join(name)).ok();
+        let removed = tmp.path().join("removed");
         for fails in [false, true] {
             let (done, _, _) = ask(id, &[touch(fails)], &[Answer::Once]).await;
             assert_eq!(done[0].status, if fails { "error" } else { "done" });
@@ -1714,14 +1715,32 @@ mod tests {
             assert_eq!(files, expected);
             assert!(done[0].undoable);
             std::fs::write(root.join("a.txt"), "mine again").unwrap();
-            let error = tool_calls::undo(db, done[0].id).unwrap_err().to_string();
+            let error = tool_calls::undo(db, done[0].id, &removed).unwrap_err().to_string();
             assert!(error.contains("“a.txt” has changed since") && read("gone.txt").is_none(), "{error}");
             std::fs::write(root.join("a.txt"), "by the server").unwrap();
-            let undone = tool_calls::undo(db, done[0].id).unwrap().tool_calls.remove(0);
+            let undone = tool_calls::undo(db, done[0].id, &removed).unwrap().tool_calls.remove(0);
             assert!(undone.undone_at.is_some() && !undone.undoable);
             assert_eq!([read("a.txt"), read("gone.txt"), read(".env")].map(Option::unwrap), ["mine", "g", "K=2"]);
             assert!(!root.join("new.txt").exists());
+            // Not lost: it may have come from elsewhere.
+            assert_eq!(std::fs::read(removed.join(done[0].id.to_string()).join("new.txt")).unwrap(), [0, 255]);
         }
+        // The files cannot be stored: the result is not lost, and the call says so.
+        db.conn().unwrap().execute_batch("CREATE TRIGGER full BEFORE INSERT ON call_files BEGIN SELECT RAISE(ABORT, 'full'); END").unwrap();
+        let (done, _, _) = ask(id, &[touch(false)], &[Answer::Once]).await;
+        assert_eq!((done[0].status.as_str(), done[0].copied, done[0].files.len()), ("done", Some(false), 0));
+        db.conn().unwrap().execute_batch("DROP TRIGGER full").unwrap();
+        // A later change of the same file is undone first.
+        std::fs::write(root.join("a.txt"), "mine").unwrap();
+        let (first, _, _) = ask(id, &[touch(false)], &[Answer::Once]).await;
+        std::fs::write(root.join("a.txt"), "mine").unwrap();
+        let (last, _, _) = ask(id, &[touch(false)], &[Answer::Once]).await;
+        // The content is the one the first call left, and yet.
+        assert_eq!(read("a.txt").unwrap(), "by the server");
+        assert!(tool_calls::undo(db, first[0].id, &removed).unwrap_err().to_string().contains("“a.txt” has changed since"));
+        tool_calls::undo(db, last[0].id, &removed).unwrap();
+        tool_calls::undo(db, first[0].id, &removed).unwrap();
+        assert_eq!(read("a.txt").unwrap(), "mine");
         let (_, sent, _) = ask(id, &[], &[]).await;
         assert!(sent[0]["messages"].to_string().contains("you had made to: a.txt, gone.txt, new.txt. "), "{}", sent[0]["messages"]);
 
@@ -2180,17 +2199,17 @@ mod tests {
         // Undone from the last to the first, between two answers.
         let read = || std::fs::read_to_string(root.join("a.txt")).unwrap();
         assert_eq!(calls.iter().map(|c| c.undoable).collect::<Vec<_>>(), [true, true, false]);
-        assert_eq!(tool_calls::undo(db, calls[2].id).unwrap_err().code(), "not_found");
-        assert_eq!(tool_calls::undo(db, calls[0].id).unwrap_err().code(), "invalid_input");
+        assert_eq!(tool_calls::undo(db, calls[2].id, Path::new("")).unwrap_err().code(), "not_found");
+        assert_eq!(tool_calls::undo(db, calls[0].id, Path::new("")).unwrap_err().code(), "invalid_input");
         set_status(db, id, "running").unwrap();
-        assert!(tool_calls::undo(db, calls[1].id).unwrap_err().to_string().contains("An answer is in progress"));
+        assert!(tool_calls::undo(db, calls[1].id, Path::new("")).unwrap_err().to_string().contains("An answer is in progress"));
         set_status(db, id, "idle").unwrap();
         assert_eq!(read(), "one\r\ndos\r\n");
-        let undone = tool_calls::undo(db, calls[1].id).unwrap().tool_calls.remove(0);
+        let undone = tool_calls::undo(db, calls[1].id, Path::new("")).unwrap().tool_calls.remove(0);
         assert!(undone.undone_at.is_some() && !undone.undoable);
         assert_eq!(read(), "one\r\ndeux\r\n");
-        assert_eq!(tool_calls::undo(db, calls[1].id).unwrap_err().code(), "not_found");
-        tool_calls::undo(db, calls[0].id).unwrap();
+        assert_eq!(tool_calls::undo(db, calls[1].id, Path::new("")).unwrap_err().code(), "not_found");
+        tool_calls::undo(db, calls[0].id, Path::new("")).unwrap();
         assert_eq!(read(), "one\r\ntwo\r\n");
         // The change stays in the history, and the model knows.
         assert_eq!(tool_calls::diff(db, &none, calls[0].id).unwrap().added, 1);
@@ -2210,11 +2229,11 @@ mod tests {
         let server = MockServer::start().await;
         let (calls, _) = writing_turn(&e, &server, id, &[write("1"), write("2"), write("1")], &CancellationToken::new(), &accept).await;
         for c in &calls[..2] {
-            assert!(tool_calls::undo(db, c.id).unwrap_err().to_string().contains("has changed since"));
+            assert!(tool_calls::undo(db, c.id, Path::new("")).unwrap_err().to_string().contains("has changed since"));
         }
         assert_eq!(std::fs::read_to_string(root.join("c.txt")).unwrap(), "1");
         for c in calls.iter().rev() {
-            tool_calls::undo(db, c.id).unwrap();
+            tool_calls::undo(db, c.id, Path::new("")).unwrap();
         }
         assert!(!root.join("c.txt").exists());
         delete(db, id, false).unwrap();
@@ -2628,7 +2647,7 @@ mod tests {
         // Undone in the copy, whatever runs in the project folder.
         set_status(db, shared.id, "running").unwrap();
         let first = messages(db, s.id).unwrap().into_iter().flat_map(|m| m.tool_calls).next().unwrap();
-        tool_calls::undo(db, first.id).unwrap();
+        tool_calls::undo(db, first.id, Path::new("")).unwrap();
         assert_eq!(std::fs::read_to_string(copy.join("a.txt")).unwrap(), "one\n");
         assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\n");
         set_status(db, shared.id, "idle").unwrap();

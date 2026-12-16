@@ -412,6 +412,7 @@ impl Servers {
         let params = CallToolRequestParams::new(offered.tool.original.clone()).with_arguments(args);
         // Dropping the call tells the server that it is cancelled.
         let answer = tokio::select! {
+            biased;
             _ = stop.cancelled() => return Err(bad("Stopped by the user: the server may have done a part of the work.".into())),
             r = tokio::time::timeout(CALL, peer.call_tool(params)) => r,
         };

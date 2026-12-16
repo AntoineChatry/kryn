@@ -594,7 +594,7 @@
     "files_other": "{{count}} arquivos alterados",
     "filesTitle": "Arquivos do projeto alterados durante a chamada",
     "fileNotKept": "não pode ser restaurado",
-    "notCopied": "O projeto tem arquivos demais: eles não foram copiados antes da chamada, e o que ela alterou não pode ser desfeito aqui.",
+    "notCopied": "O Kryn não conseguiu acompanhar os arquivos do projeto durante esta chamada (arquivos demais, ou um erro). O que ela alterou não aparece aqui e não pode ser desfeito.",
     "fileKind": {"created": "criado", "changed": "alterado", "deleted": "excluído"},
     "externalQuestion": "Chamar [[tool]] do servidor MCP [[server]]?",
     "externalConsequenceRemote": "O servidor está em {{address}}: ele recebe os argumentos abaixo. O Kryn não sabe o que esta ferramenta realmente faz e não pode desfazer. O que ela responde é enviado para {{destination}} e fica no histórico e nas exportações da sessão.",
@@ -668,6 +668,8 @@
     "noFinalNewline": "sem quebra de linha final"
   },
   "undo": {
+    "textCreated": "Os arquivos novos são movidos para {{folder}}.",
+    "moved": "movido",
     "buttonFiles": "Restaurar estes arquivos",
     "titleFiles": "Restaurar estes arquivos?",
     "textFiles": "Eles voltam a ser o que eram logo antes da chamada, mesmo que outra coisa além do servidor os tenha alterado nesse meio-tempo. Nada é feito se um deles mudou desde então. O que o servidor fez em outro lugar permanece. O modelo é informado na sua próxima mensagem.",

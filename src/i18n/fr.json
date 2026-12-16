@@ -594,7 +594,7 @@
     "files_other": "{{count}} fichiers modifiés",
     "filesTitle": "Fichiers du projet modifiés pendant l'appel",
     "fileNotKept": "ne peut pas être remis",
-    "notCopied": "Le projet a trop de fichiers : ils n'ont pas été copiés avant l'appel, et ce qu'il a modifié ne peut pas être annulé ici.",
+    "notCopied": "Kryn n'a pas pu suivre les fichiers du projet pendant cet appel (trop de fichiers, ou une erreur). Ce qu'il a modifié n'est pas listé et ne peut pas être annulé ici.",
     "fileKind": {"created": "créé", "changed": "modifié", "deleted": "supprimé"},
     "externalQuestion": "Appeler [[tool]] du serveur MCP [[server]] ?",
     "externalConsequenceRemote": "Le serveur est à l'adresse {{address}} : il reçoit les arguments ci-dessous. Kryn ne sait pas ce que fait vraiment cet outil et ne peut pas l'annuler. Ce qu'il répond est envoyé à {{destination}} et reste dans l'historique et les exports de la session.",
@@ -668,6 +668,8 @@
     "noFinalNewline": "sans saut de ligne final"
   },
   "undo": {
+    "textCreated": "Les nouveaux fichiers sont déplacés dans {{folder}}.",
+    "moved": "déplacé",
     "buttonFiles": "Remettre ces fichiers",
     "titleFiles": "Remettre ces fichiers ?",
     "textFiles": "Ils redeviennent ce qu'ils étaient juste avant l'appel, même si autre chose que le serveur les a modifiés entre-temps. Rien n'est fait si l'un d'eux a changé depuis. Ce que le serveur a fait ailleurs reste. Le modèle en est informé à votre prochain message.",

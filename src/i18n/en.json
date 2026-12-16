@@ -594,7 +594,7 @@
     "files_other": "{{count}} files changed",
     "filesTitle": "Files of the project that changed during the call",
     "fileNotKept": "cannot be put back",
-    "notCopied": "The project has too many files: they were not copied before the call, and what it changed cannot be undone here.",
+    "notCopied": "Kryn could not follow the files of the project during this call (too many files, or an error). What it changed is not listed and cannot be undone here.",
     "fileKind": {"created": "created", "changed": "changed", "deleted": "deleted"},
     "externalQuestion": "Call [[tool]] of the MCP server [[server]]?",
     "externalConsequenceRemote": "The server is at {{address}}: it receives the arguments below. Kryn does not know what this tool really does and cannot undo it. What it answers is sent to {{destination}} and stays in the history and the exports of the session.",
@@ -668,6 +668,8 @@
     "noFinalNewline": "no final newline"
   },
   "undo": {
+    "textCreated": "The new files are moved to {{folder}}.",
+    "moved": "moved away",
     "buttonFiles": "Put these files back",
     "titleFiles": "Put these files back?",
     "textFiles": "They go back to what they were just before the call, also if something else than the server changed them meanwhile. Nothing is done if one of them has changed since. What the server did elsewhere stays. The model is told at your next message.",

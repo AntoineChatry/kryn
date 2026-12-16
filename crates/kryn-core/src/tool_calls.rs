@@ -116,7 +116,9 @@ fn kept_change(db: &Db, call_id: i64) -> Result<(String, Option<String>, String)
 
 /// Undoes an accepted change, if the file is still as the change left it. The model is told
 /// at the next message (`sessions::build_context`). Returns the message of the call.
-pub fn undo(db: &Db, call_id: i64) -> Result<Message> {
+///
+/// `removed`: folder that receives the files created during a call to an MCP server.
+pub fn undo(db: &Db, call_id: i64, removed: &Path) -> Result<Message> {
     let (call, project, session, copy, running, later) = {
         let conn = db.conn()?;
         let call = conn
@@ -138,18 +140,22 @@ pub fn undo(db: &Db, call_id: i64) -> Result<Message> {
             |r| r.get(0),
         )?;
         // The content is not enough to know: a later change may have given back the same one.
-        let later: bool = conn.query_row(
+        let later: Option<String> = conn.query_row(
             &format!(
-                "SELECT EXISTS (
-                 SELECT 1 FROM file_changes f JOIN tool_calls c ON c.id = f.tool_call_id
-                 JOIN sessions s ON s.id = c.session_id
-                 WHERE {same_folder} AND c.id > ?4 AND f.undone_at IS NULL
-                   AND (c.status = 'done' OR (c.status = 'interrupted' AND c.started_at IS NOT NULL))
-                   AND f.path = (SELECT path FROM file_changes WHERE tool_call_id = ?4) COLLATE NOCASE)"
+                "WITH f AS (
+                   SELECT f.tool_call_id AS id, f.path FROM file_changes f JOIN tool_calls c ON c.id = f.tool_call_id
+                   WHERE f.undone_at IS NULL
+                     AND (c.status = 'done' OR (c.status = 'interrupted' AND c.started_at IS NOT NULL))
+                   UNION ALL
+                   SELECT tool_call_id, path FROM call_files WHERE kept = 1 AND undone_at IS NULL)
+                 SELECT f.path FROM f JOIN tool_calls c ON c.id = f.id JOIN sessions s ON s.id = c.session_id
+                 WHERE {same_folder} AND c.id > ?4
+                   AND EXISTS (SELECT 1 FROM f AS own WHERE own.id = ?4 AND own.path = f.path COLLATE NOCASE)
+                 LIMIT 1"
             ),
             (project, copy, session, call_id),
             |r| r.get(0),
-        )?;
+        ).optional()?;
         (call, project, session, copy, running, later)
     };
     // A model would go on with a file that is no longer what it was told.
@@ -159,15 +165,16 @@ pub fn undo(db: &Db, call_id: i64) -> Result<Message> {
         ));
     }
     let root = crate::sessions::folder(db, project, copy.then_some(session))?;
+    if let Some(path) = later {
+        return Err(changed_since(&path));
+    }
     if call.is_external() {
-        undo_files(db, call_id, &root)?;
+        undo_files(db, call_id, &root, &removed.join(call_id.to_string()))?;
         return message(db, call.message_id);
     }
     let (path, before, after) = kept_change(db, call_id)?;
-    if later || !tools::write::undo(&root, &path, before.as_deref().map(str::as_bytes), Some(after.as_bytes()))? {
-        return Err(CoreError::InvalidInput(format!(
-            "“{path}” has changed since: nothing was undone. Undo the later changes of this file first, or use Git or an editor."
-        )));
+    if !tools::write::undo(&root, &path, before.as_deref().map(str::as_bytes), Some(after.as_bytes()))? {
+        return Err(changed_since(&path));
     }
     db.conn()?.execute(&format!("UPDATE file_changes SET undone_at = {NOW} WHERE tool_call_id = ?1"), [call_id])?;
     message(db, call.message_id)
@@ -175,27 +182,34 @@ pub fn undo(db: &Db, call_id: i64) -> Result<Message> {
 
 type StoredFile = (String, Option<Vec<u8>>, Option<Vec<u8>>);
 
-/// All the files that a call changed, or none.
-fn undo_files(db: &Db, call_id: i64, root: &Path) -> Result<()> {
+fn changed_since(path: &str) -> CoreError {
+    CoreError::InvalidInput(format!(
+        "“{path}” has changed since: nothing was undone. Undo the later changes of this file first, or use Git or an editor."
+    ))
+}
+
+/// All the files that a call changed, or none. Those it created go to `removed`: they may
+/// have been moved from a place that Kryn does not see.
+fn undo_files(db: &Db, call_id: i64, root: &Path, removed: &Path) -> Result<()> {
     let files: Vec<StoredFile> = db
         .conn()?
         .prepare("SELECT path, before_content, after_content FROM call_files WHERE tool_call_id = ?1 AND kept = 1")?
         .query_map([call_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    let changed = |path: &str| {
-        CoreError::InvalidInput(format!(
-            "“{path}” has changed since: nothing was undone. Undo the later changes of this file first, or use Git or an editor."
-        ))
-    };
     for (path, before, after) in &files {
         if !tools::write::can_undo(root, path, before.as_deref(), after.as_deref())? {
-            return Err(changed(path));
+            return Err(changed_since(path));
         }
     }
     for (path, before, after) in &files {
+        if let (None, Some(content)) = (before, after) {
+            let aside = removed.join(path);
+            std::fs::create_dir_all(aside.parent().unwrap_or(removed))?;
+            std::fs::write(aside, content)?;
+        }
         // A failure leaves the rest to do: the same request goes on from there.
         if !tools::write::undo(root, path, before.as_deref(), after.as_deref())? {
-            return Err(changed(path));
+            return Err(changed_since(path));
         }
     }
     db.conn()?.execute(&format!("UPDATE call_files SET undone_at = {NOW} WHERE tool_call_id = ?1 AND kept = 1"), [call_id])?;
@@ -278,7 +292,8 @@ pub struct ToolCallRecord {
     pub undone_at: Option<String>,
     /// Files of the project that changed during a call to an MCP server, by it or not.
     pub files: Vec<CallFile>,
-    /// `false`: the project has too many files, they were not copied before the call.
+    /// `false`: the files could not be followed (too many, or an error), what changed is not
+    /// known.
     pub copied: Option<bool>,
 }
 
@@ -679,7 +694,12 @@ pub(crate) async fn run(
     // what a command did.
     let must_end = action.must_end();
     let watched = external.is_some_and(Offered::acts_here);
-    let before = if watched { copy_files(cx).await? } else { None };
+    let before = if watched { copy_files(cx, cx.cancel.clone()).await? } else { None };
+    if watched && cx.cancel.is_cancelled() {
+        // Nothing was run.
+        db.conn()?.execute("UPDATE tool_calls SET started_at = NULL WHERE id = ?1", [call.id])?;
+        return Ok(());
+    }
     if watched {
         db.conn()?.execute("UPDATE tool_calls SET copied = ?1 WHERE id = ?2", (before.is_some(), call.id))?;
     }
@@ -697,24 +717,35 @@ pub(crate) async fn run(
             _ = cx.cancel.cancelled(), if !must_end => return Ok(()),
         }
     };
-    // Also after a failure: the server may have done a part of the work.
-    if let Some(before) = before
-        && let Some(after) = copy_files(cx).await?
-    {
-        keep_files(db, call.id, &outside::changes(&before, &after))?;
-    }
     match outcome {
         Ok(text) => finish(db, call.id, "done", &text),
         Err(e) if command && cx.cancel.is_cancelled() => finish(db, call.id, "cancelled", &e.to_string()),
         Err(e) => finish(db, call.id, "error", &e.to_string()),
+    }?;
+    // Also after a failure: the server may have done a part of the work. Once the result is
+    // safe: it must not be lost with the files.
+    if let Some(before) = before
+        && follow_files(cx, call.id, before).await.is_err()
+    {
+        db.conn()?.execute("UPDATE tool_calls SET copied = 0 WHERE id = ?1", [call.id])?;
     }
+    Ok(())
 }
 
-/// `None`: too many files.
-async fn copy_files(cx: &Runner<'_>) -> Result<Option<Arc<outside::Copy>>> {
+/// Keeps what changed since `before`.
+async fn follow_files(cx: &Runner<'_>, call_id: i64, before: Arc<outside::Copy>) -> Result<()> {
+    let after = copy_files(cx, CancellationToken::new()).await?;
+    let after = after.ok_or_else(|| CoreError::Internal("too many files".into()))?;
+    let root = cx.root.to_owned();
+    let files = blocking(move || Ok(outside::changes(&root, &before, &after))).await?;
+    keep_files(cx.db, call_id, &files)
+}
+
+/// `None`: too many files, or `stop`.
+async fn copy_files(cx: &Runner<'_>, stop: CancellationToken) -> Result<Option<Arc<outside::Copy>>> {
     let last = || cx.files.lock().unwrap_or_else(|e| e.into_inner());
     let (root, previous) = (cx.root.to_owned(), last().clone());
-    let copy = blocking(move || Ok(outside::copy(&root, previous.as_deref()).map(Arc::new))).await?;
+    let copy = blocking(move || Ok(outside::copy(&root, previous.as_deref(), &stop).map(Arc::new))).await?;
     last().clone_from(&copy);
     Ok(copy)
 }

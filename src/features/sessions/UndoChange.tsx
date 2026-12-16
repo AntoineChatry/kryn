@@ -15,6 +15,7 @@ import { errorMessage, ipc, type Session, type ToolCall } from "@/lib/ipc";
 import { visibleText } from "@/lib/tool-calls";
 import { useProjects } from "@/stores/projects";
 import { useSessions } from "@/stores/sessions";
+import { useUi } from "@/stores/ui";
 
 /** Puts back the file as it was before an accepted change, or those that an MCP server changed. */
 export function UndoChange({ call, session }: { call: ToolCall; session: Session }) {
@@ -25,7 +26,10 @@ export function UndoChange({ call, session }: { call: ToolCall; session: Session
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const dataDir = useUi((s) => s.status?.dataDir);
   if (!call.undoable) return null;
+  const isCreated = (path: string) => call.files.some((f) => f.kept && f.kind === "created" && f.path === path);
+  const created = call.files.some((f) => f.kept && f.kind === "created");
   const many = call.files.length > 0;
   const paths = many ? call.files.filter((f) => f.kept).map((f) => f.path) : [call.target ?? ""];
 
@@ -66,10 +70,14 @@ export function UndoChange({ call, session }: { call: ToolCall; session: Session
             <AlertDialogDescription>
               <span className="block max-h-48 overflow-auto font-mono break-all">
                 {paths.map((p) => (
-                  <span key={p} className="block">{visibleText(p)}</span>
+                  <span key={p} className="block">
+                    {visibleText(p)}
+                    {isCreated(p) && <span className="font-sans text-warn"> · {t("undo.moved")}</span>}
+                  </span>
                 ))}
               </span>
               {t(many ? "undo.textFiles" : "undo.text")}
+              {created && ` ${t("undo.textCreated", { folder: `${dataDir}\\removed\\${call.id}` })}`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           {error && <p className="text-xs text-destructive">{error}</p>}

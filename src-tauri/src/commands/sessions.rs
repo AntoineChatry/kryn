@@ -194,7 +194,8 @@ pub async fn tool_calls_diff(state: State<'_, AppState>, id: i64) -> Result<File
 /// Undoes an accepted change. Returns the message it belongs to.
 #[tauri::command]
 pub async fn tool_calls_undo(state: State<'_, AppState>, id: i64) -> Result<Message> {
-    with_storage(&state, move |s| tool_calls::undo(&s.data, id)).await
+    let removed = state.data_dir.join("removed");
+    with_storage(&state, move |s| tool_calls::undo(&s.data, id, &removed)).await
 }
 
 /// The tools of a session, if its model can use them.

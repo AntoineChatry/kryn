@@ -375,7 +375,7 @@ export interface ToolCall {
   undoneAt: string | null;
   /** Files of the project that changed during a call to an MCP server, by it or not. */
   files: { path: string; kind: "created" | "changed" | "deleted"; /** It can be put back. */ kept: boolean }[];
-  /** `false`: the project has too many files, they were not copied before the call. */
+  /** `false`: the files could not be followed, what changed is not known. */
   copied: boolean | null;
 }
 

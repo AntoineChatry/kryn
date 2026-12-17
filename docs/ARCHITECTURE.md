@@ -12,7 +12,9 @@ This document describes **what is implemented**. The target and the reasons are 
 | `src/App.tsx` | Startup: `app_status`, loading of the `ui.*` settings, projects and providers, then the shell; listens to `kryn://session` events; refreshes the runtime state every 30 s and at the end of each answer |
 | `src/components/layout/AppShell.tsx` | Horizontal `Group` (`react-resizable-panels` v4): sidebar in pixels (240 by default, 180–360, 48 when collapsed) + central area, itself above the bottom panel. Shortcuts |
 | `src/components/layout/Sidebar.tsx`, `TopBar.tsx` | Navigation, state of the providers turned on (reachable, loaded models, VRAM) and "Current project" card at the bottom of the sidebar, top bar (current project and branch) |
-| `src/features/dashboard/DashboardPage.tsx` | Active sessions (generating an answer, all projects; live duration; click = open the session), plans under way, recent projects (last 5 opened), model servers (reachable, loaded models, VRAM, loaded context), recent activity (`events` journal) |
+| `src/features/dashboard/DashboardPage.tsx` | Active sessions (`sessions/ActiveSessions.tsx`, also in Monitoring: generating an answer, all projects; live duration; click = open the session), plans under way, recent projects (last 5 opened), model servers (reachable, loaded models, VRAM, loaded context), recent activity (`events` journal) |
+| `src/features/monitoring/MonitoringPage.tsx`, `History.tsx` | Load of the computer (measured every 2 s while the screen is shown, curves of the last 2 minutes, not stored), active sessions, use of each model over a period |
+| `src/features/logs/LogsPage.tsx`, `src/lib/log.ts` | Log by pages of 100, by source or problems only; the first page is read again when a session changes state, the older ones stay; click on a session = open it |
 | `src/features/projects/ProjectsPage.tsx` | Project list (name, path, git state, last opening), details and actions, confirmation before removal |
 | `src/features/plans/PlansPage.tsx`, `src/stores/plans.ts`, `src/lib/plans.ts` | Plans of the current project: request, draft to change and approve, progress of the tasks; refreshed by `kryn://plan` events |
 | `src/stores/projects.ts` | Project state (zustand): list, current project, git state per project, last error |
@@ -43,7 +45,7 @@ This document describes **what is implemented**. The target and the reasons are 
 | `src/components/ui/` | shadcn/ui components (Radix, `radix-nova` style), theme in `globals.css`; `status-pill.tsx` (DESIGN §5.0), `switch.tsx` |
 | `src/components/layout/SectionCard.tsx` | Bordered panel with an icon + title header (DESIGN §5.0) |
 
-Existing screens: **Dashboard**, **Projects**, **Sessions**, **Git**, **Agents**, **Providers** and **Settings**. The other sidebar entries come with their feature (DESIGN I9). There is no separate "Models" screen: the model list, parameters and default model are in Providers.
+Existing screens: **Dashboard**, **Projects**, **Sessions**, **Git**, **Plans**, **Agents**, **Providers**, **MCP servers**, **Monitoring**, **Logs** and **Settings**. There is no separate "Models" screen: the model list, parameters and default model are in Providers.
 
 Top bar: current project and branch (or "No project open"), title of the view, real state (ready, storage unavailable or failed save), access to Settings. The model of a session is shown in the conversation header.
 
@@ -71,13 +73,13 @@ Density only changes the Tailwind spacing variable (`--spacing`: 0.2 rem in comp
 
 ### Shortcuts
 
-`Ctrl+\`` (the key left of `1`, `Ctrl+²` on a French keyboard): show or hide the bottom panel · `Ctrl+B`: show or hide the sidebar · `Ctrl+1`: Dashboard · `Ctrl+2`: Projects · `Ctrl+3`: Sessions · `Ctrl+4`: Git · `Ctrl+5`: Agents · `Ctrl+6`: Providers · `Ctrl+7`: Plans · `Ctrl+8`: MCP servers · `Ctrl+,`: Settings. While typing in a terminal, only the first one is for Kryn.
+`Ctrl+\`` (the key left of `1`, `Ctrl+²` on a French keyboard): show or hide the bottom panel · `Ctrl+B`: show or hide the sidebar · `Ctrl+1`: Dashboard · `Ctrl+2`: Projects · `Ctrl+3`: Sessions · `Ctrl+4`: Git · `Ctrl+5`: Agents · `Ctrl+6`: Providers · `Ctrl+7`: Plans · `Ctrl+8`: MCP servers · `Ctrl+9`: Monitoring · `Ctrl+0`: Logs · `Ctrl+,`: Settings. While typing in a terminal, only the first one is for Kryn.
 
 ## Crates
 
 | Crate | Role |
 |---|---|
-| `crates/kryn-core` | Business logic, no Tauri dependency. Modules: `error`, `storage`, `projects`, `git`, `providers` (configuration), `secrets` (vault; `secrets::keychain`: Credential Manager), `llm` (clients of the five APIs: `ollama`, `openai`, `responses`, `anthropic`, `google`; streaming chat), `sessions` (sessions, messages, turn, project instructions), `plans` (plans, tasks and their order), `model_params` (generation parameters per model), `session_export` (Markdown, JSON), `paths` (checks of the paths given by a model), `permissions` (`decide`), `sensitive` (secret files, masking of `.env`), `tools`, `process` (running a program and stopping all it started), `terminal` (shells of the user in a pseudo console), `tool_calls` (decision, execution and journal of calls), `mcp` (configuration of the MCP servers; `mcp::client`: running or reaching them, calling their tools; `mcp::login`: signing in to a remote one), `routing` (model of each type of task), `diff` |
+| `crates/kryn-core` | Business logic, no Tauri dependency. Modules: `error`, `storage`, `projects`, `git`, `providers` (configuration), `secrets` (vault; `secrets::keychain`: Credential Manager), `llm` (clients of the five APIs: `ollama`, `openai`, `responses`, `anthropic`, `google`; streaming chat), `sessions` (sessions, messages, turn, project instructions), `plans` (plans, tasks and their order), `model_params` (generation parameters per model), `session_export` (Markdown, JSON), `paths` (checks of the paths given by a model), `permissions` (`decide`), `sensitive` (secret files, masking of `.env`), `tools`, `process` (running a program and stopping all it started), `terminal` (shells of the user in a pseudo console), `tool_calls` (decision, execution and journal of calls), `activity` (use of the models, log), `system` (load of the computer), `mcp` (configuration of the MCP servers; `mcp::client`: running or reaching them, calling their tools; `mcp::login`: signing in to a remote one), `routing` (model of each type of task), `diff` |
 | `src-tauri` | Shell: `state.rs` (shared state), `commands/*` (IPC) |
 
 ## Storage (`kryn-core::storage`)
@@ -117,6 +119,9 @@ If the storage cannot be opened, the application still starts: `app_status.stora
 | `settings_delete` | `key` | `bool` (the key existed) |
 | `settings_list` | `prefix` | `{ key: JSON }` (exact prefix, no wildcards) |
 | `events_recent` | `limit` (≤ 500) | `EventRecord[]`, most recent first |
+| `system_load` | — | `Load`: percent of the processor and of each graphics card since the previous call, memories; `null` = not measured |
+| `model_usage` | `hours \| null` | `ModelUse[]`, by provider and model, most recently used first |
+| `activity_log` | `filter {source, problems, before}, limit` (≤ 500) | `LogEntry[]`, most recent first; `before` = last entry already shown |
 | `projects_list` | — | `Project[]`, last opened first, then never opened (newest first) |
 | `projects_pick_folder` | `title` | `string \| null`: native folder picker (`null` if cancelled) |
 | `projects_add` | `path` | `Project`; `invalid_input` if the folder does not exist, `already_exists` if already registered |
@@ -431,13 +436,20 @@ OpenRouter asks to give back the `reasoning_details` blocks with the tool call t
 - **Ctrl+C**: Windows passes "ignore Ctrl+C" from a program to those it starts. This state is removed before starting a shell, otherwise nothing could be stopped when Kryn was itself started by such a program.
 - **Copy and paste**: Ctrl+C copies if text is selected, otherwise it goes to the program; Ctrl+V pastes. Links hidden behind a text only open if they are http(s).
 
+## Monitoring and logs
+
+- **Load** (`system.rs`): `sysinfo` for the processor and the memory. Graphics cards: their list from DXGI, their use from the performance counters of Windows ("GPU Engine", "GPU Adapter Memory"), which do not depend on the maker. The use of a card is that of its busiest engine, as in the Task Manager. Checked on an RX 7700 XT with a model of Ollama: 13% at rest, 80% during an answer, memory up by 1.1 GB then back. One measure takes 1 to 2 ms.
+- **Use of the models and log** (`activity.rs`): read from `messages`, `tool_calls` and `events`. Nothing is stored twice, and what was done before this step is there too. Only the failure of an MCP server was added to the journal (`mcp.failed`), with its name and not its error, which the server may have written.
+- The figures are those of the servers. One that is not given is shown as "—", never as zero. The speed is all the tokens divided by all the time spent writing them.
+
 ## Tests
 
 `npm run check` = TypeScript check + `vitest run` + `cargo clippy -D warnings` + `cargo test`.
 
-Frontend tests (vitest, 65): plans (state, changes of a draft, blocked tasks, removal of a task, files changed by several tasks, work that comes with another); calls sent in order, one at a time; keys typed while a terminal starts; commands shown with their arguments clearly separated, exit code; translations (see "Languages"); summary of tool arguments; parameter form (empty fields, decimal comma, integers, `num_ctx` for Ollama only, round trip); durations; settings cache (loading by prefix, grouped writes, immediate sending, deletion of a pending write, errors reported); event labels, relative time, git summary, sizes and contexts; application of deltas (UTF-16 positions, gap detected, input not modified).
+Frontend tests (vitest, 70): entries of the log, older ones kept, digits of a French keyboard, curve cut where nothing was measured; plans (state, changes of a draft, blocked tasks, removal of a task, files changed by several tasks, work that comes with another); calls sent in order, one at a time; keys typed while a terminal starts; commands shown with their arguments clearly separated, exit code; translations (see "Languages"); summary of tool arguments; parameter form (empty fields, decimal comma, integers, `num_ctx` for Ollama only, round trip); durations; settings cache (loading by prefix, grouped writes, immediate sending, deletion of a pending write, errors reported); event labels, relative time, git summary, sizes and contexts; application of deltas (UTF-16 positions, gap detected, input not modified).
 
-Core tests (262):
+Core tests (268, and one to run by hand next to the Task Manager: `cargo test -p kryn-core watch -- --ignored --nocapture`):
+- use of the models (missing figures, speed, period) and log (order, pages, filters, failed commands); load of the computer, busiest engine of each graphics card;
 - limit of answers at the same time: order, change of the limit while waiting, stop in the queue, a session that waits for the user lets the others answer;
 - migrations: empty database, idempotence and increment, rollback of a failure, refusal of a future version;
 - opening: two separate files, pragmas, reopening; settings and events;
@@ -488,7 +500,7 @@ Each step is also checked **in the running application**, driven with real keybo
 - Project instructions are edited in the default editor, not in Kryn. `.kryn/project.toml` (preferred model, rules) does not exist yet.
 - Parameters are set per model, not per session nor per project. Only temperature, top_p, max output tokens, `num_ctx` (Ollama), idle timeout and reasoning level are offered (no seed, top_k, penalties, stop sequences).
 - Plans: a task does not see what is not committed in the project. A conflict between two tasks is not solved by Kryn: merge one, then the other in a terminal. The review is the answer of an agent: it blocks nothing.
-- The Dashboard has no system RAM or GPU % (monitoring: MVP 4).
+- Monitoring: the use of the models forgets a deleted session, and counts apart a provider that was renamed. The load is that of the whole computer, not of Kryn nor of one model. On a processor with integrated graphics, its graphics memory is only the small part reserved for it. The journal of events is never emptied. An answer that Kryn refused to ask (an MCP server that is not ready for example) counts as a request and an error of its model. Both screens read all the history: 0.3 to 0.7 s measured with 50,000 answers and as many calls, during which an answer under way waits. If the counters of Windows for the processor are damaged, its figure is wrong (0 or 100%) instead of missing. After a restart of the graphics driver, the card may be "not available" until the screen is closed for 10 s. The log shows the commands and the beginning of the errors of every session: look at it before sharing a screenshot.
 - The export holds neither the whole system prompt nor the project instructions in force at each answer.
 - The history is not cut: beyond the loaded context, the server cuts (Ollama keeps the end, LM Studio may refuse).
 - Sessions that work in the project folder share its files: two of them may change the same one (a proposal is refused if its file changed in the meantime, nothing is merged). A copy per session avoids it.

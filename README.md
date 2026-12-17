@@ -5,7 +5,7 @@ Open source, local-first desktop application to run and orchestrate AI agents
 
 ![The agent proposes a change to a file and waits for your decision](docs/screenshot.png)
 
-> **Status: in development. MVP 1 to 3 done.**
+> **Status: in development. MVP 1 to 4 done, except the use of external agents (paused).**
 >
 > What works today:
 > - local projects with their git state;
@@ -32,6 +32,8 @@ Open source, local-first desktop application to run and orchestrate AI agents
 >   the calls. The files of the project that a local one changed can be put back;
 > - a model for each type of task (planning, code, review…), proposed for new sessions and plans;
 > - a vault for API keys and other secrets, encrypted on your computer; each one is only given to the server it was entered for;
+> - monitoring: load of the processor, memory and graphics card, requests, tokens, speed and errors of each model;
+> - logs: every answer, tool call and event, with a filter for the problems;
 > - interface in English, French, Spanish and Brazilian Portuguese.
 >
 > OpenAI, Anthropic, Google, OpenRouter, DeepSeek, DeepInfra and Refuseless can be set up with your own API key (not tried

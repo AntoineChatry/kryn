@@ -28,7 +28,7 @@ use tokio_util::sync::CancellationToken;
 use super::{cut, login, is_external, keep_tools, named, server_of, McpServer, McpTool};
 use crate::error::{CoreError, Result};
 use crate::process::{self, Job, Output};
-use crate::storage::Storage;
+use crate::storage::{events, Storage};
 use crate::tools::installed_program;
 
 /// Long: `npx` may have to download the server first.
@@ -190,6 +190,8 @@ impl Servers {
             }
             let error = this.serve(&st, &server, run, log, &stop).await;
             if !stop.is_cancelled() {
+                // Without the error, which a server may have written: it is in the MCP screen.
+                let _ = events::append(&st.data, None, "mcp.failed", &json!({ "id": server.id, "name": server.name }));
                 this.update(server.id, run, |e| {
                     e.state = State::Failed;
                     e.error = Some(error);
@@ -782,6 +784,8 @@ pub(crate) mod tests {
         assert_eq!(status.error.as_deref(), Some("The program stopped (exit code 5)."));
         let e = servers.ready(&wanted).await.unwrap_err().to_string();
         assert!(e.contains("“fake” of this agent is not running"), "{e}");
+        let told = &events::recent(&st.data, 1).unwrap()[0];
+        assert_eq!((told.kind.as_str(), &told.payload), ("mcp.failed", &json!({ "id": s.id, "name": "fake" })));
         // An agent without its tools is not concerned.
         assert!(servers.ready(&["read_file".into()]).await.unwrap().is_empty());
         // Started again.

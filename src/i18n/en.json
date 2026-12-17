@@ -28,6 +28,8 @@
     "agents": "Agents",
     "providers": "Providers",
     "mcp": "MCP servers",
+    "monitoring": "Monitoring",
+    "logs": "Logs",
     "settings": "Settings"
   },
   "plans": {
@@ -143,7 +145,8 @@
     "sessionCreated": "Session created ({{model}})",
     "sessionDeleted": "Session deleted: {{title}}",
     "gitCommitted": "Commit {{head}} in {{name}}",
-    "gitMerged": "Work merged into {{branch}} of {{name}}: {{head}}"
+    "gitMerged": "Work merged into {{branch}} of {{name}}: {{head}}",
+    "mcpFailed": "MCP server in error: {{name}}"
   },
   "git": {
     "place": "Folder",
@@ -233,6 +236,45 @@
     "openProject": "Open {{path}}",
     "recentActivity": "Recent activity",
     "noActivity": "No recorded activity."
+  },
+  "monitoring": {
+    "computer": "Computer",
+    "cpu": "Processor",
+    "memory": "Memory",
+    "gpu": "Graphics card",
+    "vram": "Graphics memory",
+    "measuring": "measuring…",
+    "unavailable": "not available",
+    "unavailableHint": "Windows does not give this figure.",
+    "noGpu": "No graphics card found.",
+    "usedOf": "{{used}} of {{total}}",
+    "memoryHint": "Counted as in the Task Manager",
+    "ago": "{{n}} s ago",
+    "now": "now",
+    "usage": "Use of the models",
+    "period": "Period",
+    "periods": { "day": "24 hours", "week": "7 days", "month": "30 days", "all": "Everything" },
+    "noUse": "No answer over this period.",
+    "requests": "Requests",
+    "requestsHint": "One message may need several: each tool used leads to a new request.",
+    "errors": "Errors",
+    "input": "Tokens in",
+    "output": "Tokens out",
+    "cached": "{{n}} read from the cache of the provider",
+    "uncounted_one": "{{count}} request whose figures the server did not give",
+    "uncounted_other": "{{count}} requests whose figures the server did not give",
+    "speed": "Speed",
+    "speedHint": "Average of the answers",
+    "tools": "Tool calls",
+    "usageNote": "Counted from the sessions you still have. “—”: the server does not give this figure."
+  },
+  "logs": {
+    "all": "Everything",
+    "sources": { "answer": "Answers", "tool": "Tools", "event": "Activity" },
+    "problems": "Problems only",
+    "empty": "Nothing to show.",
+    "more": "Show older entries",
+    "tokens": "{{in}} → {{out}} tokens"
   },
   "projects": {
     "allowedCommands": "Commands run without asking at the Autonomous level",

@@ -28,6 +28,8 @@
     "agents": "Agentes",
     "providers": "Proveedores",
     "mcp": "Servidores MCP",
+    "monitoring": "Supervisión",
+    "logs": "Registros",
     "settings": "Ajustes"
   },
   "plans": {
@@ -143,7 +145,8 @@
     "sessionCreated": "Sesión creada ({{model}})",
     "sessionDeleted": "Sesión eliminada: {{title}}",
     "gitCommitted": "Commit {{head}} en {{name}}",
-    "gitMerged": "Trabajo fusionado en {{branch}} de {{name}}: {{head}}"
+    "gitMerged": "Trabajo fusionado en {{branch}} de {{name}}: {{head}}",
+    "mcpFailed": "Servidor MCP con error: {{name}}"
   },
   "git": {
     "place": "Carpeta",
@@ -233,6 +236,46 @@
     "openProject": "Abrir {{path}}",
     "recentActivity": "Actividad reciente",
     "noActivity": "Ninguna actividad registrada."
+  },
+  "monitoring": {
+    "computer": "Ordenador",
+    "cpu": "Procesador",
+    "memory": "Memoria",
+    "gpu": "Tarjeta gráfica",
+    "vram": "Memoria gráfica",
+    "measuring": "midiendo…",
+    "unavailable": "no disponible",
+    "unavailableHint": "Windows no da esta cifra.",
+    "noGpu": "No se ha encontrado ninguna tarjeta gráfica.",
+    "usedOf": "{{used}} de {{total}}",
+    "memoryHint": "Contada como en el Administrador de tareas",
+    "ago": "hace {{n}} s",
+    "now": "ahora",
+    "usage": "Uso de los modelos",
+    "period": "Período",
+    "periods": { "day": "24 horas", "week": "7 días", "month": "30 días", "all": "Todo" },
+    "noUse": "Ninguna respuesta en este período.",
+    "requests": "Solicitudes",
+    "requestsHint": "Un mensaje puede necesitar varias: cada herramienta usada provoca una nueva solicitud.",
+    "errors": "Errores",
+    "input": "Tokens de entrada",
+    "output": "Tokens de salida",
+    "cached": "{{n}} leídos de la caché del proveedor",
+    "uncounted_one": "{{count}} solicitud cuyas cifras no dio el servidor",
+    "uncounted_many": "{{count}} solicitudes cuyas cifras no dio el servidor",
+    "uncounted_other": "{{count}} solicitudes cuyas cifras no dio el servidor",
+    "speed": "Velocidad",
+    "speedHint": "Media de las respuestas",
+    "tools": "Llamadas a herramientas",
+    "usageNote": "Se cuenta a partir de las sesiones que aún tienes. «—»: el servidor no da esta cifra."
+  },
+  "logs": {
+    "all": "Todo",
+    "sources": { "answer": "Respuestas", "tool": "Herramientas", "event": "Actividad" },
+    "problems": "Solo problemas",
+    "empty": "Nada que mostrar.",
+    "more": "Mostrar entradas más antiguas",
+    "tokens": "{{in}} → {{out}} tokens"
   },
   "projects": {
     "allowedCommands": "Comandos ejecutados sin preguntar en el nivel Autónomo",

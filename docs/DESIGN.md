@@ -55,7 +55,7 @@ Published versions, checked on crates.io and npm on 2026-12-15:
 | `ts-rs` | 12.0 | Stable |
 | `rmcp` (official MCP SDK) | 3.15 | Used since 4.1 |
 | `agent-client-protocol` | 5.9 | Active (see I1) |
-| `sysinfo` | 0.40 | RAM and CPU (monitoring) |
+| `sysinfo` | 0.38 | RAM and CPU (monitoring). 0.40 needs a more recent Rust than the project |
 | React / Vite / Tailwind | 19.3 / 8.4 / 4.3 | Stable |
 | `react-resizable-panels` | 4.27 | Resizable panels, with persistence |
 | `@xterm/xterm` | 6.0 | Terminal |
@@ -93,7 +93,7 @@ A command run by an agent has **the same rights as the user**. → Permissions a
 - (a) `size_vram` of the Ollama endpoint `/api/ps`, which gives the memory of the model;
 - (b) the Windows performance counters (PDH) "GPU Engine" and "GPU Adapter Memory". They do not depend on the vendor (WDDM 2.x), but their reliability must be measured on an RX 7700 XT.
 
-→ Optional feature (MVP 4) that shows "not available" when the source is missing.
+→ Optional feature (MVP 4) that shows "not available" when the source is missing. **Measured on 2026-12-17 (step 4.5)**: (b) is reliable on the RX 7700 XT, it is the source used.
 
 **I9. Sidebar and "no fake components".** The 11 entries required do not all exist in MVP 1. → Each entry appears with the feature that implements it (see §8).
 
@@ -430,7 +430,7 @@ Built in step 3.3 without the tabs at the bottom: the session list already shows
 │ #12 Plan auth refactor  ⏸ approval     │ Ollama     ● 127.0.0.1:11434         │
 │ #13 └ Implement login   ● Coder        │   loaded: qwen2.5-coder 9.1 GB VRAM  │
 │ #14 └ Review            ○ waits for #13│ LM Studio  ○ unreachable             │
-│                                        │ System RAM 18.2 / 32 GB (4)          │
+│                                        │                                      │
 ├ RECENT PROJECTS ───────────────────────┼ RECENT ACTIVITY ─────────────────────┤
 │ myapp      F:\dev\myapp     main  2 min│ 10:33 edit_file accepted src/utils.rs│
 │ other      F:\dev\other     —     1 d  │ 10:31 Session created    Fix parser… │
@@ -579,7 +579,7 @@ Points raised by impact analysis:
 
 **MVP 3: multi-agent**: 3.1 agents CRUD + 6 presets (done); 3.2 worktrees per session (done); 3.3 parallel sessions + concurrency limit per provider (done); 3.4 plans and tasks (DAG, human approval) (done); 3.5 Reviewer on worktree diffs, comparison per agent, confirmed merge (done).
 
-**MVP 4: extensibility**: 4.1 MCP stdio client (`rmcp`) with start, stop, exposed tools, activation per agent and Execute risk by default, then remote servers (HTTP, OAuth) and undoing the files of the project that a call changed (done); 4.2 ACP client (paused, see §11); 4.3 routing by type of task, chosen in Agents and shown where it applies; no switch during a session (done); 4.4 OpenAI, Anthropic and Google connectors, official API key only (done, never tried with a real key); vault of secrets built into Kryn (done, added on 2026-12-16); 4.5 monitoring (provider metrics, `sysinfo`, optional PDH GPU) and Logs screen.
+**MVP 4: extensibility**: 4.1 MCP stdio client (`rmcp`) with start, stop, exposed tools, activation per agent and Execute risk by default, then remote servers (HTTP, OAuth) and undoing the files of the project that a call changed (done); 4.2 ACP client (paused, see §11); 4.3 routing by type of task, chosen in Agents and shown where it applies; no switch during a session (done); 4.4 OpenAI, Anthropic and Google connectors, official API key only (done, never tried with a real key); vault of secrets built into Kryn (done, added on 2026-12-16); 4.5 monitoring (provider metrics, `sysinfo`, PDH GPU) and Logs screen (done).
 
 ---
 

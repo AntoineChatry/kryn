@@ -51,6 +51,61 @@ export interface EventRecord {
   payload: unknown;
 }
 
+/** Load of the computer. `null`: not measured. */
+export interface Load {
+  /** Percent since the previous measure. */
+  cpu: number | null;
+  memoryUsed: number | null;
+  memoryTotal: number | null;
+  gpus: { name: string; usage: number | null; memoryUsed: number | null; memoryTotal: number }[];
+}
+
+export interface ModelUse {
+  provider: string;
+  model: string;
+  requests: number;
+  errors: number;
+  /** Tokens, as told by the server; `null` if it does not say. */
+  input: number | null;
+  cached: number | null;
+  output: number | null;
+  /** Requests without these figures although they did not fail. */
+  uncounted: number;
+  tokensPerSecond: number | null;
+  toolCalls: number;
+  last: string;
+}
+
+export type LogSource = "answer" | "tool" | "event";
+
+export interface LogPosition {
+  ts: string;
+  source: LogSource;
+  id: number;
+}
+
+export interface LogEntry extends LogPosition {
+  problem: boolean;
+  /** Model, tool, or kind of event. */
+  name: string;
+  provider: string | null;
+  session: { id: number; projectId: number; title: string } | null;
+  status: "done" | "error" | "denied" | "cancelled" | "interrupted" | null;
+  error: string | null;
+  /** See `ToolCall`. */
+  target: string | null;
+  durationMs: number | null;
+  input: number | null;
+  output: number | null;
+  payload: unknown;
+}
+
+export interface LogFilter {
+  source: LogSource | null;
+  problems: boolean;
+  before: LogPosition | null;
+}
+
 export interface Project {
   id: number;
   name: string;
@@ -560,6 +615,9 @@ export const ipc = {
   settingsList: (prefix: string) =>
     invoke<Record<string, unknown>>("settings_list", { prefix }),
   eventsRecent: (limit: number) => invoke<EventRecord[]>("events_recent", { limit }),
+  systemLoad: () => invoke<Load>("system_load"),
+  modelUsage: (hours: number | null) => invoke<ModelUse[]>("model_usage", { hours }),
+  activityLog: (filter: LogFilter, limit: number) => invoke<LogEntry[]>("activity_log", { filter, limit }),
   projectsList: () => invoke<Project[]>("projects_list"),
   projectsPickFolder: () => invoke<string | null>("projects_pick_folder", { title: t("dialogs.addProject") }),
   projectsAdd: (path: string) => invoke<Project>("projects_add", { path }),

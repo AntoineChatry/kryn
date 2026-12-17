@@ -14,6 +14,10 @@ export interface Shortcut {
 const ctrl = (key: string) => (e: KeyboardEvent) =>
   e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && e.key.toLowerCase() === key;
 
+/** Digit of the main row, whatever the keyboard writes with it ("&" for 1 on a French one), or of the keypad. */
+const ctrlDigit = (digit: string) => (e: KeyboardEvent) =>
+  e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && (e.code === `Digit${digit}` || e.key === digit);
+
 /** The key left of "1", whatever the keyboard writes with it ("²" on a French one). */
 export const TOGGLE_TERMINAL: Shortcut = {
   keys: "Ctrl+` (Ctrl+²)",
@@ -32,42 +36,52 @@ export const SHORTCUTS: Shortcut[] = [
   {
     keys: "Ctrl+1",
     action: { type: "go", view: "dashboard" },
-    match: ctrl("1"),
+    match: ctrlDigit("1"),
   },
   {
     keys: "Ctrl+2",
     action: { type: "go", view: "projects" },
-    match: ctrl("2"),
+    match: ctrlDigit("2"),
   },
   {
     keys: "Ctrl+3",
     action: { type: "go", view: "sessions" },
-    match: ctrl("3"),
+    match: ctrlDigit("3"),
   },
   {
     keys: "Ctrl+4",
     action: { type: "go", view: "git" },
-    match: ctrl("4"),
+    match: ctrlDigit("4"),
   },
   {
     keys: "Ctrl+5",
     action: { type: "go", view: "agents" },
-    match: ctrl("5"),
+    match: ctrlDigit("5"),
   },
   {
     keys: "Ctrl+6",
     action: { type: "go", view: "providers" },
-    match: ctrl("6"),
+    match: ctrlDigit("6"),
   },
   {
     keys: "Ctrl+7",
     action: { type: "go", view: "plans" },
-    match: ctrl("7"),
+    match: ctrlDigit("7"),
   },
   {
     keys: "Ctrl+8",
     action: { type: "go", view: "mcp" },
-    match: ctrl("8"),
+    match: ctrlDigit("8"),
+  },
+  {
+    keys: "Ctrl+9",
+    action: { type: "go", view: "monitoring" },
+    match: ctrlDigit("9"),
+  },
+  {
+    keys: "Ctrl+0",
+    action: { type: "go", view: "logs" },
+    match: ctrlDigit("0"),
   },
   {
     keys: "Ctrl+,",

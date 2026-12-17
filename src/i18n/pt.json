@@ -28,6 +28,8 @@
     "agents": "Agentes",
     "providers": "Provedores",
     "mcp": "Servidores MCP",
+    "monitoring": "Monitoramento",
+    "logs": "Registros",
     "settings": "Configurações"
   },
   "plans": {
@@ -143,7 +145,8 @@
     "sessionCreated": "Sessão criada ({{model}})",
     "sessionDeleted": "Sessão excluída: {{title}}",
     "gitCommitted": "Commit {{head}} em {{name}}",
-    "gitMerged": "Trabalho mesclado em {{branch}} de {{name}}: {{head}}"
+    "gitMerged": "Trabalho mesclado em {{branch}} de {{name}}: {{head}}",
+    "mcpFailed": "Servidor MCP com erro: {{name}}"
   },
   "git": {
     "place": "Pasta",
@@ -233,6 +236,46 @@
     "openProject": "Abrir {{path}}",
     "recentActivity": "Atividade recente",
     "noActivity": "Nenhuma atividade registrada."
+  },
+  "monitoring": {
+    "computer": "Computador",
+    "cpu": "Processador",
+    "memory": "Memória",
+    "gpu": "Placa de vídeo",
+    "vram": "Memória de vídeo",
+    "measuring": "medindo…",
+    "unavailable": "não disponível",
+    "unavailableHint": "O Windows não fornece esse número.",
+    "noGpu": "Nenhuma placa de vídeo encontrada.",
+    "usedOf": "{{used}} de {{total}}",
+    "memoryHint": "Contada como no Gerenciador de Tarefas",
+    "ago": "há {{n}} s",
+    "now": "agora",
+    "usage": "Uso dos modelos",
+    "period": "Período",
+    "periods": { "day": "24 horas", "week": "7 dias", "month": "30 dias", "all": "Tudo" },
+    "noUse": "Nenhuma resposta neste período.",
+    "requests": "Solicitações",
+    "requestsHint": "Uma mensagem pode precisar de várias: cada ferramenta usada gera uma nova solicitação.",
+    "errors": "Erros",
+    "input": "Tokens de entrada",
+    "output": "Tokens de saída",
+    "cached": "{{n}} lidos do cache do provedor",
+    "uncounted_one": "{{count}} solicitação cujos números o servidor não forneceu",
+    "uncounted_many": "{{count}} solicitações cujos números o servidor não forneceu",
+    "uncounted_other": "{{count}} solicitações cujos números o servidor não forneceu",
+    "speed": "Velocidade",
+    "speedHint": "Média das respostas",
+    "tools": "Chamadas de ferramentas",
+    "usageNote": "Contado a partir das sessões que você ainda tem. “—”: o servidor não fornece esse número."
+  },
+  "logs": {
+    "all": "Tudo",
+    "sources": { "answer": "Respostas", "tool": "Ferramentas", "event": "Atividade" },
+    "problems": "Somente problemas",
+    "empty": "Nada para mostrar.",
+    "more": "Mostrar entradas mais antigas",
+    "tokens": "{{in}} → {{out}} tokens"
   },
   "projects": {
     "allowedCommands": "Comandos executados sem perguntar no nível Autônomo",

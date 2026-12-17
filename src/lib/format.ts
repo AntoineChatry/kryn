@@ -24,6 +24,8 @@ export function describeEvent(ev: Pick<EventRecord, "kind" | "payload">): string
         head: typeof p.head === "string" ? p.head : "?",
         branch: typeof p.branch === "string" ? p.branch : "?",
       });
+    case "mcp.failed":
+      return t("events.mcpFailed", { name });
     default:
       return ev.kind;
   }
@@ -75,6 +77,9 @@ export function formatBytes(n: number | null): string {
   const digits = i === 0 || v >= 100 ? 0 : 1;
   return `${formatNumber(v, digits)} ${t(`format.units.${units[i]}`)}`;
 }
+
+/** Memory of the computer, counted as the Task Manager does (1 GB = 1024³ bytes). */
+export const formatMemory = (n: number) => `${formatNumber(n / 1024 ** 3, 1)} ${t("format.units.GB")}`;
 
 /** Context length in tokens: "32k", "128k", "512". */
 export function formatContext(n: number | null): string {

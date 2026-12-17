@@ -4,7 +4,9 @@ import { DashboardPage } from "@/features/dashboard/DashboardPage";
 import { GitPage } from "@/features/git/GitPage";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
 import { AgentsPage } from "@/features/agents/AgentsPage";
+import { LogsPage } from "@/features/logs/LogsPage";
 import { McpPage } from "@/features/mcp/McpPage";
+import { MonitoringPage } from "@/features/monitoring/MonitoringPage";
 import { PlansPage } from "@/features/plans/PlansPage";
 import { ProvidersPage } from "@/features/providers/ProvidersPage";
 import { SessionsPage } from "@/features/sessions/SessionsPage";
@@ -98,6 +100,8 @@ export function AppShell() {
                 {view === "agents" && <AgentsPage />}
                 {view === "providers" && <ProvidersPage />}
                 {view === "mcp" && <McpPage />}
+                {view === "monitoring" && <MonitoringPage />}
+                {view === "logs" && <LogsPage />}
                 {view === "settings" && <SettingsPage />}
               </main>
             </Panel>

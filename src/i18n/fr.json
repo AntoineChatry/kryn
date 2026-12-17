@@ -28,6 +28,8 @@
     "agents": "Agents",
     "providers": "Fournisseurs",
     "mcp": "Serveurs MCP",
+    "monitoring": "Supervision",
+    "logs": "Journaux",
     "settings": "Paramètres"
   },
   "plans": {
@@ -143,7 +145,8 @@
     "sessionCreated": "Session créée ({{model}})",
     "sessionDeleted": "Session supprimée : {{title}}",
     "gitCommitted": "Commit {{head}} dans {{name}}",
-    "gitMerged": "Travail fusionné dans {{branch}} de {{name}} : {{head}}"
+    "gitMerged": "Travail fusionné dans {{branch}} de {{name}} : {{head}}",
+    "mcpFailed": "Serveur MCP en erreur : {{name}}"
   },
   "git": {
     "place": "Dossier",
@@ -233,6 +236,46 @@
     "openProject": "Ouvrir {{path}}",
     "recentActivity": "Activité récente",
     "noActivity": "Aucune activité enregistrée."
+  },
+  "monitoring": {
+    "computer": "Ordinateur",
+    "cpu": "Processeur",
+    "memory": "Mémoire",
+    "gpu": "Carte graphique",
+    "vram": "Mémoire graphique",
+    "measuring": "mesure en cours…",
+    "unavailable": "non disponible",
+    "unavailableHint": "Windows ne donne pas ce chiffre.",
+    "noGpu": "Aucune carte graphique trouvée.",
+    "usedOf": "{{used}} sur {{total}}",
+    "memoryHint": "Comptée comme dans le Gestionnaire des tâches",
+    "ago": "il y a {{n}} s",
+    "now": "maintenant",
+    "usage": "Utilisation des modèles",
+    "period": "Période",
+    "periods": { "day": "24 heures", "week": "7 jours", "month": "30 jours", "all": "Tout" },
+    "noUse": "Aucune réponse sur cette période.",
+    "requests": "Requêtes",
+    "requestsHint": "Un message peut en demander plusieurs : chaque outil utilisé entraîne une nouvelle requête.",
+    "errors": "Erreurs",
+    "input": "Tokens entrants",
+    "output": "Tokens sortants",
+    "cached": "{{n}} lus dans le cache du fournisseur",
+    "uncounted_one": "{{count}} requête dont le serveur n’a pas donné les chiffres",
+    "uncounted_many": "{{count}} requêtes dont le serveur n’a pas donné les chiffres",
+    "uncounted_other": "{{count}} requêtes dont le serveur n’a pas donné les chiffres",
+    "speed": "Débit",
+    "speedHint": "Moyenne des réponses",
+    "tools": "Appels d’outils",
+    "usageNote": "Compté à partir des sessions que vous avez encore. « — » : le serveur ne donne pas ce chiffre."
+  },
+  "logs": {
+    "all": "Tout",
+    "sources": { "answer": "Réponses", "tool": "Outils", "event": "Activité" },
+    "problems": "Problèmes seulement",
+    "empty": "Rien à afficher.",
+    "more": "Afficher les entrées plus anciennes",
+    "tokens": "{{in}} → {{out}} tokens"
   },
   "projects": {
     "allowedCommands": "Commandes lancées sans demander au niveau Autonome",

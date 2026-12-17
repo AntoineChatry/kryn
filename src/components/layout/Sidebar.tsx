@@ -1,4 +1,5 @@
 import {
+  Activity,
   Blocks,
   Bot,
   FolderGit2,
@@ -8,6 +9,7 @@ import {
   ListTodo,
   MessagesSquare,
   PanelLeftClose,
+  ScrollText,
   Server,
   Settings,
   UsersRound,
@@ -37,6 +39,8 @@ const PRIMARY: NavItem[] = [
   { view: "agents", icon: UsersRound },
   { view: "providers", icon: Server },
   { view: "mcp", icon: Blocks },
+  { view: "monitoring", icon: Activity },
+  { view: "logs", icon: ScrollText },
 ];
 
 /** Runtime state of the enabled providers, from runtime_status. */

@@ -9,6 +9,7 @@ use kryn_core::sessions::{self, CancellationToken};
 use kryn_core::plans;
 use kryn_core::slots::Slots;
 use kryn_core::storage::Storage;
+use kryn_core::system::Monitor;
 use kryn_core::terminal::Terminals;
 use kryn_core::tool_calls::Confirmations;
 use kryn_core::{CoreError, Result};
@@ -54,6 +55,8 @@ pub struct AppState {
     pub mcp_sign_in: Mutex<CancellationToken>,
     /// Terminals of the user.
     pub terminals: Arc<Terminals>,
+    /// Load of the computer, measured while the Monitoring screen is open.
+    pub monitor: Arc<Mutex<Monitor>>,
     /// Held while tasks of plans start or stop.
     pub plans: tauri::async_runtime::Mutex<()>,
 }
@@ -78,6 +81,7 @@ impl AppState {
             mcp_changes: tauri::async_runtime::Mutex::new(()),
             mcp_sign_in: Mutex::default(),
             terminals: Arc::default(),
+            monitor: Arc::default(),
             plans: tauri::async_runtime::Mutex::new(()),
         }
     }

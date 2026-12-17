@@ -45,6 +45,9 @@ void i18next.init({
 export const formatNumber = (n: number, maximumFractionDigits = 0) =>
   n.toLocaleString(i18next.language, { maximumFractionDigits });
 
+/** "12%", or "12 %" in French. */
+export const formatPercent = (n: number) => (n / 100).toLocaleString(i18next.language, { style: "percent" });
+
 // Dates are only figures: they keep the format of the system.
 export const formatTime = (iso: string) =>
   new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });

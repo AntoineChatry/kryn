@@ -261,5 +261,14 @@ mod tests {
 
         let e = go("no-such-program-for-kryn", &CancellationToken::new()).unwrap_err().to_string();
         assert!(e.contains("not found"), "{e}");
+
+        // A full path, outside the folder: chosen by the user, so accepted (not for the agent).
+        let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        for program in [format!(r"{system}\System32\where.exe"), format!(r"{system}\System32\where"), format!(r#""{system}\System32\where.exe""#)] {
+            let r = go(&format!("{program} where"), &CancellationToken::new()).unwrap();
+            assert!(r.passed, "{program}: {r:?}");
+        }
+        let e = go(&format!(r"{system}\System32\no-such-program.exe"), &CancellationToken::new()).unwrap_err().to_string();
+        assert!(e.contains("not found"), "{e}");
     }
 }

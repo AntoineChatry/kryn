@@ -148,6 +148,12 @@ fn is_critical(argv: &[String]) -> bool {
 
 impl RunCommand {
     pub fn prepare(a: Args, root: &Path) -> Result<Self> {
+        Self::build(a, root, false)
+    }
+
+    /// `anywhere`: a full path may name a program outside the project. Only for a
+    /// program the user wrote, never for one the model asks for.
+    fn build(a: Args, root: &Path, anywhere: bool) -> Result<Self> {
         if a.program.trim().is_empty() {
             return Err(bad("The program is empty.".into()));
         }
@@ -165,7 +171,13 @@ impl RunCommand {
         if !cwd.abs.is_dir() {
             return Err(bad(format!("“{}” is not a folder.", cwd.display())));
         }
-        let program = find_program(root, &a.program)?;
+        let program = if anywhere && Path::new(&a.program).is_absolute() {
+            candidates(Path::new(&a.program))
+                .find(|p| std::fs::symlink_metadata(p).is_ok_and(|m| !m.is_dir()))
+                .ok_or_else(|| bad(format!("Program “{}” not found.", a.program)))?
+        } else {
+            find_program(root, &a.program)?
+        };
         let mut argv = vec![a.program];
         argv.extend(a.args);
         Ok(Self { program, argv, cwd, timeout: Duration::from_secs(timeout) })
@@ -188,9 +200,10 @@ impl RunCommand {
         json!({ "program": self.program.to_string_lossy(), "args": &self.argv[1..], "cwd": self.cwd.display(), "timeout": self.timeout.as_secs() }).to_string()
     }
 
-    /// The program and its arguments, run at the root of `root`.
+    /// The program chosen by the user and its arguments, run at the root of `root`. The
+    /// program may also be given by its full path, anywhere on the computer.
     pub fn at(root: &Path, program: String, args: Vec<String>, timeout_s: u64) -> Result<Self> {
-        Self::prepare(Args { program, args, cwd: None, timeout_s: Some(timeout_s) }, root)
+        Self::build(Args { program, args, cwd: None, timeout_s: Some(timeout_s) }, root, true)
     }
 
     pub fn run(&self, stop: &CancellationToken, live: &dyn Fn(String)) -> Result<process::Outcome> {

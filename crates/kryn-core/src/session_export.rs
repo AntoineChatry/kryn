@@ -104,6 +104,11 @@ fn message_md(m: &Message, attachments: &[sessions::Attachment]) -> String {
         format!("## Assistant{who} · {}\n\n", short_time(&m.created_at))
     };
     for a in attachments {
+        // Named, not copied: the export stays a text of a reasonable size.
+        if a.mime.is_some() {
+            out += &format!("*Attached image: {} ({} bytes, `{}`)*\n\n", html_escape(&a.name), a.size, a.path.replace('`', "'"));
+            continue;
+        }
         let f = fence(&a.content);
         out += &format!(
             "<details><summary>Attached file: {} ({} bytes, <code>{}</code>)</summary>\n\n{f}\n{}\n{f}\n\n</details>\n\n",
@@ -225,6 +230,7 @@ mod tests {
             path: "F:/x/a.md".into(),
             size: 20,
             content: "````\ncode\n````\n".into(),
+            ..Default::default()
         }])
         .unwrap();
         c.execute(

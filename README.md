@@ -36,7 +36,7 @@ Kryn works with models that run on your computer: Ollama, LM Studio, or any Open
 ### Chat and models
 
 - Chat sessions per project, with streaming answers, a Stop button and history.
-- Markdown answers, attached text files, and export to Markdown or JSON.
+- Markdown answers, attached text files and images, and export to Markdown or JSON.
 - Project instructions in `.kryn/INSTRUCTIONS.md`, given to the agent.
 - A gauge next to your message shows how full the context of the model is. Near the limit, old tool results are left out to make room.
 - Generation settings per model, a default model, and a model for each type of task (planning, code, review...).

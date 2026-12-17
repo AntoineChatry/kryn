@@ -264,7 +264,7 @@ pub async fn sessions_send(
 /// Also used for the tasks of a plan. Returns once the answer has started.
 pub async fn send(app: &AppHandle, id: i64, text: String, attachments: Vec<String>) -> Result<()> {
     let state = app.state::<AppState>();
-    let (project, ep, params, atts, provider) = with_storage(&state, move |s| {
+    let (project, ep, params, atts, provider, model) = with_storage(&state, move |s| {
         let session = sessions::get(&s.data, id)?;
         let project = projects::get(&s.data, session.project_id)?;
         let cfg = providers::get(&s.config, session.provider_id).map_err(|_| {
@@ -282,9 +282,20 @@ pub async fn send(app: &AppHandle, id: i64, text: String, attachments: Vec<Strin
             .map(|p| sessions::read_attachment(&PathBuf::from(p)))
             .collect::<Result<Vec<_>>>()?;
         let params = model_params::get(&s.config, session.provider_id, &session.model)?;
-        Ok((project, Endpoint::new(&cfg, key), params, atts, cfg))
+        Ok((project, Endpoint::new(&cfg, key), params, atts, cfg, session.model))
     })
     .await?;
+    let images = atts.iter().filter(|a| a.mime.is_some()).count();
+    if images > sessions::MAX_IMAGES {
+        return Err(CoreError::InvalidInput(format!("Too many images (maximum {} in a message).", sessions::MAX_IMAGES)));
+    }
+    // Said rather than left out: the user would think the model saw them.
+    if images > 0 && kryn_core::llm::sees_images(&state.http, &ep, &model).await == Some(false) {
+        return Err(CoreError::InvalidInput(format!(
+            "The model “{}” does not read images: choose one that does (see Providers), or remove the images.",
+            model
+        )));
+    }
 
     // A turn that just ended (its last step is under way) leaves the place in a moment.
     for _ in 0..30 {
@@ -342,7 +353,7 @@ pub struct PickedAttachments {
     errors: Vec<String>,
 }
 
-/// Native file picker for text attachments. Files are checked now and read again
+/// Native file picker for attachments (texts, images). Files are checked now and read again
 /// when the message is sent.
 #[tauri::command]
 pub async fn sessions_pick_attachments(
@@ -364,7 +375,7 @@ pub async fn sessions_pick_attachments(
     for fp in picked.unwrap_or_default() {
         match fp.into_path() {
             Ok(p) => match sessions::read_attachment(&p) {
-                Ok(a) => out.files.push(AttachmentMeta { name: a.name, path: a.path, size: a.size }),
+                Ok(a) => out.files.push(AttachmentMeta { name: a.name, path: a.path, size: a.size, mime: a.mime }),
                 Err(e) => out.errors.push(e.to_string()),
             },
             Err(e) => out.errors.push(format!("Unsupported path: {e}")),

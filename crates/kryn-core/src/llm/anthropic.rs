@@ -72,11 +72,19 @@ fn messages(list: &[ChatMessage]) -> Vec<Value> {
         let is_result = matches!(m, ChatMessage::Tool { .. });
         match m {
             ChatMessage::System(_) => {}
-            ChatMessage::User(c) => match out.last_mut().and_then(|m| m["content"].as_array_mut()) {
-                // A message written while tools ran: after their results, in the same turn.
-                Some(results) if after_result => results.push(json!({ "type": "text", "text": c })),
-                _ => out.push(json!({ "role": "user", "content": c })),
-            },
+            ChatMessage::User(c) => {
+                // Images first, as Anthropic advises.
+                let images = c.images.iter().map(|i| {
+                    json!({ "type": "image", "source": { "type": "base64", "media_type": i.mime, "data": i.base64() } })
+                });
+                let text = (!c.text.is_empty()).then(|| json!({ "type": "text", "text": c.text }));
+                match out.last_mut().and_then(|m| m["content"].as_array_mut()) {
+                    // A message written while tools ran: after their results, in the same turn.
+                    Some(results) if after_result => results.extend(images.chain(text)),
+                    _ if c.images.is_empty() => out.push(json!({ "role": "user", "content": c.text })),
+                    _ => out.push(json!({ "role": "user", "content": images.chain(text).collect::<Vec<_>>() })),
+                }
+            }
             ChatMessage::Assistant { content, tool_calls, reasoning_details, .. } => {
                 let names = reasoning_details.iter().filter(|b| b["type"] == "tool_use").map(|b| &b["name"]);
                 let blocks = if !reasoning_details.is_empty() && same_calls(names, tool_calls) {

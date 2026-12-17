@@ -2,7 +2,7 @@
   "dialogs": {
     "addProject": "Adicionar um projeto",
     "exportSession": "Exportar a sessão",
-    "attachFiles": "Anexar arquivos de texto"
+    "attachFiles": "Anexar arquivos de texto ou imagens"
   },
   "app": { "startupError": "Erro ao iniciar: {{error}}" },
   "common": {
@@ -709,7 +709,7 @@
     "cut": "cortada: limite de tokens atingido",
     "placeholder": "Mensagem… (Enter para enviar, Shift+Enter para uma nova linha)",
     "attach": "Anexar",
-    "attachHint": "Anexar arquivos de texto (no máximo 256 KB cada)",
+    "attachHint": "Anexar arquivos de texto (no máximo 256 KB cada) ou imagens PNG, JPEG, GIF, WebP (no máximo 5 MB, 5 por mensagem)",
     "agent": "{{name}}",
     "agentNoTools": "{{name}} (sem ferramentas)",
     "agentToolsHint": "Ferramentas deste agente: {{tools}}. Você é consultado antes da leitura de um arquivo com segredos (.env, chaves…).",

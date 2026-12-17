@@ -25,6 +25,8 @@ const MIN_CHARS: usize = 1000;
 /// counts for more, what is removed for less.
 const ADDED_CHARS: usize = 3;
 const REMOVED_CHARS: usize = 4;
+/// An image, counted as text: about 1,500 tokens (Anthropic: 64 to 4,784, depending on its size).
+const IMAGE_CHARS: usize = 1500 * ADDED_CHARS;
 
 /// Tokens of the next request, from what the server counted for the last answer of this
 /// model. `None` if it never counted.
@@ -40,7 +42,10 @@ fn next_request(history: &[Stored], model: &str, destination: &str) -> Option<u6
         + calls(last)
         + history[at + 1..]
             .iter()
-            .map(|s| s.msg.content.len() + s.attachments.iter().map(|a| a.content.len()).sum::<usize>() + calls(s))
+            .map(|s| {
+                let attached: usize = s.attachments.iter().map(|a| if a.mime.is_some() { IMAGE_CHARS } else { a.content.len() }).sum();
+                s.msg.content.len() + attached + calls(s)
+            })
             .sum::<usize>();
     // Removed since, for a request that failed.
     let removed: usize = history[..at]

@@ -83,10 +83,14 @@ fn contents(list: &[ChatMessage]) -> Vec<Value> {
             ChatMessage::System(_) => {}
             // Turns must alternate: a message after results (written while tools ran), or
             // after another (whose answer failed), goes in the same turn, after them.
-            ChatMessage::User(c) => match out.last_mut().filter(|m| m["role"] == "user").and_then(|m| m["parts"].as_array_mut()) {
-                Some(parts) => parts.push(json!({ "text": c })),
-                None => out.push(json!({ "role": "user", "parts": [{ "text": c }] })),
-            },
+            ChatMessage::User(c) => {
+                let images = c.images.iter().map(|i| json!({ "inlineData": { "mimeType": i.mime, "data": i.base64() } }));
+                let parts: Vec<Value> = images.chain((!c.text.is_empty()).then(|| json!({ "text": c.text }))).collect();
+                match out.last_mut().filter(|m| m["role"] == "user").and_then(|m| m["parts"].as_array_mut()) {
+                    Some(before) => before.extend(parts),
+                    None => out.push(json!({ "role": "user", "parts": parts })),
+                }
+            }
             ChatMessage::Assistant { content, tool_calls, reasoning_details, .. } => {
                 let calls = || reasoning_details.iter().filter_map(|p| p.get("functionCall"));
                 let parts = if !reasoning_details.is_empty() && same_calls(calls().map(|c| &c["name"]), tool_calls) {

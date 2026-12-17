@@ -131,6 +131,12 @@ pub async fn list_models(client: &reqwest::Client, ep: &Endpoint) -> Result<Vec<
     Ok(out)
 }
 
+pub async fn sees_images(client: &reqwest::Client, ep: &Endpoint, model: &str) -> Option<bool> {
+    let show: Show =
+        post_json(client, &url(ep, "/api/show"), ep, &json!({ "model": model })).await.ok()?;
+    Some(show.capabilities?.iter().any(|c| c == "vision"))
+}
+
 pub async fn supports_tools(client: &reqwest::Client, ep: &Endpoint, model: &str) -> Option<bool> {
     let show: Show =
         post_json(client, &url(ep, "/api/show"), ep, &json!({ "model": model })).await.ok()?;

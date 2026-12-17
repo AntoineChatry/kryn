@@ -57,7 +57,12 @@ fn input(list: &[ChatMessage]) -> Vec<Value> {
     for m in list {
         match m {
             ChatMessage::System(_) => {}
-            ChatMessage::User(c) => out.push(json!({ "role": "user", "content": c })),
+            ChatMessage::User(c) if c.images.is_empty() => out.push(json!({ "role": "user", "content": c.text })),
+            ChatMessage::User(c) => {
+                let images = c.images.iter().map(|i| json!({ "type": "input_image", "image_url": i.data_url() }));
+                let text = (!c.text.is_empty()).then(|| json!({ "type": "input_text", "text": c.text }));
+                out.push(json!({ "role": "user", "content": images.chain(text).collect::<Vec<_>>() }));
+            }
             ChatMessage::Assistant { content, tool_calls, reasoning_details, .. } => {
                 let names = reasoning_details.iter().filter(|i| i["type"] == "function_call").map(|i| &i["name"]);
                 if !reasoning_details.is_empty() && same_calls(names, tool_calls) {

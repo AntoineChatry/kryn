@@ -197,6 +197,14 @@ pub async fn list_models(client: &reqwest::Client, ep: &Endpoint) -> Result<Vec<
     }
 }
 
+/// Whether the server declares that the model reads images. `None`: it does not say.
+pub async fn sees_images(client: &reqwest::Client, ep: &Endpoint, model: &str) -> Option<bool> {
+    match ep.kind {
+        ProviderKind::Ollama => ollama::sees_images(client, ep, model).await,
+        _ => list_models(client, ep).await.ok()?.into_iter().find(|m| m.id == model)?.supports_vision,
+    }
+}
+
 /// Whether the server declares that the model can call tools. `None`: it does not say.
 pub async fn supports_tools(client: &reqwest::Client, ep: &Endpoint, model: &str) -> Result<Option<bool>> {
     match ep.kind {

@@ -16,6 +16,9 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
 use rusqlite::{OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -23,7 +26,7 @@ pub use tokio_util::sync::CancellationToken;
 
 use crate::error::{CoreError, Result};
 use crate::history;
-use crate::llm::chat::{chat_stream, ChatMessage, ChatRequest, Delta, Finish, ToolCall};
+use crate::llm::chat::{chat_stream, ChatMessage, ChatRequest, Delta, Finish, Image, ToolCall, UserContent};
 use crate::llm::{self, Endpoint, HttpClient};
 use crate::model_params::ModelParams;
 use crate::git::worktree::{self, Worktree, WorktreeState};
@@ -44,6 +47,9 @@ pub const DELTA_BATCH: Duration = Duration::from_millis(30);
 pub const PARTIAL_SAVE: Duration = Duration::from_secs(2);
 /// Largest text attachment accepted, per file.
 pub const MAX_ATTACHMENT_BYTES: u64 = 256 * 1024;
+/// The limit of Anthropic once in base64 is 10 MB; that of Bedrock, 5 MB.
+pub const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
+pub const MAX_IMAGES: usize = 5;
 /// Largest project instructions file read.
 pub const MAX_INSTRUCTIONS_BYTES: u64 = 64 * 1024;
 /// Requests to the model in one turn at most: stops a model that calls tools forever.
@@ -82,14 +88,21 @@ impl Session {
     }
 }
 
-/// A text file attached to a user message. The content is stored with the message so
-/// the conversation can be replayed even if the file changes or disappears.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// A file attached to a user message: a text, or an image. The content is stored with
+/// the message so the conversation can be replayed even if the file changes or disappears.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Attachment {
     pub name: String,
     pub path: String,
     pub size: u64,
+    /// Of a text file; empty for an image.
     pub content: String,
+    /// Of an image: its media type. Its bytes are in `data`, stored apart (`message_images`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime: Option<String>,
+    /// Loaded only for the model (`images`, `put_images`): shared, never copied.
+    #[serde(skip)]
+    pub data: Arc<[u8]>,
 }
 
 /// What the UI gets about an attachment (not the content).
@@ -98,6 +111,9 @@ pub struct AttachmentMeta {
     pub name: String,
     pub path: String,
     pub size: u64,
+    /// Of an image.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mime: Option<String>,
 }
 
 /// Figures for an assistant message. Server figures are never estimated; the
@@ -237,7 +253,7 @@ fn stored_from_row(r: &Row<'_>) -> rusqlite::Result<Stored> {
             reasoning: r.get(4)?,
             attachments: attachments
                 .iter()
-                .map(|a| AttachmentMeta { name: a.name.clone(), path: a.path.clone(), size: a.size })
+                .map(|a| AttachmentMeta { name: a.name.clone(), path: a.path.clone(), size: a.size, mime: a.mime.clone() })
                 .collect(),
             status: r.get(6)?,
             error: r.get(7)?,
@@ -434,6 +450,45 @@ pub fn delete(db: &Db, id: i64, lose_changes: bool) -> Result<()> {
     Ok(())
 }
 
+/// (address, model) whose server refused a request with images, then accepted it without
+/// them, since Kryn started: their images are told as text from then on.
+static REFUSE_IMAGES: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+fn refuses_images(ep: &Endpoint, model: &str) -> bool {
+    REFUSE_IMAGES.lock().is_ok_and(|l| l.iter().any(|(u, m)| *u == ep.base_url && m == model))
+}
+
+/// An error of the server that may come from the images of the request: it refused the
+/// request itself (not the key, the address or the network).
+fn refused_request(error: &str) -> bool {
+    [" answered HTTP 400", " answered HTTP 413", " answered HTTP 415", " answered HTTP 422"].iter().any(|c| error.contains(c))
+}
+
+/// Bytes of the images of the visible messages, by (message, place in its attachments).
+type Images = HashMap<(i64, usize), Arc<[u8]>>;
+
+/// Read once per turn: `stored` leaves them out, the interface and the export do not need them.
+fn images(db: &Db, session_id: i64) -> Result<Images> {
+    let conn = db.conn()?;
+    let mut st = conn.prepare(
+        "SELECT i.message_id, i.position, i.data FROM message_images i JOIN messages m ON m.id = i.message_id
+         WHERE m.session_id = ?1 AND m.left_at IS NULL",
+    )?;
+    let rows = st.query_map([session_id], |r| {
+        Ok(((r.get(0)?, r.get::<_, i64>(1)? as usize), Arc::from(r.get::<_, Vec<u8>>(2)?)))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Images>>()?)
+}
+
+fn put_images(history: &mut [Stored], images: &Images) {
+    for s in history {
+        let id = s.msg.id;
+        for (n, a) in s.attachments.iter_mut().enumerate().filter(|(_, a)| a.mime.is_some()) {
+            a.data = images.get(&(id, n)).cloned().unwrap_or_default();
+        }
+    }
+}
+
 pub fn messages(db: &Db, session_id: i64) -> Result<Vec<Message>> {
     Ok(stored(db, session_id)?.into_iter().map(|s| s.msg).collect())
 }
@@ -533,6 +588,11 @@ pub fn restart_from(db: &Db, session_id: i64, message_id: i64) -> Result<Message
     if hidden == 0 {
         return Err(CoreError::InvalidInput("Wait for the end of the answer, or stop it, before starting again.".into()));
     }
+    // The messages stay for the journal, not the bytes of their images (data.db does not shrink).
+    conn.execute(
+        "DELETE FROM message_images WHERE message_id IN (SELECT id FROM messages WHERE session_id = ?1 AND left_at IS NOT NULL)",
+        [session_id],
+    )?;
     conn.execute("UPDATE sessions SET status = 'idle' WHERE id = ?1 AND status != 'running'", [session_id])?;
     drop(conn);
     events::append(db, None, "session.restarted", &json!({ "id": session_id, "messages": hidden }))?;
@@ -633,12 +693,51 @@ pub fn recover_interrupted(db: &Db) -> Result<usize> {
     Ok(conn.execute("UPDATE sessions SET status = 'interrupted' WHERE status = 'running'", [])?)
 }
 
-/// Reads a text file to attach. Refuses large, binary or non-UTF-8 files.
+/// Media type of an image the models read, from its first bytes.
+pub fn image_type(bytes: &[u8]) -> Option<&'static str> {
+    match bytes {
+        [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
+        [0xFF, 0xD8, 0xFF, ..] => Some("image/jpeg"),
+        [b'G', b'I', b'F', b'8', ..] => Some("image/gif"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
+        _ => None,
+    }
+}
+
+const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
+
+/// Reads a file to attach: a text file (refuses large, binary or non-UTF-8 files), or an
+/// image (PNG, JPEG, GIF or WebP).
 pub fn read_attachment(path: &Path) -> Result<Attachment> {
     let meta = std::fs::metadata(path)
         .map_err(|e| CoreError::InvalidInput(format!("Unreadable file: {} ({e})", path.display())))?;
     if !meta.is_file() {
         return Err(CoreError::InvalidInput(format!("Not a file: {}", path.display())));
+    }
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let extension = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if IMAGE_EXTENSIONS.contains(&extension.as_str()) {
+        if meta.len() > MAX_IMAGE_BYTES {
+            return Err(CoreError::InvalidInput(format!(
+                "{} is too large ({} KB, maximum {} KB for an image).",
+                path.display(),
+                // Rounded up: just over the limit must not read as equal to it.
+                meta.len().div_ceil(1024),
+                MAX_IMAGE_BYTES / 1024
+            )));
+        }
+        let data = std::fs::read(path)?;
+        let mime = image_type(&data).ok_or_else(|| {
+            CoreError::InvalidInput(format!("{} is not a PNG, JPEG, GIF or WebP image.", path.display()))
+        })?;
+        return Ok(Attachment {
+            name,
+            path: path.display().to_string(),
+            size: meta.len(),
+            mime: Some(mime.into()),
+            data: data.into(),
+            ..Default::default()
+        });
     }
     if meta.len() > MAX_ATTACHMENT_BYTES {
         return Err(CoreError::InvalidInput(format!(
@@ -654,16 +753,11 @@ pub fn read_attachment(path: &Path) -> Result<Attachment> {
         .filter(|s| !s.contains('\0'))
         .ok_or_else(|| {
             CoreError::InvalidInput(format!(
-                "{} is not a UTF-8 text file: only text files can be attached.",
+                "{} is not a UTF-8 text file: only text files and images can be attached.",
                 path.display()
             ))
         })?;
-    Ok(Attachment {
-        name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-        path: path.display().to_string(),
-        size: meta.len(),
-        content,
-    })
+    Ok(Attachment { name, path: path.display().to_string(), size: meta.len(), content, ..Default::default() })
 }
 
 /// `.kryn/INSTRUCTIONS.md` of a project, as given to the model.
@@ -787,10 +881,18 @@ fn system_prompt(
     s
 }
 
-/// User message as sent to the model: attached files first, as delimited data.
+/// User message as sent to the model: attached files first, as delimited data (images
+/// go apart).
 fn user_content(text: &str, attachments: &[Attachment]) -> String {
     let mut s = String::new();
     for a in attachments {
+        if a.mime.is_some() {
+            // Its bytes are left out when the model does not read images.
+            if a.data.is_empty() {
+                s.push_str(&format!("[Image {} not shown: this model does not read images.]\n\n", a.name));
+            }
+            continue;
+        }
         s.push_str(&format!(
             "<attached_file name=\"{}\" path=\"{}\">\n{}\n</attached_file>\n\n",
             a.name, a.path, a.content
@@ -839,7 +941,11 @@ fn build_context(
                     paths.join(", ")
                 );
             }
-            out.push(ChatMessage::User(content));
+            let images = attachments
+                .iter()
+                .filter_map(|a| Some(Image { mime: a.mime.clone()?, data: a.data.clone() }).filter(|i| !i.data.is_empty()))
+                .collect();
+            out.push(ChatMessage::User(UserContent { text: content, images }));
             continue;
         }
         let failed = msg.status == "error" || msg.status == "streaming";
@@ -891,12 +997,19 @@ fn build_context(
 }
 
 fn add_user_message(db: &Db, session_id: i64, text: &str, attachments: &[Attachment]) -> Result<i64> {
-    Ok(db.conn()?.query_row(
+    let mut conn = db.conn()?;
+    let tx = conn.transaction()?;
+    let id = tx.query_row(
         "INSERT INTO messages (session_id, role, content, attachments, status, finished_at)
          VALUES (?1, 'user', ?2, ?3, 'done', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) RETURNING id",
         (session_id, text, serde_json::to_string(attachments)?),
         |r| r.get(0),
-    )?)
+    )?;
+    for (n, a) in attachments.iter().enumerate().filter(|(_, a)| a.mime.is_some()) {
+        tx.execute("INSERT INTO message_images (message_id, position, data) VALUES (?1, ?2, ?3)", (id, n as i64, &a.data[..]))?;
+    }
+    tx.commit()?;
+    Ok(id)
 }
 
 fn auto_title(text: &str, attachments: &[Attachment]) -> String {
@@ -988,6 +1101,9 @@ async fn turn(
     if text.trim().is_empty() && attachments.is_empty() {
         return Err(CoreError::InvalidInput("Empty message.".into()));
     }
+    if attachments.iter().filter(|a| a.mime.is_some()).count() > MAX_IMAGES {
+        return Err(CoreError::InvalidInput(format!("Too many images (maximum {} in a message).", MAX_IMAGES)));
+    }
     let session = get(db, session_id)?;
     let provider_version = slots.version(session.provider_id);
     let root = folder(db, project.id, Some(session_id))?;
@@ -1066,6 +1182,18 @@ async fn turn(
         emit(SessionEvent::Message { session_id, message: Box::new(message(db, id)?) });
         Ok(())
     };
+    // Images of the conversation (none is added during the turn). For a model that says it
+    // does not read them (chosen afterwards): told as text, which the server would refuse.
+    let images = images(db, session_id)?;
+    let mut blind = !images.is_empty()
+        && (refuses_images(ep, &session.model)
+            || tokio::select! {
+                _ = cancel.cancelled() => false,
+                s = llm::sees_images(client, ep, &session.model) => s == Some(false),
+            });
+    // A server that did not say whether the model reads images may refuse them: asked again
+    // once without them, the refusal staying visible.
+    let mut retried = false;
     // Context of the model, once known, and how many times it was asked.
     let (mut size, mut asked) = (None, 0);
     let mut status = "error";
@@ -1121,6 +1249,9 @@ async fn turn(
                 history = stored(db, session_id)?;
             }
         }
+        if !blind {
+            put_images(&mut history, &images);
+        }
         let req = ChatRequest {
             model: session.model.clone(),
             messages: build_context(project, instr.as_ref(), &session, &history, with_tools.then_some(level), ep, &session.model),
@@ -1130,6 +1261,21 @@ async fn turn(
         let (asst_id, answer_status) = stream_answer(db, client, ep, &session, &req, cancel, emit).await?;
         drop(slot);
         status = answer_status;
+        if answer_status == "error"
+            && !blind
+            && !images.is_empty()
+            && round < MAX_ROUNDS
+            && message(db, asst_id)?.error.as_deref().is_some_and(refused_request)
+        {
+            (blind, retried) = (true, true);
+            continue;
+        }
+        if retried && answer_status != "error" {
+            retried = false;
+            if let Ok(mut l) = REFUSE_IMAGES.lock() {
+                l.push((ep.base_url.clone(), session.model.clone()));
+            }
+        }
         let calls = message(db, asst_id)?.tool_calls;
         // Messages of the user written meanwhile go after the answer and its results.
         let written = |texts: Vec<String>| -> Result<bool> {
@@ -1417,6 +1563,30 @@ mod tests {
     }
 
     #[test]
+    fn images_are_attached_and_checked() {
+        let e = env();
+        let dir = Path::new(&e.project.path);
+        let png = [&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A][..], &[7; 20]].concat();
+        std::fs::write(dir.join("shot.PNG"), &png).unwrap();
+        std::fs::write(dir.join("photo.jpg"), [0xFF, 0xD8, 0xFF, 0xE0, 1]).unwrap();
+        std::fs::write(dir.join("anim.webp"), *b"RIFF\0\0\0\0WEBPVP8 ").unwrap();
+        std::fs::write(dir.join("fake.png"), "not an image").unwrap();
+        std::fs::write(dir.join("big.jpg"), vec![0xFF; MAX_IMAGE_BYTES as usize + 1]).unwrap();
+        let a = read_attachment(&dir.join("shot.PNG")).unwrap();
+        assert_eq!((a.mime.as_deref(), &a.data[..], a.content.as_str()), (Some("image/png"), png.as_slice(), ""));
+        assert_eq!(read_attachment(&dir.join("photo.jpg")).unwrap().mime.as_deref(), Some("image/jpeg"));
+        assert_eq!(read_attachment(&dir.join("anim.webp")).unwrap().mime.as_deref(), Some("image/webp"));
+        for bad in ["fake.png", "big.jpg"] {
+            assert_eq!(read_attachment(&dir.join(bad)).unwrap_err().code(), "invalid_input", "{bad}");
+        }
+        // The bytes are not in the JSON of the message, only the type.
+        let json = serde_json::to_string(&a).unwrap();
+        assert!(json.contains("\"mime\":\"image/png\"") && !json.contains("data"), "{json}");
+        let text = read_attachment(&dir.join("fake.png").with_extension("txt"));
+        assert!(text.is_err());
+    }
+
+    #[test]
     fn attachments_accept_text_only() {
         let e = env();
         let dir = Path::new(&e.project.path);
@@ -1458,7 +1628,7 @@ mod tests {
             attachments: att,
             reasoning: None,
         };
-        let att = Attachment { name: "a.rs".into(), path: "C:\\p\\a.rs".into(), size: 3, content: "abc".into() };
+        let att = Attachment { name: "a.rs".into(), path: "C:\\p\\a.rs".into(), size: 3, content: "abc".into(), ..Default::default() };
         let history = vec![
             mk("user", "q1", "done", vec![att]),
             mk("assistant", "", "error", vec![]),
@@ -1578,6 +1748,105 @@ mod tests {
             })
             .collect();
         assert_eq!(statuses, ["running", "idle"]);
+    }
+
+    /// Stored apart, given again at each turn; told as text to a model that does not read them.
+    #[tokio::test]
+    async fn images_reach_the_model_that_reads_them() {
+        let e = env();
+        let db = &e.st.data;
+        let img = Attachment {
+            name: "a.png".into(),
+            path: "C:\\x\\a.png".into(),
+            size: 3,
+            mime: Some("image/png".into()),
+            data: vec![1, 2, 3].into(),
+            ..Default::default()
+        };
+        let (server, seen) = tool_server(json!(["completion", "vision"]), vec![STREAM.into()]).await;
+        let s = create(db, e.project.id, 1, "Ollama", "m", None).unwrap();
+        let (project, server, id) = (&e.project, &server, s.id);
+        let go = |text: &'static str, attachments: Vec<Attachment>| async move {
+            run_turn(db, &http_client(), &ollama_ep(server), &ModelParams::default(), project, id, text, attachments, &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
+                .await
+        };
+        go("look", vec![img.clone()]).await.unwrap();
+        go("again", vec![]).await.unwrap();
+        let first_user = |n: usize| seen.lock().unwrap()[n]["messages"][1].clone();
+        assert_eq!(first_user(0), json!({"role": "user", "content": "look", "images": ["AQID"]}));
+        assert_eq!(first_user(1), first_user(0));
+        let msgs = messages(db, s.id).unwrap();
+        assert_eq!(serde_json::to_value(&msgs[0].attachments).unwrap(), json!([{"name": "a.png", "path": "C:\\x\\a.png", "size": 3, "mime": "image/png"}]));
+
+        // The model changed for one that does not read images.
+        let seen = mount_tools(server, json!(["completion"]), vec![STREAM.into()]).await;
+        go("and now", vec![]).await.unwrap();
+        let sent = seen.lock().unwrap()[0]["messages"][1].clone();
+        assert_eq!(sent, json!({"role": "user", "content": "[Image a.png not shown: this model does not read images.]\n\nlook"}));
+
+        let many = vec![img.clone(); MAX_IMAGES + 1];
+        assert!(go("too many", many).await.unwrap_err().to_string().contains("Too many images"));
+        let count = || -> i64 { db.conn().unwrap().query_row("SELECT count(*) FROM message_images", [], |r| r.get(0)).unwrap() };
+        go("other", vec![img]).await.unwrap();
+        assert_eq!(count(), 2);
+        // Starting again before a message: its images go, those before it stay.
+        let other = messages(db, s.id).unwrap().into_iter().rfind(|m| m.content == "other").unwrap();
+        restart_from(db, s.id, other.id).unwrap();
+        assert_eq!(count(), 1);
+        // Deleted with their message.
+        delete(db, s.id, true).unwrap();
+        assert_eq!(count(), 0);
+    }
+
+    /// A server that does not say whether the model reads images, and refuses them: asked
+    /// again at once with a note instead, then the note directly at the next turns.
+    #[tokio::test]
+    async fn refused_images_are_told_as_text() {
+        let e = env();
+        let db = &e.st.data;
+        let server = MockServer::start().await;
+        Mock::given(method("POST")).and(path("/api/show"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .mount(&server).await;
+        let seen = Seen::default();
+        let seen2 = seen.clone();
+        Mock::given(method("POST")).and(path("/api/chat"))
+            .respond_with(move |r: &Request| {
+                let body: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+                let with_images = body["messages"].as_array().unwrap().iter().any(|m| m.get("images").is_some());
+                seen2.lock().unwrap().push(body);
+                if with_images {
+                    ResponseTemplate::new(400).set_body_json(json!({"error": "this model does not support images"}))
+                } else {
+                    ResponseTemplate::new(200).set_body_raw(STREAM, "application/x-ndjson")
+                }
+            })
+            .mount(&server).await;
+        let img = Attachment { name: "a.png".into(), mime: Some("image/png".into()), data: vec![1].into(), ..Default::default() };
+        // Its own name: the memory of refusals is shared by the process, wiremock reuses servers.
+        let s = create(db, e.project.id, 1, "Ollama", "refuses-images", None).unwrap();
+        let (project, server, id) = (&e.project, &server, s.id);
+        let go = |text: &'static str, attachments: Vec<Attachment>| async move {
+            run_turn(db, &http_client(), &ollama_ep(server), &ModelParams::default(), project, id, text, attachments, &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
+                .await
+        };
+        go("look", vec![img]).await.unwrap();
+        let note = json!({"role": "user", "content": "[Image a.png not shown: this model does not read images.]\n\nlook"});
+        {
+            let seen = seen.lock().unwrap();
+            assert_eq!(seen.len(), 2);
+            assert_eq!(seen[1]["messages"][1], note);
+        }
+        // The refusal stays visible, followed by the answer.
+        let msgs = messages(db, s.id).unwrap();
+        assert_eq!(msgs.iter().map(|m| m.status.as_str()).collect::<Vec<_>>(), ["done", "error", "done"]);
+        assert!(msgs[1].error.as_deref().unwrap().contains("HTTP 400"));
+        assert_eq!(get(db, s.id).unwrap().status, "idle");
+        // Next turn: no refused request first.
+        go("again", vec![]).await.unwrap();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 3);
+        assert_eq!(seen[2]["messages"][1], note);
     }
 
     /// Messages written while the agent works: after the current step, without stopping it.
@@ -1750,7 +2019,7 @@ mod tests {
         assert_eq!(auto_title("\n  Fix the parser  \nmore", &[]), "Fix the parser");
         let long = "é".repeat(80);
         assert_eq!(auto_title(&long, &[]).chars().count(), 60);
-        let a = Attachment { name: "x.md".into(), path: String::new(), size: 0, content: String::new() };
+        let a = Attachment { name: "x.md".into(), ..Default::default() };
         assert_eq!(auto_title("", &[a]), "x.md");
     }
 

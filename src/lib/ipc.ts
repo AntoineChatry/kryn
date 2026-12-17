@@ -410,6 +410,8 @@ export interface AttachmentMeta {
   name: string;
   path: string;
   size: number;
+  /** Of an image: its media type. */
+  mime?: string;
 }
 
 /** Generation parameters of a model. Absent field = not sent, the server's default applies. */

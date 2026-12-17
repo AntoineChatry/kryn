@@ -2,7 +2,7 @@
   "dialogs": {
     "addProject": "Add a project",
     "exportSession": "Export the session",
-    "attachFiles": "Attach text files"
+    "attachFiles": "Attach text files or images"
   },
   "app": { "startupError": "Startup error: {{error}}" },
   "common": {
@@ -708,7 +708,7 @@
     "cut": "cut: token limit reached",
     "placeholder": "Message… (Enter to send, Shift+Enter for a new line)",
     "attach": "Attach",
-    "attachHint": "Attach text files (256 KB each at most)",
+    "attachHint": "Attach text files (256 KB each at most) or PNG, JPEG, GIF, WebP images (5 MB at most, 5 per message)",
     "agent": "{{name}}",
     "agentNoTools": "{{name}} (no tools)",
     "agentToolsHint": "Tools of this agent: {{tools}}. You are asked before a file with secrets is read (.env, keys…).",

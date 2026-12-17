@@ -35,6 +35,8 @@ rmcp = { version = "3.15", default-features = false, features = [
 async-trait = "0.1"
 # Encryption of the vault of secrets.
 chacha20poly1305 = "0.11"
+# Images given to the models (attachments): base64 in the requests.
+base64 = "0.22"
 # Monitoring: processor and memory of the computer.
 sysinfo = { version = "0.38", default-features = false, features = ["system"] }
 

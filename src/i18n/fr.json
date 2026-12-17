@@ -2,7 +2,7 @@
   "dialogs": {
     "addProject": "Ajouter un projet",
     "exportSession": "Exporter la session",
-    "attachFiles": "Joindre des fichiers texte"
+    "attachFiles": "Joindre des fichiers texte ou des images"
   },
   "app": { "startupError": "Erreur de démarrage : {{error}}" },
   "common": {
@@ -709,7 +709,7 @@
     "cut": "coupé : limite de tokens atteinte",
     "placeholder": "Message… (Entrée pour envoyer, Maj+Entrée pour aller à la ligne)",
     "attach": "Joindre",
-    "attachHint": "Joindre des fichiers texte (256 Ko max chacun)",
+    "attachHint": "Joindre des fichiers texte (256 Ko max chacun) ou des images PNG, JPEG, GIF, WebP (5 Mo max, 5 par message)",
     "agent": "{{name}}",
     "agentNoTools": "{{name}} (sans outils)",
     "agentToolsHint": "Outils de cet agent : {{tools}}. Vous êtes consulté avant la lecture d'un fichier contenant des secrets (.env, clés…).",

@@ -1,4 +1,4 @@
-import { Brain, Download, FileText, Maximize2, Paperclip, Pencil, Send, Square, SquareTerminal, X } from "lucide-react";
+import { Brain, Download, FileText, Image as ImageIcon, Maximize2, Paperclip, Pencil, Send, Square, SquareTerminal, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
@@ -71,7 +71,7 @@ function AttachmentChips({ items, onRemove }: { items: AttachmentMeta[]; onRemov
           title={a.path}
           className="inline-flex items-center gap-1 rounded-md border border-border bg-accent/50 px-1.5 py-0.5 text-[11px]"
         >
-          <FileText className="size-3.5 text-muted-foreground" />
+          {a.mime ? <ImageIcon className="size-3.5 text-muted-foreground" /> : <FileText className="size-3.5 text-muted-foreground" />}
           {a.name}
           <span className="text-muted-foreground">{formatBytes(a.size)}</span>
           {onRemove && (

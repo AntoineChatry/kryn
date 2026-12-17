@@ -30,10 +30,48 @@ pub struct ToolCall {
     pub arguments: Value,
 }
 
+/// An image given to the model, as its file holds it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Image {
+    /// `image/png`, `image/jpeg`, `image/gif` or `image/webp`.
+    pub mime: String,
+    pub data: std::sync::Arc<[u8]>,
+}
+
+impl Image {
+    pub fn base64(&self) -> String {
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD.encode(&self.data)
+    }
+
+    pub fn data_url(&self) -> String {
+        format!("data:{};base64,{}", self.mime, self.base64())
+    }
+}
+
+/// A message of the user: its text, and the images attached to it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct UserContent {
+    pub text: String,
+    pub images: Vec<Image>,
+}
+
+impl From<&str> for UserContent {
+    fn from(text: &str) -> Self {
+        Self { text: text.to_owned(), images: vec![] }
+    }
+}
+
+impl From<String> for UserContent {
+    fn from(text: String) -> Self {
+        Self { text, images: vec![] }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum ChatMessage {
     System(String),
-    User(String),
+    User(UserContent),
     Assistant {
         content: String,
         tool_calls: Vec<ToolCall>,
@@ -51,7 +89,18 @@ impl ChatMessage {
     fn to_json(&self, kind: ProviderKind) -> Value {
         match self {
             Self::System(c) => json!({ "role": "system", "content": c }),
-            Self::User(c) => json!({ "role": "user", "content": c }),
+            Self::User(c) if c.images.is_empty() => json!({ "role": "user", "content": c.text }),
+            Self::User(c) => match kind {
+                ProviderKind::Ollama => {
+                    json!({ "role": "user", "content": c.text, "images": c.images.iter().map(Image::base64).collect::<Vec<_>>() })
+                }
+                // Images first, as the providers advise.
+                _ => {
+                    let images = c.images.iter().map(|i| json!({ "type": "image_url", "image_url": { "url": i.data_url() } }));
+                    let text = (!c.text.is_empty()).then(|| json!({ "type": "text", "text": c.text }));
+                    json!({ "role": "user", "content": images.chain(text).collect::<Vec<_>>() })
+                }
+            },
             Self::Assistant { content, tool_calls, reasoning, reasoning_details } => {
                 let mut m = json!({ "role": "assistant", "content": content });
                 if !tool_calls.is_empty() {
@@ -861,6 +910,39 @@ mod tests {
         assert_eq!(a["messages"][1], json!({"role": "tool", "tool_call_id": "1", "content": "r"}));
         // Without tools, the field is not sent at all.
         assert!(body_of(ProviderKind::Ollama, ModelParams::default()).get("tools").is_none());
+    }
+
+    /// As each documentation shows it: base64, images before the text.
+    #[test]
+    fn images_are_sent_as_each_api_wants() {
+        let image = Image { mime: "image/png".into(), data: vec![1, 2, 3].into() };
+        let plain = ChatRequest { messages: vec![ChatMessage::User("hi".into())], ..req() };
+        let req = ChatRequest {
+            messages: vec![ChatMessage::User(UserContent { text: "what?".into(), images: vec![image] })],
+            ..req()
+        };
+        let text = |t: &str, kind: &str| json!({"type": kind, "text": t});
+        assert_eq!(sent(ProviderKind::Ollama, &req)["messages"][0], json!({"role": "user", "content": "what?", "images": ["AQID"]}));
+        assert_eq!(
+            sent(ProviderKind::Openai, &req)["messages"][0],
+            json!({"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64,AQID"}}, text("what?", "text")]})
+        );
+        assert_eq!(
+            sent(ProviderKind::Anthropic, &req)["messages"][0],
+            json!({"role": "user", "content": [
+                {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AQID"}}, text("what?", "text")
+            ]})
+        );
+        assert_eq!(
+            sent(ProviderKind::Responses, &req)["input"][0],
+            json!({"role": "user", "content": [{"type": "input_image", "image_url": "data:image/png;base64,AQID"}, text("what?", "input_text")]})
+        );
+        assert_eq!(
+            sent(ProviderKind::Google, &req)["contents"][0],
+            json!({"role": "user", "parts": [{"inlineData": {"mimeType": "image/png", "data": "AQID"}}, {"text": "what?"}]})
+        );
+        // Without images, as before: the text alone.
+        assert_eq!(sent(ProviderKind::Openai, &plain)["messages"][0], json!({"role": "user", "content": "hi"}));
     }
 
     fn body_of(kind: ProviderKind, params: ModelParams) -> Value {

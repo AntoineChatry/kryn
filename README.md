@@ -66,7 +66,7 @@ Each session has a level:
 
 ### Git and terminals
 
-- A Git screen: changes, history, branches (create, switch), and commit of the files you choose.
+- A Git screen: changes, history, branches (create, switch), commit of the files you choose, and sending to or bringing from the server (never forced).
 - The agent can look at the changes and propose a commit. You always confirm it.
 - Your own PowerShell terminals in tabs, opened in the project folder. The agent has no access to them.
 

@@ -30,6 +30,14 @@ describe("describeEvent", () => {
     );
     expect(describeEvent({ kind: "project.check_set", payload: { id: 1, check: null } })).toBe("Check command of the project removed");
   });
+  it("labels exchanges with the server", () => {
+    expect(describeEvent({ kind: "git.pushed", payload: { name: "app", upstream: "origin/main", commits: 2 } })).toBe(
+      "2 commits of app sent to origin/main",
+    );
+    expect(describeEvent({ kind: "git.pulled", payload: { name: "app", upstream: "origin/main", commits: 1 } })).toBe(
+      "1 commit brought into app from origin/main",
+    );
+  });
   it("falls back to the raw kind", () => {
     expect(describeEvent({ kind: "something.new", payload: {} })).toBe("something.new");
     expect(describeEvent({ kind: "project.opened", payload: null })).toBe("Project opened: ?");

@@ -1,6 +1,6 @@
 use kryn_core::git::merge::{self, Agreed, Preview, Work};
 use kryn_core::git::read::{Branch, Changes, Commit, CommitDetail, DiffQuery, GitDiff, Repo};
-use kryn_core::git::write::{self, Committed};
+use kryn_core::git::write::{self, Committed, Exchanged};
 use kryn_core::sessions;
 use kryn_core::Result;
 use tauri::State;
@@ -47,6 +47,22 @@ pub async fn git_branches(state: State<'_, AppState>, project: i64, session: Opt
 #[tauri::command]
 pub async fn git_commit(state: State<'_, AppState>, project: i64, session: Option<i64>, paths: Vec<String>, message: String) -> Result<Committed> {
     with_storage(&state, move |s| write::commit_project(&s.data, project, session, &paths, &message)).await
+}
+
+/// Only in the folder of the project: the copies of the sessions have no server.
+#[tauri::command]
+pub async fn git_push(state: State<'_, AppState>, project: i64) -> Result<Exchanged> {
+    with_storage(&state, move |s| write::push_project(&s.data, project)).await
+}
+
+#[tauri::command]
+pub async fn git_pull(state: State<'_, AppState>, project: i64) -> Result<Exchanged> {
+    with_storage(&state, move |s| write::pull_project(&s.data, project)).await
+}
+
+#[tauri::command]
+pub async fn git_fetch(state: State<'_, AppState>, project: i64) -> Result<()> {
+    with_storage(&state, move |s| write::fetch_project(&s.data, project)).await
 }
 
 #[tauri::command]

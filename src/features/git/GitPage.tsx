@@ -1,4 +1,4 @@
-import { RefreshCw, X } from "lucide-react";
+import { ArrowDownToLine, ArrowUpFromLine, RefreshCw, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertDialog,
@@ -23,6 +23,7 @@ import {
   type GitCommit,
   type GitCommitDetail,
   type GitPlace,
+  type RepoStatus,
 } from "@/lib/ipc";
 import { visibleText } from "@/lib/tool-calls";
 import { cn } from "@/lib/utils";
@@ -355,6 +356,94 @@ function BranchesTab({ place, epoch, onDone }: { place: GitPlace; epoch: number;
   );
 }
 
+/** Sending and bringing commits, in the folder of the project. */
+function ServerBar({ project, status, onDone }: { project: number; status: RepoStatus; onDone(): void }) {
+  const [busy, setBusy] = useState<"push" | "pull" | "fetch" | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const { branch, upstream, ahead, behind } = status;
+
+  const run = async (what: "push" | "pull" | "fetch") => {
+    setConfirming(false);
+    setBusy(what);
+    setError(null);
+    setDone(null);
+    try {
+      if (what === "fetch") await ipc.gitFetch(project);
+      else {
+        const r = what === "push" ? await ipc.gitPush(project) : await ipc.gitPull(project);
+        const key = r.commits === 0 ? "git.upToDate" : what === "push" ? "git.pushed" : "git.pulled";
+        setDone(t(key, { count: r.commits, upstream: r.upstream }));
+      }
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+    setBusy(null);
+    onDone();
+  };
+
+  return (
+    <div className="flex shrink-0 flex-col gap-1 border-b border-border px-3 py-1.5 text-xs">
+      <div className="flex items-center gap-1.5">
+        <span
+          className="min-w-0 flex-1 truncate text-muted-foreground"
+          title={upstream ? t("git.trackingHint", { upstream, ahead: ahead ?? 0, behind: behind ?? 0 }) : undefined}
+        >
+          {upstream
+            ? t("git.tracking", { upstream, ahead: ahead ?? 0, behind: behind ?? 0 })
+            : branch
+              ? t("git.noUpstream")
+              : t("git.detached")}
+        </span>
+        <button
+          type="button"
+          title={t("git.fetchHint")}
+          disabled={busy !== null || !branch}
+          onClick={() => void run("fetch")}
+          className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
+        >
+          <RefreshCw className={cn("size-3.5", busy === "fetch" && "animate-spin")} />
+        </button>
+        <Button size="xs" variant="outline" disabled={busy !== null || !upstream} title={t("git.pullHint")} onClick={() => void run("pull")}>
+          <ArrowDownToLine className="size-3.5" />
+          {busy === "pull" ? "…" : t("git.pull")}
+        </Button>
+        <Button size="xs" variant="outline" disabled={busy !== null || !branch} title={t("git.pushHint")} onClick={() => setConfirming(true)}>
+          <ArrowUpFromLine className="size-3.5" />
+          {busy === "push" ? "…" : t("git.push")}
+        </Button>
+      </div>
+      {error && (
+        <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-destructive">
+          <pre className="max-h-40 min-w-0 flex-1 overflow-auto font-mono whitespace-pre-wrap select-text">{error}</pre>
+          <button type="button" onClick={() => setError(null)} title={t("common.close")}>
+            <X className="size-3.5" />
+          </button>
+        </div>
+      )}
+      {done && <p className="text-ok">{done}</p>}
+
+      <AlertDialog open={confirming} onOpenChange={setConfirming}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {upstream ? t("git.pushTitle", { branch, upstream }) : t("git.pushFirstTitle", { branch })}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {upstream ? t("git.pushText", { count: ahead ?? 0 }) : t("git.pushFirstText")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void run("push")}>{t("git.push")}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}
+
 function Repository({ place }: { place: GitPlace }) {
   const [tab, setTab] = useState<Tab>("changes");
   /** Incremented to read everything again. */
@@ -367,6 +456,10 @@ function Repository({ place }: { place: GitPlace }) {
   const status = git && !git.loading && "status" in git && git.status.state === "repo" ? git.status : null;
   // Kept while the state is read again.
   const [branch, setBranch] = useState<string | null>();
+  const [lastStatus, setLastStatus] = useState<RepoStatus | null>(null);
+  useEffect(() => {
+    if (status) setLastStatus(status);
+  }, [status]);
   useEffect(() => {
     if (status && session === null) setBranch(status.branch);
   }, [status, session]);
@@ -416,6 +509,7 @@ function Repository({ place }: { place: GitPlace }) {
             <RefreshCw className="size-3.5" />
           </button>
         </div>
+        {session === null && lastStatus && <ServerBar project={project} status={lastStatus} onDone={refresh} />}
         {error ? (
           <Hint>{error}</Hint>
         ) : tab === "changes" ? (

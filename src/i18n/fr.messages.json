@@ -218,5 +218,13 @@
   "A check is already running in this session.": "Une vérification est déjà en cours dans cette session.",
   "Wait for the end of the answer, or stop it, before starting again.": "Attendez la fin de la réponse, ou arrêtez-la, avant de repartir.",
   "This session belongs to a plan: its conversation cannot start again.": "Cette session fait partie d'un plan : sa conversation ne peut pas repartir.",
-  "This message is no longer in the conversation.": "Ce message n'est plus dans la conversation."
+  "This message is no longer in the conversation.": "Ce message n'est plus dans la conversation.",
+  "Git did not finish within {} minutes: the server may not answer, a sign-in may be waiting in another window, or a hook may be too long.": "Git n'a pas terminé en {} minutes : le serveur ne répond peut-être pas, une connexion attend peut-être dans une autre fenêtre, ou un hook est trop long.",
+  "You are on no branch (a commit is checked out): switch to a branch first.": "Vous n'êtes sur aucune branche (un commit est extrait) : passez d'abord sur une branche.",
+  "This repository has no remote server: add one in a terminal (git remote add).": "Ce dépôt n'a pas de serveur distant : ajoutez-en un dans un terminal (git remote add).",
+  "This repository has several remote servers, none called origin: send this branch once in a terminal (git push -u).": "Ce dépôt a plusieurs serveurs distants, aucun nommé origin : envoyez cette branche une première fois dans un terminal (git push -u).",
+  "The branch {} is not on a server yet: send it first.": "La branche {} n'est pas encore sur un serveur : envoyez-la d'abord.",
+  "{} and {} both have new commits ({} here, {} there): Kryn does not merge them yet. Do it in a terminal (git pull).": "{} et {} ont toutes deux de nouveaux commits ({} ici, {} là-bas) : Kryn ne les fusionne pas encore. Faites-le dans un terminal (git pull).",
+  "An agent is working in the folder of the project: wait for the end of its answer, or stop it.": "Un agent travaille dans le dossier du projet : attendez la fin de sa réponse, ou arrêtez-le.",
+  "The server has commits that are not here: bring them first. If this branch also has new commits, merge them in a terminal.": "Le serveur a des commits qui ne sont pas ici : récupérez-les d'abord. Si cette branche a aussi de nouveaux commits, fusionnez-les dans un terminal."
 }

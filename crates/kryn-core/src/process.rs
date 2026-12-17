@@ -47,10 +47,24 @@ pub fn run(
     stop: &CancellationToken,
     live: &dyn Fn(String),
 ) -> io::Result<Outcome> {
+    run_with(program, args, cwd, &[], timeout, stop, live)
+}
+
+/// `run`, with these variables added.
+pub fn run_with(
+    program: &Path,
+    args: &[String],
+    cwd: &Path,
+    env: &[(&str, &str)],
+    timeout: Duration,
+    stop: &CancellationToken,
+    live: &dyn Fn(String),
+) -> io::Result<Outcome> {
     let (reader, writer) = io::pipe()?;
     let mut cmd = Command::new(program);
     cmd.args(args).current_dir(cwd).stdin(Stdio::null()).stdout(writer.try_clone()?).stderr(writer);
     safe_environment(&mut cmd);
+    cmd.envs(env.iter().copied());
     let job = Job::new()?;
     let start = Instant::now();
     let mut child = job.spawn(&mut cmd)?;

@@ -14,7 +14,7 @@ use super::read::{bad, pathspec, read, refusal, Change, ChangeKind, Repo};
 use crate::error::Result;
 use crate::process::{self, End};
 use crate::projects;
-use crate::sessions::folder;
+use crate::sessions::{self, folder};
 use crate::storage::{events, Db};
 
 /// Hooks may run the tests of the project.
@@ -42,6 +42,184 @@ pub(super) fn run(repo: &Repo, args: &[&str]) -> Result<()> {
             TIMEOUT.as_secs() / 60
         ))),
     }
+}
+
+/// As for a commit: a `pre-push` hook may run the tests. A sign-in window of the credential
+/// manager waits as long.
+const REMOTE_TIMEOUT: Duration = TIMEOUT;
+
+/// Exchanges with a server: its credentials are those of git (credential manager, ssh-agent),
+/// as in a terminal. Nothing can be typed in: git does not wait for a password in a console.
+fn run_remote(repo: &Repo, args: &[&str]) -> Result<()> {
+    let args: Vec<String> = ["-c", "core.longpaths=true"].iter().chain(args).map(|&a| a.to_owned()).collect();
+    let env = [("GIT_TERMINAL_PROMPT", "0")];
+    let o = process::run_with(Path::new("git"), &args, &repo.top, &env, REMOTE_TIMEOUT, &CancellationToken::new(), &|_| {})
+        .map_err(|e| bad(format!("could not run git: {e}")))?;
+    match o.end {
+        End::Exited(0) => Ok(()),
+        End::Exited(_) => Err(refusal(&o.output)),
+        End::TimedOut | End::Stopped => Err(bad(format!(
+            "Git did not finish within {} minutes: the server may not answer, a sign-in may be waiting in another window, or a hook may be too long.",
+            REMOTE_TIMEOUT.as_secs() / 60
+        ))),
+    }
+}
+
+/// Text of a git command that reads, if it succeeds.
+fn value(repo: &Repo, args: &[&str]) -> Result<Option<String>> {
+    let out = read(&repo.top, args)?;
+    let text = out.text().trim().to_owned();
+    Ok((out.status.success() && !text.is_empty()).then_some(text))
+}
+
+/// The current branch. Its full name: a tag of the same name would make the short one
+/// ambiguous.
+fn current_branch(repo: &Repo) -> Result<String> {
+    value(repo, &["symbolic-ref", "--quiet", "HEAD"])?
+        .and_then(|r| r.strip_prefix("refs/heads/").map(str::to_owned))
+        .ok_or_else(|| bad("You are on no branch (a commit is checked out): switch to a branch first.".into()))
+}
+
+/// What git itself resolves for the branch: `@{upstream}` (where it brings from) or `@{push}`
+/// (where it sends to, after `push.default`, `remote.pushDefault` and `branch.<name>.pushRemote`).
+/// `Err` with the message of git when the branch follows a branch but git refuses to say.
+fn resolved(repo: &Repo, branch: &str, which: &str) -> Result<Option<String>> {
+    let config = format!("push.default={}", push_mode(repo)?);
+    // A branch name (never starts with "-"): with a tag of the same name, `@{…}` still means
+    // the branch.
+    let end = format!("{branch}@{{{which}}}");
+    let out = read(&repo.top, &["-c", &config, "rev-parse", "--abbrev-ref", &end])?;
+    if out.status.success() {
+        return Ok(Some(out.text().trim().to_owned()));
+    }
+    // No branch followed: the usual case of a branch never sent.
+    if value(repo, &["config", "--get", &format!("branch.{branch}.merge")])?.is_none() {
+        return Ok(None);
+    }
+    Err(refusal(&out.stderr))
+}
+
+/// `push.default` of the user, except "matching", which would send every branch, and
+/// "nothing": only this branch is sent, where `simple` would send it.
+fn push_mode(repo: &Repo) -> Result<String> {
+    Ok(match value(repo, &["config", "--get", "push.default"])?.as_deref() {
+        Some(m @ ("simple" | "upstream" | "current" | "tracking")) => m.to_owned(),
+        _ => "simple".to_owned(),
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Exchanged {
+    pub branch: String,
+    /// "origin/main".
+    pub upstream: String,
+    /// Commits sent or brought.
+    pub commits: u32,
+}
+
+/// Commits in `to` that `from` does not have.
+fn count(repo: &Repo, from: &str, to: &str) -> Result<u32> {
+    Ok(value(repo, &["rev-list", "--count", &format!("{from}..{to}"), "--"])?.and_then(|n| n.parse().ok()).unwrap_or(0))
+}
+
+/// Reads what the server has, without changing the files.
+pub fn fetch(repo: &Repo) -> Result<()> {
+    let branch = current_branch(repo)?;
+    if resolved(repo, &branch, "upstream")?.is_some() {
+        // The remote of the branch, as git chooses it.
+        run_remote(repo, &["fetch", "--quiet"])
+    } else {
+        run_remote(repo, &["fetch", "--quiet", "--all"])
+    }
+}
+
+/// Sends the commits of the current branch where git would send them with `git push`. The
+/// first time, to `origin` (or the only remote) under the same name. Never forced: the server
+/// refuses if it has commits that are not here.
+pub fn push(repo: &Repo) -> Result<Exchanged> {
+    let branch = current_branch(repo)?;
+    let local = format!("refs/heads/{branch}");
+    let config = format!("push.default={}", push_mode(repo)?);
+    let sent = match resolved(repo, &branch, "push") {
+        Ok(Some(destination)) => {
+            let commits = count(repo, &destination, &local)?;
+            run_remote(repo, &["-c", &config, "push", "--quiet"]).map(|()| Exchanged { branch: branch.clone(), upstream: destination, commits })
+        }
+        // Git cannot name the destination before it exists (another remote for sending, not
+        // read yet): `git push` chooses, and refuses what it must.
+        Err(_) => {
+            let mut remote = None;
+            for key in [format!("branch.{branch}.pushRemote"), "remote.pushDefault".to_owned(), format!("branch.{branch}.remote")] {
+                remote = value(repo, &["config", "--get", &key])?;
+                if remote.is_some() {
+                    break;
+                }
+            }
+            let remote = remote.unwrap_or_else(|| "origin".to_owned());
+            let commits = value(repo, &["rev-list", "--count", &local, "--not", &format!("--remotes={remote}"), "--"])?
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(0);
+            run_remote(repo, &["-c", &config, "push", "--quiet"])
+                .map(|()| Exchanged { branch: branch.clone(), upstream: format!("{remote}/{branch}"), commits })
+        }
+        Ok(None) => {
+            let remotes = value(repo, &["remote"])?.unwrap_or_default();
+            let remotes: Vec<&str> = remotes.lines().collect();
+            let chosen = value(repo, &["config", "--get", "remote.pushDefault"])?;
+            let remote = match remotes.as_slice() {
+                _ if chosen.as_deref().is_some_and(|c| remotes.contains(&c)) => chosen.as_deref().unwrap_or_default(),
+                [] => return Err(bad("This repository has no remote server: add one in a terminal (git remote add).".into())),
+                [one] => *one,
+                _ if remotes.contains(&"origin") => "origin",
+                _ => return Err(bad("This repository has several remote servers, none called origin: send this branch once in a terminal (git push -u).".into())),
+            };
+            // Those the server does not have on any of its branches, as last read.
+            let commits = value(repo, &["rev-list", "--count", &local, "--not", &format!("--remotes={remote}"), "--"])?
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(0);
+            let refspec = format!("{local}:{local}");
+            run_remote(repo, &["push", "--quiet", "--set-upstream", "--", remote, &refspec])
+                .map(|()| Exchanged { branch: branch.clone(), upstream: format!("{remote}/{branch}"), commits })
+        }
+    };
+    sent.map_err(|e| {
+        let why = e.to_string();
+        // Words of git that are not translated.
+        if why.contains("[rejected]") && (why.contains("non-fast-forward") || why.contains("fetch first")) {
+            bad("The server has commits that are not here: bring them first. If this branch also has new commits, merge them in a terminal.".into())
+        } else {
+            e
+        }
+    })
+}
+
+/// Brings the commits of the branch it follows, only if this branch has none of its own
+/// since: the files then simply move forward. Otherwise both are left as they are.
+pub fn pull(repo: &Repo) -> Result<Exchanged> {
+    let branch = current_branch(repo)?;
+    if resolved(repo, &branch, "upstream")?.is_none() {
+        return Err(bad(format!("The branch {} is not on a server yet: send it first.", branch)));
+    }
+    run_remote(repo, &["fetch", "--quiet"])?;
+    // Read again: the branch followed may have just appeared.
+    let upstream = resolved(repo, &branch, "upstream")?
+        .ok_or_else(|| bad(format!("The branch {} is not on a server yet: send it first.", branch)))?;
+    let local = format!("refs/heads/{branch}");
+    let theirs = format!("{branch}@{{upstream}}");
+    let (behind, ahead) = (count(repo, &local, &theirs)?, count(repo, &theirs, &local)?);
+    if behind == 0 {
+        return Ok(Exchanged { branch, upstream, commits: 0 });
+    }
+    if ahead > 0 {
+        return Err(bad(format!(
+            "{} and {} both have new commits ({} here, {} there): Kryn does not merge them yet. Do it in a terminal (git pull).",
+            branch, upstream, ahead, behind
+        )));
+    }
+    // Git refuses if changes not committed would be lost.
+    run(repo, &["merge", "--ff-only", "--quiet", &theirs])?;
+    Ok(Exchanged { branch, upstream, commits: behind })
 }
 
 /// Paths go through a file: a command line is limited to 32,767 characters.
@@ -170,6 +348,37 @@ fn check_exact(repo: &Repo, changes: &[Change], files: &[&Change]) -> Result<()>
 /// Commit asked by the user for a project, with its trace in the journal.
 ///
 /// `session`: commits in the copy of this session.
+/// Refused while an agent works in the folder of the project: what is sent would not be what
+/// was shown.
+fn no_agent_working(db: &Db, project_id: i64) -> Result<()> {
+    if sessions::list(db, project_id)?.iter().any(|s| s.worktree.is_none() && s.status == "running") {
+        return Err(bad("An agent is working in the folder of the project: wait for the end of its answer, or stop it.".into()));
+    }
+    Ok(())
+}
+
+pub fn push_project(db: &Db, project_id: i64) -> Result<Exchanged> {
+    let project = projects::get(db, project_id)?;
+    no_agent_working(db, project_id)?;
+    let done = push(&Repo::open(Path::new(&project.path))?)?;
+    events::append(db, None, "git.pushed", &json!({ "id": project.id, "name": project.name, "upstream": done.upstream, "commits": done.commits }))?;
+    Ok(done)
+}
+
+pub fn pull_project(db: &Db, project_id: i64) -> Result<Exchanged> {
+    let project = projects::get(db, project_id)?;
+    no_agent_working(db, project_id)?;
+    let done = pull(&Repo::open(Path::new(&project.path))?)?;
+    if done.commits > 0 {
+        events::append(db, None, "git.pulled", &json!({ "id": project.id, "name": project.name, "upstream": done.upstream, "commits": done.commits }))?;
+    }
+    Ok(done)
+}
+
+pub fn fetch_project(db: &Db, project_id: i64) -> Result<()> {
+    fetch(&Repo::open(Path::new(&projects::get(db, project_id)?.path))?)
+}
+
 pub fn commit_project(db: &Db, project_id: i64, session: Option<i64>, paths: &[String], message: &str) -> Result<Committed> {
     let project = projects::get(db, project_id)?;
     let done = commit(&Repo::open(&folder(db, project_id, session)?)?, paths, message)?;
@@ -213,6 +422,100 @@ mod tests {
     fn refused(r: &Repo, p: &[&str], message: &str, why: &str) {
         let e = commit(r, &paths(p), message).unwrap_err().to_string();
         assert!(e.contains(why), "{e}");
+    }
+
+    /// With a local server: sent, brought forward, never merged nor forced.
+    #[test]
+    fn push_and_pull_with_a_server() {
+        let (_t, d) = repo();
+        let r = Repo::open(&d).unwrap();
+        write(&d, "a.txt", "1\n");
+        git(&d, &["add", "a.txt"]);
+        super::super::tests::commit(&d, "one");
+        assert!(push(&r).unwrap_err().to_string().contains("no remote server"));
+
+        let server = tempfile::tempdir().unwrap();
+        git(server.path(), &["init", "--bare", "-q", "-b", "main"]);
+        git(&d, &["remote", "add", "origin", &server.path().to_string_lossy()]);
+        assert!(pull(&r).unwrap_err().to_string().contains("not on a server yet"));
+        let sent = push(&r).unwrap();
+        assert_eq!(sent, Exchanged { branch: "main".into(), upstream: "origin/main".into(), commits: 1 });
+        assert_eq!(push(&r).unwrap().commits, 0);
+        assert_eq!(out(&d, &["rev-parse", "--abbrev-ref", "main@{upstream}"]), "origin/main");
+
+        // Someone else sends a commit.
+        let other = tempfile::tempdir().unwrap();
+        git(other.path(), &["clone", "-q", &server.path().to_string_lossy(), "c"]);
+        let c = other.path().join("c");
+        write(&c, "b.txt", "2\n");
+        git(&c, &["add", "b.txt"]);
+        super::super::tests::commit(&c, "two");
+        git(&c, &["push", "-q"]);
+        fetch(&r).unwrap();
+        assert!(matches!(super::super::status(&d), super::super::GitStatus::Repo(s) if s.behind == Some(1)));
+        assert_eq!(pull(&r).unwrap().commits, 1);
+        assert_eq!(std::fs::read_to_string(d.join("b.txt")).unwrap(), "2\n");
+        assert_eq!(pull(&r).unwrap().commits, 0);
+
+        // Both sides have new commits: nothing is merged, nothing is forced.
+        write(&c, "b.txt", "3\n");
+        git(&c, &["add", "b.txt"]);
+        super::super::tests::commit(&c, "three");
+        git(&c, &["push", "-q"]);
+        write(&d, "a.txt", "local\n");
+        git(&d, &["add", "a.txt"]);
+        super::super::tests::commit(&d, "local");
+        let e = pull(&r).unwrap_err().to_string();
+        assert!(e.contains("both have new commits (1 here, 1 there)"), "{e}");
+        assert_eq!(std::fs::read_to_string(d.join("b.txt")).unwrap(), "2\n");
+        let e = push(&r).unwrap_err().to_string();
+        assert!(e.contains("The server has commits that are not here"), "{e}");
+        assert_eq!(out(&c, &["log", "-1", "--format=%s"]), "three");
+
+        git(&d, &["checkout", "-q", "--detach"]);
+        assert!(push(&r).unwrap_err().to_string().contains("on no branch"));
+    }
+
+    /// Where the commits go is what git itself would choose.
+    #[test]
+    fn push_goes_where_git_would() {
+        let (_t, d) = repo();
+        let r = Repo::open(&d).unwrap();
+        write(&d, "a.txt", "1\n");
+        git(&d, &["add", "a.txt"]);
+        super::super::tests::commit(&d, "one");
+        let server = tempfile::tempdir().unwrap();
+        let fork = tempfile::tempdir().unwrap();
+        for s in [server.path(), fork.path()] {
+            git(s, &["init", "--bare", "-q", "-b", "main"]);
+        }
+        git(&d, &["remote", "add", "origin", &server.path().to_string_lossy()]);
+        git(&d, &["remote", "add", "fork", &fork.path().to_string_lossy()]);
+        push(&r).unwrap();
+        let tip = |s: &Path, b: &str| out(s, &["--git-dir=.", "rev-parse", "--verify", "--quiet", b]);
+
+        // A branch that follows main under another name is not sent into main.
+        git(&d, &["checkout", "-q", "-b", "feature", "--track", "origin/main"]);
+        write(&d, "b.txt", "2\n");
+        git(&d, &["add", "b.txt"]);
+        super::super::tests::commit(&d, "feature");
+        let e = push(&r).unwrap_err().to_string();
+        assert!(e.contains("Git answered"), "{e}");
+        assert_eq!(tip(server.path(), "main"), out(&d, &["rev-parse", "main"]));
+        assert!(pull(&r).unwrap().commits == 0);
+
+        // A branch that is sent to another remote than the one it brings from.
+        git(&d, &["checkout", "-q", "main"]);
+        git(&d, &["config", "branch.main.pushRemote", "fork"]);
+        let sent = push(&r).unwrap();
+        assert_eq!((sent.upstream.as_str(), sent.commits), ("fork/main", 1));
+        assert_eq!(tip(fork.path(), "main"), out(&d, &["rev-parse", "main"]));
+
+        // A tag of the same name as the branch.
+        git(&d, &["config", "--unset", "branch.main.pushRemote"]);
+        git(&d, &["tag", "main"]);
+        assert_eq!(push(&r).unwrap().upstream, "origin/main");
+        assert_eq!(pull(&r).unwrap().upstream, "origin/main");
     }
 
     #[test]

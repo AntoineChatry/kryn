@@ -218,5 +218,13 @@
   "A check is already running in this session.": "Já há uma verificação em andamento nesta sessão.",
   "Wait for the end of the answer, or stop it, before starting again.": "Espere o fim da resposta, ou interrompa-a, antes de recomeçar.",
   "This session belongs to a plan: its conversation cannot start again.": "Esta sessão faz parte de um plano: a conversa dela não pode recomeçar.",
-  "This message is no longer in the conversation.": "Esta mensagem não está mais na conversa."
+  "This message is no longer in the conversation.": "Esta mensagem não está mais na conversa.",
+  "Git did not finish within {} minutes: the server may not answer, a sign-in may be waiting in another window, or a hook may be too long.": "O Git não terminou em {} minutos: o servidor pode não responder, um login pode estar esperando em outra janela, ou um hook pode ser longo demais.",
+  "You are on no branch (a commit is checked out): switch to a branch first.": "Você não está em nenhuma branch (um commit está em checkout): mude primeiro para uma branch.",
+  "This repository has no remote server: add one in a terminal (git remote add).": "Este repositório não tem servidor remoto: adicione um em um terminal (git remote add).",
+  "This repository has several remote servers, none called origin: send this branch once in a terminal (git push -u).": "Este repositório tem vários servidores remotos, nenhum chamado origin: envie esta branch uma primeira vez em um terminal (git push -u).",
+  "The branch {} is not on a server yet: send it first.": "A branch {} ainda não está em um servidor: envie-a primeiro.",
+  "{} and {} both have new commits ({} here, {} there): Kryn does not merge them yet. Do it in a terminal (git pull).": "{} e {} têm ambas commits novos ({} aqui, {} lá): o Kryn ainda não os mescla. Faça isso em um terminal (git pull).",
+  "An agent is working in the folder of the project: wait for the end of its answer, or stop it.": "Um agente está trabalhando na pasta do projeto: espere o fim da resposta dele, ou pare-o.",
+  "The server has commits that are not here: bring them first. If this branch also has new commits, merge them in a terminal.": "O servidor tem commits que não estão aqui: traga-os primeiro. Se esta branch também tiver commits novos, mescle-os em um terminal."
 }

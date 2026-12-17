@@ -24,6 +24,13 @@ export function describeEvent(ev: Pick<EventRecord, "kind" | "payload">): string
         head: typeof p.head === "string" ? p.head : "?",
         branch: typeof p.branch === "string" ? p.branch : "?",
       });
+    case "git.pushed":
+    case "git.pulled":
+      return t(ev.kind === "git.pushed" ? "events.gitPushed" : "events.gitPulled", {
+        name,
+        count: typeof p.commits === "number" ? p.commits : 0,
+        upstream: typeof p.upstream === "string" ? p.upstream : "?",
+      });
     case "mcp.failed":
       return t("events.mcpFailed", { name });
     case "session.restarted":

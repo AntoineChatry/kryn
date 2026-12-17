@@ -152,6 +152,15 @@ export interface RepoStatus {
   untracked: number;
 }
 
+/** A push or a pull. */
+export interface GitExchanged {
+  branch: string;
+  /** "origin/main". */
+  upstream: string;
+  /** Commits sent or brought. */
+  commits: number;
+}
+
 export type GitStatus =
   | { state: "unavailable"; reason: string }
   | { state: "notARepo" }
@@ -674,6 +683,12 @@ export const ipc = {
   /** The whole content of these files, as it is on the disk. */
   gitCommit: (place: GitPlace, paths: string[], message: string) =>
     invoke<{ head: string; files: number }>("git_commit", { ...place, paths, message }),
+  /** Only in the folder of the project. Never forced. */
+  gitPush: (project: number) => invoke<GitExchanged>("git_push", { project }),
+  /** Only when the branch has no commit of its own since: the files move forward. */
+  gitPull: (project: number) => invoke<GitExchanged>("git_pull", { project }),
+  /** Reads what the server has, without changing the files. */
+  gitFetch: (project: number) => invoke<void>("git_fetch", { project }),
   gitCreateBranch: (place: GitPlace, name: string) => invoke<void>("git_create_branch", { ...place, name }),
   gitWork: (project: number, session: number) => invoke<GitWork>("git_work", { project, session }),
   gitMergePreview: (project: number, sessions: number[]) => invoke<MergePreview>("git_merge_preview", { project, sessions }),

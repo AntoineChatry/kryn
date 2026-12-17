@@ -100,7 +100,15 @@ fn messages(list: &[ChatMessage]) -> Vec<Value> {
                     out.push(json!({ "role": "assistant", "content": blocks }));
                 }
             }
-            ChatMessage::Tool { id: call, content, .. } => {
+            ChatMessage::Tool { id: call, content, images, .. } => {
+                let content = if images.is_empty() {
+                    json!(content)
+                } else {
+                    let images = images.iter().map(|i| {
+                        json!({ "type": "image", "source": { "type": "base64", "media_type": i.mime, "data": i.base64() } })
+                    });
+                    std::iter::once(json!({ "type": "text", "text": content })).chain(images).collect()
+                };
                 let result = json!({ "type": "tool_result", "tool_use_id": id(call.as_deref().unwrap_or_default()), "content": content });
                 match out.last_mut().and_then(|m| m["content"].as_array_mut()) {
                     Some(results) if after_result => results.push(result),
@@ -397,7 +405,7 @@ mod tests {
         let answer = |content: &str, calls: Vec<ToolCall>, items: Vec<Value>| ChatMessage::Assistant {
             content: content.into(), tool_calls: calls, reasoning: None, reasoning_details: items,
         };
-        let result = |id: &str| ChatMessage::Tool { id: Some(id.into()), name: "n".into(), content: "r".into() };
+        let result = |id: &str| ChatMessage::Tool { id: Some(id.into()), name: "n".into(), content: "r".into(), images: vec![] };
         let b = body(&req(vec![
             ChatMessage::System("sys".into()),
             ChatMessage::User("q".into()),

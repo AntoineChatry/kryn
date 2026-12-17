@@ -76,8 +76,14 @@ fn input(list: &[ChatMessage]) -> Vec<Value> {
                     json!({ "type": "function_call", "call_id": c.id, "name": c.name, "arguments": c.object().to_string() })
                 }));
             }
-            ChatMessage::Tool { id, content, .. } => {
+            ChatMessage::Tool { id, content, images, .. } if images.is_empty() => {
                 out.push(json!({ "type": "function_call_output", "call_id": id, "output": content }));
+            }
+            ChatMessage::Tool { id, content, images, .. } => {
+                let text = json!({ "type": "input_text", "text": content });
+                let images = images.iter().map(|i| json!({ "type": "input_image", "image_url": i.data_url() }));
+                let output: Vec<Value> = std::iter::once(text).chain(images).collect();
+                out.push(json!({ "type": "function_call_output", "call_id": id, "output": output }));
             }
         }
     }
@@ -275,7 +281,7 @@ mod tests {
         let kept = vec![json!({"type": "reasoning", "id": "rs_1"}), json!({"type": "function_call", "call_id": "c1", "name": "a", "arguments": "{}"})];
         let call = |id: &str, name: &str| ToolCall { id: Some(id.into()), name: name.into(), arguments: json!({"x": 1}) };
         let answer = |content: &str, calls, items| ChatMessage::Assistant { content: content.into(), tool_calls: calls, reasoning: None, reasoning_details: items };
-        let result = |id: &str| ChatMessage::Tool { id: Some(id.into()), name: "n".into(), content: "r".into() };
+        let result = |id: &str| ChatMessage::Tool { id: Some(id.into()), name: "n".into(), content: "r".into(), images: vec![] };
         let b = body(&ChatRequest {
             model: "gpt-x".into(),
             messages: vec![

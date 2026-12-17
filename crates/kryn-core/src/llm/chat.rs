@@ -82,7 +82,31 @@ pub enum ChatMessage {
         reasoning_details: Vec<Value>,
     },
     /// Result of a call of the previous assistant message.
-    Tool { id: Option<String>, name: String, content: String },
+    /// `images`: returned by an MCP server with the result.
+    Tool { id: Option<String>, name: String, content: String, images: Vec<Image> },
+}
+
+/// Messages for Ollama and OpenAI-compatible servers, whose results of tools are text only:
+/// the images of the results of an answer follow them, in a message of the user.
+fn chat_messages(messages: &[ChatMessage], kind: ProviderKind) -> Vec<Value> {
+    let mut out = Vec::new();
+    let mut returned: Vec<(&str, &[Image])> = Vec::new();
+    for (n, m) in messages.iter().enumerate() {
+        out.push(m.to_json(kind));
+        if let ChatMessage::Tool { name, images, .. } = m
+            && !images.is_empty()
+        {
+            returned.push((name, images));
+        }
+        let last_result = !matches!(messages.get(n + 1), Some(ChatMessage::Tool { .. }));
+        if last_result && !returned.is_empty() {
+            let names: Vec<&str> = returned.iter().map(|(name, _)| *name).collect();
+            let images: Vec<&Image> = returned.drain(..).flat_map(|(_, i)| i).collect();
+            let text = format!("[Images returned by the tools above ({}), given here by Kryn.]", names.join(", "));
+            out.push(ChatMessage::User(UserContent { text, images: images.into_iter().cloned().collect() }).to_json(kind));
+        }
+    }
+    out
 }
 
 impl ChatMessage {
@@ -114,7 +138,7 @@ impl ChatMessage {
                 }
                 m
             }
-            Self::Tool { id, name, content } => match kind {
+            Self::Tool { id, name, content, .. } => match kind {
                 ProviderKind::Ollama => json!({ "role": "tool", "tool_name": name, "content": content }),
                 _ => json!({ "role": "tool", "tool_call_id": id, "content": content }),
             },
@@ -534,7 +558,7 @@ fn request(client: &reqwest::Client, ep: &Endpoint, req: &ChatRequest, model: &V
         }
         return (url, ep.authorize(rb));
     }
-    let messages: Vec<Value> = req.messages.iter().map(|m| m.to_json(ep.kind)).collect();
+    let messages = chat_messages(&req.messages, ep.kind);
     let (url, mut body) = match ep.kind {
         ProviderKind::Ollama => {
             let mut body = json!({ "model": req.model, "messages": messages, "stream": true });
@@ -885,6 +909,55 @@ mod tests {
         assert!(parse_sse_line(err).unwrap_err().to_string().contains("Provider returned error (no tools here)"));
     }
 
+    /// Images of MCP results: in the result where the API takes them, otherwise in a message of
+    /// the user right after the results of the answer.
+    #[test]
+    fn images_of_results_as_each_api_wants() {
+        let image = Image { mime: "image/png".into(), data: vec![1, 2, 3].into() };
+        let call = |id: &str| ToolCall { id: Some(id.into()), name: "shot".into(), arguments: json!({}) };
+        let result = |id: &str, images: Vec<Image>| ChatMessage::Tool { id: Some(id.into()), name: "shot".into(), content: "ok".into(), images };
+        let req = ChatRequest {
+            messages: vec![
+                ChatMessage::User("look".into()),
+                ChatMessage::Assistant { content: String::new(), tool_calls: vec![call("1"), call("2")], reasoning: None, reasoning_details: vec![] },
+                result("1", vec![image.clone()]),
+                result("2", vec![]),
+            ],
+            tools: vec![json!({"type": "function"})],
+            ..req()
+        };
+        let o = sent(ProviderKind::Ollama, &req)["messages"].clone();
+        assert_eq!(o.as_array().unwrap().len(), 5);
+        assert_eq!(o[2], json!({"role": "tool", "tool_name": "shot", "content": "ok"}));
+        assert_eq!(
+            o[4],
+            json!({"role": "user", "content": "[Images returned by the tools above (shot), given here by Kryn.]", "images": ["AQID"]})
+        );
+        let a = sent(ProviderKind::Openai, &req)["messages"].clone();
+        assert_eq!(a[4]["content"][0], json!({"type": "image_url", "image_url": {"url": "data:image/png;base64,AQID"}}));
+        assert_eq!(a[3]["role"], "tool");
+        let c = sent(ProviderKind::Anthropic, &req)["messages"].clone();
+        assert_eq!(
+            c[2]["content"][0]["content"],
+            json!([{"type": "text", "text": "ok"}, {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AQID"}}])
+        );
+        assert_eq!(c[2]["content"][1]["content"], "ok");
+        let r = sent(ProviderKind::Responses, &req)["input"].clone();
+        let outputs: Vec<&Value> = r.as_array().unwrap().iter().filter(|i| i["type"] == "function_call_output").collect();
+        assert_eq!(outputs[0]["output"], json!([{"type": "input_text", "text": "ok"}, {"type": "input_image", "image_url": "data:image/png;base64,AQID"}]));
+        assert_eq!(outputs[1]["output"], "ok");
+        // Gemini 3: in the result; older models: after all the results.
+        let inline = json!({"inlineData": {"mimeType": "image/png", "data": "AQID"}});
+        let g = sent(ProviderKind::Google, &ChatRequest { model: "gemini-3-pro".into(), ..req.clone() })["contents"].clone();
+        assert_eq!(g[2]["parts"][0]["functionResponse"]["parts"], json!([inline]));
+        assert!(g[2]["parts"][1]["functionResponse"].get("parts").is_none());
+        let g = sent(ProviderKind::Google, &ChatRequest { model: "gemini-2.5-flash".into(), ..req })["contents"].clone();
+        let parts = g[2]["parts"].as_array().unwrap();
+        assert_eq!(parts.len(), 3);
+        assert!(parts[0]["functionResponse"].get("parts").is_none() && parts[1].get("functionResponse").is_some());
+        assert_eq!(parts[2], inline);
+    }
+
     #[test]
     fn tool_history_uses_each_api_format() {
         let bad = ToolCall { id: Some("2".into()), name: "t".into(), arguments: json!("{oops") };
@@ -892,7 +965,7 @@ mod tests {
         let req = ChatRequest {
             messages: vec![
                 ChatMessage::Assistant { content: String::new(), tool_calls: vec![ok, bad], reasoning: None, reasoning_details: vec![] },
-                ChatMessage::Tool { id: Some("1".into()), name: "t".into(), content: "r".into() },
+                ChatMessage::Tool { id: Some("1".into()), name: "t".into(), content: "r".into(), images: vec![] },
             ],
             tools: vec![json!({"type": "function"})],
             ..req()

@@ -485,6 +485,8 @@ export interface ToolCall {
   copied: boolean | null;
   /** Since when the result is no longer sent to the model, to make room. */
   removedAt: string | null;
+  /** Images given by an MCP server with the result. */
+  images: number;
 }
 
 export interface ToolInfo {

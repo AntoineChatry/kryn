@@ -458,11 +458,27 @@ fn refuses_images(ep: &Endpoint, model: &str) -> bool {
     REFUSE_IMAGES.lock().is_ok_and(|l| l.iter().any(|(u, m)| *u == ep.base_url && m == model))
 }
 
-/// An error of the server that may come from the images of the request: it refused the
-/// request itself (not the key, the address or the network).
+/// An error of the server about the images of the request: it refused the request itself (not
+/// the key, the address or the network), saying why. Another refusal (context too long, order
+/// of the messages…) must not take the images away from a model that reads them.
 fn refused_request(error: &str) -> bool {
-    [" answered HTTP 400", " answered HTTP 413", " answered HTTP 415", " answered HTTP 422"].iter().any(|c| error.contains(c))
+    let error = error.to_lowercase();
+    [" answered http 400", " answered http 413", " answered http 415", " answered http 422"].iter().any(|c| error.contains(c))
+        && ["image", "vision", "multimodal"].iter().any(|w| error.contains(w))
 }
+
+/// Whether the request gives images to the model.
+fn gives_images(messages: &[ChatMessage]) -> bool {
+    messages.iter().any(|m| match m {
+        ChatMessage::User(c) => !c.images.is_empty(),
+        ChatMessage::Tool { images, .. } => !images.is_empty(),
+        _ => false,
+    })
+}
+
+/// Images given by tools sent in a request, the most recent ones: those of screenshots
+/// would otherwise add up at each step.
+const MAX_TOOL_IMAGES: usize = 10;
 
 /// Bytes of the images of the visible messages, by (message, place in its attachments).
 type Images = HashMap<(i64, usize), Arc<[u8]>>;
@@ -485,6 +501,43 @@ fn put_images(history: &mut [Stored], images: &Images) {
         let id = s.msg.id;
         for (n, a) in s.attachments.iter_mut().enumerate().filter(|(_, a)| a.mime.is_some()) {
             a.data = images.get(&(id, n)).cloned().unwrap_or_default();
+        }
+    }
+}
+
+/// Images given by MCP servers, by call: those not loaded yet are added (they come during
+/// the turn, each once).
+fn load_call_images(db: &Db, session_id: i64, loaded: &mut HashMap<i64, Vec<Image>>) -> Result<()> {
+    let conn = db.conn()?;
+    let mut st = conn.prepare(
+        "SELECT DISTINCT c.tool_call_id FROM call_images c JOIN tool_calls t ON t.id = c.tool_call_id
+         JOIN messages m ON m.id = t.message_id
+         WHERE t.session_id = ?1 AND m.left_at IS NULL AND t.removed_at IS NULL AND t.status = 'done'",
+    )?;
+    let ids = st.query_map([session_id], |r| r.get::<_, i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut st = conn.prepare("SELECT mime, data FROM call_images WHERE tool_call_id = ?1 ORDER BY position")?;
+    for id in ids {
+        if loaded.contains_key(&id) {
+            continue;
+        }
+        let rows = st.query_map([id], |r| Ok(Image { mime: r.get(0)?, data: Arc::from(r.get::<_, Vec<u8>>(1)?) }))?;
+        loaded.insert(id, rows.collect::<rusqlite::Result<_>>()?);
+    }
+    Ok(())
+}
+
+/// The most recent first, up to `MAX_TOOL_IMAGES`: the older ones are told as left out.
+fn put_call_images(history: &mut [Stored], loaded: &HashMap<i64, Vec<Image>>) {
+    let mut left = MAX_TOOL_IMAGES;
+    for c in history.iter_mut().rev().flat_map(|s| s.msg.tool_calls.iter_mut().rev()) {
+        if let Some(images) = loaded.get(&c.id).filter(|i| !i.is_empty()) {
+            if images.len() <= left {
+                left -= images.len();
+                c.image_data = images.clone();
+            } else {
+                left = 0;
+                c.images_left_out = true;
+            }
         }
     }
 }
@@ -591,6 +644,11 @@ pub fn restart_from(db: &Db, session_id: i64, message_id: i64) -> Result<Message
     // The messages stay for the journal, not the bytes of their images (data.db does not shrink).
     conn.execute(
         "DELETE FROM message_images WHERE message_id IN (SELECT id FROM messages WHERE session_id = ?1 AND left_at IS NOT NULL)",
+        [session_id],
+    )?;
+    conn.execute(
+        "DELETE FROM call_images WHERE tool_call_id IN
+           (SELECT t.id FROM tool_calls t JOIN messages m ON m.id = t.message_id WHERE m.session_id = ?1 AND m.left_at IS NOT NULL)",
         [session_id],
     )?;
     conn.execute("UPDATE sessions SET status = 'idle' WHERE id = ?1 AND status != 'running'", [session_id])?;
@@ -961,15 +1019,23 @@ fn build_context(
             // With calls, they are told as text: the blocks no longer match.
             let kept = if msg.tool_calls.is_empty() { kept } else { vec![] };
             let mut content = msg.content.clone();
+            let mut images = vec![];
             for c in &msg.tool_calls {
                 content.push_str(&format!(
                     "\n\n<past_tool_call tool=\"{}\" arguments='{}'>\n{}\n</past_tool_call>",
                     c.tool,
                     c.args_for_model(destination),
-                    c.result_for_model(destination)
+                    result_content(c, destination)
                 ));
+                if c.images_for_model(destination) {
+                    images.extend(c.image_data.iter().cloned());
+                }
             }
             out.push(ChatMessage::Assistant { content: content.trim_start().to_owned(), tool_calls: vec![], reasoning: None, reasoning_details: kept });
+            if !images.is_empty() {
+                let text = "[Images returned by the tools above, given here by Kryn.]".to_owned();
+                out.push(ChatMessage::User(UserContent { text, images }));
+            }
             continue;
         }
         // Some servers number their calls again in each answer, others refuse the same id twice.
@@ -987,13 +1053,26 @@ fn build_context(
             }),
             reasoning_details: kept,
         });
-        out.extend(msg.tool_calls.iter().enumerate().map(|(n, c)| ChatMessage::Tool {
-            id: id(n, c),
-            name: c.tool.clone(),
-            content: c.result_for_model(destination),
+        out.extend(msg.tool_calls.iter().enumerate().map(|(n, c)| {
+            let images = if c.images_for_model(destination) { c.image_data.clone() } else { vec![] };
+            ChatMessage::Tool { id: id(n, c), name: c.tool.clone(), content: result_content(c, destination), images }
         }));
     }
     out
+}
+
+/// The result of a call for the model. Its images are left out when the model does not read
+/// them: it is told.
+fn result_content(c: &ToolCallRecord, destination: &str) -> String {
+    let mut content = c.result_for_model(destination);
+    if c.images_for_model(destination) && c.image_data.is_empty() {
+        content.push_str(if c.images_left_out {
+            "\n[The images of this result are no longer sent: only the most recent images given by tools are.]"
+        } else {
+            "\n[The images of this result are not shown: this model does not read images.]"
+        });
+    }
+    content
 }
 
 fn add_user_message(db: &Db, session_id: i64, text: &str, attachments: &[Attachment]) -> Result<i64> {
@@ -1185,12 +1264,10 @@ async fn turn(
     // Images of the conversation (none is added during the turn). For a model that says it
     // does not read them (chosen afterwards): told as text, which the server would refuse.
     let images = images(db, session_id)?;
-    let mut blind = !images.is_empty()
-        && (refuses_images(ep, &session.model)
-            || tokio::select! {
-                _ = cancel.cancelled() => false,
-                s = llm::sees_images(client, ep, &session.model) => s == Some(false),
-            });
+    // Those of MCP servers come during the turn.
+    let mut call_images = HashMap::new();
+    // Asked once there are images.
+    let mut blind: Option<bool> = None;
     // A server that did not say whether the model reads images may refuse them: asked again
     // once without them, the refusal staying visible.
     let mut retried = false;
@@ -1249,8 +1326,20 @@ async fn turn(
                 history = stored(db, session_id)?;
             }
         }
-        if !blind {
+        load_call_images(db, session_id, &mut call_images)?;
+        let with_images = !images.is_empty() || !call_images.is_empty();
+        if with_images && blind.is_none() {
+            blind = Some(
+                refuses_images(ep, &session.model)
+                    || tokio::select! {
+                        _ = cancel.cancelled() => false,
+                        s = llm::sees_images(client, ep, &session.model) => s == Some(false),
+                    },
+            );
+        }
+        if blind == Some(false) {
             put_images(&mut history, &images);
+            put_call_images(&mut history, &call_images);
         }
         let req = ChatRequest {
             model: session.model.clone(),
@@ -1262,12 +1351,11 @@ async fn turn(
         drop(slot);
         status = answer_status;
         if answer_status == "error"
-            && !blind
-            && !images.is_empty()
+            && gives_images(&req.messages)
             && round < MAX_ROUNDS
             && message(db, asst_id)?.error.as_deref().is_some_and(refused_request)
         {
-            (blind, retried) = (true, true);
+            (blind, retried) = (Some(true), true);
             continue;
         }
         if retried && answer_status != "error" {
@@ -1796,6 +1884,98 @@ mod tests {
         // Deleted with their message.
         delete(db, s.id, true).unwrap();
         assert_eq!(count(), 0);
+    }
+
+    /// Images given by an MCP server with a result: sent after the results, told as text to a
+    /// model that does not read them, deleted when starting again before them.
+    #[tokio::test]
+    async fn images_of_mcp_results_reach_the_model() {
+        let e = env();
+        let db = &e.st.data;
+        let s = create(db, e.project.id, 1, "Ollama", "m", None).unwrap();
+        {
+            let conn = db.conn().unwrap();
+            conn.execute("INSERT INTO messages (session_id, role, content, status) VALUES (?1, 'user', 'take a shot', 'done')", [s.id]).unwrap();
+            conn.execute("INSERT INTO messages (session_id, role, content, status, model) VALUES (?1, 'assistant', '', 'done', 'm')", [s.id]).unwrap();
+            conn.execute(
+                "INSERT INTO tool_calls (session_id, message_id, call_id, tool, args, risk, decision, status, result)
+                 VALUES (?1, ?2, 'c1', 'browser__shot', '{}', 'execute', 'allow', 'done', 'page\n[image 1: image/png, 0 KB]')",
+                (s.id, conn.last_insert_rowid()),
+            ).unwrap();
+            conn.execute("INSERT INTO call_images (tool_call_id, position, mime, data) VALUES (?1, 0, 'image/png', x'010203')", [conn.last_insert_rowid()]).unwrap();
+        }
+        assert_eq!(messages(db, s.id).unwrap()[1].tool_calls[0].images, 1);
+        let (server, seen) = tool_server(json!(["completion", "vision"]), vec![STREAM.into()]).await;
+        let (project, server, id) = (&e.project, &server, s.id);
+        let go = |text: &'static str| async move {
+            run_turn(db, &http_client(), &ollama_ep(server), &ModelParams::default(), project, id, text, vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
+                .await
+        };
+        go("what do you see?").await.unwrap();
+        let sent = seen.lock().unwrap()[0]["messages"].clone();
+        // Without tools, the call is told as text, the images after it.
+        assert_eq!(sent[2]["content"], "<past_tool_call tool=\"browser__shot\" arguments='{}'>\npage\n[image 1: image/png, 0 KB]\n</past_tool_call>");
+        assert_eq!(sent[3], json!({"role": "user", "content": "[Images returned by the tools above, given here by Kryn.]", "images": ["AQID"]}));
+        assert_eq!(sent[4]["content"], "what do you see?");
+        // With tools, in the result.
+        let mut history = stored(db, s.id).unwrap();
+        let mut loaded = HashMap::new();
+        load_call_images(db, s.id, &mut loaded).unwrap();
+        put_call_images(&mut history, &loaded);
+        let ctx = build_context(&e.project, None, &get(db, s.id).unwrap(), &history, Some(PermissionLevel::Confirm), &ollama_ep(server), "m");
+        assert!(matches!(&ctx[3], ChatMessage::Tool { images, .. } if images.len() == 1), "{ctx:?}");
+
+        let seen = mount_tools(server, json!(["completion"]), vec![STREAM.into()]).await;
+        go("again").await.unwrap();
+        let sent = seen.lock().unwrap()[0]["messages"].clone();
+        assert!(
+            sent[2]["content"].as_str().unwrap().contains("page\n[image 1: image/png, 0 KB]\n[The images of this result are not shown: this model does not read images.]"),
+            "{sent}"
+        );
+        assert!(sent.as_array().unwrap().iter().all(|m| m.get("images").is_none()), "{sent}");
+
+        let count = || -> i64 { db.conn().unwrap().query_row("SELECT count(*) FROM call_images", [], |r| r.get(0)).unwrap() };
+        let first = messages(db, s.id).unwrap()[0].id;
+        restart_from(db, s.id, first).unwrap();
+        assert_eq!(count(), 0);
+    }
+
+    /// The most recent images of tools only; a result removed to make room loses its images.
+    #[test]
+    fn images_of_tools_are_limited() {
+        let e = env();
+        let db = &e.st.data;
+        let (s, calls) = read_files(&e, &[10, 10, 10], 100);
+        let conn = db.conn().unwrap();
+        for (call, n) in calls.iter().zip([4, 4, 4]) {
+            for p in 0..n {
+                conn.execute("INSERT INTO call_images (tool_call_id, position, mime, data) VALUES (?1, ?2, 'image/png', x'01')", (call, p)).unwrap();
+            }
+        }
+        drop(conn);
+        let mut history = stored(db, s).unwrap();
+        let mut loaded = HashMap::new();
+        load_call_images(db, s, &mut loaded).unwrap();
+        put_call_images(&mut history, &loaded);
+        let calls_of = |h: &[Stored]| h.iter().flat_map(|m| m.msg.tool_calls.clone()).collect::<Vec<_>>();
+        let c = calls_of(&history);
+        // 4 + 4 fit in 10, not the oldest 4.
+        assert_eq!(c.iter().map(|c| (c.image_data.len(), c.images_left_out)).collect::<Vec<_>>(), [(0, true), (4, false), (4, false)]);
+        assert!(result_content(&c[0], "").ends_with("only the most recent images given by tools are.]"));
+        history::remove(db, &[calls[1]]).unwrap();
+        let left: i64 = db.conn().unwrap().query_row("SELECT count(*) FROM call_images", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, 8);
+        let mut loaded = HashMap::new();
+        load_call_images(db, s, &mut loaded).unwrap();
+        assert_eq!(loaded.len(), 2);
+    }
+
+    #[test]
+    fn only_refusals_about_images_go_without_them() {
+        assert!(refused_request("http://x answered HTTP 400: this model does not support images"));
+        assert!(refused_request("http://x answered HTTP 400: Vision is not enabled"));
+        assert!(!refused_request("http://x answered HTTP 400: context length exceeded"));
+        assert!(!refused_request("http://x answered HTTP 401 (API key missing or refused): image"));
     }
 
     /// A server that does not say whether the model reads images, and refuses them: asked

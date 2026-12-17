@@ -27,7 +27,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::{cut, login, is_external, keep_tools, named, server_of, McpServer, McpTool};
 use crate::error::{CoreError, Result};
+use crate::llm::chat::Image;
 use crate::process::{self, Job, Output};
+use crate::sessions::{image_type, MAX_IMAGES, MAX_IMAGE_BYTES};
 use crate::storage::{events, Storage};
 use crate::tools::installed_program;
 
@@ -402,7 +404,7 @@ impl Servers {
         }
     }
 
-    async fn call(&self, offered: &Offered, args: Map<String, Value>, stop: &CancellationToken) -> Result<String> {
+    async fn call(&self, offered: &Offered, args: Map<String, Value>, stop: &CancellationToken) -> Result<Returned> {
         let bad = CoreError::InvalidInput;
         let running = self.all().entries.get(&offered.server).and_then(|e| Some((e.revision, e.peer.clone()?)));
         let Some((revision, peer)) = running else {
@@ -429,7 +431,7 @@ impl Servers {
                 Some(r) => format!("The call failed, it may have had effects: {r}."),
             })),
             Ok(Ok(r)) if r.is_error == Some(true) => Err(bad(format!("The server answered: {}", text_of(&r)))),
-            Ok(Ok(r)) => Ok(text_of(&r)),
+            Ok(Ok(r)) => Ok(returned(&r)),
         }
     }
 }
@@ -550,13 +552,48 @@ fn short(text: &str) -> String {
     o.text()
 }
 
-fn text_of(r: &CallToolResult) -> String {
+/// What a call gave: its text, and the images the model can read (PNG, JPEG, GIF, WebP).
+#[derive(Debug, Default)]
+pub struct Returned {
+    pub text: String,
+    pub images: Vec<Image>,
+}
+
+/// The image of a result, or why it is not given to the model.
+fn image_of(data: &str, images: &[Image]) -> std::result::Result<Image, &'static str> {
+    use base64::Engine;
+    if images.len() >= MAX_IMAGES {
+        return Err("too many images in this result");
+    }
+    let data = base64::engine::general_purpose::STANDARD.decode(data.trim()).map_err(|_| "invalid data")?;
+    if data.len() as u64 > MAX_IMAGE_BYTES {
+        return Err("too large");
+    }
+    let mime = image_type(&data).ok_or("not a PNG, JPEG, GIF or WebP image")?;
+    Ok(Image { mime: mime.into(), data: data.into() })
+}
+
+fn returned(r: &CallToolResult) -> Returned {
+    with_images(r, true)
+}
+
+/// `keep`: false for a failed call, whose images are not kept.
+fn with_images(r: &CallToolResult, keep: bool) -> Returned {
+    let mut images = Vec::new();
     let mut parts: Vec<String> = r
         .content
         .iter()
         .map(|c| match c {
             ContentBlock::Text(t) => t.text.clone(),
-            ContentBlock::Image(i) => format!("[image not shown: {}]", i.mime_type),
+            ContentBlock::Image(i) if !keep => format!("[image not shown: {}]", i.mime_type),
+            ContentBlock::Image(i) => match image_of(&i.data, &images) {
+                Ok(image) => {
+                    images.push(image);
+                    let kb = i.data.len() as u64 * 3 / 4 / 1024;
+                    format!("[image {}: {}, {kb} KB]", images.len(), i.mime_type)
+                }
+                Err(why) => format!("[image not shown: {}, {why}]", i.mime_type),
+            },
             ContentBlock::Audio(a) => format!("[sound not played: {}]", a.mime_type),
             ContentBlock::Resource(r) => match &r.resource {
                 ResourceContents::TextResourceContents { uri, text, .. } => format!("{uri}\n{text}"),
@@ -572,7 +609,12 @@ fn text_of(r: &CallToolResult) -> String {
         parts.push(v.to_string());
     }
     let text = short(&parts.join("\n"));
-    if text.is_empty() { "(no output)".into() } else { text }
+    Returned { text: if text.is_empty() { "(no output)".into() } else { text }, images }
+}
+
+/// Of a failed call.
+fn text_of(r: &CallToolResult) -> String {
+    with_images(r, false).text
 }
 
 /// A call ready to be shown to the user, then made.
@@ -604,7 +646,7 @@ impl Call {
     }
 
     /// Blocking, from a blocking thread of the runtime.
-    pub fn execute(&self, stop: &CancellationToken) -> Result<String> {
+    pub fn execute(&self, stop: &CancellationToken) -> Result<Returned> {
         tokio::runtime::Handle::current().block_on(self.servers.call(&self.offered, self.args.clone(), stop))
     }
 }
@@ -726,7 +768,7 @@ pub(crate) mod tests {
 
     async fn call(servers: &Servers, tool: &str, args: Value, stop: &CancellationToken) -> Result<String> {
         let offered = servers.offered(&[format!("fake__{tool}")]).remove(0);
-        servers.call(&offered, args.as_object().unwrap().clone(), stop).await
+        servers.call(&offered, args.as_object().unwrap().clone(), stop).await.map(|r| r.text)
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -843,7 +885,7 @@ pub(crate) mod tests {
         let stop = CancellationToken::new();
         let e = servers.call(&before, Map::new(), &stop).await.unwrap_err().to_string();
         assert!(e.contains("changed in the meantime"), "{e}");
-        assert_eq!(servers.call(&after, Map::new(), &stop).await.unwrap(), "{}");
+        assert_eq!(servers.call(&after, Map::new(), &stop).await.unwrap().text, "{}");
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -961,7 +1003,7 @@ pub(crate) mod tests {
         let target: Value = serde_json::from_str(&Call::prepare(&servers, &tool, &json!({})).unwrap().target()).unwrap();
         assert_eq!(target["at"], web.uri());
         let args = json!({ "a": 1 }).as_object().unwrap().clone();
-        assert_eq!(servers.call(&tool, args, &CancellationToken::new()).await.unwrap(), r#"{"a":1}"#);
+        assert_eq!(servers.call(&tool, args, &CancellationToken::new()).await.unwrap().text, r#"{"a":1}"#);
 
         // Nobody listens there.
         servers.start(st.clone(), save(Some(s.id), "http://127.0.0.1:9/?key=abc".into(), "k1"));
@@ -986,5 +1028,20 @@ pub(crate) mod tests {
         assert_eq!(text(json!({ "content": [] })), "(no output)");
         let long = text(json!({ "content": [{ "type": "text", "text": "x".repeat(100_000) }] }));
         assert!(long.len() < 21_000 && long.contains("bytes skipped"), "{}", long.len());
+    }
+
+    /// Kept as bytes for the model, at most 5, marked in the text.
+    #[test]
+    fn images_of_results() {
+        // A PNG signature and a few bytes, in base64.
+        let png = json!({ "type": "image", "data": "iVBORw0KGgoAAAAAAAA=", "mimeType": "image/png" });
+        let r = returned(&serde_json::from_value(json!({ "content": [{ "type": "text", "text": "shot" }, png, { "type": "image", "data": "not base64!", "mimeType": "image/png" }] })).unwrap());
+        assert_eq!(r.text, "shot\n[image 1: image/png, 0 KB]\n[image not shown: image/png, invalid data]");
+        assert_eq!((r.images.len(), r.images[0].mime.as_str(), r.images[0].data.len()), (1, "image/png", 14));
+        let bad = returned(&serde_json::from_value(json!({ "content": [{ "type": "image", "data": "AAAA", "mimeType": "image/png" }] })).unwrap());
+        assert_eq!(bad.text, "[image not shown: image/png, not a PNG, JPEG, GIF or WebP image]");
+        let six = returned(&serde_json::from_value(json!({ "content": vec![png; 6] })).unwrap());
+        assert_eq!(six.images.len(), 5);
+        assert!(six.text.ends_with("[image not shown: image/png, too many images in this result]"), "{}", six.text);
     }
 }

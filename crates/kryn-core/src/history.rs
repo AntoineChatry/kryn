@@ -6,6 +6,7 @@
 use crate::error::Result;
 use crate::sessions::Stored;
 use crate::storage::Db;
+use crate::tool_calls::ToolCallRecord;
 
 /// Share of the context, in percent, from which results are removed, and the one aimed at.
 const FULL: u64 = 80;
@@ -28,6 +29,12 @@ const REMOVED_CHARS: usize = 4;
 /// An image, counted as text: about 1,500 tokens (Anthropic: 64 to 4,784, depending on its size).
 const IMAGE_CHARS: usize = 1500 * ADDED_CHARS;
 
+/// What the result of a call weighs in the request, its images included.
+fn result_size(c: &ToolCallRecord, destination: &str) -> usize {
+    let images = if c.images_for_model(destination) { c.images * IMAGE_CHARS } else { 0 };
+    c.result_for_model(destination).len() + images
+}
+
 /// Tokens of the next request, from what the server counted for the last answer of this
 /// model. `None` if it never counted.
 fn next_request(history: &[Stored], model: &str, destination: &str) -> Option<u64> {
@@ -36,7 +43,7 @@ fn next_request(history: &[Stored], model: &str, destination: &str) -> Option<u6
         (s.msg.model.as_deref() == Some(model)).then_some((i, s, m.prompt_tokens?))
     })?;
     let calls = |s: &Stored| -> usize {
-        s.msg.tool_calls.iter().map(|c| c.result_for_model(destination).len() + c.args_for_model(destination).to_string().len()).sum()
+        s.msg.tool_calls.iter().map(|c| result_size(c, destination) + c.args_for_model(destination).to_string().len()).sum()
     };
     let added: usize = last.msg.content.len()
         + calls(last)
@@ -52,7 +59,7 @@ fn next_request(history: &[Stored], model: &str, destination: &str) -> Option<u6
         .iter()
         .flat_map(|s| &s.msg.tool_calls)
         .filter(|c| c.removed_at.as_deref().is_some_and(|r| r > last.msg.created_at.as_str()))
-        .map(|c| c.full_result(destination).len())
+        .map(|c| c.full_result(destination).len() + c.images * IMAGE_CHARS)
         .sum();
     Some((sent + (added / ADDED_CHARS) as u64).saturating_sub((removed / REMOVED_CHARS) as u64))
 }
@@ -66,7 +73,7 @@ fn removable(history: &[Stored], recent: usize, destination: &str) -> Vec<(i64, 
         .flat_map(|s| &s.msg.tool_calls)
         .filter(|c| c.removed_at.is_none() && c.status == "done")
         .filter(|c| !matches!(c.tool.as_str(), "edit_file" | "write_file" | "git_commit" | "propose_plan"))
-        .map(|c| (c.id, c.full_result(destination).len()))
+        .map(|c| (c.id, c.full_result(destination).len() + c.images * IMAGE_CHARS))
         .filter(|(_, len)| *len >= MIN_CHARS)
         .collect()
 }
@@ -106,6 +113,8 @@ pub(crate) fn remove(db: &Db, ids: &[i64]) -> Result<()> {
     let tx = conn.transaction()?;
     for id in ids {
         tx.execute("UPDATE tool_calls SET removed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?1", [id])?;
+        // Never sent again nor shown: data.db does not keep them.
+        tx.execute("DELETE FROM call_images WHERE tool_call_id = ?1", [id])?;
     }
     tx.commit()?;
     Ok(())

@@ -15,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::diff::{file_diff, FileDiff};
 use crate::error::{CoreError, Result};
-use crate::llm::chat::ToolCall;
+use crate::llm::chat::{Image, ToolCall};
 use crate::mcp;
 use crate::mcp::client::{Call, Offered, Servers};
 use crate::paths::display_rel;
@@ -340,6 +340,14 @@ pub struct ToolCallRecord {
     pub copied: Option<bool>,
     /// Since when the result is no longer sent to the model, to make room (see `history`).
     pub removed_at: Option<String>,
+    /// Images given by an MCP server with the result (marked in it as `[image n: …]`).
+    pub images: usize,
+    /// Their bytes, loaded only for the model (`sessions::put_call_images`).
+    #[serde(skip)]
+    pub image_data: Vec<Image>,
+    /// Not sent: more recent images given by tools are (`sessions::MAX_TOOL_IMAGES`).
+    #[serde(skip)]
+    pub images_left_out: bool,
 }
 
 const COLUMNS: &str = "id, message_id, call_id, tool, args, risk, decision, status, result, started_at, ended_at, target, reason, scope, destination,
@@ -347,7 +355,7 @@ const COLUMNS: &str = "id, message_id, call_id, tool, args, risk, decision, stat
     COALESCE((SELECT undone_at FROM file_changes WHERE tool_call_id = tool_calls.id),
              (SELECT max(undone_at) FROM call_files WHERE tool_call_id = tool_calls.id)),
     (SELECT json_group_array(json_object('path', path, 'kind', kind, 'kept', kept)) FROM call_files WHERE tool_call_id = tool_calls.id),
-    copied, removed_at";
+    copied, removed_at, (SELECT count(*) FROM call_images WHERE tool_call_id = tool_calls.id)";
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
 fn from_row(r: &Row<'_>) -> rusqlite::Result<ToolCallRecord> {
@@ -365,6 +373,9 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<ToolCallRecord> {
         files,
         copied: r.get(18)?,
         removed_at: r.get(19)?,
+        images: r.get::<_, i64>(20)? as usize,
+        image_data: vec![],
+        images_left_out: false,
         id: r.get(0)?,
         message_id: r.get(1)?,
         call_id: r.get(2)?,
@@ -454,6 +465,14 @@ impl ToolCallRecord {
     /// later when the session has moved to another one.
     ///
     /// Once removed, a note takes the place of what this server would have got.
+    /// Whether its images go with its result: it is given as it is.
+    pub(crate) fn images_for_model(&self, destination: &str) -> bool {
+        self.images > 0
+            && self.status == "done"
+            && self.removed_at.is_none()
+            && self.result.as_deref().is_some_and(|r| self.full_result(destination) == r)
+    }
+
     pub(crate) fn result_for_model(&self, destination: &str) -> String {
         let full = self.full_result(destination);
         if self.removed_at.is_none() || self.status != "done" || self.result.as_ref() != Some(&full) {
@@ -566,6 +585,21 @@ pub(crate) fn interrupt_session(conn: &Connection, session_id: i64) -> Result<()
         ),
         [session_id],
     )?;
+    Ok(())
+}
+
+/// Done, with the images given by an MCP server.
+fn finish_with_images(db: &Db, id: i64, result: &str, images: &[Image]) -> Result<()> {
+    let mut conn = db.conn()?;
+    let tx = conn.transaction()?;
+    tx.execute(&format!("UPDATE tool_calls SET status = 'done', result = ?1, ended_at = {NOW} WHERE id = ?2"), (result, id))?;
+    for (n, i) in images.iter().enumerate() {
+        tx.execute(
+            "INSERT INTO call_images (tool_call_id, position, mime, data) VALUES (?1, ?2, ?3, ?4)",
+            (id, n as i64, &i.mime, &i.data[..]),
+        )?;
+    }
+    tx.commit()?;
     Ok(())
 }
 
@@ -769,10 +803,14 @@ pub(crate) async fn run(
         db.conn()?.execute("UPDATE tool_calls SET copied = ?1 WHERE id = ?2", (before.is_some(), call.id))?;
     }
     let (live, mut output) = mpsc::unbounded_channel();
-    let execution = blocking(move || {
-        action.execute(masked, &stop, &|text| {
+    let execution = blocking(move || match &action {
+        // With the images it may give. Its values cannot be hidden.
+        tools::Action::External(_) if masked => Err(CoreError::Internal("this action cannot hide values".into())),
+        tools::Action::External(c) => c.execute(&stop).map(|r| (r.text, r.images)),
+        a => a.execute(masked, &stop, &|text| {
             let _ = live.send(text);
         })
+        .map(|text| (text, vec![])),
     });
     tokio::pin!(execution);
     let outcome = loop {
@@ -783,7 +821,7 @@ pub(crate) async fn run(
         }
     };
     match outcome {
-        Ok(text) => finish(db, call.id, "done", &text),
+        Ok((text, images)) => finish_with_images(db, call.id, &text, &images),
         Err(e) if command && cx.cancel.is_cancelled() => finish(db, call.id, "cancelled", &e.to_string()),
         Err(e) => finish(db, call.id, "error", &e.to_string()),
     }?;
@@ -851,6 +889,9 @@ mod tests {
             files: vec![],
             copied: None,
             removed_at: None,
+            images: 0,
+            image_data: vec![],
+            images_left_out: false,
             id: 1,
             message_id: 1,
             call_id: "c".into(),

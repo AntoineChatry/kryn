@@ -184,7 +184,7 @@ impl Action {
             Self::Command(c) => c.execute(stop, live),
             Self::GitDiff(d) => d.execute(),
             Self::GitCommit(c) => c.execute(),
-            Self::External(c) => c.execute(stop),
+            Self::External(c) => c.execute(stop).map(|r| r.text),
         }
     }
 }

@@ -72,7 +72,9 @@ pub async fn list_models(client: &reqwest::Client, ep: &Endpoint) -> Result<Vec<
         .collect())
 }
 
-fn contents(list: &[ChatMessage]) -> Vec<Value> {
+/// `model`: images in the results of tools only for Gemini 3, the others get them next to it.
+fn contents(list: &[ChatMessage], model: &str) -> Vec<Value> {
+    let in_results = model.trim_start_matches("models/").starts_with("gemini-3");
     let mut out: Vec<Value> = Vec::new();
     let mut after_result = false;
     // Calls of older models have no id: their result must not have one either.
@@ -106,16 +108,31 @@ fn contents(list: &[ChatMessage]) -> Vec<Value> {
                     out.push(json!({ "role": "model", "parts": parts }));
                 }
             }
-            ChatMessage::Tool { id, name, content } => {
+            ChatMessage::Tool { id, name, content, images } => {
                 let mut r = json!({ "name": name, "response": { "output": content } });
+                let inline: Vec<Value> = images.iter().map(|i| json!({ "inlineData": { "mimeType": i.mime, "data": i.base64() } })).collect();
+                // Multimodal function responses (Gemini 3).
+                let next_to = if in_results {
+                    if !inline.is_empty() {
+                        r["parts"] = inline.into();
+                    }
+                    vec![]
+                } else {
+                    inline
+                };
                 if !no_id {
                     r["id"] = json!(id);
                 }
                 let part = json!({ "functionResponse": r });
-                // All the results of an answer together, after all its calls.
+                // All the results of an answer together, after all its calls; the images of
+                // older models after all the results.
                 match out.last_mut().and_then(|m| m["parts"].as_array_mut()) {
-                    Some(parts) if after_result => parts.push(part),
-                    _ => out.push(json!({ "role": "user", "parts": [part] })),
+                    Some(parts) if after_result => {
+                        let at = parts.iter().position(|p| p.get("inlineData").is_some()).unwrap_or(parts.len());
+                        parts.insert(at, part);
+                        parts.extend(next_to);
+                    }
+                    _ => out.push(json!({ "role": "user", "parts": std::iter::once(part).chain(next_to).collect::<Vec<_>>() })),
                 }
             }
         }
@@ -127,7 +144,7 @@ fn contents(list: &[ChatMessage]) -> Vec<Value> {
 /// `model`: what the server says of the model, null if it did not answer.
 pub(super) fn body(req: &ChatRequest, model: &Value) -> Value {
     let p = &req.params;
-    let mut body = json!({ "contents": contents(&req.messages) });
+    let mut body = json!({ "contents": contents(&req.messages, &req.model) });
     if let Some(s) = merge_system(&req.messages) {
         body["systemInstruction"] = json!({ "parts": [{ "text": s }] });
     }
@@ -330,7 +347,7 @@ mod tests {
         let kept = vec![json!({"functionCall": {"name": "a", "args": {}}, "thoughtSignature": "S"}), json!({"functionCall": {"name": "b", "args": {}}})];
         let call = |id: &str, name: &str| ToolCall { id: Some(id.into()), name: name.into(), arguments: json!({"x": 1}) };
         let answer = |content: &str, calls, items| ChatMessage::Assistant { content: content.into(), tool_calls: calls, reasoning: None, reasoning_details: items };
-        let result = |id: &str, name: &str| ChatMessage::Tool { id: Some(id.into()), name: name.into(), content: "r".into() };
+        let result = |id: &str, name: &str| ChatMessage::Tool { id: Some(id.into()), name: name.into(), content: "r".into(), images: vec![] };
         let messages = vec![
             ChatMessage::System("sys".into()),
             ChatMessage::User("q".into()),

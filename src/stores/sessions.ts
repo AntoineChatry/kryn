@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { translateMessage } from "@/i18n/messages";
+import { taken } from "@/lib/waiting";
 import { errorMessage, ipc, type AttachmentMeta, type Message, type PermissionLevel, type Session, type SessionEvent } from "@/lib/ipc";
 import { KEYS, settings } from "@/lib/settings";
 import { useAgents } from "./agents";
@@ -28,6 +29,10 @@ interface SessionsState {
   error: { sessionId: number | null; text: string } | null;
   /** Incremented on every session status change, any project (Dashboard refresh). */
   statusTick: number;
+  /** Messages written while a session works, by session: not yet given to the model. */
+  waiting: Record<number, string[]>;
+  /** Messages the turn did not take, to put back in the box of their session. */
+  givenBack: Record<number, string>;
 
   loadProject(projectId: number | null): Promise<void>;
   select(id: number | null): Promise<void>;
@@ -40,6 +45,9 @@ interface SessionsState {
   rename(id: number, title: string): Promise<void>;
   setModel(id: number, providerId: number, model: string): Promise<void>;
   setPermissionLevel(id: number, level: PermissionLevel): Promise<void>;
+  /** A message written while the session works: the model reads it after the current step. */
+  tell(id: number, text: string): Promise<boolean>;
+  takeGivenBack(id: number): string | null;
   /** Starts the conversation again from this message of the user, which is returned. */
   restart(id: number, messageId: number): Promise<Message | null>;
   apply(ev: SessionEvent): void;
@@ -64,6 +72,26 @@ export const useSessions = create<SessionsState>((set, get) => {
     if (get().projectId === pid) set({ sessions });
   };
 
+  const giveBack = (id: number, text: string) =>
+    set((s) => ({ givenBack: { ...s.givenBack, [id]: s.givenBack[id] ? `${s.givenBack[id]}\n\n${text}` : text } }));
+
+  // Written as a turn was ending: sent once it has ended well, as one message; otherwise
+  // (stopped, failed) back in the box, as those the turn gave back.
+  const later = new Map<number, string[]>();
+  const turnEnded = (id: number, status: string) => {
+    // The turn takes no more: what was shown as waiting was taken, or given back.
+    set((s) => {
+      const { [id]: _done, ...waiting } = s.waiting;
+      return { waiting };
+    });
+    const texts = later.get(id);
+    if (!texts) return;
+    later.delete(id);
+    const text = texts.join("\n\n");
+    if (status !== "idle") giveBack(id, text);
+    else void get().send(id, text, []).then((sent) => sent || giveBack(id, text));
+  };
+
   const reloadMessages = async (id: number) => {
     const msgs = await ipc.sessionsMessages(id);
     set((s) => ({ messages: { ...s.messages, [id]: msgs } }));
@@ -79,6 +107,8 @@ export const useSessions = create<SessionsState>((set, get) => {
     outputs: {},
     error: null,
     statusTick: 0,
+    waiting: {},
+    givenBack: {},
 
     async loadProject(projectId) {
       if (projectId === get().projectId && get().sessions.length > 0) return;
@@ -193,6 +223,35 @@ export const useSessions = create<SessionsState>((set, get) => {
       }
     },
 
+    async tell(id, text) {
+      get().clearError(id);
+      // Shown at once: the turn may store it before this call returns.
+      set((s) => ({ waiting: { ...s.waiting, [id]: [...(s.waiting[id] ?? []), text] } }));
+      try {
+        // Taken by the turn under way; otherwise it is ending: sent when it has ended.
+        if (!(await ipc.sessionsTell(id, text))) {
+          later.set(id, [...(later.get(id) ?? []), text]);
+          const status = get().sessions.find((x) => x.id === id)?.status;
+          if (status !== "running") turnEnded(id, status ?? "idle");
+        }
+        return true;
+      } catch (e) {
+        set((s) => ({ waiting: { ...s.waiting, [id]: (s.waiting[id] ?? []).filter((t) => t !== text) } }));
+        fail(e, id);
+        return false;
+      }
+    },
+
+    takeGivenBack(id) {
+      const text = get().givenBack[id];
+      if (text === undefined) return null;
+      set((s) => {
+        const { [id]: _taken, ...givenBack } = s.givenBack;
+        return { givenBack };
+      });
+      return text;
+    },
+
     async restart(id, messageId) {
       let m: Message;
       try {
@@ -218,6 +277,13 @@ export const useSessions = create<SessionsState>((set, get) => {
             set((s) => ({ outputs: Object.fromEntries(Object.entries(s.outputs).filter(([id]) => !ended.has(Number(id)))) }));
           }
           if (msgs) set((s) => ({ messages: { ...s.messages, [ev.sessionId]: upsertMessage(msgs, ev.message) } }));
+          if (ev.message.role === "user") {
+            const left = taken(get().waiting[ev.sessionId] ?? [], ev.message.content);
+            if (left) set((s) => ({ waiting: { ...s.waiting, [ev.sessionId]: left } }));
+          }
+          break;
+        case "unsent":
+          giveBack(ev.sessionId, ev.text);
           break;
         case "delta": {
           if (!msgs) break;
@@ -230,7 +296,10 @@ export const useSessions = create<SessionsState>((set, get) => {
           setQueued(ev.sessionId, ev.queued);
           break;
         case "status":
-          if (ev.status !== "running") setQueued(ev.sessionId, false);
+          if (ev.status !== "running") {
+            setQueued(ev.sessionId, false);
+            turnEnded(ev.sessionId, ev.status);
+          }
           set((s) => ({
             statusTick: s.statusTick + 1,
             sessions: s.sessions.map((x) => (x.id === ev.sessionId ? { ...x, status: ev.status } : x)),

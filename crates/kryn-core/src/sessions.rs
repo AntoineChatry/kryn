@@ -152,6 +152,9 @@ pub enum SessionEvent {
     Status { session_id: i64, status: String },
     /// The session, `running`, waits for other answers of its provider to end, or no longer does.
     Queued { session_id: i64, queued: bool },
+    /// Messages written while the session worked that the turn did not take (it was
+    /// stopped, or failed): given back to the user.
+    Unsent { session_id: i64, text: String },
     /// A message was stored (user message, or the assistant message being written), or
     /// one of its tool calls changed.
     Message { session_id: i64, message: Box<Message> },
@@ -887,6 +890,15 @@ fn build_context(
     out
 }
 
+fn add_user_message(db: &Db, session_id: i64, text: &str, attachments: &[Attachment]) -> Result<i64> {
+    Ok(db.conn()?.query_row(
+        "INSERT INTO messages (session_id, role, content, attachments, status, finished_at)
+         VALUES (?1, 'user', ?2, ?3, 'done', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) RETURNING id",
+        (session_id, text, serde_json::to_string(attachments)?),
+        |r| r.get(0),
+    )?)
+}
+
 fn auto_title(text: &str, attachments: &[Attachment]) -> String {
     let first = text.lines().map(str::trim).find(|l| !l.is_empty());
     let base = match (first, attachments.first()) {
@@ -930,7 +942,12 @@ pub async fn run_turn(
     cancel: &CancellationToken,
     emit: &(dyn Fn(SessionEvent) + Send + Sync),
 ) -> Result<()> {
+    confirmations.open(session_id)?;
     let res = turn(db, client, ep, params, project, session_id, text, attachments, confirmations, servers, slots, cancel, emit).await;
+    let unsent = confirmations.close(session_id)?;
+    if !unsent.is_empty() {
+        emit(SessionEvent::Unsent { session_id, text: unsent.join("\n\n") });
+    }
     if let Err(e) = &res {
         // The storage may still be failing: the error to report is the first one.
         if let Ok(true) = abandon(db, session_id, &e.to_string()) {
@@ -977,12 +994,7 @@ async fn turn(
     let instr = instructions(project).ok();
 
     // 1. User message (stored before being shown).
-    let user_id: i64 = db.conn()?.query_row(
-        "INSERT INTO messages (session_id, role, content, attachments, status, finished_at)
-         VALUES (?1, 'user', ?2, ?3, 'done', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) RETURNING id",
-        (session_id, text, serde_json::to_string(&attachments)?),
-        |r| r.get(0),
-    )?;
+    let user_id = add_user_message(db, session_id, text, &attachments)?;
     if session.title == DEFAULT_TITLE {
         db.conn()?.execute("UPDATE sessions SET title = ?1 WHERE id = ?2", (auto_title(text, &attachments), session_id))?;
     }
@@ -1119,7 +1131,20 @@ async fn turn(
         drop(slot);
         status = answer_status;
         let calls = message(db, asst_id)?.tool_calls;
+        // Messages of the user written meanwhile go after the answer and its results.
+        let written = |texts: Vec<String>| -> Result<bool> {
+            if texts.is_empty() {
+                return Ok(false);
+            }
+            let id = add_user_message(db, session_id, &texts.join("\n\n"), &[])?;
+            show(id)?;
+            Ok(true)
+        };
         if calls.is_empty() {
+            // The model concluded: it answers them before the turn ends.
+            if round < MAX_ROUNDS && answer_status == "idle" && written(confirmations.take_or_close(session_id)?)? {
+                continue;
+            }
             break;
         }
         for (i, c) in calls.iter().enumerate() {
@@ -1151,6 +1176,9 @@ async fn turn(
             show(asst_id)?;
             status = "cancelled";
             break;
+        }
+        if round < MAX_ROUNDS {
+            written(confirmations.take(session_id)?)?;
         }
         if round == MAX_ROUNDS {
             let error = format!(
@@ -1335,10 +1363,12 @@ mod tests {
     use crate::storage::Storage;
     use crate::tool_calls::Answer;
 
+    // Fields are dropped in this order: the databases are closed before their folder is
+    // deleted, which Windows refuses while they are open.
     struct Env {
-        _tmp: tempfile::TempDir,
         st: Storage,
         project: Project,
+        _tmp: tempfile::TempDir,
     }
 
     fn env() -> Env {
@@ -1548,6 +1578,71 @@ mod tests {
             })
             .collect();
         assert_eq!(statuses, ["running", "idle"]);
+    }
+
+    /// Messages written while the agent works: after the current step, without stopping it.
+    #[tokio::test]
+    async fn messages_written_while_the_agent_works() {
+        let e = env();
+        let db = &e.st.data;
+        let (server, seen) =
+            tool_server(json!(["tools"]), vec![call_stream("list_dir", json!({"path": "."})), STREAM.into()]).await;
+        let s = create(db, e.project.id, 1, "Ollama", "m", None).unwrap();
+        let confirmations = Confirmations::default();
+        assert!(!confirmations.add(s.id, "nobody").unwrap());
+        let (round, sid) = (Mutex::new(0), s.id);
+        // One as the turn starts (taken after the tools), one with the final answer (the
+        // turn goes on for it).
+        let emit = |ev: SessionEvent| match ev {
+            SessionEvent::Status { status, .. } if status == "running" && *round.lock().unwrap() == 0 => {
+                *round.lock().unwrap() = 1;
+                assert!(confirmations.add(sid, "also this").unwrap());
+            }
+            SessionEvent::Message { message, .. } if message.content == "Hello!" && message.status == "done" => {
+                let mut r = round.lock().unwrap();
+                if *r == 1 {
+                    *r = 2;
+                    assert!(confirmations.add(sid, "and that").unwrap());
+                    assert!(confirmations.add(sid, "too").unwrap());
+                }
+            }
+            _ => {}
+        };
+        run_turn(db, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, sid, "x", vec![], &confirmations, &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit)
+            .await
+            .unwrap();
+        let msgs = messages(db, sid).unwrap();
+        let shape: Vec<_> = msgs.iter().map(|m| (m.role.as_str(), m.content.as_str())).collect();
+        assert_eq!(shape, [("user", "x"), ("assistant", ""), ("user", "also this"), ("assistant", "Hello!"), ("user", "and that\n\ntoo"), ("assistant", "Hello!")]);
+        {
+            let seen = seen.lock().unwrap();
+            assert_eq!(seen.len(), 3);
+            let m = seen[1]["messages"].as_array().unwrap();
+            assert_eq!((m[m.len() - 2]["role"].as_str(), &m[m.len() - 1]), (Some("tool"), &json!({"role": "user", "content": "also this"})));
+        }
+        assert_eq!(get(db, sid).unwrap().status, "idle");
+        // The turn ended: no more taken.
+        assert!(!confirmations.add(sid, "late").unwrap());
+        assert!(confirmations.add(sid, " ").is_err());
+
+        // A turn that fails gives back what it did not take.
+        let failing = MockServer::start().await;
+        Mock::given(method("POST")).and(path("/api/show"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "capabilities": ["tools"] })))
+            .mount(&failing).await;
+        Mock::given(method("POST")).and(path("/api/chat")).respond_with(ResponseTemplate::new(500)).mount(&failing).await;
+        let (evs, collect) = collect();
+        let emit = |ev: SessionEvent| {
+            if matches!(&ev, SessionEvent::Status { status, .. } if status == "running") {
+                confirmations.add(sid, "lost?").unwrap();
+            }
+            collect(ev);
+        };
+        run_turn(db, &http_client(), &ollama_ep(&failing), &ModelParams::default(), &e.project, sid, "y", vec![], &confirmations, &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit)
+            .await
+            .unwrap();
+        assert!(evs.lock().unwrap().iter().any(|ev| matches!(ev, SessionEvent::Unsent { text, .. } if text == "lost?")));
+        assert_eq!(messages(db, sid).unwrap().last().unwrap().status, "error");
     }
 
     /// The planner has a tool the other sessions do not have.

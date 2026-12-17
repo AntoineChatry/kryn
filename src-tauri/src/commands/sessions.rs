@@ -191,6 +191,13 @@ pub async fn sessions_open_folder(app: AppHandle, state: State<'_, AppState>, id
         .map_err(|e| CoreError::Internal(format!("could not open {}: {e}", dir.display())))
 }
 
+/// A message written while the session works: given to the model after the current step.
+/// False if the turn is ending: to be sent as a new message once it has ended.
+#[tauri::command]
+pub async fn sessions_tell(state: State<'_, AppState>, id: i64, text: String) -> Result<bool> {
+    state.confirmations.add(id, &text)
+}
+
 /// Stops the running generation. The partial answer is kept.
 #[tauri::command]
 pub async fn sessions_cancel(state: State<'_, AppState>, id: i64) -> Result<()> {
@@ -279,6 +286,14 @@ pub async fn send(app: &AppHandle, id: i64, text: String, attachments: Vec<Strin
     })
     .await?;
 
+    // A turn that just ended (its last step is under way) leaves the place in a moment.
+    for _ in 0..30 {
+        if !state.runs()?.contains_key(&id) {
+            break;
+        }
+        let pause = || std::thread::sleep(std::time::Duration::from_millis(100));
+        let _ = tauri::async_runtime::spawn_blocking(pause).await;
+    }
     let token = CancellationToken::new();
     {
         let mut runs = state.runs()?;

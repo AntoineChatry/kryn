@@ -560,6 +560,8 @@ export type SessionEvent =
   | { type: "status"; sessionId: number; status: Session["status"] }
   /** A running session waits for other answers of its provider to end, or no longer does. */
   | { type: "queued"; sessionId: number; queued: boolean }
+  /** Messages written meanwhile that the turn did not take (stopped, failed): given back. */
+  | { type: "unsent"; sessionId: number; text: string }
   | { type: "message"; sessionId: number; message: Message }
   | {
       type: "delta";
@@ -729,6 +731,8 @@ export const ipc = {
   allowedCommandsList: (project: number) => invoke<AllowedCommand[]>("allowed_commands_list", { project }),
   allowedCommandsRemove: (id: number) => invoke<void>("allowed_commands_remove", { id }),
   sessionsCancel: (id: number) => invoke<void>("sessions_cancel", { id }),
+  /** A message written while the session works. False: the turn is ending, send it afterwards. */
+  sessionsTell: (id: number, text: string) => invoke<boolean>("sessions_tell", { id, text }),
   /** Returns once the turn has started; the answer arrives as `kryn://session` events. */
   sessionsSend: (id: number, text: string, attachments: string[]) =>
     invoke<void>("sessions_send", { id, text, attachments }),

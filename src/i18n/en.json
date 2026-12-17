@@ -669,6 +669,11 @@
     "toAgent": "The check `{{command}}` failed ({{ending}}). Here is its output:\n\n{{fence}}\n{{output}}\n{{fence}}\n\nFind the cause and fix it."
   },
   "chat": {
+    "tell": "Add",
+    "tellHint": "The agent reads it after the step under way, without stopping. Attachments wait for the end of the answer.",
+    "placeholderRunning": "Message for the agent at work… (read after the step under way)",
+    "queued": "Waiting",
+    "queuedHint": "Given to the agent after the step under way. If it is stopped, the message comes back in the box.",
     "restart": "Start again from here",
     "restartHint": "Hides this message and what follows, and puts it back in the box below, to change it and send it again.",
     "restartTitle": "Start again from this message?",

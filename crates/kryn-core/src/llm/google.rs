@@ -81,7 +81,12 @@ fn contents(list: &[ChatMessage]) -> Vec<Value> {
         let is_result = matches!(m, ChatMessage::Tool { .. });
         match m {
             ChatMessage::System(_) => {}
-            ChatMessage::User(c) => out.push(json!({ "role": "user", "parts": [{ "text": c }] })),
+            // Turns must alternate: a message after results (written while tools ran), or
+            // after another (whose answer failed), goes in the same turn, after them.
+            ChatMessage::User(c) => match out.last_mut().filter(|m| m["role"] == "user").and_then(|m| m["parts"].as_array_mut()) {
+                Some(parts) => parts.push(json!({ "text": c })),
+                None => out.push(json!({ "role": "user", "parts": [{ "text": c }] })),
+            },
             ChatMessage::Assistant { content, tool_calls, reasoning_details, .. } => {
                 let calls = || reasoning_details.iter().filter_map(|p| p.get("functionCall"));
                 let parts = if !reasoning_details.is_empty() && same_calls(calls().map(|c| &c["name"]), tool_calls) {
@@ -330,6 +335,9 @@ mod tests {
             result("k2", "b"),
             answer("text", vec![call("c", "a")], vec![]),
             result("c", "a"),
+            ChatMessage::User("also".into()),
+            // Whose answer failed: never two turns of the user in a row.
+            ChatMessage::User("more".into()),
         ];
         let params = ModelParams { reasoning: Some(Reasoning::High), max_tokens: Some(9), ..Default::default() };
         let b = body(&req(messages, params), &json!({"thinking": true}));
@@ -339,7 +347,8 @@ mod tests {
             {"role": "model", "parts": kept},
             {"role": "user", "parts": [back("a"), back("b")]},
             {"role": "model", "parts": [{"text": "text"}, {"functionCall": {"id": "c", "name": "a", "args": {"x": 1}}}]},
-            {"role": "user", "parts": [{"functionResponse": {"id": "c", "name": "a", "response": {"output": "r"}}}]},
+            // A message of the user after results: in the same turn, after them.
+            {"role": "user", "parts": [{"functionResponse": {"id": "c", "name": "a", "response": {"output": "r"}}}, {"text": "also"}, {"text": "more"}]},
         ]));
         assert_eq!(b["systemInstruction"], json!({"parts": [{"text": "sys"}]}));
         assert_eq!(b["tools"], json!([{"functionDeclarations": [{"name": "a", "description": "d", "parametersJsonSchema": {"type": "object"}}]}]));

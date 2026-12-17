@@ -72,7 +72,11 @@ fn messages(list: &[ChatMessage]) -> Vec<Value> {
         let is_result = matches!(m, ChatMessage::Tool { .. });
         match m {
             ChatMessage::System(_) => {}
-            ChatMessage::User(c) => out.push(json!({ "role": "user", "content": c })),
+            ChatMessage::User(c) => match out.last_mut().and_then(|m| m["content"].as_array_mut()) {
+                // A message written while tools ran: after their results, in the same turn.
+                Some(results) if after_result => results.push(json!({ "type": "text", "text": c })),
+                _ => out.push(json!({ "role": "user", "content": c })),
+            },
             ChatMessage::Assistant { content, tool_calls, reasoning_details, .. } => {
                 let names = reasoning_details.iter().filter(|b| b["type"] == "tool_use").map(|b| &b["name"]);
                 let blocks = if !reasoning_details.is_empty() && same_calls(names, tool_calls) {
@@ -409,8 +413,8 @@ mod tests {
                 {"type": "tool_use", "id": "a_1", "name": "x", "input": {}},
                 {"type": "tool_use", "id": "a_2", "name": "y", "input": {}}
             ]},
-            {"role": "user", "content": [res("a_1"), res("a_2")]},
-            {"role": "user", "content": "again"},
+            // A message of the user after results: in the same turn, after them.
+            {"role": "user", "content": [res("a_1"), res("a_2"), {"type": "text", "text": "again"}]},
         ]));
     }
 

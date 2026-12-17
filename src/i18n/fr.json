@@ -670,6 +670,11 @@
     "toAgent": "La vérification `{{command}}` a échoué ({{ending}}). Voici sa sortie :\n\n{{fence}}\n{{output}}\n{{fence}}\n\nTrouve la cause et corrige-la."
   },
   "chat": {
+    "tell": "Ajouter",
+    "tellHint": "L'agent le lit après l'étape en cours, sans s'arrêter. Les pièces jointes attendent la fin de la réponse.",
+    "placeholderRunning": "Message pour l'agent au travail… (lu après l'étape en cours)",
+    "queued": "En attente",
+    "queuedHint": "Donné à l'agent après l'étape en cours. S'il est arrêté, le message revient dans la zone de saisie.",
     "restart": "Repartir d'ici",
     "restartHint": "Masque ce message et la suite, et le remet dans la zone ci-dessous, pour le modifier et l'envoyer à nouveau.",
     "restartTitle": "Repartir de ce message ?",

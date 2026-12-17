@@ -670,6 +670,11 @@
     "toAgent": "La verificación `{{command}}` falló ({{ending}}). Esta es su salida:\n\n{{fence}}\n{{output}}\n{{fence}}\n\nEncuentra la causa y corrígela."
   },
   "chat": {
+    "tell": "Añadir",
+    "tellHint": "El agente lo lee después del paso en curso, sin detenerse. Los adjuntos esperan el final de la respuesta.",
+    "placeholderRunning": "Mensaje para el agente en marcha… (leído después del paso en curso)",
+    "queued": "En espera",
+    "queuedHint": "Se da al agente después del paso en curso. Si se detiene, el mensaje vuelve al cuadro.",
     "restart": "Volver a empezar desde aquí",
     "restartHint": "Oculta este mensaje y lo que sigue, y lo vuelve a poner en el cuadro de abajo, para cambiarlo y enviarlo de nuevo.",
     "restartTitle": "¿Volver a empezar desde este mensaje?",

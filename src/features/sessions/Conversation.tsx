@@ -168,8 +168,28 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
     if (selected && !here) ref.current?.focus();
   }, [selected]);
 
+  const waiting = useSessions((s) => s.waiting[session.id]);
+  const tell = useSessions((s) => s.tell);
+  const takeGivenBack = useSessions((s) => s.takeGivenBack);
+  const givenBack = useSessions((s) => s.givenBack[session.id]);
+  // Not taken by the turn (stopped, failed): back in the box, before what is being written.
+  useEffect(() => {
+    if (givenBack === undefined) return;
+    const back = takeGivenBack(session.id);
+    if (back) setText((cur) => (cur.trim() ? `${back}\n\n${cur}` : back));
+  }, [givenBack, session.id, takeGivenBack]);
+
   const submit = async () => {
-    if (running || (!text.trim() && attachments.length === 0)) return;
+    if (running) {
+      // Read by the model after the current step; attachments wait for the end of the turn.
+      // The box empties at once: Enter twice must not give it twice.
+      const told = text;
+      if (!told.trim()) return;
+      setText("");
+      if (!(await tell(session.id, told))) setText((cur) => (cur.trim() ? `${told}\n\n${cur}` : told));
+      return;
+    }
+    if (!text.trim() && attachments.length === 0) return;
     if (await send(session.id, text, attachments)) {
       setText("");
       setAttachments([]);
@@ -199,6 +219,16 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
           ref.current?.focus();
         }}
       />
+      {waiting && waiting.length > 0 && (
+        <div className="mb-2 flex flex-col gap-1" title={t("chat.queuedHint")}>
+          {waiting.map((w, i) => (
+            <div key={i} className="flex items-start gap-2 rounded-md border border-dashed border-border px-2 py-1 text-xs">
+              <span className="shrink-0 text-muted-foreground">{t("chat.queued")}</span>
+              <span className="line-clamp-2 whitespace-pre-wrap select-text">{w}</span>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="rounded-lg border border-input bg-input/20 focus-within:border-ring">
         {attachments.length > 0 && (
           <div className="px-2 pt-2">
@@ -209,7 +239,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
           ref={ref}
           value={text}
           rows={compact ? 1 : 3}
-          placeholder={t(compact ? "chat.placeholderShort" : "chat.placeholder")}
+          placeholder={t(running ? "chat.placeholderRunning" : compact ? "chat.placeholderShort" : "chat.placeholder")}
           title={compact ? t("chat.placeholder") : undefined}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
@@ -257,9 +287,16 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
           <div className="ml-auto flex items-center gap-2">
             <ContextGauge session={session} compact={compact} />
             {running ? (
-              <Button type="button" size="sm" variant="destructive" onClick={() => cancel(session.id)}>
-                <Square /> {t("chat.stop")}
-              </Button>
+              <>
+                {text.trim() && (
+                  <Button type="button" size="sm" variant="secondary" onClick={submit} title={t("chat.tellHint")}>
+                    <Send /> {t("chat.tell")}
+                  </Button>
+                )}
+                <Button type="button" size="sm" variant="destructive" onClick={() => cancel(session.id)}>
+                  <Square /> {t("chat.stop")}
+                </Button>
+              </>
             ) : (
               <Button type="button" size="sm" onClick={submit} disabled={!text.trim() && attachments.length === 0}>
                 <Send /> {t("chat.send")}

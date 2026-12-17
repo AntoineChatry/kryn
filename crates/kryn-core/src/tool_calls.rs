@@ -56,11 +56,14 @@ struct Pending {
     secret_diff: Option<FileDiff>,
 }
 
-/// Calls waiting for the user, by id. They only live in memory: after a restart the call
-/// is `interrupted`, and nothing can be answered.
+/// What the user tells the turns under way: answers to the calls waiting for them, by id,
+/// and messages written meanwhile, by session. They only live in memory: after a restart
+/// the call is `interrupted`, and nothing can be answered.
 #[derive(Default)]
 pub struct Confirmations {
     pending: Mutex<HashMap<i64, Pending>>,
+    /// Sessions in a turn, with the messages that wait for the end of the current step.
+    waiting: Mutex<HashMap<i64, Vec<String>>>,
 }
 
 impl Confirmations {
@@ -88,6 +91,46 @@ impl Confirmations {
         }
         let p = pending.remove(&call_id).ok_or_else(gone)?;
         p.sender.send((answer, note)).map_err(|_| gone())
+    }
+
+    fn waiting(&self) -> Result<std::sync::MutexGuard<'_, HashMap<i64, Vec<String>>>> {
+        self.waiting.lock().map_err(|_| CoreError::Internal("waiting messages lock poisoned".into()))
+    }
+
+    /// A turn of this session starts: messages can be added to it.
+    pub(crate) fn open(&self, session_id: i64) -> Result<()> {
+        self.waiting()?.insert(session_id, vec![]);
+        Ok(())
+    }
+
+    /// A message written while the session works, given to the model after the current
+    /// step. False if no turn takes it any more: it is to be sent as a new message.
+    pub fn add(&self, session_id: i64, text: &str) -> Result<bool> {
+        if text.trim().is_empty() {
+            return Err(CoreError::InvalidInput("Empty message.".into()));
+        }
+        Ok(self.waiting()?.get_mut(&session_id).map(|w| w.push(text.to_owned())).is_some())
+    }
+
+    /// The messages waiting, which the turn takes.
+    pub(crate) fn take(&self, session_id: i64) -> Result<Vec<String>> {
+        Ok(self.waiting()?.get_mut(&session_id).map(std::mem::take).unwrap_or_default())
+    }
+
+    /// The turn would end: it goes on with the messages waiting, if any; otherwise it takes
+    /// no more, in the same step, so that none is lost between the two.
+    pub(crate) fn take_or_close(&self, session_id: i64) -> Result<Vec<String>> {
+        let mut waiting = self.waiting()?;
+        let texts = waiting.get_mut(&session_id).map(std::mem::take).unwrap_or_default();
+        if texts.is_empty() {
+            waiting.remove(&session_id);
+        }
+        Ok(texts)
+    }
+
+    /// The turn ended: the messages it did not take, to give back to the user.
+    pub(crate) fn close(&self, session_id: i64) -> Result<Vec<String>> {
+        Ok(self.waiting()?.remove(&session_id).unwrap_or_default())
     }
 
     fn secret_diff(&self, call_id: i64) -> Result<Option<FileDiff>> {

@@ -1,0 +1,265 @@
+//! Check of a project: one command chosen by the user (its tests, its build…), run only when
+//! they click "Check", in the folder of the session. Kryn never runs it by itself.
+
+use std::path::Path;
+
+use rusqlite::OptionalExtension;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use tokio_util::sync::CancellationToken;
+
+use crate::error::{CoreError, Result};
+use crate::process::End;
+use crate::storage::{events, Db};
+use crate::tools::RunCommand;
+
+pub const DEFAULT_TIMEOUT: u64 = 600;
+const MAX_TIMEOUT: u64 = 1800;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Check {
+    /// A program and its arguments, as the user wrote them.
+    pub command: String,
+    pub timeout_s: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Ending {
+    Exited,
+    TimedOut,
+    Stopped,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckRun {
+    pub command: String,
+    pub passed: bool,
+    pub ending: Ending,
+    pub exit_code: Option<i32>,
+    pub duration_ms: u64,
+    /// Beginning and end of the output, if it is long.
+    pub output: String,
+}
+
+fn bad(msg: impl Into<String>) -> CoreError {
+    CoreError::InvalidInput(msg.into())
+}
+
+/// Words of a command: separated by spaces, grouped by double quotes. There is no shell.
+pub fn words(command: &str) -> Result<Vec<String>> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let (mut quoted, mut started) = (false, false);
+    for c in command.chars() {
+        match c {
+            '"' => (quoted, started) = (!quoted, true),
+            c if c.is_whitespace() && !quoted => {
+                if started {
+                    words.push(std::mem::take(&mut word));
+                }
+                started = false;
+            }
+            c => {
+                word.push(c);
+                started = true;
+            }
+        }
+    }
+    if quoted {
+        return Err(bad("A quote is not closed."));
+    }
+    if started {
+        words.push(word);
+    }
+    if words.is_empty() {
+        return Err(bad("The command is empty."));
+    }
+    if words.iter().any(|w| ["&&", "||", "|", "&", ";", ">", ">>", "<", "2>", "2>&1"].contains(&w.as_str())) {
+        return Err(bad("No shell here: one program and its arguments. To run several commands, write a script in the project."));
+    }
+    Ok(words)
+}
+
+fn validate(check: &Check) -> Result<()> {
+    words(&check.command)?;
+    if !(1..=MAX_TIMEOUT).contains(&check.timeout_s) {
+        return Err(bad(format!("Time limit from 1 to {MAX_TIMEOUT} seconds.")));
+    }
+    Ok(())
+}
+
+pub fn get(db: &Db, project: i64) -> Result<Option<Check>> {
+    let raw: Option<Option<String>> = db
+        .conn()?
+        .query_row("SELECT check_command FROM projects WHERE id = ?1", [project], |r| r.get(0))
+        .optional()?;
+    let raw = raw.ok_or_else(|| CoreError::NotFound(format!("Project {id} not found.", id = project)))?;
+    Ok(raw.map(|s| serde_json::from_str(&s)).transpose()?)
+}
+
+/// `None` removes the check.
+pub fn set(db: &Db, project: i64, check: Option<Check>) -> Result<Option<Check>> {
+    let check = check.map(|c| Check { command: c.command.trim().to_owned(), ..c });
+    if let Some(c) = &check {
+        validate(c)?;
+    }
+    let stored = check.as_ref().map(serde_json::to_string).transpose()?;
+    let changed = db.conn()?.execute("UPDATE projects SET check_command = ?1 WHERE id = ?2", (stored, project))?;
+    if changed == 0 {
+        return Err(CoreError::NotFound(format!("Project {id} not found.", id = project)));
+    }
+    events::append(db, None, "project.check_set", &json!({ "id": project, "check": check }))?;
+    Ok(check)
+}
+
+/// A usual command for the kind of project in `dir`, to propose to the user.
+pub fn suggest(dir: &Path) -> Option<String> {
+    if let Ok(text) = std::fs::read_to_string(dir.join("package.json")) {
+        // An invalid file does not stop the other suggestions.
+        let scripts = serde_json::from_str::<serde_json::Value>(&text)
+            .ok()
+            .and_then(|v| v.get("scripts").cloned())
+            .unwrap_or_default();
+        let manager = [("pnpm-lock.yaml", "pnpm"), ("yarn.lock", "yarn"), ("bun.lock", "bun"), ("bun.lockb", "bun")]
+            .iter()
+            .find(|(lock, _)| dir.join(lock).is_file())
+            .map_or("npm", |(_, m)| m);
+        let script = ["check", "test"].into_iter().find(|name| {
+            // What `npm init` writes when there are no tests.
+            scripts.get(name).and_then(|s| s.as_str()).is_some_and(|s| !s.contains("no test specified"))
+        });
+        if let Some(script) = script {
+            return Some(format!("{manager} run {script}"));
+        }
+    }
+    if dir.join("Cargo.toml").is_file() {
+        return Some("cargo test".into());
+    }
+    if dir.join("go.mod").is_file() {
+        return Some("go test ./...".into());
+    }
+    let pytest = dir.join("pytest.ini").is_file()
+        || std::fs::read_to_string(dir.join("pyproject.toml")).is_ok_and(|t| t.contains("[tool.pytest"));
+    pytest.then(|| "python -m pytest".into())
+}
+
+/// Blocking. Runs the check in `dir` with everything it starts under control
+/// (see `process`); `live` gets the output kept so far.
+pub fn run(check: &Check, dir: &Path, stop: &CancellationToken, live: &dyn Fn(String)) -> Result<CheckRun> {
+    validate(check)?;
+    let mut words = words(&check.command)?;
+    let program = words.remove(0);
+    let command = RunCommand::at(dir, program, words, check.timeout_s)?;
+    let o = command.run(stop, live)?;
+    let (ending, exit_code) = match o.end {
+        End::Exited(code) => (Ending::Exited, Some(code)),
+        End::TimedOut => (Ending::TimedOut, None),
+        End::Stopped => (Ending::Stopped, None),
+    };
+    Ok(CheckRun {
+        command: check.command.clone(),
+        passed: exit_code == Some(0),
+        ending,
+        exit_code,
+        duration_ms: u64::try_from(o.duration.as_millis()).unwrap_or(u64::MAX),
+        output: o.output,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::Storage;
+
+    #[test]
+    fn words_follow_spaces_and_quotes_and_refuse_a_shell() {
+        assert_eq!(words("  npm   run check ").unwrap(), ["npm", "run", "check"]);
+        assert_eq!(words(r#"pytest "tests/my dir" -k "a or b""#).unwrap(), ["pytest", "tests/my dir", "-k", "a or b"]);
+        assert_eq!(words(r#"echo """#).unwrap(), ["echo", ""]);
+        assert_eq!(words(r#"a"b c"d"#).unwrap(), ["ab cd"]);
+        for (bad, why) in [("", "empty"), ("   ", "empty"), (r#"a "b"#, "quote"), ("npm test && cargo test", "No shell"), ("cargo test > out.txt", "No shell")] {
+            let e = words(bad).unwrap_err().to_string();
+            assert!(e.contains(why), "{bad:?}: {e}");
+        }
+    }
+
+    #[test]
+    fn the_check_is_kept_per_project() {
+        let tmp = tempfile::tempdir().unwrap();
+        let st = Storage::open(&tmp.path().join("appdata")).unwrap();
+        let (a, b) = (tmp.path().join("a"), tmp.path().join("b"));
+        std::fs::create_dir(&a).unwrap();
+        std::fs::create_dir(&b).unwrap();
+        let a = crate::projects::add(&st.data, &a).unwrap().id;
+        let b = crate::projects::add(&st.data, &b).unwrap().id;
+        assert_eq!(get(&st.data, a).unwrap(), None);
+
+        let c = Check { command: "  cargo test ".into(), timeout_s: 60 };
+        let saved = set(&st.data, a, Some(c)).unwrap().unwrap();
+        assert_eq!(saved.command, "cargo test");
+        assert_eq!(get(&st.data, a).unwrap(), Some(saved));
+        assert_eq!(get(&st.data, b).unwrap(), None);
+
+        for wrong in [Check { command: "x".into(), timeout_s: 0 }, Check { command: "x".into(), timeout_s: 1801 }, Check { command: "a | b".into(), timeout_s: 9 }] {
+            assert!(set(&st.data, a, Some(wrong)).is_err());
+        }
+        assert_eq!(get(&st.data, a).unwrap().unwrap().command, "cargo test");
+        assert_eq!(set(&st.data, a, None).unwrap(), None);
+        assert_eq!(get(&st.data, a).unwrap(), None);
+        assert_eq!(get(&st.data, 999).unwrap_err().code(), "not_found");
+        assert_eq!(set(&st.data, 999, None).unwrap_err().code(), "not_found");
+    }
+
+    #[test]
+    fn suggestions_follow_the_files_of_the_project() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+        assert_eq!(suggest(dir), None);
+        write("pyproject.toml", "[project]\nname='x'\n");
+        assert_eq!(suggest(dir), None);
+        write("pyproject.toml", "[tool.pytest.ini_options]\n");
+        assert_eq!(suggest(dir).as_deref(), Some("python -m pytest"));
+        write("go.mod", "module x\n");
+        assert_eq!(suggest(dir).as_deref(), Some("go test ./..."));
+        write("Cargo.toml", "[package]\n");
+        assert_eq!(suggest(dir).as_deref(), Some("cargo test"));
+        write("package.json", "{ not json");
+        assert_eq!(suggest(dir).as_deref(), Some("cargo test"));
+        // The default of `npm init` is not a test.
+        write("package.json", r#"{"scripts":{"test":"echo \"Error: no test specified\" && exit 1"}}"#);
+        assert_eq!(suggest(dir).as_deref(), Some("cargo test"));
+        write("package.json", r#"{"scripts":{"test":"vitest run"}}"#);
+        assert_eq!(suggest(dir).as_deref(), Some("npm run test"));
+        write("package.json", r#"{"scripts":{"test":"vitest run","check":"tsc && vitest run"}}"#);
+        write("pnpm-lock.yaml", "");
+        assert_eq!(suggest(dir).as_deref(), Some("pnpm run check"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_check_passes_fails_or_is_stopped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let go = |command: &str, stop: &CancellationToken| {
+            run(&Check { command: command.into(), timeout_s: 30 }, dir, stop, &|_| {})
+        };
+        let ok = go("where where", &CancellationToken::new()).unwrap();
+        assert!(ok.passed && ok.ending == Ending::Exited && ok.exit_code == Some(0), "{ok:?}");
+        assert!(ok.output.to_lowercase().contains("where.exe"), "{}", ok.output);
+
+        let failed = go("where no-such-program-for-kryn", &CancellationToken::new()).unwrap();
+        assert!(!failed.passed && failed.exit_code == Some(1), "{failed:?}");
+
+        let stop = CancellationToken::new();
+        stop.cancel();
+        let stopped = go("ping -n 20 127.0.0.1", &stop).unwrap();
+        assert!(!stopped.passed && stopped.ending == Ending::Stopped && stopped.exit_code.is_none(), "{stopped:?}");
+
+        let e = go("no-such-program-for-kryn", &CancellationToken::new()).unwrap_err().to_string();
+        assert!(e.contains("not found"), "{e}");
+    }
+}

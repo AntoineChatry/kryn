@@ -146,7 +146,11 @@
     "sessionDeleted": "Session supprimée : {{title}}",
     "gitCommitted": "Commit {{head}} dans {{name}}",
     "gitMerged": "Travail fusionné dans {{branch}} de {{name}} : {{head}}",
-    "mcpFailed": "Serveur MCP en erreur : {{name}}"
+    "mcpFailed": "Serveur MCP en erreur : {{name}}",
+    "checkPassed": "Vérification réussie : {{command}}",
+    "checkFailed": "Vérification échouée : {{command}}",
+    "checkSet": "Commande de vérification du projet : {{command}}",
+    "checkRemoved": "Commande de vérification du projet retirée"
   },
   "git": {
     "place": "Dossier",
@@ -639,6 +643,26 @@
       "cancelled": "arrêtée",
       "interrupted": "interrompue"
     }
+  },
+  "check": {
+    "button": "Vérifier",
+    "hint": "Lance la commande qui vérifie ce projet (ses tests, sa compilation…) dans le dossier de cette session.",
+    "commandLabel": "Commande qui vérifie ce projet",
+    "commandHint": "Lancée dans le dossier de la session, seulement quand vous cliquez sur Vérifier, avec vos droits : les scripts et les tests tournent tels qu'ils y sont, modifications de l'agent comprises. Un programme et ses arguments, sans shell : par exemple npm test ou cargo test.",
+    "timeout": "Limite de temps (secondes)",
+    "saveAndRun": "Enregistrer et vérifier",
+    "remove": "Retirer la commande",
+    "change": "Changer la commande",
+    "running": "Vérification…",
+    "passed": "Vérification réussie",
+    "failed": "Vérification échouée (code de sortie {{code}})",
+    "exitCode": "code de sortie {{code}}",
+    "timedOut": "Limite de temps atteinte",
+    "stopped": "Vérification arrêtée",
+    "error": "La vérification n'a pas pu se lancer",
+    "giveToAgent": "Donner à l'agent",
+    "toAgentHint": "Met l'échec dans votre message : vous le relisez avant de l'envoyer.",
+    "toAgent": "La vérification `{{command}}` a échoué ({{ending}}). Voici sa sortie :\n\n{{fence}}\n{{output}}\n{{fence}}\n\nTrouve la cause et corrige-la."
   },
   "chat": {
     "context": "Contexte utilisé",

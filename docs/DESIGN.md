@@ -1,6 +1,6 @@
 # Kryn: technical design
 
-- **Status**: approved on 2026-12-15 (see §10). MVP 1 done, MVP 2 in progress. Current state: [ARCHITECTURE.md](ARCHITECTURE.md).
+- **Status**: approved on 2026-12-15 (see §10). MVP 1 to 4 done, except the use of external agents (paused). Current state: [ARCHITECTURE.md](ARCHITECTURE.md).
 - "The specification" below is the original list of requirements, which is not published. This document can be read without it.
 - **Date**: 2026-12-15.
 

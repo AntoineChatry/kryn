@@ -146,7 +146,11 @@
     "sessionDeleted": "Sesión eliminada: {{title}}",
     "gitCommitted": "Commit {{head}} en {{name}}",
     "gitMerged": "Trabajo fusionado en {{branch}} de {{name}}: {{head}}",
-    "mcpFailed": "Servidor MCP con error: {{name}}"
+    "mcpFailed": "Servidor MCP con error: {{name}}",
+    "checkPassed": "Verificación correcta: {{command}}",
+    "checkFailed": "Verificación fallida: {{command}}",
+    "checkSet": "Comando de verificación del proyecto: {{command}}",
+    "checkRemoved": "Comando de verificación del proyecto quitado"
   },
   "git": {
     "place": "Carpeta",
@@ -639,6 +643,26 @@
       "cancelled": "detenida",
       "interrupted": "interrumpida"
     }
+  },
+  "check": {
+    "button": "Verificar",
+    "hint": "Ejecuta el comando que verifica este proyecto (sus pruebas, su compilación…) en la carpeta de esta sesión.",
+    "commandLabel": "Comando que verifica este proyecto",
+    "commandHint": "Se ejecuta en la carpeta de la sesión, solo cuando hace clic en Verificar, con sus permisos: los scripts y las pruebas se ejecutan tal como están allí, cambios del agente incluidos. Un programa y sus argumentos, sin shell: por ejemplo npm test o cargo test.",
+    "timeout": "Límite de tiempo (segundos)",
+    "saveAndRun": "Guardar y verificar",
+    "remove": "Quitar el comando",
+    "change": "Cambiar el comando",
+    "running": "Verificando…",
+    "passed": "Verificación correcta",
+    "failed": "Verificación fallida (código de salida {{code}})",
+    "exitCode": "código de salida {{code}}",
+    "timedOut": "Límite de tiempo alcanzado",
+    "stopped": "Verificación detenida",
+    "error": "La verificación no se pudo ejecutar",
+    "giveToAgent": "Dar al agente",
+    "toAgentHint": "Pone el fallo en su mensaje: lo lee antes de enviarlo.",
+    "toAgent": "La verificación `{{command}}` falló ({{ending}}). Esta es su salida:\n\n{{fence}}\n{{output}}\n{{fence}}\n\nEncuentra la causa y corrígela."
   },
   "chat": {
     "context": "Contexto usado",

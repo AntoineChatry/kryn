@@ -146,7 +146,11 @@
     "sessionDeleted": "Session deleted: {{title}}",
     "gitCommitted": "Commit {{head}} in {{name}}",
     "gitMerged": "Work merged into {{branch}} of {{name}}: {{head}}",
-    "mcpFailed": "MCP server in error: {{name}}"
+    "mcpFailed": "MCP server in error: {{name}}",
+    "checkPassed": "Check passed: {{command}}",
+    "checkFailed": "Check failed: {{command}}",
+    "checkSet": "Check command of the project: {{command}}",
+    "checkRemoved": "Check command of the project removed"
   },
   "git": {
     "place": "Folder",
@@ -638,6 +642,26 @@
       "cancelled": "stopped",
       "interrupted": "interrupted"
     }
+  },
+  "check": {
+    "button": "Check",
+    "hint": "Runs the command that checks this project (its tests, its build…) in the folder of this session.",
+    "commandLabel": "Command that checks this project",
+    "commandHint": "Run in the folder of the session, only when you click Check, with your rights: the scripts and tests run as they are there, changes of the agent included. One program and its arguments, without a shell: for example npm test or cargo test.",
+    "timeout": "Time limit (seconds)",
+    "saveAndRun": "Save and check",
+    "remove": "Remove the command",
+    "change": "Change the command",
+    "running": "Checking…",
+    "passed": "Check passed",
+    "failed": "Check failed (exit code {{code}})",
+    "exitCode": "exit code {{code}}",
+    "timedOut": "Time limit reached",
+    "stopped": "Check stopped",
+    "error": "The check could not run",
+    "giveToAgent": "Give to the agent",
+    "toAgentHint": "Puts the failure in your message: you read it before sending.",
+    "toAgent": "The check `{{command}}` failed ({{ending}}). Here is its output:\n\n{{fence}}\n{{output}}\n{{fence}}\n\nFind the cause and fix it."
   },
   "chat": {
     "context": "Context used",

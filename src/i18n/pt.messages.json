@@ -205,5 +205,11 @@
   "The sign-in failed: the server gave an invalid address.": "O login falhou: o servidor informou um endereço inválido.",
   "The sign-in was refused: {}.": "O login foi recusado: {}.",
   "The sign-in was cancelled.": "O login foi cancelado.",
-  "The sign-in took too long: start it again.": "O login demorou demais: comece de novo."
+  "The sign-in took too long: start it again.": "O login demorou demais: comece de novo.",
+  "A quote is not closed.": "Umas aspas não foram fechadas.",
+  "The command is empty.": "O comando está vazio.",
+  "No shell here: one program and its arguments. To run several commands, write a script in the project.": "Aqui não há shell: um programa e seus argumentos. Para rodar vários comandos, escreva um script no projeto.",
+  "Time limit from 1 to {MAX_TIMEOUT} seconds.": "Limite de tempo de 1 a {MAX_TIMEOUT} segundos.",
+  "No check command for this project.": "Nenhum comando de verificação para este projeto.",
+  "A check is already running in this session.": "Já há uma verificação em andamento nesta sessão."
 }

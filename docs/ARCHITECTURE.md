@@ -3,7 +3,7 @@
 This document describes **what is implemented**. The target and the reasons are in
 [DESIGN.md](DESIGN.md). Updated at every step.
 
-**Last finished step: MVP 2, step 2.5 (terminals of the user).**
+**Last finished step: MVP 4 (external agents paused), then the instructions of the agents, the context gauge, old tool results left out, and the check of the project.**
 
 ## Frontend
 
@@ -100,7 +100,7 @@ Density only changes the Tailwind spacing variable (`--spacing`: 0.2 rem in comp
 | Database | Version | Tables |
 |---|---|---|
 | config.db | 9 | `settings(key, value JSON, updated_at)` (keys `ui.*` and `models.default`); `providers(id, kind ollama\|openai\|responses\|anthropic\|google, name UNIQUE COLLATE NOCASE, base_url, secret_ref, enabled, extra JSON, created_at, max_parallel)`; `model_params(provider_id → providers ON DELETE CASCADE, model, params JSON, updated_at)`, key (provider_id, model); `agents(id, name UNIQUE COLLATE NOCASE, role, description, system_prompt, provider_id → providers ON DELETE SET NULL, model, tools JSON, permission_level, preset UNIQUE, updated_at)`; `mcp_servers` (name, program and arguments, or address; names of the variables or headers, reference of their values, on or off, tools of the last start); `routing(role PK, provider_id → providers ON DELETE CASCADE, model)` |
-| data.db | 15 | `events(id, ts, session_id, kind, payload JSON)` + index `events_ts`; `projects(id, name, path UNIQUE COLLATE NOCASE, created_at, last_opened_at)`; `sessions(id, project_id → projects ON DELETE CASCADE, title, provider_id, provider_name, model, status idle\|running\|error\|cancelled\|interrupted, created_at, updated_at, permission_level readonly\|confirm\|autonomous, agent JSON, worktree JSON)`; `allowed_commands(id, project_id → projects ON DELETE CASCADE, command JSON, created_at)`, unique (project_id, command); `messages(id, session_id → sessions ON DELETE CASCADE, role user\|assistant, content, reasoning, attachments JSON, status streaming\|done\|cancelled\|error\|interrupted, error, provider_name, model, metrics JSON, created_at, finished_at, reasoning_details)`; `tool_calls(id, session_id → sessions ON DELETE CASCADE, message_id → messages ON DELETE CASCADE, call_id, tool, args JSON, risk, decision allow\|deny, decided_by policy\|user, status pending\|awaiting\|running\|done\|error\|denied\|cancelled\|interrupted, result, started_at, ended_at, target, reason, scope once\|session\|masked, destination, copied)`; `plans` and `tasks` (see `migrations/data/0013_plans.sql`); `file_changes(tool_call_id PK → tool_calls ON DELETE CASCADE, path, before_text, after_text, undone_at)`; `call_files(tool_call_id → tool_calls ON DELETE CASCADE, path, kind created\|changed\|deleted, kept, before_content, after_content, undone_at)`, key (tool_call_id, path) |
+| data.db | 16 | `events(id, ts, session_id, kind, payload JSON)` + index `events_ts`; `projects(id, name, path UNIQUE COLLATE NOCASE, created_at, last_opened_at, check_command JSON)`; `sessions(id, project_id → projects ON DELETE CASCADE, title, provider_id, provider_name, model, status idle\|running\|error\|cancelled\|interrupted, created_at, updated_at, permission_level readonly\|confirm\|autonomous, agent JSON, worktree JSON)`; `allowed_commands(id, project_id → projects ON DELETE CASCADE, command JSON, created_at)`, unique (project_id, command); `messages(id, session_id → sessions ON DELETE CASCADE, role user\|assistant, content, reasoning, attachments JSON, status streaming\|done\|cancelled\|error\|interrupted, error, provider_name, model, metrics JSON, created_at, finished_at, reasoning_details)`; `tool_calls(id, session_id → sessions ON DELETE CASCADE, message_id → messages ON DELETE CASCADE, call_id, tool, args JSON, risk, decision allow\|deny, decided_by policy\|user, status pending\|awaiting\|running\|done\|error\|denied\|cancelled\|interrupted, result, started_at, ended_at, target, reason, scope once\|session\|masked, destination, copied, removed_at)`; `plans` and `tasks` (see `migrations/data/0013_plans.sql`); `file_changes(tool_call_id PK → tool_calls ON DELETE CASCADE, path, before_text, after_text, undone_at)`; `call_files(tool_call_id → tool_calls ON DELETE CASCADE, path, kind created\|changed\|deleted, kept, before_content, after_content, undone_at)`, key (tool_call_id, path) |
 
 JSON columns have a `CHECK (json_valid(...))` constraint, except `reasoning_details`. Tables are `STRICT`.
 
@@ -130,6 +130,10 @@ If the storage cannot be opened, the application still starts: `app_status.stora
 | `projects_mark_opened` | `id` | `Project` (updates `last_opened_at`) |
 | `projects_open_folder` | `id` | — (opens the folder in Explorer) |
 | `projects_git_status` | `id` | `GitStatus`: `unavailable{reason}` \| `notARepo` \| `repo{toplevel, branch, head, upstream, ahead, behind, changed, conflicted, untracked}` |
+| `checks_get` | `project` | `{ check: {command, timeoutS} \| null, suggestion, defaultTimeoutS }` |
+| `checks_set` | `project, check \| null` | the check stored (`null`: removed) |
+| `checks_run` | `session, channel` | `CheckRun {command, passed, ending exited\|timedOut\|stopped, exitCode, durationMs, output}`; the output so far arrives on `channel` |
+| `checks_stop` | `session` | — |
 | `git_changes` | `project` | `{ files: [{ path, oldPath, kind, sensitive }], total }` |
 | `git_diff` | `project, query {path, oldPath, untracked, commit, from?}` | `{ diff, deleted, binary, mode }` |
 | `git_log` | `project, skip` | 50 commits |
@@ -375,6 +379,16 @@ OpenRouter asks to give back the `reasoning_details` blocks with the tool call t
 - **Output**: errors and standard output in their order, without colours; each line is read as UTF-8, otherwise in the OEM code page. An exit code other than 0 is a result, not an error of the tool.
 - **Other server**: if the session moves to another model server, neither the arguments nor the output of past commands are sent to it.
 
+### Check of the project
+
+`checks.rs`: one command per project, chosen by the user (`projects.check_command`), run when they click "Check" under the message being written.
+
+- **Never run by itself**, neither after a change nor at the end of an answer. The first click asks for the command, with a suggestion from the files of the project: `check` or `test` script of `package.json` (with `pnpm`, `yarn` or `bun` if their lock file is there; not the default of `npm init`), then `cargo test`, `go test ./...`, `python -m pytest` (with `pytest.ini` or `[tool.pytest` in `pyproject.toml`). The user changes it before saving.
+- **Same rules as the commands of the agent** for what runs (see "Commands"): no shell (words split on spaces, double quotes group; `&&`, `|`, `>`… refused), program from `PATH` or from the project, job object, environment without secrets, output kept at its beginning and end. Time limit: 600 s by default, 1 to 1800. No question is asked: the user chose the command and clicked.
+- **Folder**: that of the session, its copy if it has one (where ignored files such as `node_modules` are missing).
+- **Result**: success (exit code 0), failure with its exit code, time limit or stop, the duration, and the output for a failure. "Give to the agent" puts the failure in the message being written, with the end of the output (8,000 characters at most); the user reads it and sends it, or not. The text goes in a code block longer than any run of backticks of the output. Journal: `project.check_set`, `check.ran`.
+- **One check at a time per session**, and not while its agent answers. Clicking again after the interface was reloaded stops the check it no longer shows, then starts a new one. Deleting the session, or removing the project, stops it and waits for its end before deleting the copy.
+
 ### Commits
 
 - `git_commit` is *Critical*: refused in a read-only session, asked every time otherwise, never "for the session". The question shows the branch, the message and the files; a click on a file shows its changes.
@@ -448,9 +462,9 @@ OpenRouter asks to give back the `reasoning_details` blocks with the tool call t
 
 `npm run check` = TypeScript check + `vitest run` + `cargo clippy -D warnings` + `cargo test`.
 
-Frontend tests (vitest, 76): context used (loaded, unloaded or remote model, nothing counted, beginning left out, failed answer); entries of the log, older ones kept, digits of a French keyboard, curve cut where nothing was measured; plans (state, changes of a draft, blocked tasks, removal of a task, files changed by several tasks, work that comes with another); calls sent in order, one at a time; keys typed while a terminal starts; commands shown with their arguments clearly separated, exit code; translations (see "Languages"); summary of tool arguments; parameter form (empty fields, decimal comma, integers, `num_ctx` for Ollama only, round trip); durations; settings cache (loading by prefix, grouped writes, immediate sending, deletion of a pending write, errors reported); event labels, relative time, git summary, sizes and contexts; application of deltas (UTF-16 positions, gap detected, input not modified).
+Frontend tests (vitest, 82): context used (loaded, unloaded or remote model, nothing counted, beginning left out, failed answer); entries of the log, older ones kept, digits of a French keyboard, curve cut where nothing was measured; plans (state, changes of a draft, blocked tasks, removal of a task, files changed by several tasks, work that comes with another); calls sent in order, one at a time; keys typed while a terminal starts; commands shown with their arguments clearly separated, exit code; translations (see "Languages"); summary of tool arguments; parameter form (empty fields, decimal comma, integers, `num_ctx` for Ollama only, round trip); durations; settings cache (loading by prefix, grouped writes, immediate sending, deletion of a pending write, errors reported); output of a check given to the agent and its message; event labels, relative time, git summary, sizes and contexts; application of deltas (UTF-16 positions, gap detected, input not modified).
 
-Core tests (268, and one to run by hand next to the Task Manager: `cargo test -p kryn-core watch -- --ignored --nocapture`):
+Core tests (277, and one to run by hand next to the Task Manager: `cargo test -p kryn-core watch -- --ignored --nocapture`):
 - use of the models (missing figures, speed, period) and log (order, pages, filters, failed commands); load of the computer, busiest engine of each graphics card;
 - limit of answers at the same time: order, change of the limit while waiting, stop in the queue, a session that waits for the user lets the others answer;
 - migrations: empty database, idempotence and increment, rollback of a failure, refusal of a future version;
@@ -474,6 +488,7 @@ Core tests (268, and one to run by hand next to the Task Manager: `cargo test -p
 - paths: inside and outside the project, neighbour folder with the same prefix, UNC, `\\?\`, streams, reserved names, real junctions;
 - permissions: complete table level × risk × target, allowed commands compared whole;
 - tools: invalid calls refused with a reason, declared schema matching the implementation, limits, encodings, line endings, regular expressions, junctions;
+- check of the project: words of the command, shell refused, kept per project, suggestions from the files, success, failure, stop and missing program (real processes);
 - commands (real processes): program found in `PATH` or in the project, trap in the current folder, exit code, time limit, stop, processes left in the background, encodings, bounded output, secret variables, agreement for the session, output kept from another server;
 - MCP servers (a real program that speaks the protocol): configuration, values kept out of the database, start, tools, call, error, stop, program that dies or is not a server, tools given to the chosen agents only;
 - remote MCP servers (local HTTP server of the tests): tools, headers, address refused, redirections, signing in, tokens kept with their server then forgotten, errors without the address;
@@ -484,10 +499,11 @@ Core tests (268, and one to run by hand next to the Task Manager: `cargo test -p
 - confirmations: each answer, memory limited to the file and the session, impossible choice refused, double answer, stop while waiting;
 - tool calls: real recorded streams assembled, cut arguments, format of each API, complete loop, stop after 25 answers, stop by the user, failure of a database write.
 
-Each step is also checked **in the running application**, driven with real keyboard and mouse events through the DevTools protocol of WebView2 (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`), with real Ollama and LM Studio servers. Checked this way so far: migrations on an existing database, streaming, stop, restart during an answer, parameters applied, export, tool calls, secret files, accepted and refused changes, commands (agreement, live output, stop, sudden end of Kryn), switch of language, provider turned off. Choosing a file or folder in the native picker is not automated.
+Each step is also checked **in the running application**, driven with real keyboard and mouse events through the DevTools protocol of WebView2 (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`), with real Ollama and LM Studio servers. Checked this way so far: migrations on an existing database, streaming, stop, restart during an answer, parameters applied, export, tool calls, secret files, accepted and refused changes, commands (agreement, live output, stop, sudden end of Kryn), check of the project (suggestion, failure given to the agent, success, stop with nothing left running), switch of language, provider turned off. Choosing a file or folder in the native picker is not automated.
 
 ## Known limitations
 
+- Check of the project: two sessions without a copy of the same project can run it at the same time in the same folder. The program must be installed (`PATH`) or in the folder of the session: a full path outside it is refused, and a program ignored by Git (a `.venv`) is missing in a copy. A program not found gives a message written for the model, in English.
 - Nothing can be typed in the commands of the agent: a program that asks a question gets no answer. Run it in a terminal instead.
 - Terminals: PowerShell only (type `cmd` or `bash` to get another one); tabs and their content are not restored after a restart; the environment is that of Kryn when it started; no search, no clickable plain addresses. Pasting several lines runs them at once, without a warning.
 - A command has the rights of the user, network included. Only processes it starts itself are stopped: not what it asks a service to run (Docker, WSL, scheduled tasks).

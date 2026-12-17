@@ -10,6 +10,24 @@ export interface AppError {
   message: string;
 }
 
+/** Command that checks a project (tests, build…), chosen by the user. */
+export interface ProjectCheck {
+  check: { command: string; timeoutS: number } | null;
+  /** A usual command for this kind of project, when none is chosen. */
+  suggestion: string | null;
+  defaultTimeoutS: number;
+}
+
+export interface CheckRun {
+  command: string;
+  passed: boolean;
+  ending: "exited" | "timedOut" | "stopped";
+  exitCode: number | null;
+  durationMs: number;
+  /** Beginning and end of the output, if it is long. */
+  output: string;
+}
+
 export function errorMessage(e: unknown): string {
   if (e && typeof e === "object" && "message" in e) return translateMessage(String((e as AppError).message));
   return String(e);
@@ -724,6 +742,15 @@ export const ipc = {
   plansRetry: (id: number, number: number) => invoke<void>("plans_retry", { id, number }),
   plansMarkDone: (id: number, number: number) => invoke<void>("plans_mark_done", { id, number }),
   plansDelete: (id: number) => invoke<void>("plans_delete", { id }),
+
+  checksGet: (project: number) => invoke<ProjectCheck>("checks_get", { project }),
+  /** `null` removes the command. */
+  checksSet: (project: number, check: { command: string; timeoutS: number } | null) =>
+    invoke<ProjectCheck["check"]>("checks_set", { project, check }),
+  /** Runs the command of the project in the folder of the session; `onOutput` gets the output so far. */
+  checksRun: (session: number, onOutput: (output: string) => void) =>
+    invoke<CheckRun>("checks_run", { session, channel: new Channel(onOutput) }),
+  checksStop: (session: number) => invoke<void>("checks_stop", { session }),
 
   projectInstructions: (projectId: number) =>
     invoke<ProjectInstructions>("project_instructions", { projectId }),

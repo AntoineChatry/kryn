@@ -22,6 +22,7 @@ import { AGENT_TAB, useTerminals } from "@/stores/terminals";
 import { useCommands } from "./AgentTerminal";
 import { ContextGauge } from "./ContextGauge";
 import { ModelPicker } from "./ModelPicker";
+import { CheckButton, CheckPanel } from "./ProjectCheck";
 import { ToolCallView } from "./ToolCallView";
 import { useSupportsTools } from "./useChatModels";
 
@@ -147,6 +148,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
   const [attachments, setAttachments] = useState(() => drafts.get(session.id)?.attachments ?? []);
   useEffect(() => void drafts.set(session.id, { text, attachments }), [session.id, text, attachments]);
   const [notice, setNotice] = useState<string | null>(null);
+  const [editingCheck, setEditingCheck] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
   const selected = useSessions((s) => s.selectedId === session.id);
   const running = session.status === "running";
@@ -184,6 +186,15 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
   return (
     <div className={cn("border-t border-border", compact ? "p-2" : "p-3")}>
       {notice && <p className="mb-2 text-xs whitespace-pre-wrap text-warn select-text">{notice}</p>}
+      <CheckPanel
+        session={session}
+        editing={editingCheck}
+        onEditing={setEditingCheck}
+        onGiveToAgent={(failure) => {
+          setText((cur) => (cur.trim() ? `${cur.trimEnd()}\n\n${failure}` : failure));
+          ref.current?.focus();
+        }}
+      />
       <div className="rounded-lg border border-input bg-input/20 focus-within:border-ring">
         {attachments.length > 0 && (
           <div className="px-2 pt-2">
@@ -209,6 +220,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
           <Button type="button" size="sm" variant="ghost" onClick={attach} title={t("chat.attachHint")}>
             <Paperclip /> {t("chat.attach")}
           </Button>
+          <CheckButton session={session} onEdit={() => setEditingCheck(true)} />
           <span
             className="flex items-center gap-1.5 text-[11px] text-muted-foreground"
             title={

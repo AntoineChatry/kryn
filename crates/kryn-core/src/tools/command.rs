@@ -188,10 +188,19 @@ impl RunCommand {
         json!({ "program": self.program.to_string_lossy(), "args": &self.argv[1..], "cwd": self.cwd.display(), "timeout": self.timeout.as_secs() }).to_string()
     }
 
-    pub fn execute(&self, stop: &CancellationToken, live: &dyn Fn(String)) -> Result<String> {
+    /// The program and its arguments, run at the root of `root`.
+    pub fn at(root: &Path, program: String, args: Vec<String>, timeout_s: u64) -> Result<Self> {
+        Self::prepare(Args { program, args, cwd: None, timeout_s: Some(timeout_s) }, root)
+    }
+
+    pub fn run(&self, stop: &CancellationToken, live: &dyn Fn(String)) -> Result<process::Outcome> {
         let cwd = strip_verbatim(self.cwd.abs.clone());
-        let o = process::run(&self.program, &self.argv[1..], &cwd, self.timeout, stop, live)
-            .map_err(|e| bad(format!("The program could not be started: {e}.")))?;
+        process::run(&self.program, &self.argv[1..], &cwd, self.timeout, stop, live)
+            .map_err(|e| bad(format!("The program could not be started: {e}.")))
+    }
+
+    pub fn execute(&self, stop: &CancellationToken, live: &dyn Fn(String)) -> Result<String> {
+        let o = self.run(stop, live)?;
         let seconds = o.duration.as_secs_f64();
         let output = if o.output.is_empty() { "(no output)" } else { &o.output };
         match o.end {

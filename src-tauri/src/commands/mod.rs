@@ -2,6 +2,7 @@
 pub mod activity;
 pub mod agents;
 pub mod app;
+pub mod checks;
 pub mod events;
 pub mod git;
 pub mod mcp;

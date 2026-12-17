@@ -205,5 +205,11 @@
   "The sign-in failed: the server gave an invalid address.": "El inicio de sesión falló: el servidor dio una dirección no válida.",
   "The sign-in was refused: {}.": "El inicio de sesión fue rechazado: {}.",
   "The sign-in was cancelled.": "El inicio de sesión se canceló.",
-  "The sign-in took too long: start it again.": "El inicio de sesión tardó demasiado: vuelva a empezar."
+  "The sign-in took too long: start it again.": "El inicio de sesión tardó demasiado: vuelva a empezar.",
+  "A quote is not closed.": "Unas comillas no están cerradas.",
+  "The command is empty.": "El comando está vacío.",
+  "No shell here: one program and its arguments. To run several commands, write a script in the project.": "Aquí no hay shell: un programa y sus argumentos. Para ejecutar varios comandos, escriba un script en el proyecto.",
+  "Time limit from 1 to {MAX_TIMEOUT} seconds.": "Límite de tiempo de 1 a {MAX_TIMEOUT} segundos.",
+  "No check command for this project.": "No hay comando de verificación para este proyecto.",
+  "A check is already running in this session.": "Ya hay una verificación en curso en esta sesión."
 }

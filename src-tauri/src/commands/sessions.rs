@@ -146,6 +146,7 @@ pub async fn sessions_delete(state: State<'_, AppState>, id: i64, lose_changes: 
         let pause = || std::thread::sleep(std::time::Duration::from_millis(100));
         let _ = tauri::async_runtime::spawn_blocking(pause).await;
     }
+    super::checks::stop_and_wait(&state, id).await?;
     with_storage(&state, move |s| sessions::delete(&s.data, id, lose_changes)).await
 }
 

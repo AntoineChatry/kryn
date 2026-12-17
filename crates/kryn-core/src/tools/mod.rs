@@ -30,7 +30,7 @@ use crate::permissions::{PermissionLevel, Risk, Target};
 use crate::plans::PROPOSE_PLAN;
 use crate::sensitive::{is_env_file, is_sensitive};
 
-pub use command::installed_program;
+pub use command::{installed_program, RunCommand};
 
 pub struct ToolSpec {
     pub name: &'static str,

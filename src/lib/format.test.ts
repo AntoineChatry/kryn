@@ -22,6 +22,14 @@ describe("describeEvent", () => {
       "Session deleted: Try",
     );
   });
+  it("labels checks of the project", () => {
+    expect(describeEvent({ kind: "check.ran", payload: { command: "npm test", passed: true } })).toBe("Check passed: npm test");
+    expect(describeEvent({ kind: "check.ran", payload: { command: "npm test", passed: false } })).toBe("Check failed: npm test");
+    expect(describeEvent({ kind: "project.check_set", payload: { id: 1, check: { command: "cargo test", timeoutS: 600 } } })).toBe(
+      "Check command of the project: cargo test",
+    );
+    expect(describeEvent({ kind: "project.check_set", payload: { id: 1, check: null } })).toBe("Check command of the project removed");
+  });
   it("falls back to the raw kind", () => {
     expect(describeEvent({ kind: "something.new", payload: {} })).toBe("something.new");
     expect(describeEvent({ kind: "project.opened", payload: null })).toBe("Project opened: ?");

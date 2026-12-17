@@ -3,6 +3,7 @@
 
 pub mod activity;
 pub mod agents;
+pub mod checks;
 pub mod diff;
 pub mod error;
 pub mod git;

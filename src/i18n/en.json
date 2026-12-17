@@ -150,7 +150,8 @@
     "checkPassed": "Check passed: {{command}}",
     "checkFailed": "Check failed: {{command}}",
     "checkSet": "Check command of the project: {{command}}",
-    "checkRemoved": "Check command of the project removed"
+    "checkRemoved": "Check command of the project removed",
+    "sessionRestarted": "Conversation started again ({{count}} messages left)"
   },
   "git": {
     "place": "Folder",
@@ -668,6 +669,19 @@
     "toAgent": "The check `{{command}}` failed ({{ending}}). Here is its output:\n\n{{fence}}\n{{output}}\n{{fence}}\n\nFind the cause and fix it."
   },
   "chat": {
+    "restart": "Start again from here",
+    "restartHint": "Hides this message and what follows, and puts it back in the box below, to change it and send it again.",
+    "restartTitle": "Start again from this message?",
+    "restartText_one": "This message leaves the conversation ({{count}} message): the model will no longer get it. It stays in the Logs, and comes back in the box below to be changed and sent again.",
+    "restartText_other": "This message and the following ones ({{count}} in all) leave the conversation: the model will no longer get them. They stay in the Logs, and your message comes back in the box below to be changed and sent again.",
+    "restartStays": "What the agent did afterwards stays on the disk, and its changes can no longer be undone from here afterwards. Undo them first if you need to:",
+    "restartChanges_one": "{{count}} change of a file",
+    "restartChanges_other": "{{count}} changes of files",
+    "restartCommands_one": "{{count}} command run",
+    "restartCommands_other": "{{count}} commands run",
+    "restartCommits_one": "{{count}} commit",
+    "restartCommits_other": "{{count}} commits",
+    "restartConfirm": "Start again",
     "context": "Context used",
     "contextTokens": "{{n}} tokens",
     "contextHint": "Context: {{used}} tokens out of {{size}}, as the server counted them for the last answer. This includes its reasoning, which is usually not sent again. Your next message and its files come on top.",

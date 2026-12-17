@@ -150,7 +150,8 @@
     "checkPassed": "Vérification réussie : {{command}}",
     "checkFailed": "Vérification échouée : {{command}}",
     "checkSet": "Commande de vérification du projet : {{command}}",
-    "checkRemoved": "Commande de vérification du projet retirée"
+    "checkRemoved": "Commande de vérification du projet retirée",
+    "sessionRestarted": "Conversation reprise ({{count}} messages retirés)"
   },
   "git": {
     "place": "Dossier",
@@ -669,6 +670,19 @@
     "toAgent": "La vérification `{{command}}` a échoué ({{ending}}). Voici sa sortie :\n\n{{fence}}\n{{output}}\n{{fence}}\n\nTrouve la cause et corrige-la."
   },
   "chat": {
+    "restart": "Repartir d'ici",
+    "restartHint": "Masque ce message et la suite, et le remet dans la zone ci-dessous, pour le modifier et l'envoyer à nouveau.",
+    "restartTitle": "Repartir de ce message ?",
+    "restartText_one": "Ce message quitte la conversation ({{count}} message) : le modèle ne le recevra plus. Il reste dans les Journaux, et revient dans la zone ci-dessous pour être modifié et renvoyé.",
+    "restartText_other": "Ce message et les suivants ({{count}} en tout) quittent la conversation : le modèle ne les recevra plus. Ils restent dans les Journaux, et votre message revient dans la zone ci-dessous pour être modifié et renvoyé.",
+    "restartStays": "Ce que l'agent a fait ensuite reste sur le disque, et ses modifications ne pourront plus être annulées d'ici. Annulez-les d'abord si besoin :",
+    "restartChanges_one": "{{count}} modification de fichier",
+    "restartChanges_other": "{{count}} modifications de fichiers",
+    "restartCommands_one": "{{count}} commande lancée",
+    "restartCommands_other": "{{count}} commandes lancées",
+    "restartCommits_one": "{{count}} commit",
+    "restartCommits_other": "{{count}} commits",
+    "restartConfirm": "Repartir",
     "context": "Contexte utilisé",
     "contextTokens": "{{n}} tokens",
     "contextHint": "Contexte : {{used}} tokens sur {{size}}, comptés par le serveur pour la dernière réponse. Cela comprend son raisonnement, en général non renvoyé ensuite. Votre prochain message et ses fichiers joints s'y ajoutent.",

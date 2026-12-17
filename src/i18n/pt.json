@@ -150,7 +150,8 @@
     "checkPassed": "Verificação aprovada: {{command}}",
     "checkFailed": "Verificação falhou: {{command}}",
     "checkSet": "Comando de verificação do projeto: {{command}}",
-    "checkRemoved": "Comando de verificação do projeto removido"
+    "checkRemoved": "Comando de verificação do projeto removido",
+    "sessionRestarted": "Conversa recomeçada ({{count}} mensagens retiradas)"
   },
   "git": {
     "place": "Pasta",
@@ -669,6 +670,19 @@
     "toAgent": "A verificação `{{command}}` falhou ({{ending}}). Esta é a saída:\n\n{{fence}}\n{{output}}\n{{fence}}\n\nEncontre a causa e corrija."
   },
   "chat": {
+    "restart": "Recomeçar daqui",
+    "restartHint": "Oculta esta mensagem e o que vem depois, e a coloca de volta na caixa abaixo, para mudá-la e enviá-la de novo.",
+    "restartTitle": "Recomeçar desta mensagem?",
+    "restartText_one": "Esta mensagem sai da conversa ({{count}} mensagem): o modelo não a receberá mais. Ela fica nos Registros e volta para a caixa abaixo para ser mudada e enviada de novo.",
+    "restartText_other": "Esta mensagem e as seguintes ({{count}} no total) saem da conversa: o modelo não as receberá mais. Elas ficam nos Registros, e a sua mensagem volta para a caixa abaixo para ser mudada e enviada de novo.",
+    "restartStays": "O que o agente fez depois fica no disco, e as mudanças dele não poderão mais ser desfeitas daqui. Desfaça-as antes, se precisar:",
+    "restartChanges_one": "{{count}} mudança de arquivo",
+    "restartChanges_other": "{{count}} mudanças de arquivos",
+    "restartCommands_one": "{{count}} comando executado",
+    "restartCommands_other": "{{count}} comandos executados",
+    "restartCommits_one": "{{count}} commit",
+    "restartCommits_other": "{{count}} commits",
+    "restartConfirm": "Recomeçar",
     "context": "Contexto usado",
     "contextTokens": "{{n}} tokens",
     "contextHint": "Contexto: {{used}} tokens de {{size}}, contados pelo servidor na última resposta. Isso inclui o raciocínio, que em geral não é reenviado. Sua próxima mensagem e os arquivos anexados a ela se somam.",

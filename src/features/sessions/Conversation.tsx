@@ -22,6 +22,7 @@ import { AGENT_TAB, useTerminals } from "@/stores/terminals";
 import { useCommands } from "./AgentTerminal";
 import { ContextGauge } from "./ContextGauge";
 import { ModelPicker } from "./ModelPicker";
+import { RestartFrom } from "./RestartFrom";
 import { CheckButton, CheckPanel } from "./ProjectCheck";
 import { ToolCallView } from "./ToolCallView";
 import { useSupportsTools } from "./useChatModels";
@@ -84,12 +85,15 @@ function AttachmentChips({ items, onRemove }: { items: AttachmentMeta[]; onRemov
   );
 }
 
-function MessageView({ m, session }: { m: Message; session: Session }) {
+function MessageView({ m, session, onRestarted }: { m: Message; session: Session; onRestarted(m: Message): void }) {
   if (m.role === "user") {
     return (
-      <div className="flex flex-col gap-1.5 rounded-lg bg-accent/40 px-3 py-2">
-        <div className="text-[11px] font-medium text-muted-foreground">
-          {t("chat.you")} · {formatTime(m.createdAt)}
+      <div className="group flex flex-col gap-1.5 rounded-lg bg-accent/40 px-3 py-2">
+        <div className="flex items-center gap-2 text-[11px] font-medium text-muted-foreground">
+          <span>
+            {t("chat.you")} · {formatTime(m.createdAt)}
+          </span>
+          <RestartFrom m={m} session={session} onRestarted={onRestarted} />
         </div>
         <AttachmentChips items={m.attachments} />
         {m.content && <div className="whitespace-pre-wrap select-text">{m.content}</div>}
@@ -345,6 +349,17 @@ export function Conversation({ session, panel }: { session: Session; panel?: { o
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const status = useSessionStatus(session);
+  // A new composer takes the message given back by "start again from here".
+  const [composer, setComposer] = useState(0);
+  const restarted = (m: Message) => {
+    // What was being written stays, after the message given back.
+    const draft = drafts.get(session.id) ?? { text: "", attachments: [] };
+    drafts.set(session.id, {
+      text: draft.text.trim() ? `${m.content}\n\n${draft.text}` : m.content,
+      attachments: [...m.attachments, ...draft.attachments.filter((a) => !m.attachments.some((b) => b.path === a.path))],
+    });
+    setComposer((n) => n + 1);
+  };
 
   // Follow the answer while the user is at the bottom; leave them alone if they scrolled up.
   useLayoutEffect(() => {
@@ -431,7 +446,7 @@ export function Conversation({ session, panel }: { session: Session; panel?: { o
               {t("chat.empty")}
             </p>
           )}
-          {messages?.map((m) => <MessageView key={m.id} m={m} session={session} />)}
+          {messages?.map((m) => <MessageView key={m.id} m={m} session={session} onRestarted={restarted} />)}
         </div>
       </div>
       {error && (
@@ -442,7 +457,7 @@ export function Conversation({ session, panel }: { session: Session; panel?: { o
           </button>
         </div>
       )}
-      <Composer session={session} compact={panel !== undefined} />
+      <Composer key={composer} session={session} compact={panel !== undefined} />
     </div>
   );
 }

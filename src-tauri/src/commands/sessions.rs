@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use kryn_core::git::worktree::WorktreeState;
 use kryn_core::llm::Endpoint;
 use kryn_core::sessions::{
-    self, AttachmentMeta, CancellationToken, Message, ProjectInstructions, Session, SessionEvent,
+    self, AttachmentMeta, CancellationToken, LeftBehind, Message, ProjectInstructions, Session, SessionEvent,
 };
 use kryn_core::model_params::{self, ModelParams};
 use kryn_core::session_export::{self, ExportFormat};
@@ -151,6 +151,29 @@ pub async fn sessions_delete(state: State<'_, AppState>, id: i64, lose_changes: 
     }
     super::checks::stop_and_wait(&state, id).await?;
     with_storage(&state, move |s| sessions::delete(&s.data, id, lose_changes)).await
+}
+
+/// What stays if the conversation starts again from this message of the user.
+#[tauri::command]
+pub async fn sessions_restart_preview(state: State<'_, AppState>, id: i64, message_id: i64) -> Result<LeftBehind> {
+    with_storage(&state, move |s| sessions::restart_preview(&s.data, id, message_id)).await
+}
+
+/// Hides this message and the following ones; returns it, to be written again.
+#[tauri::command]
+pub async fn sessions_restart(state: State<'_, AppState>, id: i64, message_id: i64) -> Result<Message> {
+    // Holds the place of a turn meanwhile: a message sent now waits for the end, rather than
+    // being stored between the check and the hiding, and hidden with the others.
+    {
+        let mut runs = state.runs()?;
+        if runs.contains_key(&id) {
+            return Err(CoreError::InvalidInput("Wait for the end of the answer, or stop it, before starting again.".into()));
+        }
+        runs.insert(id, CancellationToken::new());
+    }
+    let res = with_storage(&state, move |s| sessions::restart_from(&s.data, id, message_id)).await;
+    state.runs()?.remove(&id);
+    res
 }
 
 /// State of the copy of the project of a session, `null` if it has none.

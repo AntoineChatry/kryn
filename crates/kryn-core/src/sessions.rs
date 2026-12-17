@@ -438,7 +438,7 @@ pub fn messages(db: &Db, session_id: i64) -> Result<Vec<Message>> {
 pub(crate) fn stored(db: &Db, session_id: i64) -> Result<Vec<Stored>> {
     let conn = db.conn()?;
     let mut st = conn.prepare(&format!(
-        "SELECT {MESSAGE_COLUMNS} FROM messages WHERE session_id = ?1 ORDER BY id"
+        "SELECT {MESSAGE_COLUMNS} FROM messages WHERE session_id = ?1 AND left_at IS NULL ORDER BY id"
     ))?;
     let mut out = st.query_map([session_id], stored_from_row)?.collect::<rusqlite::Result<Vec<Stored>>>()?;
     let mut calls = tool_calls::of_session(&conn, session_id)?;
@@ -446,6 +446,94 @@ pub(crate) fn stored(db: &Db, session_id: i64) -> Result<Vec<Stored>> {
         s.msg.tool_calls = calls.remove(&s.msg.id).unwrap_or_default();
     }
     Ok(out)
+}
+
+/// What stays when the conversation starts again from a message: what the agent did
+/// afterwards on the disk is not undone.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeftBehind {
+    /// Messages hidden, this one included.
+    pub messages: usize,
+    /// Changes of files made afterwards and not undone: they stay on the disk.
+    pub changes: usize,
+    /// Commands run afterwards.
+    pub commands: usize,
+    pub commits: usize,
+}
+
+/// The message to start again from, which must be one of the user in this session, while
+/// nothing runs, outside a plan (its tasks are read from the conversations).
+fn restart_point(db: &Db, session_id: i64, message_id: i64) -> Result<()> {
+    let s = get(db, session_id)?;
+    if s.status == "running" {
+        return Err(CoreError::InvalidInput("Wait for the end of the answer, or stop it, before starting again.".into()));
+    }
+    let conn = db.conn()?;
+    let in_plan: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM plans WHERE session_id = ?1) OR EXISTS (SELECT 1 FROM tasks WHERE session_id = ?1)",
+        [session_id],
+        |r| r.get(0),
+    )?;
+    if in_plan {
+        return Err(CoreError::InvalidInput("This session belongs to a plan: its conversation cannot start again.".into()));
+    }
+    let ok: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM messages WHERE id = ?1 AND session_id = ?2 AND role = 'user' AND left_at IS NULL)",
+        (message_id, session_id),
+        |r| r.get(0),
+    )?;
+    if !ok {
+        return Err(CoreError::NotFound("This message is no longer in the conversation.".into()));
+    }
+    Ok(())
+}
+
+pub fn restart_preview(db: &Db, session_id: i64, message_id: i64) -> Result<LeftBehind> {
+    restart_point(db, session_id, message_id)?;
+    let conn = db.conn()?;
+    let count = |sql: &str| -> Result<usize> {
+        Ok(conn.query_row(sql, (session_id, message_id), |r| r.get::<_, i64>(0))? as usize)
+    };
+    // Calls that started, even if they did not end well: they may have done their part.
+    const AFTER: &str = "c.session_id = ?1 AND c.message_id >= ?2 AND (c.status = 'done' OR c.started_at IS NOT NULL)
+        AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.id = c.message_id AND m.left_at IS NOT NULL)";
+    Ok(LeftBehind {
+        messages: count("SELECT count(*) FROM messages WHERE session_id = ?1 AND id >= ?2 AND left_at IS NULL")?,
+        // Writes of Kryn (a secret file has no change kept), and calls to MCP servers, which
+        // may act outside the project.
+        changes: count(&format!(
+            "SELECT count(*) FROM tool_calls c WHERE {AFTER}
+               AND (c.tool IN ('write_file', 'edit_file') OR instr(c.tool, '__') > 0)
+               AND NOT EXISTS (SELECT 1 FROM file_changes f WHERE f.tool_call_id = c.id AND f.undone_at IS NOT NULL)
+               AND NOT EXISTS (SELECT 1 FROM call_files f WHERE f.tool_call_id = c.id AND f.undone_at IS NOT NULL)"
+        ))?,
+        commands: count(&format!("SELECT count(*) FROM tool_calls c WHERE {AFTER} AND c.tool = 'run_command'"))?,
+        commits: count(&format!("SELECT count(*) FROM tool_calls c WHERE {AFTER} AND c.tool = 'git_commit'"))?,
+    })
+}
+
+/// Hides this message of the user and everything after it, and gives it back to be
+/// written again. Logs and the use of the models keep them; the agreements given for the
+/// session after it no longer count.
+pub fn restart_from(db: &Db, session_id: i64, message_id: i64) -> Result<Message> {
+    restart_point(db, session_id, message_id)?;
+    let message = message(db, message_id)?;
+    let conn = db.conn()?;
+    // Checked again in the same statement: a turn may have started meanwhile.
+    let hidden = conn.execute(
+        "UPDATE messages SET left_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE session_id = ?1 AND id >= ?2 AND left_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM sessions WHERE id = ?1 AND status = 'running')",
+        (session_id, message_id),
+    )?;
+    if hidden == 0 {
+        return Err(CoreError::InvalidInput("Wait for the end of the answer, or stop it, before starting again.".into()));
+    }
+    conn.execute("UPDATE sessions SET status = 'idle' WHERE id = ?1 AND status != 'running'", [session_id])?;
+    drop(conn);
+    events::append(db, None, "session.restarted", &json!({ "id": session_id, "messages": hidden }))?;
+    Ok(message)
 }
 
 /// Tools of the session, if its model can use them.
@@ -1712,6 +1800,95 @@ mod tests {
         let calls = messages(&e.st.data, id).unwrap().into_iter().skip(before).flat_map(|m| m.tool_calls).collect();
         let last = seen.lock().unwrap().last().unwrap()["messages"].to_string();
         (calls, waiting.into_inner().unwrap(), last)
+    }
+
+    #[test]
+    fn a_conversation_starts_again_from_a_message() {
+        let e = env();
+        let db = &e.st.data;
+        let s = create(db, e.project.id, 1, "Ollama", "m", None).unwrap();
+        let c = db.conn().unwrap();
+        let add = |role: &str, content: &str| -> i64 {
+            c.query_row(
+                "INSERT INTO messages (session_id, role, content, status) VALUES (?1, ?2, ?3, 'done') RETURNING id",
+                (s.id, role, content),
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        let (first, answer) = (add("user", "one"), add("assistant", "ok"));
+        let (second, last) = (add("user", "two"), add("assistant", "done"));
+        // After the second message: a change of a file agreed for the session, a command.
+        let call = |tool: &str, n: &str| -> i64 {
+            c.query_row(
+                "INSERT INTO tool_calls (session_id, message_id, call_id, tool, args, status, decision, decided_by, scope, target, destination)
+                 VALUES (?1, ?2, ?3, ?4, '{}', 'done', 'allow', 'user', 'session', 'a.txt', 'here') RETURNING id",
+                (s.id, last, n, tool),
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        let change = call("write_file", "c1");
+        c.execute("INSERT INTO file_changes (tool_call_id, path, before_text, after_text) VALUES (?1, 'a.txt', 'x', 'y')", [change]).unwrap();
+        call("run_command", "c2");
+        // Started and not ended well, a secret file (no change kept), a MCP server; not a
+        // change already undone, nor a call that never started.
+        for (tool, status, started, n) in [
+            ("write_file", "interrupted", true, "c3"),
+            ("x__act", "error", true, "c4"),
+            ("edit_file", "denied", false, "c5"),
+        ] {
+            c.execute(
+                "INSERT INTO tool_calls (session_id, message_id, call_id, tool, args, status, started_at)
+                 VALUES (?1, ?2, ?3, ?4, '{}', ?5, CASE WHEN ?6 THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now') END)",
+                (s.id, last, n, tool, status, started),
+            )
+            .unwrap();
+        }
+        let undone = call("write_file", "c6");
+        c.execute(
+            "INSERT INTO file_changes (tool_call_id, path, before_text, after_text, undone_at) VALUES (?1, 'b.txt', 'x', 'y', 'now')",
+            [undone],
+        )
+        .unwrap();
+        let agreed = |c: &rusqlite::Connection| -> bool {
+            c.query_row(
+                "SELECT EXISTS (SELECT 1 FROM tool_calls WHERE session_id = ?1 AND scope = 'session'
+                 AND message_id IN (SELECT id FROM messages WHERE left_at IS NULL))",
+                [s.id],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        assert!(agreed(&c));
+        drop(c);
+
+        // Only from a message of the user that is still there.
+        assert_eq!(restart_preview(db, s.id, answer).unwrap_err().code(), "not_found");
+        let other = create(db, e.project.id, 1, "Ollama", "m", None).unwrap();
+        assert_eq!(restart_preview(db, other.id, second).unwrap_err().code(), "not_found");
+        let left = restart_preview(db, s.id, second).unwrap();
+        assert_eq!(left, LeftBehind { messages: 2, changes: 3, commands: 1, commits: 0 });
+
+        let given_back = restart_from(db, s.id, second).unwrap();
+        assert_eq!(given_back.content, "two");
+        assert_eq!(messages(db, s.id).unwrap().iter().map(|m| m.id).collect::<Vec<_>>(), [first, answer]);
+        // Still in the database, for the logs; the agreement no longer counts.
+        let n: i64 = db.conn().unwrap().query_row("SELECT count(*) FROM messages WHERE session_id = ?1", [s.id], |r| r.get(0)).unwrap();
+        assert_eq!(n, 4);
+        assert!(!agreed(&db.conn().unwrap()));
+        assert_eq!(restart_from(db, s.id, second).unwrap_err().code(), "not_found");
+
+        // Not while it answers, nor in a plan.
+        db.conn().unwrap().execute("UPDATE sessions SET status = 'running' WHERE id = ?1", [s.id]).unwrap();
+        assert!(restart_preview(db, s.id, first).unwrap_err().to_string().contains("Wait for the end"));
+        db.conn().unwrap().execute("UPDATE sessions SET status = 'idle' WHERE id = ?1", [s.id]).unwrap();
+        db.conn()
+            .unwrap()
+            .execute("INSERT INTO plans (project_id, title, request, session_id, agents) VALUES (?1, 't', 'r', ?2, '[]')", (e.project.id, s.id))
+            .unwrap();
+        assert!(restart_from(db, s.id, first).unwrap_err().to_string().contains("belongs to a plan"));
+        assert_eq!(messages(db, s.id).unwrap().len(), 2);
     }
 
     /// A real MCP server, the program of `mcp::client::tests`.

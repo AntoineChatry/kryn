@@ -26,6 +26,8 @@ export function describeEvent(ev: Pick<EventRecord, "kind" | "payload">): string
       });
     case "mcp.failed":
       return t("events.mcpFailed", { name });
+    case "session.restarted":
+      return t("events.sessionRestarted", { count: typeof p.messages === "number" ? p.messages : 0 });
     case "check.ran":
       return t(p.passed === true ? "events.checkPassed" : "events.checkFailed", { command: typeof p.command === "string" ? p.command : "?" });
     case "project.check_set": {

@@ -539,7 +539,8 @@ pub(crate) fn finish(db: &Db, id: i64, status: &str, result: &str) -> Result<()>
 fn allowed_for_session(conn: &Connection, cx: &Runner<'_>, tool: &str, target: &str) -> Result<bool> {
     Ok(conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM tool_calls WHERE session_id = ?1 AND tool = ?2 AND target = ?3
-                        AND destination = ?4 AND decision = 'allow' AND decided_by = 'user' AND scope = 'session')",
+                        AND destination = ?4 AND decision = 'allow' AND decided_by = 'user' AND scope = 'session'
+                        AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.id = tool_calls.message_id AND m.left_at IS NOT NULL))",
         (cx.session_id, tool, target, cx.destination),
         |r| r.get(0),
     )?)

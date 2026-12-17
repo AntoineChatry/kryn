@@ -211,5 +211,8 @@
   "No shell here: one program and its arguments. To run several commands, write a script in the project.": "Aqui não há shell: um programa e seus argumentos. Para rodar vários comandos, escreva um script no projeto.",
   "Time limit from 1 to {MAX_TIMEOUT} seconds.": "Limite de tempo de 1 a {MAX_TIMEOUT} segundos.",
   "No check command for this project.": "Nenhum comando de verificação para este projeto.",
-  "A check is already running in this session.": "Já há uma verificação em andamento nesta sessão."
+  "A check is already running in this session.": "Já há uma verificação em andamento nesta sessão.",
+  "Wait for the end of the answer, or stop it, before starting again.": "Espere o fim da resposta, ou interrompa-a, antes de recomeçar.",
+  "This session belongs to a plan: its conversation cannot start again.": "Esta sessão faz parte de um plano: a conversa dela não pode recomeçar.",
+  "This message is no longer in the conversation.": "Esta mensagem não está mais na conversa."
 }

@@ -10,6 +10,14 @@ export interface AppError {
   message: string;
 }
 
+/** What stays if a conversation starts again from a message: what was done on the disk. */
+export interface LeftBehind {
+  messages: number;
+  changes: number;
+  commands: number;
+  commits: number;
+}
+
 /** Command that checks a project (tests, build…), chosen by the user. */
 export interface ProjectCheck {
   check: { command: string; timeoutS: number } | null;
@@ -702,6 +710,9 @@ export const ipc = {
   sessionsCreate: (projectId: number, providerId: number, model: string, agentId: number | null, ownCopy: boolean) =>
     invoke<Session>("sessions_create", { projectId, providerId, model, agentId, ownCopy }),
   sessionsMessages: (id: number) => invoke<Message[]>("sessions_messages", { id }),
+  sessionsRestartPreview: (id: number, messageId: number) => invoke<LeftBehind>("sessions_restart_preview", { id, messageId }),
+  /** Hides this message and the following ones; returns it, to be written again. */
+  sessionsRestart: (id: number, messageId: number) => invoke<Message>("sessions_restart", { id, messageId }),
   sessionsActive: () => invoke<Session[]>("sessions_active"),
   /** Native save dialog; resolves to the written path, or null if cancelled. */
   sessionsExport: (id: number, format: ExportFormat) =>

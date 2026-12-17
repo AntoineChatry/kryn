@@ -40,6 +40,8 @@ interface SessionsState {
   rename(id: number, title: string): Promise<void>;
   setModel(id: number, providerId: number, model: string): Promise<void>;
   setPermissionLevel(id: number, level: PermissionLevel): Promise<void>;
+  /** Starts the conversation again from this message of the user, which is returned. */
+  restart(id: number, messageId: number): Promise<Message | null>;
   apply(ev: SessionEvent): void;
   clearError(sessionId: number): void;
 }
@@ -189,6 +191,19 @@ export const useSessions = create<SessionsState>((set, get) => {
       } catch (e) {
         fail(e, id);
       }
+    },
+
+    async restart(id, messageId) {
+      let m: Message;
+      try {
+        m = await ipc.sessionsRestart(id, messageId);
+      } catch (e) {
+        fail(e, id);
+        return null;
+      }
+      // The message is hidden: it is given back even if the display cannot follow.
+      await Promise.all([reloadMessages(id), reloadList()]).catch((e) => fail(e, id));
+      return m;
     },
 
     apply(ev) {

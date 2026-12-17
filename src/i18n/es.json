@@ -686,6 +686,8 @@
     "empty": "Sesión vacía. El modelo recibe las instrucciones del proyecto (pestaña Contexto), y luego tus mensajes y los archivos adjuntos."
   },
   "tools": {
+    "removed": "ya no se envía",
+    "removedHint": "Para hacer sitio en el contexto, Kryn ya no envía este resultado al modelo. Sigue aquí, y el modelo sabe que se ha retirado.",
     "files_one": "{{count}} archivo modificado",
     "files_other": "{{count}} archivos modificados",
     "filesTitle": "Archivos del proyecto modificados durante la llamada",
@@ -831,7 +833,7 @@
     "tokens": "{{n}} tokens",
     "sent_one": "{{count}} mensaje enviado en cada turno",
     "sent_other": "{{count}} mensajes enviados en cada turno",
-    "notTruncated": "El historial aún no se trunca: más allá del contexto cargado, es el servidor quien lo corta.",
+    "notTruncated": "Cerca del límite, Kryn deja de enviar al modelo los resultados antiguos de las herramientas. Si no basta, es el servidor el que corta.",
     "na": "— (n/d)",
     "maximumUnknown": "El servidor no lo indica.",
     "loadedUnknown": "Modelo no cargado, o servidor que no lo indica.",

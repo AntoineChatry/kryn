@@ -685,6 +685,8 @@
     "empty": "Empty session. The model receives the project instructions (Context tab), then your messages and the attached files."
   },
   "tools": {
+    "removed": "not sent any more",
+    "removedHint": "To make room in the context, Kryn no longer sends this result to the model. It stays here, and the model is told that it was removed.",
     "files_one": "{{count}} file changed",
     "files_other": "{{count}} files changed",
     "filesTitle": "Files of the project that changed during the call",
@@ -830,7 +832,7 @@
     "tokens": "{{n}} tokens",
     "sent_one": "{{count}} message sent each turn",
     "sent_other": "{{count}} messages sent each turn",
-    "notTruncated": "The history is not truncated yet: beyond the loaded context, the server cuts it.",
+    "notTruncated": "Near the limit, Kryn stops sending old results of tools to the model. If that is not enough, the server cuts.",
     "na": "— (n/a)",
     "maximumUnknown": "The server does not report it.",
     "loadedUnknown": "Model not loaded, or server that does not say.",

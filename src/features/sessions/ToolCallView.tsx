@@ -414,6 +414,7 @@ export function ToolCallView({ call, session }: { call: ToolCall; session: Sessi
         <span className="ml-auto flex shrink-0 items-center gap-2">
           {call.scope && !change && <span className="text-[11px] text-warn">{t(`tools.scope.${call.scope}`)}</span>}
           {call.files.length > 0 && <span className="text-[11px] text-warn">{t("tools.files", { count: call.files.length })}</span>}
+          {call.removedAt && <span className="text-[11px] text-muted-foreground" title={t("tools.removedHint")}>{t("tools.removed")}</span>}
           {call.risk && <span className="text-[11px] text-muted-foreground">{t(`tools.risk.${call.risk}`)}</span>}
           {call.undoneAt ? (
             <StatusPill tone="paused" label={t("undo.undone")} />
@@ -448,6 +449,7 @@ export function ToolCallView({ call, session }: { call: ToolCall; session: Sessi
         {call.result !== null && (
           <Block title={call.status === "done" || (command && call.startedAt && call.status !== "denied") ? t("tools.result") : t("tools.reason")} text={call.result} />
         )}
+        {call.removedAt && <p className="text-muted-foreground">{t("tools.removedHint")}</p>}
         {call.copied === false && <p className="text-muted-foreground">{t("tools.notCopied")}</p>}
         {call.files.length > 0 && (
           <div className="flex flex-col gap-1">

@@ -208,6 +208,39 @@ pub async fn supports_tools(client: &reqwest::Client, ep: &Endpoint, model: &str
     }
 }
 
+/// Context the model has for the next request. `None`: nobody says.
+///
+/// A model that is not loaded now (the servers unload them after a while) will be as it was the
+/// last time Kryn saw it, otherwise with `num_ctx`, asked from Ollama.
+pub async fn context_size(client: &reqwest::Client, ep: &Endpoint, model: &str, num_ctx: Option<u64>) -> Option<u64> {
+    static KNOWN: LazyLock<Mutex<HashMap<String, Option<u64>>>> = LazyLock::new(Mutex::default);
+    // Nothing to load on a remote server, and its list may be long: asked once.
+    let known = || KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    let key = format!("{} {model}", ep.base_url);
+    static LOADED: LazyLock<Mutex<HashMap<String, u64>>> = LazyLock::new(Mutex::default);
+    if let Some(size) = known().get(&key) {
+        return *size;
+    }
+    let loaded = match ep.kind {
+        ProviderKind::Ollama => Some(ollama::loaded_models(client, ep).await.ok()?),
+        ProviderKind::Openai => openai::loaded_models(client, ep).await.ok()?,
+        _ => None,
+    };
+    if let Some(loaded) = loaded {
+        let mut seen = LOADED.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(size) = loaded.into_iter().find(|m| m.id == model).and_then(|m| m.context_length) {
+            seen.insert(key, size);
+            return Some(size);
+        }
+        return seen.get(&key).copied().or(num_ctx);
+    }
+    let size = list_models(client, ep).await.ok()?.into_iter().find(|m| m.id == model).and_then(|m| m.context_length);
+    if !is_local(&ep.base_url) {
+        known().insert(key, size);
+    }
+    size
+}
+
 /// What the server says of one model (`url`), asked once. Null if it does not answer: the
 /// request to the model will tell why.
 async fn described(client: &reqwest::Client, ep: &Endpoint, url: String) -> Value {
@@ -259,7 +292,56 @@ pub async fn runtime(client: &reqwest::Client, cfg: &ProviderConfig, ep: &Endpoi
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
     use super::*;
+
+    /// Whatever the server, and the model.
+    #[tokio::test]
+    async fn the_context_comes_from_the_server() {
+        let get = async |at: &str, body: Value| {
+            let server = MockServer::start().await;
+            Mock::given(method("GET")).and(path(at)).respond_with(ResponseTemplate::new(200).set_body_json(body)).mount(&server).await;
+            server
+        };
+        let ask = async |kind, server: &MockServer, base: &str, model: &str, num_ctx| {
+            let ep = Endpoint { kind, base_url: format!("{}{base}", server.uri()), api_key: None };
+            context_size(&http_client(), &ep, model, num_ctx).await
+        };
+        let ollama = get("/api/ps", json!({"models": [{"name": "a", "context_length": 8192}]})).await;
+        assert_eq!(ask(ProviderKind::Ollama, &ollama, "", "a", Some(4096)).await, Some(8192));
+        assert_eq!(ask(ProviderKind::Ollama, &ollama, "", "unloaded", Some(4096)).await, Some(4096));
+        assert_eq!(ask(ProviderKind::Ollama, &ollama, "", "unloaded", None).await, None);
+
+        // Unloaded since: as it was, even if more had been asked than the model can have.
+        ollama.reset().await;
+        Mock::given(method("GET")).and(path("/api/ps")).respond_with(ResponseTemplate::new(200).set_body_json(json!({"models": []}))).mount(&ollama).await;
+        assert_eq!(ask(ProviderKind::Ollama, &ollama, "", "a", Some(131072)).await, Some(8192));
+
+        // LM Studio: what is loaded, never the maximum.
+        let lm = json!({"models": [
+            {"key": "a", "max_context_length": 262144, "loaded_instances": [{"id": "a", "config": {"context_length": 16384}}]},
+            {"key": "b", "max_context_length": 262144, "loaded_instances": []}
+        ]});
+        let lm = get("/api/v1/models", lm).await;
+        Mock::given(method("GET")).and(path("/v1/models")).respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [{"id": "a"}, {"id": "b"}]}))).mount(&lm).await;
+        assert_eq!(ask(ProviderKind::Openai, &lm, "/v1", "a", None).await, Some(16384));
+        assert_eq!(ask(ProviderKind::Openai, &lm, "/v1", "b", None).await, None);
+
+        // Servers that do not say what they have loaded, remote APIs: the maximum.
+        let list = json!({"data": [{"id": "a", "context_length": 131072}, {"id": "b"}]});
+        let remote = get("/v1/models", list).await;
+        for (model, size) in [("a", Some(131072)), ("b", None)] {
+            assert_eq!(ask(ProviderKind::Openai, &remote, "/v1", model, None).await, size);
+        }
+        let claude = get("/v1/models", json!({"data": [{"id": "a", "display_name": "A", "max_input_tokens": 1000000}], "has_more": false})).await;
+        assert_eq!(ask(ProviderKind::Anthropic, &claude, "", "a", None).await, Some(1000000));
+        let google = json!({"models": [{"name": "models/a", "inputTokenLimit": 1048576, "supportedGenerationMethods": ["generateContent"]}]});
+        let google = get("/v1beta/models", google).await;
+        assert_eq!(ask(ProviderKind::Google, &google, "/v1beta", "a", None).await, Some(1048576));
+    }
 
     #[test]
     fn local_addresses() {

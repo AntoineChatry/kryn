@@ -1,0 +1,107 @@
+//! Makes room in the context of the model: the oldest results of tools are no longer sent.
+//!
+//! Rarely and many at once: it changes the beginning of the conversation, which the cache of
+//! the provider then no longer serves. Never to save money, only not to exceed the context.
+
+use crate::error::Result;
+use crate::sessions::Stored;
+use crate::storage::Db;
+
+/// Share of the context, in percent, from which results are removed, and the one aimed at.
+const FULL: u64 = 80;
+const AIM: u64 = 50;
+/// Recent results are kept if the old ones bring it below this: closer to the limit, some would
+/// have to be removed again at the next request.
+const ENOUGH: u64 = 65;
+/// From there, even a little room is worth losing the cache.
+const URGENT: u64 = 95;
+/// The results of the last answers with calls are sent, unless the context is too small for
+/// them: then those of the last one only.
+const RECENT_ANSWERS: usize = 3;
+/// Shorter results are not worth the note that replaces them.
+const MIN_CHARS: usize = 1000;
+
+/// Between text and tokens, the estimates err on the side of making room: what was added
+/// counts for more, what is removed for less.
+const ADDED_CHARS: usize = 3;
+const REMOVED_CHARS: usize = 4;
+
+/// Tokens of the next request, from what the server counted for the last answer of this
+/// model. `None` if it never counted.
+fn next_request(history: &[Stored], model: &str, destination: &str) -> Option<u64> {
+    let (at, last, sent) = history.iter().enumerate().rev().find_map(|(i, s)| {
+        let m = s.msg.metrics.as_ref()?;
+        (s.msg.model.as_deref() == Some(model)).then_some((i, s, m.prompt_tokens?))
+    })?;
+    let calls = |s: &Stored| -> usize {
+        s.msg.tool_calls.iter().map(|c| c.result_for_model(destination).len() + c.args_for_model(destination).to_string().len()).sum()
+    };
+    let added: usize = last.msg.content.len()
+        + calls(last)
+        + history[at + 1..]
+            .iter()
+            .map(|s| s.msg.content.len() + s.attachments.iter().map(|a| a.content.len()).sum::<usize>() + calls(s))
+            .sum::<usize>();
+    // Removed since, for a request that failed.
+    let removed: usize = history[..at]
+        .iter()
+        .flat_map(|s| &s.msg.tool_calls)
+        .filter(|c| c.removed_at.as_deref().is_some_and(|r| r > last.msg.created_at.as_str()))
+        .map(|c| c.full_result(destination).len())
+        .sum();
+    Some((sent + (added / ADDED_CHARS) as u64).saturating_sub((removed / REMOVED_CHARS) as u64))
+}
+
+/// Results that may be left out, the oldest first, with the size this server gets. Changes of files,
+/// commits, refusals and errors stay: they say what happened.
+fn removable(history: &[Stored], recent: usize, destination: &str) -> Vec<(i64, usize)> {
+    let with_calls: Vec<_> = history.iter().filter(|s| !s.msg.tool_calls.is_empty()).collect();
+    let old = &with_calls[..with_calls.len().saturating_sub(recent)];
+    old.iter()
+        .flat_map(|s| &s.msg.tool_calls)
+        .filter(|c| c.removed_at.is_none() && c.status == "done")
+        .filter(|c| !matches!(c.tool.as_str(), "edit_file" | "write_file" | "git_commit" | "propose_plan"))
+        .map(|c| (c.id, c.full_result(destination).len()))
+        .filter(|(_, len)| *len >= MIN_CHARS)
+        .collect()
+}
+
+/// Whether the user set another context for this model since its last answer.
+pub(crate) fn context_changed(history: &[Stored], model: &str, num_ctx: Option<u64>) -> bool {
+    let last = history.iter().rev().find(|s| s.msg.model.as_deref() == Some(model)).and_then(|s| s.msg.metrics.as_ref());
+    last.is_some_and(|m| m.params.as_ref().and_then(|p| p.num_ctx) != num_ctx)
+}
+
+/// Whether there may be something to do, before asking the server for the size of the context.
+pub(crate) fn may_make_room(history: &[Stored], model: &str, destination: &str) -> bool {
+    !removable(history, 1, destination).is_empty() && next_request(history, model, destination).is_some()
+}
+
+/// Calls whose result is to be left out of the next requests, for a context of `size` tokens.
+pub(crate) fn to_remove(history: &[Stored], model: &str, destination: &str, size: u64) -> Vec<i64> {
+    let Some(next) = next_request(history, model, destination).filter(|n| n * 100 >= size * FULL) else { return vec![] };
+    let (mut ids, mut freed) = (vec![], 0);
+    let old = removable(history, RECENT_ANSWERS, destination).len();
+    for (i, (id, len)) in removable(history, 1, destination).into_iter().enumerate() {
+        let left = next.saturating_sub(freed) * 100;
+        // Recent ones only if the old ones were not enough, but then down to the aim: one at
+        // each request would lose the cache each time.
+        if left <= size * AIM || (i == old && left < size * ENOUGH) {
+            break;
+        }
+        ids.push(id);
+        freed += (len / REMOVED_CHARS) as u64;
+    }
+    // So little would only lose the cache, again at each request.
+    if freed * 100 < size * 10 && next * 100 < size * URGENT { vec![] } else { ids }
+}
+
+pub(crate) fn remove(db: &Db, ids: &[i64]) -> Result<()> {
+    let mut conn = db.conn()?;
+    let tx = conn.transaction()?;
+    for id in ids {
+        tx.execute("UPDATE tool_calls SET removed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?1", [id])?;
+    }
+    tx.commit()?;
+    Ok(())
+}

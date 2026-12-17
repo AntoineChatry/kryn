@@ -686,6 +686,8 @@
     "empty": "Session vide. Le modèle reçoit les instructions du projet (onglet Contexte) puis vos messages et les fichiers joints."
   },
   "tools": {
+    "removed": "plus envoyé",
+    "removedHint": "Pour faire de la place dans le contexte, Kryn n'envoie plus ce résultat au modèle. Il reste visible ici, et le modèle sait qu'il a été retiré.",
     "files_one": "{{count}} fichier modifié",
     "files_other": "{{count}} fichiers modifiés",
     "filesTitle": "Fichiers du projet modifiés pendant l'appel",
@@ -831,7 +833,7 @@
     "tokens": "{{n}} tokens",
     "sent_one": "{{count}} message envoyé à chaque tour",
     "sent_other": "{{count}} messages envoyés à chaque tour",
-    "notTruncated": "L'historique n'est pas encore tronqué : au-delà du contexte chargé, c'est le serveur qui coupe.",
+    "notTruncated": "Près de la limite, Kryn cesse d'envoyer les anciens résultats d'outils au modèle. Si cela ne suffit pas, c'est le serveur qui coupe.",
     "na": "— (non dispo)",
     "maximumUnknown": "Le serveur ne le communique pas.",
     "loadedUnknown": "Modèle non chargé, ou serveur qui ne l'indique pas.",

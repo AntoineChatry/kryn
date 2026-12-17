@@ -455,6 +455,8 @@ export interface ToolCall {
   files: { path: string; kind: "created" | "changed" | "deleted"; /** It can be put back. */ kept: boolean }[];
   /** `false`: the files could not be followed, what changed is not known. */
   copied: boolean | null;
+  /** Since when the result is no longer sent to the model, to make room. */
+  removedAt: string | null;
 }
 
 export interface ToolInfo {

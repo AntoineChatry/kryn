@@ -6,6 +6,7 @@ pub mod agents;
 pub mod diff;
 pub mod error;
 pub mod git;
+mod history;
 pub mod llm;
 pub mod mcp;
 pub mod model_params;

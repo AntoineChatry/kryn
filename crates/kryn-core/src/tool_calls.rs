@@ -295,6 +295,8 @@ pub struct ToolCallRecord {
     /// `false`: the files could not be followed (too many, or an error), what changed is not
     /// known.
     pub copied: Option<bool>,
+    /// Since when the result is no longer sent to the model, to make room (see `history`).
+    pub removed_at: Option<String>,
 }
 
 const COLUMNS: &str = "id, message_id, call_id, tool, args, risk, decision, status, result, started_at, ended_at, target, reason, scope, destination,
@@ -302,7 +304,7 @@ const COLUMNS: &str = "id, message_id, call_id, tool, args, risk, decision, stat
     COALESCE((SELECT undone_at FROM file_changes WHERE tool_call_id = tool_calls.id),
              (SELECT max(undone_at) FROM call_files WHERE tool_call_id = tool_calls.id)),
     (SELECT json_group_array(json_object('path', path, 'kind', kind, 'kept', kept)) FROM call_files WHERE tool_call_id = tool_calls.id),
-    copied";
+    copied, removed_at";
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
 fn from_row(r: &Row<'_>) -> rusqlite::Result<ToolCallRecord> {
@@ -319,6 +321,7 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<ToolCallRecord> {
         undone_at,
         files,
         copied: r.get(18)?,
+        removed_at: r.get(19)?,
         id: r.get(0)?,
         message_id: r.get(1)?,
         call_id: r.get(2)?,
@@ -406,7 +409,25 @@ impl ToolCallRecord {
     ///
     /// The content of a secret file is only sent to the server the user agreed to, even
     /// later when the session has moved to another one.
+    ///
+    /// Once removed, a note takes the place of what this server would have got.
     pub(crate) fn result_for_model(&self, destination: &str) -> String {
+        let full = self.full_result(destination);
+        if self.removed_at.is_none() || self.status != "done" || self.result.as_ref() != Some(&full) {
+            return full;
+        }
+        let advice = match self.tool.as_str() {
+            "read_file" => "read it again, only the part you need, and always before you change the file",
+            _ if self.risk.as_deref() == Some("read") => "call the tool again",
+            _ => "say so; do not run this again only to see it, it may have effects",
+        };
+        // Whether it worked is worth its few characters.
+        let outcome = full.lines().next().filter(|_| self.is_command()).map(|l| format!(" {l}.")).unwrap_or_default();
+        format!("[Result removed by Kryn to make room: {} characters.{outcome} If you still need it, {advice}.]", full.chars().count())
+    }
+
+    /// The result, if it had not been removed.
+    pub(crate) fn full_result(&self, destination: &str) -> String {
         let r = self.result.as_deref().unwrap_or_default();
         if self.is_agreed_content() && self.status == "done" && self.destination.as_deref() != Some(destination) {
             return "Not available: the user allowed this file for another model server only.".into();
@@ -785,6 +806,7 @@ mod tests {
             args_text: None,
             files: vec![],
             copied: None,
+            removed_at: None,
             id: 1,
             message_id: 1,
             call_id: "c".into(),

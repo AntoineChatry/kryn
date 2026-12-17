@@ -41,7 +41,10 @@ export function contextUse(
     : runtime.loaded
       ? (runtime.loaded.find((m) => m.id === model)?.contextLength ?? asked ?? null)
       : maximum;
-  const most = Math.max(...counted.filter((m) => m.model === last.model).map((m) => m.metrics?.promptTokens ?? 0));
+  // Kryn also makes room, by no longer sending old results: only compared since then.
+  const removed = messages.flatMap((m) => m.toolCalls.map((c) => c.removedAt ?? "")).reduce((a, b) => (a > b ? a : b), "");
+  const same = counted.filter((m) => m.model === last.model && m.createdAt >= removed);
+  const most = Math.max(...same.map((m) => m.metrics?.promptTokens ?? 0));
   return {
     used,
     size,

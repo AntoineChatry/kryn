@@ -22,6 +22,7 @@ use serde_json::json;
 pub use tokio_util::sync::CancellationToken;
 
 use crate::error::{CoreError, Result};
+use crate::history;
 use crate::llm::chat::{chat_stream, ChatMessage, ChatRequest, Delta, Finish, ToolCall};
 use crate::llm::{self, Endpoint, HttpClient};
 use crate::model_params::ModelParams;
@@ -939,6 +940,8 @@ async fn turn(
         emit(SessionEvent::Message { session_id, message: Box::new(message(db, id)?) });
         Ok(())
     };
+    // Context of the model, once known, and how many times it was asked.
+    let (mut size, mut asked) = (None, 0);
     let mut status = "error";
     for round in 1..=MAX_ROUNDS {
         // Held for this answer only, not while its tools run or wait for the user.
@@ -966,9 +969,35 @@ async fn turn(
                 return refused(error.to_string());
             }
         };
+        let mut history = stored(db, session_id)?;
+        let (model, destination) = (session.model.as_str(), ep.base_url.as_str());
+        if history::may_make_room(&history, model, destination) {
+            let size = if history::context_changed(&history, model, params.num_ctx) {
+                // The model will be loaded again with it, or with its maximum: known after this answer.
+                params.num_ctx
+            } else {
+                // Asked again once: the model may have been loaded meanwhile.
+                if size.is_none() && asked < 2 {
+                    asked += 1;
+                    size = tokio::select! {
+                        _ = cancel.cancelled() => None,
+                        s = llm::context_size(client, ep, model, params.num_ctx) => s,
+                    };
+                }
+                size
+            };
+            let old = size.map_or_else(Vec::new, |s| history::to_remove(&history, model, destination, s));
+            if !old.is_empty() {
+                history::remove(db, &old)?;
+                for s in history.iter().filter(|s| s.msg.tool_calls.iter().any(|c| old.contains(&c.id))) {
+                    show(s.msg.id)?;
+                }
+                history = stored(db, session_id)?;
+            }
+        }
         let req = ChatRequest {
             model: session.model.clone(),
-            messages: build_context(project, instr.as_ref(), &session, &stored(db, session_id)?, with_tools.then_some(level), ep, &session.model),
+            messages: build_context(project, instr.as_ref(), &session, &history, with_tools.then_some(level), ep, &session.model),
             params: params.clone(),
             tools: declarations.clone(),
         };
@@ -2026,6 +2055,143 @@ mod tests {
         let calls = messages(&e.st.data, id).unwrap().into_iter().skip(before).flat_map(|m| m.tool_calls).collect();
         let last = seen.lock().unwrap().last().unwrap().clone();
         (calls, last)
+    }
+
+    /// A session that has read `sizes` files, one per answer; the last request took `sent` tokens.
+    fn read_files(e: &Env, sizes: &[usize], sent: u64) -> (i64, Vec<i64>) {
+        let s = create(&e.st.data, e.project.id, 1, "Ollama", "qwen2.5-coder:7b", None).unwrap().id;
+        let conn = e.st.data.conn().unwrap();
+        conn.execute("INSERT INTO messages (session_id, role, content, status) VALUES (?1, 'user', 'q', 'done')", [s]).unwrap();
+        let calls = sizes.iter().enumerate().map(|(i, size)| {
+            let metrics = (i + 1 == sizes.len()).then(|| format!(r#"{{"promptTokens":{sent},"completionTokens":10,"firstTokenMs":null,"totalMs":1,"loadMs":null,"tokensPerSecond":null,"throughputSource":null,"finishReason":null}}"#));
+            conn.execute("INSERT INTO messages (session_id, role, content, status, model, metrics) VALUES (?1, 'assistant', '', 'done', 'qwen2.5-coder:7b', ?2)", (s, metrics)).unwrap();
+            conn.execute(
+                "INSERT INTO tool_calls (session_id, message_id, call_id, tool, args, risk, decision, status, result, target)
+                 VALUES (?1, ?2, ?3, 'read_file', ?4, 'read', 'allow', 'done', ?5, ?6)",
+                (s, conn.last_insert_rowid(), format!("c{i}"), format!(r#"{{"path":"{i}.rs"}}"#), "x".repeat(*size), format!("{i}.rs")),
+            ).unwrap();
+            conn.last_insert_rowid()
+        }).collect();
+        // Long before anything the test does.
+        conn.execute("UPDATE messages SET created_at = '2026-01-01T00:00:00.000Z'", []).unwrap();
+        (s, calls)
+    }
+
+    fn removed(e: &Env, id: i64) -> Vec<i64> {
+        messages(&e.st.data, id).unwrap().into_iter().flat_map(|m| m.tool_calls).filter(|c| c.removed_at.is_some()).map(|c| c.id).collect()
+    }
+
+    #[test]
+    fn the_oldest_results_make_room_near_the_limit() {
+        let e = env();
+        let db = &e.st.data;
+        let m = "qwen2.5-coder:7b";
+        // 8,000 characters free 2,000 tokens; the last result is not counted yet (100 tokens).
+        let (id, calls) = read_files(&e, &[8000, 500, 8000, 8000, 8000, 8000, 300], 8000);
+        let h = stored(db, id).unwrap();
+        assert!(history::may_make_room(&h, m, ""));
+        assert!(history::to_remove(&h, m, "", 16_000).is_empty());
+        // Down to half; not the short one.
+        assert_eq!(history::to_remove(&h, m, "", 10_000), [calls[0], calls[2]]);
+        // Not the last three answers, if what is left fits: 2,100 tokens out of 4,000.
+        assert_eq!(history::to_remove(&h, m, "", 4_000), [calls[0], calls[2], calls[3]]);
+        // It does not: recent ones too.
+        assert_eq!(history::to_remove(&h, m, "", 2_500), [calls[0], calls[2], calls[3], calls[4]]);
+        // Too little to be worth it; a model that never counted.
+        assert!(history::to_remove(&h, m, "", 100_000).is_empty());
+        assert!(!history::may_make_room(&h, "other", ""));
+
+        history::remove(db, &[calls[0], calls[2]]).unwrap();
+        let h = stored(db, id).unwrap();
+        // Counted as left out, even if the request then failed.
+        assert!(history::to_remove(&h, m, "", 10_000).is_empty());
+        let sent = format!("{:?}", build_context(&e.project, None, &get(db, id).unwrap(), &h, Some(PermissionLevel::Confirm), &nowhere(""), m));
+        assert_eq!(sent.matches("[Result removed by Kryn to make room: 8000 characters. If you still need it, read it again").count(), 2);
+        assert_eq!(sent.matches(&"x".repeat(8000)).count(), 3);
+        assert!(sent.contains("0.rs"));
+        // Nothing is lost in the session.
+        assert!(messages(db, id).unwrap().iter().flat_map(|m| &m.tool_calls).all(|c| c.result.as_ref().is_some_and(|r| r.starts_with("xxx"))));
+    }
+
+    #[test]
+    fn what_the_agent_did_is_always_told() {
+        let e = env();
+        let db = &e.st.data;
+        let (id, calls) = read_files(&e, &[8000, 8000, 8000, 8000, 8000, 8000], 9000);
+        let set = |id: i64, sql: &str| db.conn().unwrap().execute(&format!("UPDATE tool_calls SET {sql} WHERE id = {id}"), []).unwrap();
+        set(calls[0], "tool = 'edit_file', risk = 'write'");
+        set(calls[1], "status = 'error'");
+        set(calls[2], "tool = 'run_command', risk = 'execute', destination = 'http://a', started_at = 'x', result = 'Exit code: 1 (2.0 s)' || char(10) || result");
+        let h = stored(db, id).unwrap();
+        // Neither the change, nor the error, nor the last answer, however small the context.
+        assert_eq!(history::to_remove(&h, "qwen2.5-coder:7b", "http://a", 1_000), calls[2..5]);
+        history::remove(db, &[calls[2]]).unwrap();
+        // A command may have effects: it is not to be run again for its output. Whether it worked is told.
+        let told = |server: &str| messages(db, id).unwrap().into_iter().flat_map(|m| m.tool_calls).find(|c| c.id == calls[2]).unwrap().result_for_model(server);
+        let note = told("http://a");
+        assert!(note.contains("Exit code: 1 (2.0 s).") && note.contains("do not run this again") && note.len() < 250, "{note}");
+        // What another server never gets takes no room there.
+        assert!(!told("http://b").contains("characters"));
+        set(calls[2], "removed_at = NULL");
+        assert!(!history::to_remove(&stored(db, id).unwrap(), "qwen2.5-coder:7b", "http://b", 1_000).contains(&calls[2]));
+    }
+
+    /// Part of the context is taken by what cannot be removed, and each answer reads a file: each
+    /// time room is made, the next request must not need it again.
+    #[test]
+    fn room_is_made_rarely() {
+        let m = "qwen2.5-coder:7b";
+        for (fixed, read) in [(35, 13), (40, 10), (45, 10), (30, 10), (20, 15)] {
+            let e = env();
+            let db = &e.st.data;
+            let tokens = 8192 * read / 100;
+            let (mut sizes, mut gone, mut when) = (vec![], 0, vec![]);
+            for round in 0..14 {
+                sizes.push(tokens * 4);
+                let sent = 8192 * fixed / 100 + tokens * (sizes.len() - 1 - gone);
+                let (id, calls) = read_files(&e, &sizes, sent as u64);
+                history::remove(db, &calls[..gone]).unwrap();
+                db.conn().unwrap().execute("UPDATE tool_calls SET removed_at = '2025-01-01T00:00:00.000Z' WHERE removed_at IS NOT NULL", []).unwrap();
+                let n = history::to_remove(&stored(db, id).unwrap(), m, "", 8192).len();
+                if n > 0 {
+                    when.push(round);
+                    gone += n;
+                }
+            }
+            assert!(when.len() >= 2 && when.windows(2).all(|w| w[1] - w[0] >= 2), "{fixed}% + {read}%: {when:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn room_is_made_before_the_request_and_once() {
+        let e = env();
+        let server = MockServer::start().await;
+        let (id, calls) = read_files(&e, &[8000, 8000, 8000, 8000, 8000, 300], 9000);
+        let seen = mount_tools(&server, json!(["tools"]), vec![
+            format!("{}\n", json!({"message": {"content": "One."}, "done": true, "prompt_eval_count": 5000, "eval_count": 5})),
+            format!("{}\n", json!({"message": {"content": "Two."}, "done": true, "prompt_eval_count": 5100, "eval_count": 5})),
+        ]).await;
+        let loaded = json!({"models": [{"name": "qwen2.5-coder:7b", "context_length": 10000}]});
+        Mock::given(method("GET")).and(path("/api/ps")).respond_with(ResponseTemplate::new(200).set_body_json(loaded)).expect(1).mount(&server).await;
+        let shown = Mutex::new(vec![]);
+        let emit = |ev: SessionEvent| {
+            if let SessionEvent::Message { message, .. } = ev {
+                shown.lock().unwrap().extend(message.tool_calls.iter().filter(|c| c.removed_at.is_some()).map(|c| c.id));
+            }
+        };
+        let send = async |text: &str, params: &ModelParams| {
+            run_turn(&e.st.data, &http_client(), &ollama_ep(&server), params, &e.project, id, text, vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit).await.unwrap();
+        };
+        // A larger context was just chosen: nothing to remove.
+        send("a", &ModelParams { num_ctx: Some(40_000), ..Default::default() }).await;
+        assert!(removed(&e, id).is_empty());
+        e.st.data.conn().unwrap().execute("DELETE FROM messages WHERE content IN ('a', 'One.')", []).unwrap();
+        send("b", &ModelParams::default()).await;
+        // About 9,100 tokens to bring down to 5,000: three results of 2,000.
+        assert_eq!(removed(&e, id), calls[..3]);
+        assert_eq!(*shown.lock().unwrap(), calls[..3]);
+        let body = seen.lock().unwrap().last().unwrap().to_string();
+        assert_eq!(body.matches("Result removed by Kryn").count(), 3);
     }
 
     /// DeepSeek refuses a request with tools if an answer lacks its reasoning.

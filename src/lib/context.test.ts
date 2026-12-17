@@ -3,8 +3,8 @@ import { contextUse } from "./context";
 import type { Message, Metrics, ProviderRuntime } from "./ipc";
 
 const answer = (promptTokens: number | null, completionTokens: number | null, more: Partial<Metrics> = {}) =>
-  ({ role: "assistant", status: "done", model: "m", metrics: { promptTokens, completionTokens, ...more } }) as Message;
-const question = { role: "user", model: null, metrics: null } as Message;
+  ({ role: "assistant", status: "done", model: "m", createdAt: "2", toolCalls: [], metrics: { promptTokens, completionTokens, ...more } }) as unknown as Message;
+const question = { role: "user", model: null, toolCalls: [], metrics: null } as unknown as Message;
 const server = (loaded: ProviderRuntime["loaded"], reachable = true): ProviderRuntime => ({ id: 1, name: "S", reachable, error: null, loaded });
 const loaded = (contextLength: number | null, id = "m") => [{ id, sizeBytes: null, vramBytes: null, contextLength }];
 
@@ -41,6 +41,10 @@ it("says that the server left the beginning out, when it counts less than before
   expect(cut([answer(3200, 100), question, answer(1800, 100)])).toBe(true);
   expect(cut([answer(3200, 100), question, answer(1800, 100), question, answer(2000, 100)])).toBe(true);
   expect(cut([answer(3200, 100), question, answer(3100, 100)])).toBe(false);
+  // Kryn removed old results in between.
+  const before = { ...answer(3200, 100), createdAt: "1", toolCalls: [{ removedAt: "15" }] } as unknown as Message;
+  expect(cut([before, question, answer(1800, 100)])).toBe(false);
+  expect(cut([before, question, answer(3000, 100), question, answer(1200, 100)])).toBe(true);
   // Another model counts in its own way; a remote API cuts nothing.
   expect(cut([{ ...answer(3200, 100), model: "other" }, question, answer(1800, 100)])).toBe(false);
   expect(cut([answer(3200, 100), question, answer(1800, 100)], server(null))).toBe(false);

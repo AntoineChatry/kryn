@@ -1,91 +1,176 @@
-# Kryn
+<p align="center">
+  <img src="docs/logo.svg" alt="Kryn logo" width="96">
+</p>
 
-Open source, local-first desktop application to run and orchestrate AI agents
-(local models first: Ollama, LM Studio, OpenAI-compatible servers). Windows only for now.
+<h1 align="center">Kryn</h1>
 
-![The agent proposes a change to a file and waits for your decision](docs/screenshot.png)
+<p align="center">
+  <b>Run AI agents on your own projects. Local models first. You approve every change.</b>
+</p>
 
-> **Status: in development. MVP 1 to 4 done, except the use of external agents (paused).**
->
-> What works today:
-> - local projects with their git state;
-> - Ollama, OpenAI-compatible servers, OpenAI, Anthropic and Google, turned on and off one by one: connection test, model list, runtime state;
-> - chat sessions per project: streaming, stop, history, Markdown, attached text files, project
->   instructions (`.kryn/INSTRUCTIONS.md`), Markdown and JSON export;
-> - generation parameters per model, default model, dashboard;
-> - if the model can call tools, the agent lists, reads and searches the project. Reading a file that
->   holds secrets (`.env`, keys…) needs your agreement. File changes are proposed as a diff that you accept or refuse, and can undo later;
-> - the agent runs commands, each one with your agreement; "Stop" ends them with everything they started;
-> - your own terminals (PowerShell) in tabs, in the folder of the project. The agent has no access to them;
-> - Git screen: changes, history, branches (create, switch), commit of the files you choose, after a
->   confirmation. The agent can look at the changes and propose a commit, always confirmed by you;
-> - agents: six presets (Planner, Coder, Reviewer, Debugger, Researcher, Tester) that you can change, and
->   your own, each with its instructions, the tools it may use and, if you want, its model;
-> - a session can work in its own copy of the project (Git worktree, its own branch). Only there, the
->   Autonomous level lets it change files without asking; commands still ask, except those you allowed;
-> - several sessions at once, up to 4 side by side. Each provider has a limit of answers at the same time (1 by default
->   for a local server): the other sessions wait for their turn;
-> - plans: an agent cuts your request into tasks, you change and approve them, then each one is done by an
->   agent in its own copy of the project, in the order of their dependencies. A Reviewer can read what
->   the others changed. You compare the results by agent, then merge the ones you choose into your branch, after a preview;
-> - MCP servers (local programs or remote): you add them, choose which of their tools each agent may use, and confirm
->   the calls. The files of the project that a local one changed can be put back;
-> - a model for each type of task (planning, code, review…), proposed for new sessions and plans;
-> - a vault for API keys and other secrets, encrypted on your computer; each one is only given to the server it was entered for;
-> - monitoring: load of the processor, memory and graphics card, requests, tokens, speed and errors of each model;
-> - logs: every answer, tool call and event, with a filter for the problems;
-> - interface in English, French, Spanish and Brazilian Portuguese.
->
-> OpenAI, Anthropic, Google, OpenRouter, DeepSeek, DeepInfra and Refuseless can be set up with your own API key (not tried
-> with a real key yet, only with simulated servers). Subscriptions (ChatGPT, Claude, Gemini) cannot be used.
-> See [docs/DESIGN.md](docs/DESIGN.md) for the design and
-> [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for what is really implemented.
+<p align="center">
+  <a href="#license"><img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue"></a>
+  <img alt="Platform: Windows 10/11" src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6">
+  <img alt="Status: early development" src="https://img.shields.io/badge/status-early%20development-orange">
+</p>
 
-Data is stored in `%APPDATA%\dev.kryn.app\` (`config.db`, `data.db`, `vault\`).
+![An agent proposes a change to a file and waits for your decision](docs/screenshot.png)
 
-## Requirements (Windows 10/11, 64-bit)
+Kryn is an open source desktop app for Windows. You open a project folder, pick a model, and give the work to an agent. The agent reads your code, proposes changes and runs commands. Each change comes as a diff that you accept or refuse.
 
-| Tool | Tested version |
+Kryn works with models that run on your computer: Ollama, LM Studio, or any OpenAI-compatible server. You can also use a paid API with your own key.
+
+> [!NOTE]
+> Kryn is in early development and runs on Windows only. There is no prebuilt download yet: you build it from source. Read the [known limitations](#known-limitations) before you use it on important work.
+
+## Why Kryn
+
+- **Local first.** Kryn is made for models that run on your own computer. A paid API is optional.
+- **You stay in control.** The agent asks before it runs a command. File changes are shown as a diff, and you can undo them later.
+- **Several agents at once.** A session can work in its own copy of the project (a Git worktree, on its own branch). You compare the results and merge only what you want.
+- **Plans.** An agent splits a big request into tasks. You edit and approve the tasks, then agents do them in order.
+- **Your keys stay on your computer.** API keys are kept in an encrypted vault. Each key is only sent to the server it was saved for, and never to the model.
+
+## Features
+
+### Chat and models
+
+- Chat sessions per project, with streaming answers, a Stop button and history.
+- Markdown answers, attached text files, and export to Markdown or JSON.
+- Project instructions in `.kryn/INSTRUCTIONS.md`, given to the agent.
+- A gauge next to your message shows how full the context of the model is. Near the limit, old tool results are left out to make room.
+- Generation settings per model, a default model, and a model for each type of task (planning, code, review...).
+
+### Agents and tools
+
+- Six ready-made agents: Planner, Coder, Reviewer, Debugger, Researcher and Tester. You can change them or create your own, each with its instructions, its tools and, if you want, its model.
+- If the model supports tool calls, the agent lists, reads and searches the files of the project. Otherwise the session is a plain chat, and Kryn says so.
+- Reading a file that holds secrets (`.env`, keys...) needs your approval.
+- The agent runs commands, each one after your approval. "Stop" ends the command and everything it started.
+- A **Check** button runs the command you chose for the project (its tests, its build...) in the folder of the session. A failure can be given to the agent, after you read it.
+- MCP servers (Model Context Protocol), local or remote: you choose which of their tools each agent may use, and you approve each call.
+
+### Permission levels
+
+Each session has a level:
+
+- **Read only**: the agent cannot change anything.
+- **Confirm** (default): the agent asks before each change and each command.
+- **Autonomous**: only in a session with its own copy of the project. The agent changes files without asking. Commands still ask, except the ones you allowed for this project. Secret files and commits always ask.
+
+### Parallel work and plans
+
+- Several sessions at once, up to 4 side by side.
+- Each provider has a limit of answers at the same time (1 by default for a local server). The other sessions wait for their turn.
+- In a plan, each task runs in its own copy of the project, in the order of their dependencies. A Reviewer agent can read what the others changed. You compare the results and merge the ones you choose into your branch, after a preview.
+
+### Git and terminals
+
+- A Git screen: changes, history, branches (create, switch), and commit of the files you choose.
+- The agent can look at the changes and propose a commit. You always confirm it.
+- Your own PowerShell terminals in tabs, opened in the project folder. The agent has no access to them.
+
+### Monitoring and logs
+
+- CPU, memory and GPU load.
+- Requests, tokens, speed and errors of each model.
+- Logs of every answer, tool call and event, with a filter to show only problems.
+
+### Languages
+
+The interface is in English, French, Spanish and Brazilian Portuguese.
+
+## Providers
+
+| Type | Supported |
 |---|---|
-| Rust (MSVC toolchain) | ≥ 1.94 (pinned in `rust-toolchain.toml`: 1.98.1) |
-| Visual Studio Build Tools (C++) | 2022 |
-| Node.js / npm | 24 / 11 |
-| Git | ≥ 2.40 (tested with 2.53): required, Kryn runs the `git` command line |
-| WebView2 Runtime | installed by default; otherwise the installer adds it |
+| On your computer | Ollama, LM Studio, any OpenAI-compatible server |
+| Paid API, with your own key | OpenAI, Anthropic, Google |
+| Paid API through the OpenAI-compatible connector | OpenRouter, DeepSeek, DeepInfra, Refuseless, and others |
 
-Optional: [Ollama](https://ollama.com) and/or [LM Studio](https://lmstudio.ai) for local models.
+Turn each provider on or off. Kryn tests the connection and lists the models. Only the providers you turn on are contacted.
+
+Paid APIs were only tried against simulated servers, never with a real key. Chat subscriptions cannot be used: only API keys work.
+
+## Install
+
+There is no prebuilt download yet. Build the installer from source:
+
+```powershell
+npm install
+npm run tauri build   # installer in target/release/bundle/nsis/
+```
+
+The installer is not signed, so Windows SmartScreen shows a warning before it runs.
+
+### Requirements (Windows 10/11, 64-bit)
+
+To run Kryn:
+
+- **Git** 2.40 or newer (tested with 2.53). Kryn uses the `git` command line.
+- **WebView2 Runtime**. It is installed by default on Windows 10/11. If it is missing, the installer downloads it.
+- A model server ([Ollama](https://ollama.com), [LM Studio](https://lmstudio.ai) or any OpenAI-compatible server), or a paid API key.
+
+To build Kryn:
+
+| Tool | Version |
+|---|---|
+| Rust (MSVC toolchain) | 1.94 or newer (pinned in `rust-toolchain.toml`: 1.98.1) |
+| Visual Studio Build Tools (C++) | 2022 |
+| Node.js / npm | 24 / 11 (tested) |
+
+## Getting started
+
+1. Start your model server, or have a paid API key ready.
+2. In **Providers**, add the server or the API, turn it on, and test the connection.
+3. In **Projects**, add a folder of your computer.
+4. In **Sessions**, start a session, pick an agent and a model, and write your request.
+
+## Your data
+
+Everything Kryn saves stays on your computer, in `%APPDATA%\dev.kryn.app\` (`config.db`, `data.db`, `vault\`).
+
+With a paid API, what the agent reads and writes is sent to that provider. With a model on your computer, it stays local.
+
+## Known limitations
+
+- **Windows only.** Commands, terminals and key storage are only written for Windows. Kryn was never built on macOS or Linux.
+- **No prebuilt release, and the installer is not signed.** Windows SmartScreen warns before running it.
+- **Paid APIs not tested with real keys.** They were only tried against simulated servers.
+- **External agents are paused.** Kryn does not run other agent programs for now.
+- **No subscriptions.** Only API keys work.
+- **No sandbox.** Approvals let you stop an action before it runs. They do not isolate the agent: a command you allow runs with your rights.
+- Windows 10 no longer gets security fixes for consumers. WebView2 is still updated until at least October 2028.
+
+The full list is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Documentation
+
+- [docs/DESIGN.md](docs/DESIGN.md): the plan and the reasons behind it.
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): what is implemented today, the tests and the known limitations.
 
 ## Development
 
 ```powershell
 npm install
-npm run tauri dev     # starts the application (Vite + Tauri)
+npm run tauri dev     # starts the app (Vite + Tauri)
 npm run check         # TypeScript check + frontend tests + clippy + Rust tests
 npm run tauri build   # installer in target/release/bundle/nsis/
 ```
 
-## Structure
+### Project layout
 
-- `src/`: React/TypeScript frontend (no direct access to the disk, the network or processes)
-- `src-tauri/`: Tauri shell (IPC commands, no business logic)
-- `crates/kryn-core/`: all the logic, testable without a WebView
-- `docs/`: design (`DESIGN.md`) and current state (`ARCHITECTURE.md`)
+- `src/`: React/TypeScript frontend. It has no direct access to the disk, the network or processes.
+- `src-tauri/`: Tauri shell (IPC commands, no business logic).
+- `crates/kryn-core/`: all the logic, testable without a WebView.
+- `docs/`: design and current state.
 
-## Adding a language
+### Adding a language
 
 1. Copy `src/i18n/en.json`, translate it, and add it to `LANGUAGES` in `src/i18n/index.ts`.
-2. Copy `src/i18n/fr.messages.json` (errors and messages of the Rust side), translate its values, and
-   add it to `MESSAGES` in `src/i18n/messages.ts`.
+2. Copy `src/i18n/fr.messages.json` (errors and messages of the Rust side), translate its values, and add it to `MESSAGES` in `src/i18n/messages.ts`.
 3. Run `npm run check`: the tests list missing texts and variables.
-
-## Known limitations
-
-- Windows only: commands, terminals and API key storage are not written for macOS and Linux, where the application was never built.
-- The installer is not signed: Windows SmartScreen warns before running it.
-- Windows 10 no longer gets security fixes for consumers. WebView2 is still updated until at least October 2028.
-- No system isolation of what agents run: Windows 10 Home has neither Windows Sandbox nor Hyper-V. Permissions are control points, not a sandbox.
 
 ## License
 
-Either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option, except for the parts taken from
-other projects, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option, except for the parts taken from other projects, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

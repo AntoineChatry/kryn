@@ -641,6 +641,13 @@
     }
   },
   "chat": {
+    "context": "Contexto usado",
+    "contextTokens": "{{n}} tokens",
+    "contextHint": "Contexto: {{used}} tokens de {{size}}, contados por el servidor para la última respuesta. Incluye su razonamiento, que normalmente no se vuelve a enviar. Tu próximo mensaje y sus archivos adjuntos se suman.",
+    "contextUnknown": "Contexto: {{used}} tokens, contados por el servidor para la última respuesta. No se conoce el tamaño del contexto: el modelo no está cargado o el servidor no lo indica.",
+    "contextUncounted": "La última respuesta falló o se detuvo: los mensajes enviados para ella no se cuentan.",
+    "contextCut": "El servidor cuenta menos tokens que antes: probablemente ha descartado el principio de la conversación para hacer sitio. Abre una nueva sesión o carga el modelo con un contexto más grande.",
+    "contextFull": "El contexto está casi lleno. Más allá, el servidor puede rechazar la solicitud u olvidar el principio de la conversación. Abre una nueva sesión o carga el modelo con un contexto más grande.",
     "placeholderShort": "Mensaje…",
     "autonomous": "Autónomo",
     "autonomousHint": "Los archivos de la copia cambian sin preguntarte. Solo los comandos que permitiste se ejecutan sin preguntar; se ejecutan con tus permisos de usuario, fuera de cualquier sandbox. Para los secretos, las eliminaciones y los commits siempre se te pregunta.",

@@ -640,6 +640,13 @@
     }
   },
   "chat": {
+    "context": "Context used",
+    "contextTokens": "{{n}} tokens",
+    "contextHint": "Context: {{used}} tokens out of {{size}}, as the server counted them for the last answer. This includes its reasoning, which is usually not sent again. Your next message and its files come on top.",
+    "contextUnknown": "Context: {{used}} tokens, as the server counted them for the last answer. The size of the context is not known: the model is not loaded, or the server does not say.",
+    "contextUncounted": "The last answer failed or was stopped: the messages sent for it are not counted.",
+    "contextCut": "The server now counts less than before: it has probably left out the beginning of the conversation to make room. Start a new session, or load the model with a larger context.",
+    "contextFull": "The context is nearly full. Beyond it, the server may refuse the request or forget the beginning of the conversation. Start a new session, or load the model with a larger context.",
     "placeholderShort": "Message…",
     "autonomous": "Autonomous",
     "autonomousHint": "Files of the copy change without asking you. Only the commands you allowed run without asking; they run with your rights, outside of any sandbox. You are always asked about secrets, deletions and commits.",

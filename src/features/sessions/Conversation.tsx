@@ -20,6 +20,7 @@ import { useCurrentProject } from "@/stores/projects";
 import { useSessions } from "@/stores/sessions";
 import { AGENT_TAB, useTerminals } from "@/stores/terminals";
 import { useCommands } from "./AgentTerminal";
+import { ContextGauge } from "./ContextGauge";
 import { ModelPicker } from "./ModelPicker";
 import { ToolCallView } from "./ToolCallView";
 import { useSupportsTools } from "./useChatModels";
@@ -237,7 +238,8 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
               {session.worktree && <option value="autonomous">{t("chat.autonomous")}</option>}
             </select>
           )}
-          <div className="ml-auto">
+          <div className="ml-auto flex items-center gap-2">
+            <ContextGauge session={session} compact={compact} />
             {running ? (
               <Button type="button" size="sm" variant="destructive" onClick={() => cancel(session.id)}>
                 <Square /> {t("chat.stop")}

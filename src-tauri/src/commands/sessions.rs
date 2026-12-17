@@ -41,7 +41,10 @@ pub async fn sessions_create(
         projects::get(&s.data, project_id)?;
         let p = providers::get(&s.config, provider_id)?;
         let agent = agent_id.map(|id| agents::get(&s.config, id)).transpose()?;
+        // Read first: a failure must not leave an empty session.
+        let assistant = agents::assistant_tools(&s.config)?;
         let session = sessions::create(&s.data, project_id, provider_id, &p.name, &model, agent.as_ref())?;
+        let session = sessions::give_assistant_tools(&s.data, session, &assistant)?;
         if own_copy { sessions::give_copy(&s.data, &session, None) } else { Ok(session) }
     })
     .await

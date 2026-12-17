@@ -169,7 +169,7 @@
   "The name of an MCP server cannot be changed.": "O nome de um servidor MCP não pode ser alterado.",
   "Enter the value of “{}”.": "Digite o valor de “{}”.",
   "An MCP server is already named “{}”.": "Já existe um servidor MCP chamado “{}”.",
-  "The MCP server “{}” of this agent is not running: start it again or turn it off in “MCP servers”.": "O servidor MCP “{}” deste agente não está em execução: reinicie-o ou desative-o em “Servidores MCP”.",
+  "The MCP server “{}” of this session is not running: start it again or turn it off in “MCP servers”.": "O servidor MCP “{}” desta sessão não está em execução: reinicie-o ou desative-o em “Servidores MCP”.",
   "The MCP server “{}” is not running.": "O servidor MCP “{}” não está em execução.",
   "Stopped by the user: the server may have done a part of the work.": "Parado pelo usuário: o servidor pode ter feito uma parte do trabalho.",
   "The server did not answer within {} s: it may have done a part of the work.": "O servidor não respondeu em {} s: ele pode ter feito uma parte do trabalho.",

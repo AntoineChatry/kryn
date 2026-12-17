@@ -391,7 +391,7 @@ impl Servers {
                 starting |= e.state == State::Starting;
                 if e.state == State::Failed {
                     return Err(CoreError::InvalidInput(format!(
-                        "The MCP server “{}” of this agent is not running: start it again or turn it off in “MCP servers”.",
+                        "The MCP server “{}” of this session is not running: start it again or turn it off in “MCP servers”.",
                         e.name
                     )));
                 }
@@ -783,7 +783,7 @@ pub(crate) mod tests {
         let status = until(&servers, s.id, State::Failed).await;
         assert_eq!(status.error.as_deref(), Some("The program stopped (exit code 5)."));
         let e = servers.ready(&wanted).await.unwrap_err().to_string();
-        assert!(e.contains("“fake” of this agent is not running"), "{e}");
+        assert!(e.contains("“fake” of this session is not running"), "{e}");
         let told = &events::recent(&st.data, 1).unwrap()[0];
         assert_eq!((told.kind.as_str(), &told.payload), ("mcp.failed", &json!({ "id": s.id, "name": "fake" })));
         // An agent without its tools is not concerned.

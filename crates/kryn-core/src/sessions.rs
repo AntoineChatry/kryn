@@ -72,6 +72,8 @@ pub struct Session {
     pub agent: Option<SessionAgent>,
     /// Its own copy of the project; `None`: it works in the project folder.
     pub worktree: Option<Worktree>,
+    /// Without agent: the tools of MCP servers chosen for the assistant when it was created.
+    pub mcp_tools: Vec<String>,
 }
 
 impl Session {
@@ -172,7 +174,7 @@ pub enum SessionEvent {
 const SESSION_COLUMNS: &str =
     "id, project_id, title, provider_id, provider_name, model, status, created_at, updated_at, \
      EXISTS (SELECT 1 FROM tool_calls t WHERE t.session_id = sessions.id AND t.status = 'awaiting'), \
-     permission_level, agent, worktree";
+     permission_level, agent, worktree, mcp_tools";
 const MESSAGE_COLUMNS: &str = "id, session_id, role, content, reasoning, attachments, status, error, \
      provider_name, model, metrics, created_at, finished_at, reasoning_details";
 
@@ -191,6 +193,7 @@ fn session_from_row(r: &Row<'_>) -> rusqlite::Result<Session> {
         permission_level: PermissionLevel::parse(&r.get::<_, String>(10)?),
         agent: r.get::<_, Option<String>>(11)?.map(|s| json_col(11, &s)).transpose()?,
         worktree: r.get::<_, Option<String>>(12)?.map(|s| json_col(12, &s)).transpose()?,
+        mcp_tools: r.get::<_, Option<String>>(13)?.map(|s| json_col(13, &s)).transpose()?.unwrap_or_default(),
     })
 }
 
@@ -275,6 +278,15 @@ pub fn create(
     )?;
     events::append(db, None, "session.created", &json!({ "id": s.id, "projectId": project_id, "model": model }))?;
     Ok(s)
+}
+
+/// Gives a new session without agent the tools of MCP servers chosen for the assistant.
+pub fn give_assistant_tools(db: &Db, session: Session, tools: &[String]) -> Result<Session> {
+    if session.agent.is_some() || tools.is_empty() {
+        return Ok(session);
+    }
+    db.conn()?.execute("UPDATE sessions SET mcp_tools = ?1 WHERE id = ?2", (serde_json::to_string(tools)?, session.id))?;
+    get(db, session.id)
 }
 
 /// Gives a new session its own copy of the project, or deletes the session if it cannot.
@@ -460,14 +472,28 @@ pub(crate) fn forget_tools(db: &Db, gone: impl Fn(&str) -> bool) -> Result<()> {
             tx.execute("UPDATE sessions SET agent = ?1 WHERE id = ?2", (serde_json::to_string(&agent)?, id))?;
         }
     }
+    let assistants: Vec<(i64, Vec<String>)> = tx
+        .prepare("SELECT id, mcp_tools FROM sessions WHERE mcp_tools IS NOT NULL")?
+        .query_map([], |r| Ok((r.get(0)?, json_col(1, &r.get::<_, String>(1)?)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, mut tools) in assistants {
+        let before = tools.len();
+        tools.retain(|t| !gone(t));
+        if tools.len() < before {
+            tx.execute("UPDATE sessions SET mcp_tools = ?1 WHERE id = ?2", (serde_json::to_string(&tools)?, id))?;
+        }
+    }
     tx.commit()?;
     Ok(())
 }
 
-/// Tools of MCP servers are only for the agents they were chosen for, never for the general
-/// assistant. They may change anything: none in a read-only session.
+/// Tools of MCP servers are only for the agents they were chosen for, or for the general
+/// assistant if the user chose them for it. They may change anything: none in a read-only session.
 fn external_tools(session: &Session) -> &[String] {
-    session.allowed_tools().filter(|_| session.permission_level != PermissionLevel::ReadOnly).unwrap_or_default()
+    if session.permission_level == PermissionLevel::ReadOnly {
+        return &[];
+    }
+    session.allowed_tools().unwrap_or(&session.mcp_tools)
 }
 
 /// `plan`: the one this session proposes the tasks of.
@@ -1806,6 +1832,28 @@ mod tests {
             assert!(!sent[0]["tools"].to_string().contains("fake__"));
         }
 
+        // The general assistant gets the ones chosen for it, on top of the tools of Kryn, from
+        // its creation; an agent keeps its own.
+        let set = |t: &[&str]| crate::agents::set_assistant_tools(&st.config, &t.iter().map(|t| t.to_string()).collect::<Vec<_>>());
+        for wrong in [&["read_file"][..], &["other__echo"], &["fake__echo", "nope"]] {
+            assert!(set(wrong).unwrap_err().to_string().contains("Unknown tool"), "{wrong:?}");
+        }
+        assert_eq!(set(&["fake__fail", "fake__echo", "fake__echo"]).unwrap(), ["fake__echo", "fake__fail"]);
+        let chosen = crate::agents::assistant_tools(&st.config).unwrap();
+        assert_eq!(give_assistant_tools(db, get(db, id).unwrap(), &chosen).unwrap().mcp_tools, Vec::<String>::new());
+        let assistant = give_assistant_tools(db, create(db, e.project.id, 1, "Ollama", "m", None).unwrap(), &chosen).unwrap();
+        assert_eq!(get(db, assistant.id).unwrap().mcp_tools, ["fake__echo", "fake__fail"]);
+        let (done, sent, _) = ask(assistant.id, &[echo(6)], &[Answer::Once]).await;
+        assert_eq!(done[0].status, "done", "{done:?}");
+        let names: Vec<_> = sent[0]["tools"].as_array().unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap()).collect();
+        assert!(names.contains(&"write_file") && names.ends_with(&["fake__echo", "fake__fail"]), "{names:?}");
+        assert!(sent[0]["messages"][0]["content"].as_str().unwrap().contains("give them full paths"));
+        set_permission_level(db, assistant.id, PermissionLevel::ReadOnly).unwrap();
+        let (_, sent, _) = ask(assistant.id, &[], &[]).await;
+        assert!(!sent[0]["tools"].to_string().contains("fake__"));
+        forget_tools(db, |t| t == "fake__fail").unwrap();
+        assert_eq!(get(db, assistant.id).unwrap().mcp_tools, ["fake__echo"]);
+
         // Without its server, the agent does not go on as if nothing had happened.
         set_permission_level(db, id, PermissionLevel::Confirm).unwrap();
         ask(id, &[], &[]).await;
@@ -1818,6 +1866,9 @@ mod tests {
         servers.stop(mcp_server.id);
         let (_, sent, last) = ask(id, &[], &[]).await;
         assert!(last.error.is_none() && !sent[0]["tools"].to_string().contains("fake__"));
+        // Deleting the server takes its tools away from the assistant too.
+        crate::mcp::delete(&st, mcp_server.id).unwrap();
+        assert!(crate::agents::assistant_tools(&st.config).unwrap().is_empty());
     }
 
     #[tokio::test]

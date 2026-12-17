@@ -34,6 +34,17 @@ pub async fn agents_delete(state: State<'_, AppState>, id: i64) -> Result<()> {
     with_storage(&state, move |s| agents::delete(&s.config, id)).await
 }
 
+/// Tools of MCP servers given to the sessions without agent.
+#[tauri::command]
+pub async fn agents_assistant_tools(state: State<'_, AppState>) -> Result<Vec<String>> {
+    with_storage(&state, |s| agents::assistant_tools(&s.config)).await
+}
+
+#[tauri::command]
+pub async fn agents_set_assistant_tools(state: State<'_, AppState>, tools: Vec<String>) -> Result<Vec<String>> {
+    with_storage(&state, move |s| agents::set_assistant_tools(&s.config, &tools)).await
+}
+
 /// Model of each type of task (role of an agent).
 #[tauri::command]
 pub async fn routing_list(state: State<'_, AppState>) -> Result<Vec<Route>> {

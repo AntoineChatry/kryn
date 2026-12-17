@@ -317,6 +317,7 @@ pub fn save(db: &Db, input: &McpInput) -> Result<McpServer> {
 pub fn delete(st: &Storage, id: i64) -> Result<()> {
     let server = get(&st.config, id)?;
     sessions::forget_tools(&st.data, |t| server_of(t) == Some(&server.name))?;
+    crate::agents::forget_assistant_tools(&st.config, |t| server_of(t) == Some(&server.name))?;
     let mut conn = st.config.conn()?;
     let tx = conn.transaction()?;
     let agents: Vec<(i64, Vec<String>)> = tx

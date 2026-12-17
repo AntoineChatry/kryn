@@ -683,6 +683,9 @@ export const ipc = {
   agentsList: () => invoke<Agent[]>("agents_list"),
   agentsPresets: () => invoke<AgentSpec[]>("agents_presets"),
   agentsTools: () => invoke<ToolInfo[]>("agents_tools"),
+  /** Tools of MCP servers given to the sessions without agent, created from now on. */
+  agentsAssistantTools: () => invoke<string[]>("agents_assistant_tools"),
+  agentsSetAssistantTools: (tools: string[]) => invoke<string[]>("agents_set_assistant_tools", { tools }),
   agentsSave: (id: number | null, spec: AgentSpec) => invoke<Agent>("agents_save", { id, spec }),
   agentsDelete: (id: number) => invoke<void>("agents_delete", { id }),
   routingList: () => invoke<Route[]>("routing_list"),

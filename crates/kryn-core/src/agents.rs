@@ -12,7 +12,7 @@ use crate::mcp;
 use crate::permissions::PermissionLevel;
 use crate::providers;
 use crate::sessions::json_col;
-use crate::storage::Db;
+use crate::storage::{settings, Db};
 use crate::tools;
 
 const MAX_NAME_CHARS: usize = 60;
@@ -368,6 +368,41 @@ pub fn delete(db: &Db, id: i64) -> Result<()> {
     Ok(())
 }
 
+/// Setting with the tools of MCP servers given to the sessions without agent.
+const ASSISTANT_TOOLS: &str = "agents.assistantMcpTools";
+
+/// Tools of MCP servers chosen for the general assistant (sessions without agent). It has
+/// all the tools of Kryn; these come on top, for the sessions created afterwards. A value
+/// that cannot be read gives none, rather than blocking the creation of sessions.
+pub fn assistant_tools(db: &Db) -> Result<Vec<String>> {
+    Ok(settings::get(db, ASSISTANT_TOOLS)?.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default())
+}
+
+pub fn set_assistant_tools(db: &Db, tools: &[String]) -> Result<Vec<String>> {
+    let servers = mcp::list(db)?;
+    if let Some(unknown) =
+        tools.iter().find(|t| !mcp::is_external(t) || !servers.iter().any(|s| mcp::server_of(t) == Some(&s.name)))
+    {
+        return Err(CoreError::InvalidInput(format!("Unknown tool: {unknown}.")));
+    }
+    let mut tools = tools.to_vec();
+    // Same order whatever the clicks: the declarations sent to the model follow it.
+    tools.sort();
+    tools.dedup();
+    settings::set(db, ASSISTANT_TOOLS, &serde_json::to_value(&tools)?)?;
+    Ok(tools)
+}
+
+/// Takes away from the assistant the tools that `gone` names.
+pub(crate) fn forget_assistant_tools(db: &Db, gone: impl Fn(&str) -> bool) -> Result<()> {
+    let tools = assistant_tools(db)?;
+    let kept: Vec<String> = tools.iter().filter(|t| !gone(t)).cloned().collect();
+    if kept.len() < tools.len() {
+        settings::set(db, ASSISTANT_TOOLS, &serde_json::to_value(&kept)?)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -406,6 +441,14 @@ mod tests {
         let again = list(&st.config).unwrap();
         assert_eq!(again.len(), 6);
         assert_eq!(again[0].spec.name, "Architect");
+    }
+
+    #[test]
+    fn the_assistant_tools_cannot_block_sessions() {
+        let (_t, st) = setup();
+        settings::set(&st.config, ASSISTANT_TOOLS, &serde_json::json!("not a list")).unwrap();
+        assert!(assistant_tools(&st.config).unwrap().is_empty());
+        assert!(set_assistant_tools(&st.config, &[]).unwrap().is_empty());
     }
 
     #[test]

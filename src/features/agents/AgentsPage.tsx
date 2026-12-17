@@ -1,5 +1,5 @@
-import { Copy, Plus, RotateCcw, Trash2, UsersRound, Waypoints, X } from "lucide-react";
-import { useState } from "react";
+import { Bot, Copy, Plus, RotateCcw, Trash2, UsersRound, Waypoints, X } from "lucide-react";
+import { useEffect, useState } from "react";
 import { SectionCard } from "@/components/layout/SectionCard";
 import {
   AlertDialog,
@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ModelPicker } from "@/features/sessions/ModelPicker";
 import { t } from "@/i18n";
+import { translateMessage } from "@/i18n/messages";
 import { agentModel } from "@/lib/agent-model";
 import { errorMessage, ipc, type Agent, type AgentSpec } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
@@ -68,6 +69,59 @@ function AgentCard({
         <span className="mt-1.5 line-clamp-2 text-xs text-muted-foreground">{agentDescription(agent)}</span>
       </span>
     </button>
+  );
+}
+
+/** Tools of the MCP servers, ticked one by one: `external` holds `server__tool` names. */
+function ExternalTools({ external, onChange }: { external: string[]; onChange(names: string[]): void }) {
+  const servers = useMcp((s) => s.servers);
+  const setExternal = onChange;
+  return (
+    <div className="flex flex-col gap-2">
+      {servers.map((s) => {
+        const own = external.filter((n) => n.startsWith(`${s.name}__`));
+        const offered = s.tools.filter((tool) => tool.usable);
+        const gone = own.filter((n) => !offered.some((tool) => tool.name === n));
+        return (
+          <details key={s.id} className="rounded-md border border-border">
+            <summary className="flex items-center gap-2 px-2 py-1.5">
+              <span className="font-medium">{s.name}</span>
+              <span className="text-xs text-muted-foreground">
+                {t("agents.externalCount", { count: own.length, total: offered.length })}
+                {!s.enabled && ` · ${t("agents.externalOff")}`}
+              </span>
+            </summary>
+            <div className="flex flex-col gap-1.5 border-t border-border px-2 py-2">
+              <div className="flex gap-1">
+                <Button type="button" size="xs" variant="outline" onClick={() => setExternal([...external, ...offered.map((x) => x.name)])}>
+                  {t("agents.externalAll")}
+                </Button>
+                <Button type="button" size="xs" variant="outline" onClick={() => setExternal(external.filter((n) => !own.includes(n)))}>
+                  {t("agents.externalNone")}
+                </Button>
+              </div>
+              {[...offered, ...gone.map((name) => ({ name, original: name.slice(s.name.length + 2), description: t("agents.externalGone") }))].map((tool) => (
+                <label key={tool.name} className="flex items-baseline gap-2">
+                  <input
+                    type="checkbox"
+                    checked={own.includes(tool.name)}
+                    onChange={(e) =>
+                      setExternal(e.target.checked ? [...external, tool.name] : external.filter((n) => n !== tool.name))
+                    }
+                    className="translate-y-0.5 accent-primary"
+                  />
+                  <span className="w-52 shrink-0 font-mono text-xs break-all">{visibleText(tool.original)}</span>
+                  <span className="line-clamp-2 text-xs text-muted-foreground" title={visibleLines(tool.description)}>
+                    {visibleText(tool.description.replace(/\s+/g, " "))}
+                  </span>
+                </label>
+              ))}
+            </div>
+          </details>
+        );
+      })}
+      <span className="text-xs text-muted-foreground">{t("agents.externalHint")}</span>
+    </div>
   );
 }
 
@@ -249,51 +303,7 @@ function AgentForm({
         {servers.length > 0 && (
           <>
             <span className={label}>{t("agents.external")}</span>
-            <div className="flex flex-col gap-2">
-              {servers.map((s) => {
-                const own = external.filter((n) => n.startsWith(`${s.name}__`));
-                const offered = s.tools.filter((tool) => tool.usable);
-                const gone = own.filter((n) => !offered.some((tool) => tool.name === n));
-                return (
-                  <details key={s.id} className="rounded-md border border-border">
-                    <summary className="flex items-center gap-2 px-2 py-1.5">
-                      <span className="font-medium">{s.name}</span>
-                      <span className="text-xs text-muted-foreground">
-                        {t("agents.externalCount", { count: own.length, total: offered.length })}
-                        {!s.enabled && ` · ${t("agents.externalOff")}`}
-                      </span>
-                    </summary>
-                    <div className="flex flex-col gap-1.5 border-t border-border px-2 py-2">
-                      <div className="flex gap-1">
-                        <Button type="button" size="xs" variant="outline" onClick={() => setExternal([...external, ...offered.map((x) => x.name)])}>
-                          {t("agents.externalAll")}
-                        </Button>
-                        <Button type="button" size="xs" variant="outline" onClick={() => setExternal(external.filter((n) => !own.includes(n)))}>
-                          {t("agents.externalNone")}
-                        </Button>
-                      </div>
-                      {[...offered, ...gone.map((name) => ({ name, original: name.slice(s.name.length + 2), description: t("agents.externalGone") }))].map((tool) => (
-                        <label key={tool.name} className="flex items-baseline gap-2">
-                          <input
-                            type="checkbox"
-                            checked={own.includes(tool.name)}
-                            onChange={(e) =>
-                              setExternal(e.target.checked ? [...external, tool.name] : external.filter((n) => n !== tool.name))
-                            }
-                            className="translate-y-0.5 accent-primary"
-                          />
-                          <span className="w-52 shrink-0 font-mono text-xs break-all">{visibleText(tool.original)}</span>
-                          <span className="line-clamp-2 text-xs text-muted-foreground" title={visibleLines(tool.description)}>
-                            {visibleText(tool.description.replace(/\s+/g, " "))}
-                          </span>
-                        </label>
-                      ))}
-                    </div>
-                  </details>
-                );
-              })}
-              <span className="text-xs text-muted-foreground">{t("agents.externalHint")}</span>
-            </div>
+            <ExternalTools external={external} onChange={setExternal} />
           </>
         )}
 
@@ -370,9 +380,72 @@ function AgentForm({
   );
 }
 
+/** Sessions without agent: all the tools of Kryn, and the MCP tools chosen here. */
+function AssistantCard() {
+  const servers = useMcp((s) => s.servers);
+  const [saved, setSaved] = useState<string[] | null>(null);
+  const [tools, setTools] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    ipc.agentsAssistantTools().then(
+      (t) => {
+        setSaved(t);
+        setTools(t);
+      },
+      (e) => setError(errorMessage(e)),
+    );
+  }, []);
+  const dirty = saved !== null && JSON.stringify([...tools].sort()) !== JSON.stringify(saved);
+  const submit = async () => {
+    setBusy(true);
+    try {
+      // Those of a server deleted meanwhile are no longer shown, so cannot be unticked.
+      const t = await ipc.agentsSetAssistantTools(tools.filter((n) => servers.some((s) => n.startsWith(`${s.name}__`))));
+      setSaved(t);
+      setTools(t);
+      setError(null);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <SectionCard icon={Bot} title={t("agents.assistant")}>
+      <div className="flex flex-col gap-3 px-3 py-3 text-sm">
+        <p className="text-muted-foreground">{t("agents.assistantText")}</p>
+        {servers.length === 0 ? (
+          <p className="text-xs text-muted-foreground">{t("agents.assistantNoServer")}</p>
+        ) : (
+          <>
+            <span className={label}>{t("agents.external")}</span>
+            <ExternalTools external={tools} onChange={(n) => setTools([...new Set(n)].sort())} />
+            <span className="text-xs text-muted-foreground">{t("agents.externalReadonly")}</span>
+          </>
+        )}
+        {error && <p className="text-xs whitespace-pre-wrap text-destructive select-text">{translateMessage(error)}</p>}
+        {servers.length > 0 && (
+          <div className="flex items-center gap-2">
+            <Button type="button" size="sm" onClick={() => void submit()} disabled={busy || !dirty}>
+              {t("common.save")}
+            </Button>
+            {dirty && (
+              <Button type="button" size="sm" variant="ghost" onClick={() => setTools(saved ?? [])}>
+                {t("agents.discard")}
+              </Button>
+            )}
+            <span className="text-xs text-muted-foreground">{t("agents.assistantSavedHint")}</span>
+          </div>
+        )}
+      </div>
+    </SectionCard>
+  );
+}
+
 export function AgentsPage() {
   const { agents, edits, edit } = useAgents();
-  const [selected, setSelected] = useState<number | "new" | "models" | null>(edits.new ? "new" : (agents[0]?.id ?? null));
+  const [selected, setSelected] = useState<number | "new" | "models" | "assistant" | null>(edits.new ? "new" : (agents[0]?.id ?? null));
   const agent = agents.find((a) => a.id === selected) ?? null;
 
   return (
@@ -392,11 +465,20 @@ export function AgentsPage() {
         >
           <Waypoints /> {t("routing.title")}
         </Button>
+        <Button
+          variant="ghost"
+          aria-pressed={selected === "assistant"}
+          className={cn("justify-start", selected === "assistant" && chosen)}
+          onClick={() => setSelected("assistant")}
+        >
+          <Bot /> {t("agents.assistant")}
+        </Button>
         {agents.map((a) => (
           <AgentCard key={a.id} agent={a} selected={agent?.id === a.id} unsaved={edits[a.id] !== undefined} onSelect={() => setSelected(a.id)} />
         ))}
       </div>
       {selected === "models" && <RoutingCard />}
+      {selected === "assistant" && <AssistantCard />}
       {(agent || selected === "new") && (
         <AgentForm
           key={agent?.id ?? "new"}

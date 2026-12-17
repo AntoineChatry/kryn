@@ -71,6 +71,8 @@ pub fn run() {
             commands::agents::agents_tools,
             commands::agents::agents_save,
             commands::agents::agents_delete,
+            commands::agents::agents_assistant_tools,
+            commands::agents::agents_set_assistant_tools,
             commands::agents::routing_list,
             commands::agents::routing_set,
             commands::mcp::mcp_list,

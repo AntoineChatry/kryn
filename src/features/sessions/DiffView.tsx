@@ -7,8 +7,7 @@ import { cn } from "@/lib/utils";
 /** Height of a line (h-5), to draw only the visible ones: a diff can have 250,000 lines. */
 const LINE_HEIGHT = 20;
 const VISIBLE = 100;
-const ending = (e: DiffLine["ending"]) =>
-  e === "none" ? t("diff.noFinalNewline") : e.toUpperCase();
+const ending = (e: DiffLine["ending"]) => (e === "none" ? t("diff.noFinalNewline") : e.toUpperCase());
 
 const LINE: Record<DiffLine["kind"], { sign: string; className: string }> = {
   add: { sign: "+", className: "bg-ok/12 text-ok" },
@@ -18,13 +17,7 @@ const LINE: Record<DiffLine["kind"], { sign: string; className: string }> = {
 };
 
 /** The file change proposed by a tool call, loaded from the core. */
-export function DiffView({
-  callId,
-  onLoaded,
-}: {
-  callId: number;
-  onLoaded?: () => void;
-}) {
+export function DiffView({ callId, onLoaded }: { callId: number; onLoaded?: () => void }) {
   const [diff, setDiff] = useState<FileDiff | null>(null);
   const [error, setError] = useState<string | null>(null);
   const loaded = useRef(onLoaded);
@@ -46,8 +39,7 @@ export function DiffView({
   }, [diff]);
 
   if (error) return <p className="text-muted-foreground">{error}</p>;
-  if (!diff)
-    return <p className="text-muted-foreground">{t("diff.loading")}</p>;
+  if (!diff) return <p className="text-muted-foreground">{t("diff.loading")}</p>;
   return <FileDiffView diff={diff} className="max-h-96" />;
 }
 
@@ -60,15 +52,7 @@ export interface DiffBlock {
 }
 
 /** `className`: height of the lines. */
-export function FileDiffView({
-  diff,
-  className,
-  blocks,
-}: {
-  diff: FileDiff;
-  className?: string;
-  blocks?: DiffBlock[];
-}) {
+export function FileDiffView({ diff, className, blocks }: { diff: FileDiff; className?: string; blocks?: DiffBlock[] }) {
   const [first, setFirst] = useState(0);
   // Block of each line.
   const owner = useMemo(() => {
@@ -79,20 +63,12 @@ export function FileDiffView({
   return (
     <div className="flex min-h-0 flex-col overflow-hidden rounded-md border border-border bg-background/60">
       <div className="flex items-center gap-2 border-b border-border px-2 py-1 text-[11px]">
-        <span
-          className="min-w-0 truncate font-mono select-text"
-          title={diff.path}
-        >
+        <span className="min-w-0 truncate font-mono select-text" title={diff.path}>
           {visibleText(diff.path)}
         </span>
-        {diff.created && (
-          <span className="shrink-0 text-muted-foreground">
-            {t("diff.newFile")}
-          </span>
-        )}
+        {diff.created && <span className="shrink-0 text-muted-foreground">{t("diff.newFile")}</span>}
         <span className="ml-auto shrink-0 font-mono">
-          <span className="text-ok">+{diff.added}</span>{" "}
-          <span className="text-destructive">-{diff.removed}</span>
+          <span className="text-ok">+{diff.added}</span> <span className="text-destructive">-{diff.removed}</span>
         </span>
       </div>
       {diff.endingsMatter && (
@@ -101,27 +77,17 @@ export function FileDiffView({
         </p>
       )}
       {diff.lines.length === 0 ? (
-        <p className="px-2 py-1 text-[11px] text-muted-foreground">
-          {t("diff.empty")}
-        </p>
+        <p className="px-2 py-1 text-[11px] text-muted-foreground">{t("diff.empty")}</p>
       ) : (
         <div
           className={cn("overflow-auto font-mono text-[11px]", className)}
-          onScroll={(e) =>
-            setFirst(
-              Math.max(
-                0,
-                Math.floor(e.currentTarget.scrollTop / LINE_HEIGHT) - 20,
-              ),
-            )
-          }
+          onScroll={(e) => setFirst(Math.max(0, Math.floor(e.currentTarget.scrollTop / LINE_HEIGHT) - 20))}
         >
           <div
             className="w-max min-w-full"
             style={{
               paddingTop: first * LINE_HEIGHT,
-              paddingBottom:
-                Math.max(0, diff.lines.length - first - VISIBLE) * LINE_HEIGHT,
+              paddingBottom: Math.max(0, diff.lines.length - first - VISIBLE) * LINE_HEIGHT,
             }}
           >
             {diff.lines.slice(first, first + VISIBLE).map((l, i) => {
@@ -129,11 +95,7 @@ export function FileDiffView({
               return (
                 <div
                   key={first + i}
-                  className={cn(
-                    "flex h-5 leading-5",
-                    LINE[l.kind].className,
-                    block && !block.chosen && "opacity-40",
-                  )}
+                  className={cn("flex h-5 leading-5", LINE[l.kind].className, block && !block.chosen && "opacity-40")}
                 >
                   {blocks && (
                     <span className="flex w-6 shrink-0 items-center justify-center">
@@ -149,26 +111,13 @@ export function FileDiffView({
                       )}
                     </span>
                   )}
-                  <span className="w-14 shrink-0 pr-2 text-right text-muted-foreground/70 select-none">
-                    {l.old}
-                  </span>
-                  <span className="w-14 shrink-0 pr-2 text-right text-muted-foreground/70 select-none">
-                    {l.new}
-                  </span>
-                  <span className="w-4 shrink-0 select-none">
-                    {LINE[l.kind].sign}
-                  </span>
+                  <span className="w-14 shrink-0 pr-2 text-right text-muted-foreground/70 select-none">{l.old}</span>
+                  <span className="w-14 shrink-0 pr-2 text-right text-muted-foreground/70 select-none">{l.new}</span>
+                  <span className="w-4 shrink-0 select-none">{LINE[l.kind].sign}</span>
                   <span className="pr-3 whitespace-pre select-text">
-                    {l.kind === "gap"
-                      ? t("diff.unchanged", { count: Number(l.text) })
-                      : visibleText(l.text)}
-                    {(l.ending === "none" ||
-                      (diff.endingsMatter &&
-                        (l.kind === "add" || l.kind === "del"))) && (
-                      <span className="text-muted-foreground select-none">
-                        {" "}
-                        ({ending(l.ending)})
-                      </span>
+                    {l.kind === "gap" ? t("diff.unchanged", { count: Number(l.text) }) : visibleText(l.text)}
+                    {(l.ending === "none" || (diff.endingsMatter && (l.kind === "add" || l.kind === "del"))) && (
+                      <span className="text-muted-foreground select-none"> ({ending(l.ending)})</span>
                     )}
                   </span>
                 </div>

@@ -44,8 +44,7 @@ type Tab = "changes" | "history" | "branches";
 const TABS: Tab[] = ["changes", "history", "branches"];
 
 /** Git lists a repository inside this one as a folder. */
-const canCommit = (f: GitChange) =>
-  f.kind !== "conflicted" && !f.path.endsWith("/");
+const canCommit = (f: GitChange) => f.kind !== "conflicted" && !f.path.endsWith("/");
 
 /** Drafts survive a change of screen. */
 const drafts = new Map<string, string>();
@@ -332,12 +331,7 @@ function ChangesTab({
           </div>
         ))}
         {changes.total > changes.files.length && (
-          <Hint>
-            {t("git.shownOnly", {
-              shown: changes.files.length,
-              total: changes.total,
-            })}
-          </Hint>
+          <Hint>{t("git.shownOnly", { shown: changes.files.length, total: changes.total })}</Hint>
         )}
       </div>
       {changes.merging !== null ? (
@@ -394,10 +388,7 @@ function ChangesTab({
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {t("git.confirmTitle", {
-                count: chosen.length,
-                branch: branch ?? t("git.detached"),
-              })}
+              {t("git.confirmTitle", { count: chosen.length, branch: branch ?? t("git.detached") })}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {t(
@@ -408,28 +399,19 @@ function ChangesTab({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <div className="flex min-w-0 flex-col gap-2 text-xs">
-            {branch === null && (
-              <p className="text-warn">{t("git.confirmDetached")}</p>
-            )}
+            {branch === null && <p className="text-warn">{t("git.confirmDetached")}</p>}
             {secrets.length > 0 && (
               <div className="text-warn">
                 {t("git.confirmSensitive")}
                 {secrets.map((f) => (
-                  <div key={f.path} className="font-mono break-all">
-                    {visibleText(f.path)}
-                  </div>
+                  <div key={f.path} className="font-mono break-all">{visibleText(f.path)}</div>
                 ))}
               </div>
             )}
-            <pre className="max-h-32 overflow-auto rounded-md bg-accent/40 p-2 whitespace-pre-wrap select-text">
-              {text.trim()}
-            </pre>
+            <pre className="max-h-32 overflow-auto rounded-md bg-accent/40 p-2 whitespace-pre-wrap select-text">{text.trim()}</pre>
             <div className="max-h-48 overflow-auto rounded-md border border-border py-1">
               {chosen.map((f) => (
-                <div
-                  key={f.path}
-                  className="flex items-center gap-2 px-2 py-0.5"
-                >
+                <div key={f.path} className="flex items-center gap-2 px-2 py-0.5">
                   <FileName file={f} />
                   {blocksOf(f) && (
                     <span className="ml-auto shrink-0 text-muted-foreground">
@@ -442,9 +424,7 @@ function ChangesTab({
           </div>
           <AlertDialogFooter>
             <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
-            <AlertDialogAction onClick={commit}>
-              {t("git.confirm")}
-            </AlertDialogAction>
+            <AlertDialogAction onClick={commit}>{t("git.confirm")}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -452,46 +432,25 @@ function ChangesTab({
   );
 }
 
-function HistoryTab({
-  place,
-  epoch,
-  selected,
-  onSelect,
-}: {
+function HistoryTab({ place, epoch, selected, onSelect }: {
   place: GitPlace;
   epoch: number;
   selected: string | null;
   onSelect(hash: string): void;
 }) {
-  const { data, error } = useRequest<GitCommit[]>(
-    () => ipc.gitLog(place, 0),
-    [place, epoch],
-  );
-  const [more, setMore] = useState<{
-    of: GitCommit[];
-    commits: GitCommit[];
-    end: boolean;
-    error: string | null;
-  } | null>(null);
+  const { data, error } = useRequest<GitCommit[]>(() => ipc.gitLog(place, 0), [place, epoch]);
+  const [more, setMore] = useState<{ of: GitCommit[]; commits: GitCommit[]; end: boolean; error: string | null } | null>(null);
   if (error) return <Hint>{error}</Hint>;
   if (!data) return <Hint>…</Hint>;
   if (data.length === 0) return <Hint>{t("git.noCommit")}</Hint>;
   // What was added to a list that was read again since is dropped.
-  const next =
-    more?.of === data
-      ? more
-      : { of: data, commits: [], end: false, error: null };
+  const next = more?.of === data ? more : { of: data, commits: [], end: false, error: null };
   const commits = [...data, ...next.commits];
 
   const loadMore = async () => {
     try {
       const page = await ipc.gitLog(place, commits.length);
-      setMore({
-        of: data,
-        commits: [...next.commits, ...page],
-        end: page.length === 0,
-        error: null,
-      });
+      setMore({ of: data, commits: [...next.commits, ...page], end: page.length === 0, error: null });
     } catch (e) {
       setMore({ ...next, error: errorMessage(e) });
     }
@@ -509,23 +468,12 @@ function HistoryTab({
             selected === c.hash && "bg-primary/10",
           )}
         >
-          <span className="w-full truncate text-[13px]" title={c.subject}>
-            {visibleText(c.subject)}
-          </span>
+          <span className="w-full truncate text-[13px]" title={c.subject}>{visibleText(c.subject)}</span>
           <span className="flex w-full items-center gap-2 text-[11px] text-muted-foreground">
             <span className="shrink-0 font-mono">{c.short}</span>
-            <span className="min-w-0 truncate">
-              {t("git.author", {
-                author: visibleText(c.author),
-                date: relativeTime(c.date),
-              })}
-            </span>
+            <span className="min-w-0 truncate">{t("git.author", { author: visibleText(c.author), date: relativeTime(c.date) })}</span>
             {c.refs.map((r) => (
-              <span
-                key={r}
-                className="max-w-32 shrink-0 truncate rounded border border-primary/40 px-1 text-primary"
-                title={r}
-              >
+              <span key={r} className="max-w-32 shrink-0 truncate rounded border border-primary/40 px-1 text-primary" title={r}>
                 {r.replace("HEAD -> ", "")}
               </span>
             ))}
@@ -536,9 +484,7 @@ function HistoryTab({
       {/* The first page is full: there may be others. */}
       {!next.end && data.length >= 50 && (
         <div className="p-3">
-          <Button size="sm" variant="outline" onClick={loadMore}>
-            {t("git.more")}
-          </Button>
+          <Button size="sm" variant="outline" onClick={loadMore}>{t("git.more")}</Button>
         </div>
       )}
     </div>
@@ -546,10 +492,7 @@ function HistoryTab({
 }
 
 function CommitView({ place, hash }: { place: GitPlace; hash: string }) {
-  const { data, error } = useRequest<GitCommitDetail>(
-    () => ipc.gitCommitDetail(place, hash),
-    [place, hash],
-  );
+  const { data, error } = useRequest<GitCommitDetail>(() => ipc.gitCommitDetail(place, hash), [place, hash]);
   const [file, setFile] = useState<GitChange | null>(null);
   if (error) return <Hint>{error}</Hint>;
   if (!data) return <Hint>…</Hint>;
@@ -566,46 +509,24 @@ function CommitView({ place, hash }: { place: GitPlace; hash: string }) {
             key={f.path}
             type="button"
             onClick={() => setFile(f)}
-            className={cn(
-              "flex w-full items-center gap-2 px-3 py-0.5 text-left hover:bg-accent/60",
-              shown === f && "bg-primary/10",
-            )}
+            className={cn("flex w-full items-center gap-2 px-3 py-0.5 text-left hover:bg-accent/60", shown === f && "bg-primary/10")}
           >
             <FileName file={f} />
           </button>
         ))}
         {data.total > data.files.length && (
-          <Hint>
-            {t("git.shownOnly", {
-              shown: data.files.length,
-              total: data.total,
-            })}
-          </Hint>
+          <Hint>{t("git.shownOnly", { shown: data.files.length, total: data.total })}</Hint>
         )}
       </div>
-      {shown && (
-        <FileChanges place={place} file={shown} commit={hash} epoch={0} />
-      )}
+      {shown && <FileChanges place={place} file={shown} commit={hash} epoch={0} />}
     </>
   );
 }
 
-const visibleMessage = (text: string) =>
-  text.split("\n").map(visibleText).join("\n");
+const visibleMessage = (text: string) => text.split("\n").map(visibleText).join("\n");
 
-function BranchesTab({
-  place,
-  epoch,
-  onDone,
-}: {
-  place: GitPlace;
-  epoch: number;
-  onDone(): void;
-}) {
-  const { data, error } = useRequest<GitBranch[]>(
-    () => ipc.gitBranches(place),
-    [place, epoch],
-  );
+function BranchesTab({ place, epoch, onDone }: { place: GitPlace; epoch: number; onDone(): void }) {
+  const { data, error } = useRequest<GitBranch[]>(() => ipc.gitBranches(place), [place, epoch]);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -629,20 +550,11 @@ function BranchesTab({
         className="flex items-center gap-2 border-b border-border p-3"
         onSubmit={(e) => {
           e.preventDefault();
-          if (name.trim())
-            void run(() => ipc.gitCreateBranch(place, name.trim()));
+          if (name.trim()) void run(() => ipc.gitCreateBranch(place, name.trim()));
         }}
       >
-        <Input
-          value={name}
-          disabled={busy}
-          onChange={(e) => setName(e.target.value)}
-          placeholder={t("git.newBranch")}
-          aria-label={t("git.newBranch")}
-        />
-        <Button size="sm" type="submit" disabled={busy || !name.trim()}>
-          {t("git.createBranch")}
-        </Button>
+        <Input value={name} disabled={busy} onChange={(e) => setName(e.target.value)} placeholder={t("git.newBranch")} aria-label={t("git.newBranch")} />
+        <Button size="sm" type="submit" disabled={busy || !name.trim()}>{t("git.createBranch")}</Button>
       </form>
       {failure && (
         <pre className="max-h-40 shrink-0 overflow-auto border-b border-border px-3 py-2 font-mono text-xs whitespace-pre-wrap text-destructive select-text">
@@ -653,28 +565,18 @@ function BranchesTab({
         {error && <Hint>{error}</Hint>}
         {data?.length === 0 && <Hint>{t("git.noCommit")}</Hint>}
         {data?.map((b) => (
-          <div
-            key={b.name}
-            className="flex items-center gap-2 border-b border-border px-3 py-1.5"
-          >
+          <div key={b.name} className="flex items-center gap-2 border-b border-border px-3 py-1.5">
             <div className="min-w-0 flex-1">
               <div className="truncate font-mono text-xs" title={b.name}>
                 {visibleText(b.name)}
-                {b.upstream && (
-                  <span className="text-muted-foreground"> → {b.upstream}</span>
-                )}
+                {b.upstream && <span className="text-muted-foreground"> → {b.upstream}</span>}
               </div>
-              <div
-                className="truncate text-[11px] text-muted-foreground"
-                title={b.subject}
-              >
+              <div className="truncate text-[11px] text-muted-foreground" title={b.subject}>
                 {relativeTime(b.date)} · {visibleText(b.subject)}
               </div>
             </div>
             {b.current ? (
-              <span className="shrink-0 text-xs text-ok">
-                {t("git.current")}
-              </span>
+              <span className="shrink-0 text-xs text-ok">{t("git.current")}</span>
             ) : (
               <Button
                 size="xs"
@@ -752,22 +654,10 @@ function ServerBar({
       <div className="flex items-center gap-1.5">
         <span
           className="min-w-0 flex-1 truncate text-muted-foreground"
-          title={
-            upstream
-              ? t("git.trackingHint", {
-                  upstream,
-                  ahead: ahead ?? 0,
-                  behind: behind ?? 0,
-                })
-              : undefined
-          }
+          title={upstream ? t("git.trackingHint", { upstream, ahead: ahead ?? 0, behind: behind ?? 0 }) : undefined}
         >
           {upstream
-            ? t("git.tracking", {
-                upstream,
-                ahead: ahead ?? 0,
-                behind: behind ?? 0,
-              })
+            ? t("git.tracking", { upstream, ahead: ahead ?? 0, behind: behind ?? 0 })
             : branch
               ? t("git.noUpstream")
               : t("git.detached")}
@@ -779,41 +669,21 @@ function ServerBar({
           onClick={() => void run("fetch")}
           className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
         >
-          <RefreshCw
-            className={cn("size-3.5", busy === "fetch" && "animate-spin")}
-          />
+          <RefreshCw className={cn("size-3.5", busy === "fetch" && "animate-spin")} />
         </button>
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={busy !== null || !upstream}
-          title={t("git.pullHint")}
-          onClick={() => void run("pull")}
-        >
+        <Button size="xs" variant="outline" disabled={busy !== null || !upstream} title={t("git.pullHint")} onClick={() => void run("pull")}>
           <ArrowDownToLine className="size-3.5" />
           {busy === "pull" || busy === "merge" ? "…" : t("git.pull")}
         </Button>
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={busy !== null || !branch}
-          title={t("git.pushHint")}
-          onClick={() => setConfirming(true)}
-        >
+        <Button size="xs" variant="outline" disabled={busy !== null || !branch} title={t("git.pushHint")} onClick={() => setConfirming(true)}>
           <ArrowUpFromLine className="size-3.5" />
           {busy === "push" ? "…" : t("git.push")}
         </Button>
       </div>
       {error && (
         <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-destructive">
-          <pre className="max-h-40 min-w-0 flex-1 overflow-auto font-mono whitespace-pre-wrap select-text">
-            {error}
-          </pre>
-          <button
-            type="button"
-            onClick={() => setError(null)}
-            title={t("common.close")}
-          >
+          <pre className="max-h-40 min-w-0 flex-1 overflow-auto font-mono whitespace-pre-wrap select-text">{error}</pre>
+          <button type="button" onClick={() => setError(null)} title={t("common.close")}>
             <X className="size-3.5" />
           </button>
         </div>
@@ -824,21 +694,15 @@ function ServerBar({
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {upstream
-                ? t("git.pushTitle", { branch, upstream })
-                : t("git.pushFirstTitle", { branch })}
+              {upstream ? t("git.pushTitle", { branch, upstream }) : t("git.pushFirstTitle", { branch })}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {upstream
-                ? t("git.pushText", { count: ahead ?? 0 })
-                : t("git.pushFirstText")}
+              {upstream ? t("git.pushText", { count: ahead ?? 0 }) : t("git.pushFirstText")}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void run("push")}>
-              {t("git.push")}
-            </AlertDialogAction>
+            <AlertDialogAction onClick={() => void run("push")}>{t("git.push")}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -889,10 +753,7 @@ function Repository({ place }: { place: GitPlace }) {
   );
   const { project, session } = place;
   const git = useProjects((s) => s.git[project]);
-  const status =
-    git && !git.loading && "status" in git && git.status.state === "repo"
-      ? git.status
-      : null;
+  const status = git && !git.loading && "status" in git && git.status.state === "repo" ? git.status : null;
   // Kept while the state is read again.
   const [branch, setBranch] = useState<string | null>();
   const [lastStatus, setLastStatus] = useState<RepoStatus | null>(null);
@@ -906,10 +767,7 @@ function Repository({ place }: { place: GitPlace }) {
     if (session === null) return;
     let stale = false;
     // If it fails, so does the list of changes, which shows why.
-    ipc.gitBranches(place).then(
-      (b) => !stale && setBranch(b.find((x) => x.current)?.name ?? null),
-      () => undefined,
-    );
+    ipc.gitBranches(place).then((b) => !stale && setBranch(b.find((x) => x.current)?.name ?? null), () => undefined);
     return () => void (stale = true);
   }, [place, session, epoch]);
 
@@ -943,16 +801,11 @@ function Repository({ place }: { place: GitPlace }) {
               onClick={() => setTab(x)}
               className={cn(
                 "rounded-md px-2 py-1 text-[13px]",
-                tab === x
-                  ? "bg-primary/12 text-foreground"
-                  : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                tab === x ? "bg-primary/12 text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground",
               )}
             >
               {t(`git.tabs.${x}`)}
-              {x === "changes" &&
-                changes !== null &&
-                changes.total > 0 &&
-                ` (${changes.total})`}
+              {x === "changes" && changes !== null && changes.total > 0 && ` (${changes.total})`}
             </button>
           ))}
           <button
@@ -964,9 +817,7 @@ function Repository({ place }: { place: GitPlace }) {
             <RefreshCw className="size-3.5" />
           </button>
         </div>
-        {session === null && lastStatus && (
-          <ServerBar project={project} status={lastStatus} onDone={refresh} />
-        )}
+        {session === null && lastStatus && <ServerBar project={project} status={lastStatus} onDone={refresh} />}
         {error ? (
           <Hint>{error}</Hint>
         ) : tab === "changes" ? (
@@ -985,12 +836,7 @@ function Repository({ place }: { place: GitPlace }) {
             />
           )
         ) : tab === "history" ? (
-          <HistoryTab
-            place={place}
-            epoch={epoch}
-            selected={commit}
-            onSelect={setCommit}
-          />
+          <HistoryTab place={place} epoch={epoch} selected={commit} onSelect={setCommit} />
         ) : (
           <BranchesTab place={place} epoch={epoch} onDone={refresh} />
         )}
@@ -1013,15 +859,10 @@ function Repository({ place }: { place: GitPlace }) {
               }
             />
           ) : (
-            changes !== null &&
-            changes.files.length > 0 && <Hint>{t("git.selectFile")}</Hint>
+            changes !== null && changes.files.length > 0 && <Hint>{t("git.selectFile")}</Hint>
           ))}
         {tab === "history" &&
-          (commit ? (
-            <CommitView key={commit} place={place} hash={commit} />
-          ) : (
-            !error && <Hint>{t("git.selectCommit")}</Hint>
-          ))}
+          (commit ? <CommitView key={commit} place={place} hash={commit} /> : !error && <Hint>{t("git.selectCommit")}</Hint>)}
       </section>
     </div>
   );
@@ -1032,8 +873,7 @@ function Places({ project }: { project: number }) {
   const { sessions, projectId, loadProject } = useSessions();
   const { gitSession, setGitSession } = useUi();
   useEffect(() => void loadProject(project), [project, loadProject]);
-  const copies =
-    projectId === project ? sessions.filter((s) => s.worktree) : [];
+  const copies = projectId === project ? sessions.filter((s) => s.worktree) : [];
   const session = copies.some((s) => s.id === gitSession) ? gitSession : null;
   const place = useMemo(() => ({ project, session }), [project, session]);
   return (
@@ -1043,18 +883,13 @@ function Places({ project }: { project: number }) {
           {t("git.place")}
           <select
             value={session ?? ""}
-            onChange={(e) =>
-              setGitSession(e.target.value ? Number(e.target.value) : null)
-            }
+            onChange={(e) => setGitSession(e.target.value ? Number(e.target.value) : null)}
             className="h-7 max-w-[480px] min-w-0 truncate rounded-md border border-input bg-popover px-2 text-foreground outline-none focus-visible:border-ring"
           >
             <option value="">{t("git.projectFolder")}</option>
             {copies.map((s) => (
               <option key={s.id} value={s.id}>
-                {t("git.copyOf", {
-                  title: sessionTitle(s.title),
-                  branch: s.worktree?.branch ?? "",
-                })}
+                {t("git.copyOf", { title: sessionTitle(s.title), branch: s.worktree?.branch ?? "" })}
               </option>
             ))}
           </select>

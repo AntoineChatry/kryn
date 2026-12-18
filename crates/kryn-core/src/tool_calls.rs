@@ -13,18 +13,23 @@ use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
+use crate::delegation::{self, Ask, Helper, ASK_AGENT};
 use crate::diff::{file_diff, FileDiff};
 use crate::error::{CoreError, Result};
 use crate::llm::chat::{Image, ToolCall};
+use crate::llm::{Endpoint, HttpClient};
 use crate::mcp;
 use crate::mcp::client::{Call, Offered, Servers};
+use crate::model_params::ModelParams;
 use crate::paths::display_rel;
 use crate::permissions::{allow_command, decide, effective_risk, Decision, PermissionLevel, ProjectPolicy, Risk, Target};
 use crate::plans::{self, PROPOSE_PLAN};
 use crate::project_file;
-use crate::sessions::{self, message, Message};
+use crate::projects::Project;
+use crate::sessions::{self, message, Message, Session, SessionEvent};
 use crate::sensitive::{is_env_file, is_sensitive};
-use crate::storage::Db;
+use crate::slots::Slots;
+use crate::storage::{Db, Storage};
 use crate::tools;
 use crate::tools::outside;
 
@@ -171,13 +176,16 @@ pub fn undo(db: &Db, call_id: i64, removed: &Path) -> Result<Message> {
             .filter(|c| c.undoable)
             .ok_or_else(|| CoreError::NotFound("This change cannot be undone.".into()))?;
         let (project, session, copy): (i64, i64, bool) = conn.query_row(
-            "SELECT s.project_id, s.id, s.worktree IS NOT NULL
+            "SELECT s.project_id, COALESCE(s.parent_id, s.id),
+                    COALESCE(s.worktree, (SELECT p.worktree FROM sessions p WHERE p.id = s.parent_id)) IS NOT NULL
              FROM tool_calls c JOIN sessions s ON s.id = c.session_id WHERE c.id = ?1",
             [call_id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
-        // The sessions that work in the same folder: this one, or those without a copy.
-        let same_folder = "s.project_id = ?1 AND CASE WHEN ?2 THEN s.id = ?3 ELSE s.worktree IS NULL END";
+        // The sessions that work in the same folder: this one with the agents it asked, or those
+        // without a copy.
+        let same_folder = "s.project_id = ?1 AND CASE WHEN ?2 THEN COALESCE(s.parent_id, s.id) = ?3
+            ELSE COALESCE(s.worktree, (SELECT p.worktree FROM sessions p WHERE p.id = s.parent_id)) IS NULL END";
         let running: bool = conn.query_row(
             &format!("SELECT EXISTS (SELECT 1 FROM sessions s WHERE {same_folder} AND s.status = 'running')"),
             (project, copy, session),
@@ -296,6 +304,18 @@ pub(crate) struct Runner<'a> {
     pub cancel: &'a CancellationToken,
     /// Output so far of the command of a call.
     pub output: &'a (dyn Fn(i64, String) + Send + Sync),
+    /// The agents it can ask, and what their turns need.
+    pub team: &'a [Helper],
+    pub st: &'a Storage,
+    pub client: &'a HttpClient,
+    pub ep: &'a Endpoint,
+    pub params: &'a ModelParams,
+    pub project: &'a Project,
+    pub session: &'a Session,
+    pub slots: &'a Slots,
+    /// Of the provider, when the turn started (see `Slots::version`).
+    pub provider_version: u64,
+    pub emit: &'a (dyn Fn(SessionEvent) + Send + Sync),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -342,6 +362,8 @@ pub struct ToolCallRecord {
     pub removed_at: Option<String>,
     /// Images given by an MCP server with the result (marked in it as `[image n: …]`).
     pub images: usize,
+    /// Conversation of the agent asked by this call.
+    pub asked_session: Option<i64>,
     /// Their bytes, loaded only for the model (`sessions::put_call_images`).
     #[serde(skip)]
     pub image_data: Vec<Image>,
@@ -355,7 +377,8 @@ const COLUMNS: &str = "id, message_id, call_id, tool, args, risk, decision, stat
     COALESCE((SELECT undone_at FROM file_changes WHERE tool_call_id = tool_calls.id),
              (SELECT max(undone_at) FROM call_files WHERE tool_call_id = tool_calls.id)),
     (SELECT json_group_array(json_object('path', path, 'kind', kind, 'kept', kept)) FROM call_files WHERE tool_call_id = tool_calls.id),
-    copied, removed_at, (SELECT count(*) FROM call_images WHERE tool_call_id = tool_calls.id)";
+    copied, removed_at, (SELECT count(*) FROM call_images WHERE tool_call_id = tool_calls.id),
+    (SELECT s.id FROM sessions s WHERE s.parent_call = tool_calls.id)";
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
 fn from_row(r: &Row<'_>) -> rusqlite::Result<ToolCallRecord> {
@@ -374,6 +397,7 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<ToolCallRecord> {
         copied: r.get(18)?,
         removed_at: r.get(19)?,
         images: r.get::<_, i64>(20)? as usize,
+        asked_session: r.get(21)?,
         image_data: vec![],
         images_left_out: false,
         id: r.get(0)?,
@@ -401,6 +425,10 @@ impl ToolCallRecord {
         self.tool == "run_command"
     }
 
+    fn is_ask(&self) -> bool {
+        self.tool == ASK_AGENT.name
+    }
+
     fn is_external(&self) -> bool {
         mcp::is_external(&self.tool)
     }
@@ -409,10 +437,11 @@ impl ToolCallRecord {
     /// one it was written on. A command may have printed anything, an MCP server given anything. A call that failed early has
     /// no target: it is not trusted, since its path may be anything (other argument name, unknown tool…).
     fn is_withheld(&self, destination: &str) -> bool {
-        let reads = tools::spec(&self.tool).is_some_and(|s| s.risk == Risk::Read);
+        // That of a call to another agent is known once it has ended.
+        let reads = if self.is_ask() { self.risk.as_deref() == Some("read") } else { tools::spec(&self.tool).is_some_and(|s| s.risk == Risk::Read) };
         let ordinary = match self.tool.as_str() {
             "run_command" => false,
-            _ if self.is_external() => false,
+            _ if self.is_external() || self.is_ask() => false,
             // A commit only holds a message and names, unless a hook refused it: its output.
             "git_commit" => self.status != "error",
             _ => self.target.as_deref().is_some_and(|t| !is_sensitive(Path::new(t))),
@@ -422,7 +451,7 @@ impl ToolCallRecord {
 
     /// The user agreed to send the content of this file to the server of then.
     fn is_agreed_content(&self) -> bool {
-        self.risk.as_deref() == Some("read") && matches!(self.scope.as_deref(), Some("once" | "session"))
+        !self.is_ask() && self.risk.as_deref() == Some("read") && matches!(self.scope.as_deref(), Some("once" | "session"))
     }
 
     /// Whether an answer written after this call may repeat what another server must not get.
@@ -430,10 +459,17 @@ impl ToolCallRecord {
         self.is_withheld(destination) || (self.is_agreed_content() && self.destination.as_deref() != Some(destination))
     }
 
+    /// Same, for the content of a secret file, read or changed, and not for what a command or
+    /// another server gave.
+    pub(crate) fn holds_secret(&self, destination: &str) -> bool {
+        let file = !self.is_command() && !self.is_external() && !self.is_ask() && self.tool != "git_commit";
+        file && self.started_at.is_some() && self.target.is_some() && self.is_private(destination)
+    }
+
     pub(crate) fn args_for_model(&self, destination: &str) -> Value {
         match (self.is_withheld(destination), &self.target) {
             (false, _) => self.args.clone(),
-            (true, Some(path)) if !self.is_command() && !self.is_external() && self.tool != "git_commit" => serde_json::json!({ "path": path }),
+            (true, Some(path)) if !self.is_command() && !self.is_external() && !self.is_ask() && self.tool != "git_commit" => serde_json::json!({ "path": path }),
             (true, _) => serde_json::json!({}),
         }
     }
@@ -454,9 +490,9 @@ impl ToolCallRecord {
             && matches!(self.risk.as_deref(), Some("write" | "critical"))
     }
 
-    /// A command, or a call to an MCP server, that did something and did not end by itself.
+    /// A command, or a call to an MCP server or another agent, that did something and did not end by itself.
     fn command_stopped(&self) -> bool {
-        (self.is_command() || self.is_external()) && self.started_at.is_some() && matches!(self.status.as_str(), "cancelled" | "interrupted")
+        (self.is_command() || self.is_external() || self.is_ask()) && self.started_at.is_some() && matches!(self.status.as_str(), "cancelled" | "interrupted")
     }
 
     /// What the model is told. Every call gets a result, or servers refuse the history.
@@ -500,6 +536,9 @@ impl ToolCallRecord {
         if self.is_external() && self.is_withheld(destination) && self.started_at.is_some() && self.status != "denied" {
             return "Not available: this tool was called with another model server.".into();
         }
+        if self.is_ask() && self.is_withheld(destination) && self.started_at.is_some() && self.status != "denied" {
+            return "Not available: this agent was asked with another model server.".into();
+        }
         match self.status.as_str() {
             "done" => r.to_owned(),
             "error" if self.is_withheld(destination) => "Error: the call failed.".into(),
@@ -508,6 +547,7 @@ impl ToolCallRecord {
             _ if self.command_stopped() && self.is_external() => {
                 format!("The call was stopped before its end, it may have had effects. {r}")
             }
+            _ if self.command_stopped() && self.is_ask() => "The agent was stopped before its end, it may have changed files.".into(),
             _ if self.command_stopped() => format!("The command was stopped before its end, it may have had effects. {r}"),
             _ if self.tool == "git_commit" && self.may_have_written() => {
                 "Interrupted: the commit may have been made or not, check with git_diff.".into()
@@ -615,9 +655,12 @@ pub(crate) fn finish(db: &Db, id: i64, status: &str, result: &str) -> Result<()>
 /// the session.
 fn allowed_for_session(conn: &Connection, cx: &Runner<'_>, tool: &str, target: &str) -> Result<bool> {
     Ok(conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM tool_calls WHERE session_id = ?1 AND tool = ?2 AND target = ?3
-                        AND destination = ?4 AND decision = 'allow' AND decided_by = 'user' AND scope = 'session'
-                        AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.id = tool_calls.message_id AND m.left_at IS NOT NULL))",
+        // In this conversation, or in those of the agents of the same session. `o`: the call that asked.
+        "SELECT EXISTS (SELECT 1 FROM tool_calls t JOIN sessions s ON s.id = t.session_id LEFT JOIN tool_calls o ON o.id = s.parent_call
+                        WHERE COALESCE(s.parent_id, s.id) = (SELECT COALESCE(parent_id, id) FROM sessions WHERE id = ?1)
+                        AND t.tool = ?2 AND t.target = ?3 AND t.destination = ?4
+                        AND t.decision = 'allow' AND t.decided_by = 'user' AND t.scope = 'session'
+                        AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.id IN (t.message_id, o.message_id) AND m.left_at IS NOT NULL))",
         (cx.session_id, tool, target, cx.destination),
         |r| r.get(0),
     )?)
@@ -673,6 +716,8 @@ pub(crate) async fn run(
     let prepared = if let Some(o) = external {
         Call::prepare(cx.servers, o, &call.args)
             .map(|c| (tools::Prepared { risk: Risk::Execute, action: tools::Action::External(c) }, None))
+    } else if call.tool == ASK_AGENT.name {
+        Ask::prepare(cx, &call.args).map(|a| (tools::Prepared { risk: Risk::Read, action: tools::Action::Agent(a) }, None))
     } else {
         let (name, args, root) = (call.tool.clone(), call.args.clone(), PathBuf::from(cx.root));
         // Read at each command: the user may have just approved the file.
@@ -706,7 +751,17 @@ pub(crate) async fn run(
         Target::Path(p) | Target::Secret(p) => Some(display_rel(p)),
         _ => action.description(),
     };
-    let decision = decide(level, &policy, prepared.risk, target);
+    let mut decision = decide(level, &policy, prepared.risk, target);
+    // What the user allowed for the session did not include it.
+    let repeats = match &action {
+        tools::Action::Agent(ask) if ask.elsewhere() => ask.may_repeat(cx)?,
+        _ => false,
+    };
+    if repeats {
+        decision = Decision::Ask {
+            reason: "The task may repeat the output of a command or a secret file, which the server of this agent did not get. Kryn asks each time.".into(),
+        };
+    }
     db.conn()?.execute(
         "UPDATE tool_calls SET risk = ?1, target = ?2 WHERE id = ?3",
         (risk.as_str(), &target_name, call.id),
@@ -723,7 +778,7 @@ pub(crate) async fn run(
         Decision::Allow => ("policy", None, None),
         Decision::Deny { reason } => ("policy", Some(Answer::Deny), Some(reason)),
         Decision::Ask { reason } => {
-            let rememberable = matches!(risk, Risk::Read | Risk::Execute) && target_name.is_some();
+            let rememberable = matches!(risk, Risk::Read | Risk::Execute) && target_name.is_some() && !repeats;
             let known = match &target_name {
                 Some(t) if rememberable => allowed_for_session(&*db.conn()?, cx, &call.tool, t)?,
                 _ => false,
@@ -795,6 +850,9 @@ pub(crate) async fn run(
         return changed(by == "user");
     }
     changed(by == "user")?;
+    if let tools::Action::Agent(ask) = &action {
+        return delegation::run(cx, call.id, ask, changed).await;
+    }
 
     let masked = answer == Some(Answer::Masked);
     let stop = cx.cancel.clone();
@@ -900,6 +958,7 @@ mod tests {
             copied: None,
             removed_at: None,
             images: 0,
+            asked_session: None,
             image_data: vec![],
             images_left_out: false,
             id: 1,

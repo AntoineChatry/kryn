@@ -20,6 +20,8 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "nat
 # process: pipes of the MCP servers. net, io-util: return of the browser after a sign-in.
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 tokio-util = "0.7"
+# Agents asked at the same time.
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 # search_code: walker that respects .gitignore, patterns.
 ignore = "0.4.35"
 regex = "1"

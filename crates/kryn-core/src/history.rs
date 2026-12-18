@@ -65,14 +65,14 @@ fn next_request(history: &[Stored], model: &str, destination: &str) -> Option<u6
 }
 
 /// Results that may be left out, the oldest first, with the size this server gets. Changes of files,
-/// commits, refusals and errors stay: they say what happened.
+/// commits, answers of other agents, refusals and errors stay: they say what happened, or cost a lot.
 fn removable(history: &[Stored], recent: usize, destination: &str) -> Vec<(i64, usize)> {
     let with_calls: Vec<_> = history.iter().filter(|s| !s.msg.tool_calls.is_empty()).collect();
     let old = &with_calls[..with_calls.len().saturating_sub(recent)];
     old.iter()
         .flat_map(|s| &s.msg.tool_calls)
         .filter(|c| c.removed_at.is_none() && c.status == "done")
-        .filter(|c| !matches!(c.tool.as_str(), "edit_file" | "write_file" | "git_commit" | "propose_plan"))
+        .filter(|c| !matches!(c.tool.as_str(), "edit_file" | "write_file" | "git_commit" | "propose_plan" | "ask_agent"))
         .map(|c| (c.id, c.full_result(destination).len() + c.images * IMAGE_CHARS))
         .filter(|(_, len)| *len >= MIN_CHARS)
         .collect()

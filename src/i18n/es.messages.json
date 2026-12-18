@@ -1,4 +1,7 @@
 {
+  "The task may repeat the output of a command or a secret file, which the server of this agent did not get. Kryn asks each time.": "La tarea puede repetir la salida de un comando o un archivo secreto que el servidor de este agente no ha recibido. Kryn pregunta cada vez.",
+  "This agent works with another model server.": "Este agente trabaja con otro servidor de modelos.",
+  "This conversation belongs to another session.": "Esta conversación pertenece a otra sesión.",
   "This key was entered for {}, not for {}: enter it again.": "Esta clave se introdujo para {}, no para {}: introdúzcala de nuevo.",
   "The vault cannot be opened: its key is missing or is not the right one. See Settings.": "La bóveda no se puede abrir: falta su clave o no es la correcta. Vea los Ajustes.",
   "The vault is empty: it has no key to move yet.": "La bóveda está vacía: aún no tiene clave que trasladar.",

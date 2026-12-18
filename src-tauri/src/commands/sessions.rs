@@ -236,7 +236,7 @@ pub async fn tool_calls_undo(state: State<'_, AppState>, id: i64) -> Result<Mess
 #[tauri::command]
 pub async fn sessions_tools(state: State<'_, AppState>, id: i64) -> Result<Vec<ToolInfo>> {
     let servers = state.mcp.clone();
-    with_storage(&state, move |s| sessions::tools(&s.data, &servers, id)).await
+    with_storage(&state, move |s| sessions::tools(s, &servers, id)).await
 }
 
 /// What the agent may do in the session.
@@ -264,8 +264,9 @@ pub async fn sessions_send(
 /// Also used for the tasks of a plan. Returns once the answer has started.
 pub async fn send(app: &AppHandle, id: i64, text: String, attachments: Vec<String>) -> Result<()> {
     let state = app.state::<AppState>();
-    let (project, ep, params, max_rounds, atts, provider, model) = with_storage(&state, move |s| {
+    let (project, ep, params, atts, provider, model) = with_storage(&state, move |s| {
         let session = sessions::get(&s.data, id)?;
+        sessions::check_own(&session)?;
         let project = projects::get(&s.data, session.project_id)?;
         let cfg = providers::get(&s.config, session.provider_id).map_err(|_| {
             CoreError::InvalidInput(format!(
@@ -282,8 +283,7 @@ pub async fn send(app: &AppHandle, id: i64, text: String, attachments: Vec<Strin
             .map(|p| sessions::read_attachment(&PathBuf::from(p)))
             .collect::<Result<Vec<_>>>()?;
         let params = model_params::get(&s.config, session.provider_id, &session.model)?;
-        let max_rounds = sessions::max_rounds(&s.config)?;
-        Ok((project, Endpoint::new(&cfg, key), params, max_rounds, atts, cfg, session.model))
+        Ok((project, Endpoint::new(&cfg, key), params, atts, cfg, session.model))
     })
     .await?;
     let images = atts.iter().filter(|a| a.mime.is_some()).count();
@@ -328,7 +328,7 @@ pub async fn send(app: &AppHandle, id: i64, text: String, attachments: Vec<Strin
             let _ = emit_app.emit(SESSION_EVENT, ev);
         };
         let res = sessions::run_turn(
-            &storage.data, &http, &ep, &params, max_rounds, &project, id, &text, atts, &confirmations, &servers, &slots, &token,
+            &storage, &http, &ep, &params, &project, id, &text, atts, &confirmations, &servers, &slots, &token,
             &emit,
         )
         .await;

@@ -14,6 +14,7 @@ import { formatNumber, formatTime, t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
 import { formatBytes, sessionTitle } from "@/lib/format";
 import { errorMessage, ipc, type AttachmentMeta, type ExportFormat, type Message, type Session, type PermissionLevel } from "@/lib/ipc";
+import { ASK_AGENT } from "@/lib/tool-calls";
 import { cn } from "@/lib/utils";
 import { useAgents } from "@/stores/agents";
 import { useCurrentProject } from "@/stores/projects";
@@ -85,13 +86,13 @@ function AttachmentChips({ items, onRemove }: { items: AttachmentMeta[]; onRemov
   );
 }
 
-function MessageView({ m, session, onRestarted }: { m: Message; session: Session; onRestarted(m: Message): void }) {
+export function MessageView({ m, session, onRestarted }: { m: Message; session: Session; onRestarted(m: Message): void }) {
   if (m.role === "user") {
     return (
       <div className="group flex flex-col gap-1.5 rounded-lg bg-accent/40 px-3 py-2">
         <div className="flex items-center gap-2 text-[11px] font-medium text-muted-foreground">
           <span>
-            {t("chat.you")} · {formatTime(m.createdAt)}
+            {t(session.parentId === null ? "chat.you" : "chat.task")} · {formatTime(m.createdAt)}
           </span>
           <RestartFrom m={m} session={session} onRestarted={onRestarted} />
         </div>
@@ -158,11 +159,11 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
   const running = session.status === "running";
   const tools = useSupportsTools(session.providerId, session.model) && session.agent?.tools.length !== 0;
   const catalogue = useAgents((s) => s.tools);
-  // The level only matters for an agent that can do more than read.
+  // The level only matters for an agent that can do more than read, or ask one that can.
   // Between these two, the level may change while the agent works.
   const sameTools = session.permissionLevel === "confirm" || session.permissionLevel === "edits";
   const canChange =
-    !session.agent || catalogue.some((x) => x.risk !== "read" && session.agent?.tools.includes(x.name));
+    !session.agent || catalogue.some((x) => (x.risk !== "read" || x.name === ASK_AGENT) && session.agent?.tools.includes(x.name));
 
   useEffect(() => {
     // Not if the user is already typing elsewhere in this conversation.

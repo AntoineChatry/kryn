@@ -178,7 +178,8 @@ fn tasks_of(conn: &Connection, plan: i64) -> Result<Vec<Task>> {
                 depends_on, status,
                 COALESCE(error, CASE WHEN status = 'error' THEN (SELECT m.error {LAST_ANSWER}) END),
                 session_id, started_at, ended_at,
-                EXISTS (SELECT 1 FROM tool_calls c WHERE c.session_id = tasks.session_id AND c.status = 'awaiting'),
+                EXISTS (SELECT 1 FROM tool_calls c JOIN sessions s ON s.id = c.session_id
+                        WHERE tasks.session_id IN (s.id, s.parent_id) AND c.status = 'awaiting'),
                 CASE WHEN status = 'done' THEN (SELECT m.content {LAST_ANSWER}) END,
                 EXISTS (SELECT 1 FROM sessions s WHERE s.id = tasks.session_id AND s.status = 'running')
          FROM tasks WHERE plan_id = ?1 ORDER BY number"

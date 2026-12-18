@@ -130,6 +130,8 @@ pub enum Target<'a> {
     Command(&'a [String]),
     /// A tool of an MCP server: what it really does is not known.
     External,
+    /// An agent that works with another model server.
+    Elsewhere,
     Other,
 }
 
@@ -172,6 +174,7 @@ pub fn decide(level: PermissionLevel, policy: &ProjectPolicy, risk: Risk, target
         (_, Risk::Read) if matches!(target, Target::Secret(_)) => {
             ask("This file probably contains secrets.")
         }
+        (_, Risk::Read) if target == Target::Elsewhere => ask("This agent works with another model server."),
         (_, Risk::Read) => Decision::Allow,
         (ReadOnly, _) => Decision::Deny { reason: "The session is read-only.".into() },
         (_, Risk::Write) if matches!(target, Target::Secret(_)) => {
@@ -254,6 +257,7 @@ mod tests {
             (Risk::Read, ok, [Allow, Allow, Allow, Allow]),
             (Risk::Read, ko, [Allow, Allow, Allow, Allow]),
             (Risk::Read, o, [Allow, Allow, Allow, Allow]),
+            (Risk::Read, Target::Elsewhere, [Ask, Ask, Ask, Ask]),
             (Risk::Read, env, [Ask, Ask, Ask, Ask]),
             (Risk::Read, git_config, [Ask, Ask, Ask, Ask]),
             (Risk::Write, env, [Deny, Ask, Ask, Ask]),

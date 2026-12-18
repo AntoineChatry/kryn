@@ -8,7 +8,7 @@ const files = import.meta.glob<string>(["../../crates/*/src/**/*.rs", "../../src
   eager: true,
 });
 // Read by the model: the interface shows them as they were sent.
-const FOR_THE_MODEL = /\/tools\/|\/paths\.rs$/;
+const FOR_THE_MODEL = /\/tools\/|\/(paths|delegation)\.rs$/;
 const sources = Object.entries(files)
   .filter(([f]) => !FOR_THE_MODEL.test(f))
   .map(([, text]) => text.split(/#\[cfg\(test\)\]\r?\nmod tests/)[0])

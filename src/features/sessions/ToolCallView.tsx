@@ -7,9 +7,10 @@ import { translateMessage } from "@/i18n/messages";
 import { Rich } from "@/i18n/Rich";
 import { formatElapsed } from "@/lib/format";
 import { errorMessage, ipc, type Session, type ToolAnswer, type ToolCall } from "@/lib/ipc";
-import { commandLine, exitCode, isChange, isCommand, isExternal, parseCommand, parseCommit, parseExternal, summarizeArgs, visibleLines, visibleText } from "@/lib/tool-calls";
+import { commandLine, exitCode, isAsk, isChange, isCommand, isExternal, parseCommand, parseCommit, parseExternal, summarizeArgs, visibleLines, visibleText } from "@/lib/tool-calls";
 import { FileChanges, FileName } from "@/features/git/files";
 import { useSessions } from "@/stores/sessions";
+import { AskConfirmation, AskedAgent } from "./AskedAgent";
 import { DiffView } from "./DiffView";
 import { UndoChange } from "./UndoChange";
 
@@ -24,7 +25,7 @@ export const TOOL_TONE: Record<ToolCall["status"], StatusTone> = {
   interrupted: "warn",
 };
 
-function useAnswer(call: ToolCall) {
+export function useAnswer(call: ToolCall) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -93,7 +94,7 @@ function ChangeConfirmation({ call, session }: { call: ToolCall; session: Sessio
             disabled={busy || !shown}
             onClick={async () => {
               setRaising(true);
-              if (await setPermissionLevel(session.id, "edits")) await answer("once");
+              if (await setPermissionLevel(session.parentId ?? session.id, "edits")) await answer("once");
               setRaising(false);
             }}
             title={t("tools.acceptAllHint")}
@@ -412,11 +413,13 @@ export function ToolCallView({ call, session }: { call: ToolCall; session: Sessi
   const change = isChange(call);
   const output = useSessions((s) => s.outputs[call.id]);
   if (call.status === "awaiting") {
+    if (isAsk(call)) return <AskConfirmation call={call} />;
     if (change) return <ChangeConfirmation call={call} session={session} />;
     if (isExternal(call.tool)) return <ExternalConfirmation call={call} />;
     if (parseCommit(call)) return <CommitConfirmation call={call} session={session} />;
     return isCommand(call) ? <CommandConfirmation call={call} session={session} /> : <ReadConfirmation call={call} />;
   }
+  if (isAsk(call)) return <AskedAgent call={call} session={session} />;
   const command = parseCommand(call);
   const code = exitCode(call);
   const summary = command ? commandLine(command) : change && call.target ? call.target : summarizeArgs(call.args);

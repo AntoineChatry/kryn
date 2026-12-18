@@ -36,6 +36,8 @@ interface SessionsState {
 
   loadProject(projectId: number | null): Promise<void>;
   select(id: number | null): Promise<void>;
+  /** Loads the messages of a session that is not in the list: an agent asked by another one. */
+  load(id: number): Promise<void>;
   closePanel(id: number): void;
   create(providerId: number, model: string, agentId: number | null, ownCopy: boolean): Promise<Session | null>;
   send(id: number, text: string, attachments: AttachmentMeta[]): Promise<boolean>;
@@ -98,6 +100,8 @@ export const useSessions = create<SessionsState>((set, get) => {
     set((s) => ({ messages: { ...s.messages, [id]: msgs } }));
   };
 
+  const loading = new Set<number>();
+
   return {
     projectId: null,
     sessions: [],
@@ -137,6 +141,19 @@ export const useSessions = create<SessionsState>((set, get) => {
         } catch (e) {
           fail(e, id);
         }
+      }
+    },
+
+    async load(id) {
+      // Several places may ask: an older answer would replace what came since.
+      if (loading.has(id)) return;
+      loading.add(id);
+      try {
+        await reloadMessages(id);
+      } catch (e) {
+        fail(e, id);
+      } finally {
+        loading.delete(id);
       }
     },
 

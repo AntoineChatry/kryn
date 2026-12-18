@@ -125,7 +125,7 @@ fn proposals_are_checked_and_can_be_replaced() {
     assert!(launch.text.ends_with("Request:\nDo it all\nwith care"));
     let s = sessions::get(e.db(), launch.session_id).unwrap();
     assert_eq!((s.permission_level, s.title.as_str()), (PermissionLevel::ReadOnly, "Do it all"));
-    let tools = sessions::tools(e.db(), &Default::default(), s.id).unwrap();
+    let tools = sessions::tools(&e.st, &Default::default(), s.id).unwrap();
     assert!(tools.iter().any(|t| t.name == "propose_plan"));
 
     let task = |agent: &str, deps: Value| json!({"title": "T", "instructions": "i", "agent": agent, "depends_on": deps});
@@ -453,4 +453,34 @@ fn a_repository_is_needed() {
     let err = create(&e.st, project, e.agent(Role::Planner), e.provider, "m", "x").unwrap_err();
     assert!(err.to_string().contains("no commit yet"));
     assert!(sessions::list(e.db(), project).unwrap().is_empty());
+}
+
+/// The question of an agent asked by the one of a task is the one of the task.
+#[test]
+fn a_task_waits_with_the_agent_it_asked() {
+    let e = env();
+    let plan = e.approved(&[&[]], true);
+    let session = e.start(plan)[0].launch.as_ref().unwrap().session_id;
+    e.answer(session, "running", "");
+    let call = |session: i64, status: &str| -> i64 {
+        e.db()
+            .conn()
+            .unwrap()
+            .query_row(
+                "INSERT INTO tool_calls (session_id, message_id, call_id, tool, args, status)
+                 VALUES (?1, (SELECT max(id) FROM messages), 'c', 'x', '{}', ?2) RETURNING id",
+                (session, status),
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    let asking = call(session, "running");
+    let awaiting = || get(e.db(), plan).unwrap().tasks[0].awaiting;
+    assert!(!awaiting());
+    let parent = sessions::get(e.db(), session).unwrap();
+    let agent = agents::get(&e.st.config, e.agent(Role::Reviewer)).unwrap();
+    let child = sessions::create_asked(e.db(), &parent, asking, e.provider, "Local", "m", &agent).unwrap().id;
+    e.answer(child, "running", "");
+    call(child, "awaiting");
+    assert!(awaiting());
 }

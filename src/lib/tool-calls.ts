@@ -47,6 +47,20 @@ export function parseExternal(call: { tool: string; target: string | null }): { 
   return isExternal(call.tool) && call.target !== null ? (JSON.parse(call.target) as { server: string; at?: string | null; tool: string }) : null;
 }
 
+/** Reads nothing by itself, but the agent it asks may do more. */
+export const ASK_AGENT = "ask_agent";
+export const isAsk = (call: { tool: string }) => call.tool === ASK_AGENT;
+
+/** Agent that gets the task of a call; `null`: another tool, or the call was invalid. */
+export function parseAsk(call: { tool: string; target: string | null }): { agent: string; model: string; address: string } | null {
+  return isAsk(call) && call.target !== null ? (JSON.parse(call.target) as { agent: string; model: string; address: string }) : null;
+}
+
+export function askedTask(call: { args: unknown }): string {
+  const task = (call.args as { task?: unknown } | null)?.task;
+  return typeof task === "string" ? task : summarizeArgs(call.args);
+}
+
 /** A commit proposed by the agent. */
 export interface ProposedCommit {
   message: string;

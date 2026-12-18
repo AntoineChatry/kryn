@@ -19,11 +19,13 @@ use std::time::{Duration, Instant};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use futures_util::future::join_all;
 use rusqlite::{OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 pub use tokio_util::sync::CancellationToken;
 
+use crate::delegation::{self, ASK_AGENT};
 use crate::error::{CoreError, Result};
 use crate::history;
 use crate::llm::chat::{chat_stream, ChatMessage, ChatRequest, Delta, Finish, Image, ToolCall, UserContent};
@@ -35,7 +37,7 @@ use crate::plans::{self, PROPOSE_PLAN};
 use crate::providers::ProviderKind;
 use crate::projects::Project;
 use crate::slots::{Refused, Slots};
-use crate::storage::{events, settings, Db};
+use crate::storage::{events, settings, Db, Storage};
 use crate::agents::{Agent, SessionAgent};
 use crate::mcp;
 use crate::mcp::client::Servers;
@@ -84,6 +86,9 @@ pub struct Session {
     pub worktree: Option<Worktree>,
     /// Without agent: the tools of MCP servers chosen for the assistant when it was created.
     pub mcp_tools: Vec<String>,
+    /// The session whose agent asked this one (see `delegation`): it has its folder, and its
+    /// level unless its agent only reads.
+    pub parent_id: Option<i64>,
 }
 
 impl Session {
@@ -196,8 +201,11 @@ pub enum SessionEvent {
 
 const SESSION_COLUMNS: &str =
     "id, project_id, title, provider_id, provider_name, model, status, created_at, updated_at, \
-     EXISTS (SELECT 1 FROM tool_calls t WHERE t.session_id = sessions.id AND t.status = 'awaiting'), \
-     permission_level, agent, worktree, mcp_tools";
+     EXISTS (SELECT 1 FROM tool_calls t WHERE t.status = 'awaiting' AND t.session_id IN \
+             (SELECT c.id FROM sessions c WHERE c.id = sessions.id OR c.parent_id = sessions.id)), \
+     CASE WHEN parent_id IS NULL OR permission_level = 'readonly' THEN permission_level \
+          ELSE (SELECT p.permission_level FROM sessions p WHERE p.id = sessions.parent_id) END, \
+     agent, COALESCE(worktree, (SELECT p.worktree FROM sessions p WHERE p.id = sessions.parent_id)), mcp_tools, parent_id";
 const MESSAGE_COLUMNS: &str = "id, session_id, role, content, reasoning, attachments, status, error, \
      provider_name, model, metrics, created_at, finished_at, reasoning_details";
 
@@ -217,6 +225,7 @@ fn session_from_row(r: &Row<'_>) -> rusqlite::Result<Session> {
         agent: r.get::<_, Option<String>>(11)?.map(|s| json_col(11, &s)).transpose()?,
         worktree: r.get::<_, Option<String>>(12)?.map(|s| json_col(12, &s)).transpose()?,
         mcp_tools: r.get::<_, Option<String>>(13)?.map(|s| json_col(13, &s)).transpose()?.unwrap_or_default(),
+        parent_id: r.get(14)?,
     })
 }
 
@@ -231,6 +240,8 @@ pub(crate) struct Stored {
     pub(crate) msg: Message,
     pub(crate) attachments: Vec<Attachment>,
     reasoning: Option<ReasoningDetails>,
+    /// Changes of the agents asked by this answer that the user undid: path, when.
+    undone: Vec<(String, String)>,
 }
 
 /// Where the reasoning of an answer comes from. It may quote what the model read, secrets
@@ -270,6 +281,7 @@ fn stored_from_row(r: &Row<'_>) -> rusqlite::Result<Stored> {
         },
         attachments,
         reasoning: r.get::<_, Option<String>>(13)?.map(|s| json_col(13, &s)).transpose()?,
+        undone: vec![],
     })
 }
 
@@ -301,6 +313,36 @@ pub fn create(
     )?;
     events::append(db, None, "session.created", &json!({ "id": s.id, "projectId": project_id, "model": model }))?;
     Ok(s)
+}
+
+/// Session of an agent asked by the call `call` of `parent`.
+pub(crate) fn create_asked(
+    db: &Db,
+    parent: &Session,
+    call: i64,
+    provider_id: i64,
+    provider_name: &str,
+    model: &str,
+    agent: &Agent,
+) -> Result<Session> {
+    let copy = serde_json::to_string(&SessionAgent::from(agent))?;
+    let level = agent.spec.permission_level.as_str();
+    Ok(db.conn()?.query_row(
+        &format!(
+            "INSERT INTO sessions (project_id, title, provider_id, provider_name, model, permission_level, agent, parent_id, parent_call)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) RETURNING {SESSION_COLUMNS}"
+        ),
+        (parent.project_id, DEFAULT_TITLE, provider_id, provider_name, model, level, copy, parent.id, call),
+        session_from_row,
+    )?)
+}
+
+/// The conversation of an agent asked by another one only lives through the session that asked.
+pub fn check_own(s: &Session) -> Result<()> {
+    if s.parent_id.is_some() {
+        return Err(CoreError::InvalidInput("This conversation belongs to another session.".into()));
+    }
+    Ok(())
 }
 
 /// Gives a new session without agent the tools of MCP servers chosen for the assistant.
@@ -373,7 +415,7 @@ pub fn get(db: &Db, id: i64) -> Result<Session> {
 pub fn list(db: &Db, project_id: i64) -> Result<Vec<Session>> {
     let conn = db.conn()?;
     let mut st = conn.prepare(&format!(
-        "SELECT {SESSION_COLUMNS} FROM sessions WHERE project_id = ?1 ORDER BY updated_at DESC, id DESC"
+        "SELECT {SESSION_COLUMNS} FROM sessions WHERE project_id = ?1 AND parent_id IS NULL ORDER BY updated_at DESC, id DESC"
     ))?;
     let rows = st.query_map([project_id], session_from_row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -384,7 +426,7 @@ pub fn list(db: &Db, project_id: i64) -> Result<Vec<Session>> {
 pub fn active(db: &Db) -> Result<Vec<Session>> {
     let conn = db.conn()?;
     let mut st = conn.prepare(&format!(
-        "SELECT {SESSION_COLUMNS} FROM sessions WHERE status = 'running' ORDER BY updated_at, id"
+        "SELECT {SESSION_COLUMNS} FROM sessions WHERE status = 'running' AND parent_id IS NULL ORDER BY updated_at, id"
     ))?;
     let rows = st.query_map([], session_from_row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -427,6 +469,7 @@ pub fn set_model(db: &Db, id: i64, provider_id: i64, provider_name: &str, model:
 /// of its level, only whether the changes of files are asked may change.
 pub fn set_permission_level(db: &Db, id: i64, level: PermissionLevel) -> Result<Session> {
     let session = get(db, id)?;
+    check_own(&session)?;
     let same_tools = |l| matches!(l, PermissionLevel::Confirm | PermissionLevel::Edits);
     if session.status == "running" && !(same_tools(session.permission_level) && same_tools(level)) {
         return Err(CoreError::InvalidInput("Wait for the end of the answer to change the level.".into()));
@@ -444,6 +487,7 @@ pub fn set_permission_level(db: &Db, id: i64, level: PermissionLevel) -> Result<
 /// agreed to lose what is not committed in this copy.
 pub fn delete(db: &Db, id: i64, lose_changes: bool) -> Result<()> {
     let s = get(db, id)?;
+    check_own(&s)?;
     if let Some(w) = &s.worktree {
         let project = crate::projects::get(db, s.project_id)?;
         worktree::remove(Path::new(&project.path), w, lose_changes)?;
@@ -561,6 +605,19 @@ pub(crate) fn stored(db: &Db, session_id: i64) -> Result<Vec<Stored>> {
     for s in &mut out {
         s.msg.tool_calls = calls.remove(&s.msg.id).unwrap_or_default();
     }
+    let mut undone = conn.prepare(
+        "SELECT o.message_id, f.path, f.undone_at
+         FROM sessions s JOIN tool_calls o ON o.id = s.parent_call JOIN tool_calls c ON c.session_id = s.id
+         JOIN (SELECT tool_call_id, path, undone_at FROM file_changes
+               UNION ALL SELECT tool_call_id, path, undone_at FROM call_files WHERE kept = 1) f ON f.tool_call_id = c.id
+         WHERE s.parent_id = ?1 AND f.undone_at IS NOT NULL",
+    )?;
+    for row in undone.query_map([session_id], |r| Ok((r.get::<_, i64>(0)?, r.get(1)?, r.get(2)?)))? {
+        let (message, path, at) = row?;
+        if let Some(s) = out.iter_mut().find(|s| s.msg.id == message) {
+            s.undone.push((path, at));
+        }
+    }
     Ok(out)
 }
 
@@ -582,6 +639,7 @@ pub struct LeftBehind {
 /// nothing runs, outside a plan (its tasks are read from the conversations).
 fn restart_point(db: &Db, session_id: i64, message_id: i64) -> Result<()> {
     let s = get(db, session_id)?;
+    check_own(&s)?;
     if s.status == "running" {
         return Err(CoreError::InvalidInput("Wait for the end of the answer, or stop it, before starting again.".into()));
     }
@@ -612,8 +670,11 @@ pub fn restart_preview(db: &Db, session_id: i64, message_id: i64) -> Result<Left
         Ok(conn.query_row(sql, (session_id, message_id), |r| r.get::<_, i64>(0))? as usize)
     };
     // Calls that started, even if they did not end well: they may have done their part.
-    const AFTER: &str = "c.session_id = ?1 AND c.message_id >= ?2 AND (c.status = 'done' OR c.started_at IS NOT NULL)
-        AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.id = c.message_id AND m.left_at IS NOT NULL)";
+    // Those of the agents it asked (`o`: the call that asked) count too.
+    const AFTER: &str = "(c.status = 'done' OR c.started_at IS NOT NULL) AND EXISTS (
+        SELECT 1 FROM tool_calls o JOIN messages m ON m.id = o.message_id
+        WHERE o.id IN (c.id, (SELECT s.parent_call FROM sessions s WHERE s.id = c.session_id))
+          AND o.session_id = ?1 AND o.message_id >= ?2 AND m.left_at IS NULL)";
     Ok(LeftBehind {
         messages: count("SELECT count(*) FROM messages WHERE session_id = ?1 AND id >= ?2 AND left_at IS NULL")?,
         // Writes of Kryn (a secret file has no change kept), and calls to MCP servers, which
@@ -653,7 +714,9 @@ pub fn restart_from(db: &Db, session_id: i64, message_id: i64) -> Result<Message
     )?;
     conn.execute(
         "DELETE FROM call_images WHERE tool_call_id IN
-           (SELECT t.id FROM tool_calls t JOIN messages m ON m.id = t.message_id WHERE m.session_id = ?1 AND m.left_at IS NOT NULL)",
+           (WITH gone AS (SELECT t.id FROM tool_calls t JOIN messages m ON m.id = t.message_id WHERE m.session_id = ?1 AND m.left_at IS NOT NULL)
+            SELECT id FROM gone
+            UNION ALL SELECT t.id FROM tool_calls t JOIN sessions s ON s.id = t.session_id WHERE s.parent_call IN (SELECT id FROM gone))",
         [session_id],
     )?;
     conn.execute("UPDATE sessions SET status = 'idle' WHERE id = ?1 AND status != 'running'", [session_id])?;
@@ -663,12 +726,14 @@ pub fn restart_from(db: &Db, session_id: i64, message_id: i64) -> Result<Message
 }
 
 /// Tools of the session, if its model can use them.
-pub fn tools(db: &Db, servers: &Servers, id: i64) -> Result<Vec<ToolInfo>> {
+pub fn tools(st: &Storage, servers: &Servers, id: i64) -> Result<Vec<ToolInfo>> {
+    let db = &st.data;
     let session = get(db, id)?;
     let root = folder(db, session.project_id, Some(id))?;
     let plan = plans::made_by(db, id)?;
     let external = servers.offered(external_tools(&session)).into_iter().map(ToolInfo::from);
-    Ok(offered(&session, &root, plan).map(ToolSpec::info).chain(external).collect())
+    let alone = delegation::team(st, &session)?.is_empty();
+    Ok(offered(&session, &root, plan).filter(|s| !alone || s.name != ASK_AGENT.name).map(ToolSpec::info).chain(external).collect())
 }
 
 /// Takes tools away from the sessions, whose agent is a copy.
@@ -712,7 +777,11 @@ fn external_tools(session: &Session) -> &[String] {
 
 /// `plan`: the one this session proposes the tasks of.
 fn offered<'a>(session: &'a Session, root: &Path, plan: Option<i64>) -> impl Iterator<Item = &'static ToolSpec> + use<'a> {
-    tools::offered(root, session.permission_level, session.allowed_tools()).chain(plan.map(|_| &PROPOSE_PLAN))
+    // An agent that was asked does not ask others; the one that makes a plan only proposes.
+    let asks = session.parent_id.is_none() && plan.is_none();
+    tools::offered(root, session.permission_level, session.allowed_tools())
+        .filter(move |s| asks || s.name != ASK_AGENT.name)
+        .chain(plan.map(|_| &PROPOSE_PLAN))
 }
 
 pub(crate) fn message(db: &Db, id: i64) -> Result<Message> {
@@ -874,7 +943,7 @@ fn system_prompt(
 ) -> String {
     let agent = session.agent.as_ref();
     let only_reads = agent.is_some_and(|a| {
-        a.tools.iter().all(|t| !mcp::is_external(t) && tools::spec(t).is_none_or(|t| t.risk == Risk::Read))
+        a.tools.iter().all(|t| t != ASK_AGENT.name && !mcp::is_external(t) && tools::spec(t).is_none_or(|t| t.risk == Risk::Read))
     });
     let abilities = match tools {
         Some(level) => {
@@ -990,8 +1059,9 @@ fn build_context(
             let file = c.target.as_deref().filter(|_| !mcp::is_external(&c.tool));
             c.files.iter().filter(|f| f.kept).map(|f| f.path.as_str()).chain(file).map(move |path| (at, path))
         })
+        .chain(history.iter().flat_map(|s| &s.undone).map(|(path, at)| (at.as_str(), path.as_str())))
         .collect();
-    for Stored { msg, attachments, reasoning } in history {
+    for Stored { msg, attachments, reasoning, .. } in history {
         if msg.role == "user" {
             let mut paths: Vec<&str> =
                 undone.extract_if(.., |(at, _)| *at <= msg.created_at.as_str()).map(|(_, path)| path).collect();
@@ -1000,7 +1070,7 @@ fn build_context(
             let mut content = user_content(&msg.content, attachments);
             if !paths.is_empty() {
                 content = format!(
-                    "[Note from Kryn: before this message, the user undid changes you had made to: {}. What you know of these files is out of date, read them again.]\n\n{content}",
+                    "[Note from Kryn: before this message, the user undid changes made by you, or by an agent you asked, to: {}. What you know of these files is out of date, read them again.]\n\n{content}",
                     paths.join(", ")
                 );
             }
@@ -1115,7 +1185,7 @@ fn utf16_len(s: &str) -> usize {
 }
 
 /// Requests to the model in one turn at most, as chosen in Settings.
-pub fn max_rounds(config: &Db) -> Result<usize> {
+fn max_rounds(config: &Db) -> Result<usize> {
     let chosen = settings::get(config, ROUNDS_SETTING)?.and_then(|v| v.as_u64());
     Ok(chosen.map_or(MAX_ROUNDS, |n| n.clamp(1, ROUNDS_LIMIT) as usize))
 }
@@ -1131,11 +1201,10 @@ pub fn max_rounds(config: &Db) -> Result<usize> {
 /// rather than `running` forever.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_turn(
-    db: &Db,
+    st: &Storage,
     client: &HttpClient,
     ep: &Endpoint,
     params: &ModelParams,
-    max_rounds: usize,
     project: &Project,
     session_id: i64,
     text: &str,
@@ -1146,8 +1215,9 @@ pub async fn run_turn(
     cancel: &CancellationToken,
     emit: &(dyn Fn(SessionEvent) + Send + Sync),
 ) -> Result<()> {
+    let db = &st.data;
     confirmations.open(session_id)?;
-    let res = turn(db, client, ep, params, max_rounds, project, session_id, text, attachments, confirmations, servers, slots, cancel, emit).await;
+    let res = turn(st, client, ep, params, project, session_id, text, attachments, confirmations, servers, slots, cancel, emit).await;
     let unsent = confirmations.close(session_id)?;
     if !unsent.is_empty() {
         emit(SessionEvent::Unsent { session_id, text: unsent.join("\n\n") });
@@ -1175,11 +1245,10 @@ fn abandon(db: &Db, session_id: i64, error: &str) -> Result<bool> {
 
 #[allow(clippy::too_many_arguments)]
 async fn turn(
-    db: &Db,
+    st: &Storage,
     client: &HttpClient,
     ep: &Endpoint,
     params: &ModelParams,
-    max_rounds: usize,
     project: &Project,
     session_id: i64,
     text: &str,
@@ -1190,6 +1259,8 @@ async fn turn(
     cancel: &CancellationToken,
     emit: &(dyn Fn(SessionEvent) + Send + Sync),
 ) -> Result<()> {
+    let db = &st.data;
+    let max_rounds = max_rounds(&st.config)?;
     if text.trim().is_empty() && attachments.is_empty() {
         return Err(CoreError::InvalidInput("Empty message.".into()));
     }
@@ -1252,7 +1323,12 @@ async fn turn(
         _ => vec![],
     };
     let output = |call_id: i64, text: String| emit(SessionEvent::Output { session_id, call_id, text });
-    let mut declarations: Vec<_> = specs.iter().filter(|_| with_tools).map(|s| s.declaration()).collect();
+    let team = if with_tools && specs.iter().any(|s| s.name == ASK_AGENT.name) { delegation::team(st, &session)? } else { vec![] };
+    let mut declarations: Vec<_> = specs
+        .iter()
+        .filter(|s| with_tools && (s.name != ASK_AGENT.name || !team.is_empty()))
+        .map(|s| if s.name == ASK_AGENT.name { delegation::declaration(&team) } else { s.declaration() })
+        .collect();
     declarations.extend(external.iter().map(|o| o.tool.declaration()));
     let runner = Runner {
         db,
@@ -1268,6 +1344,16 @@ async fn turn(
         confirmations,
         cancel,
         output: &output,
+        team: &team,
+        st,
+        client,
+        ep,
+        params,
+        project,
+        session: &session,
+        slots,
+        provider_version,
+        emit,
     };
     let show = |id: i64| -> Result<()> {
         emit(SessionEvent::Message { session_id, message: Box::new(message(db, id)?) });
@@ -1393,15 +1479,15 @@ async fn turn(
             }
             break;
         }
-        for (i, c) in calls.iter().enumerate() {
-            if cancel.is_cancelled() {
-                break;
-            }
-            if i >= MAX_CALLS {
-                let error = format!("Too many calls in one answer (maximum {MAX_CALLS}).");
-                tool_calls::finish(db, c.id, "error", &error)?;
-                continue;
-            }
+        for c in calls.iter().skip(MAX_CALLS) {
+            let error = format!("Too many calls in one answer (maximum {MAX_CALLS}).");
+            tool_calls::finish(db, c.id, "error", &error)?;
+        }
+        let mut left = &calls[..calls.len().min(MAX_CALLS)];
+        while !left.is_empty() && !cancel.is_cancelled() {
+            let read_only = session.permission_level == PermissionLevel::ReadOnly;
+            let (now, then) = left.split_at(delegation::together(&team, read_only, left));
+            left = then;
             let changed = |waiting_changed: bool| {
                 show(asst_id)?;
                 if waiting_changed {
@@ -1409,7 +1495,9 @@ async fn turn(
                 }
                 Ok(())
             };
-            tool_calls::run(&runner, c, &changed).await?;
+            for res in join_all(now.iter().map(|c| tool_calls::run(&runner, c, &changed))).await {
+                res?;
+            }
             if !cancel.is_cancelled() {
                 show(asst_id)?;
             }
@@ -1727,6 +1815,7 @@ mod tests {
             },
             attachments: att,
             reasoning: None,
+            undone: vec![],
         };
         let att = Attachment { name: "a.rs".into(), path: "C:\\p\\a.rs".into(), size: 3, content: "abc".into(), ..Default::default() };
         let history = vec![
@@ -1792,7 +1881,7 @@ mod tests {
 
     async fn turn(e: &Env, server: &MockServer, cancel: &CancellationToken, emit: &(dyn Fn(SessionEvent) + Send + Sync)) -> i64 {
         let s = create(&e.st.data, e.project.id, 1, "Ollama", "m", None).unwrap();
-        run_turn(&e.st.data, &http_client(), &ollama_ep(server), &ModelParams::default(), MAX_ROUNDS, &e.project, s.id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), cancel, emit)
+        run_turn(&e.st, &http_client(), &ollama_ep(server), &ModelParams::default(), &e.project, s.id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), cancel, emit)
             .await
             .unwrap();
         s.id
@@ -1866,8 +1955,9 @@ mod tests {
         let (server, seen) = tool_server(json!(["completion", "vision"]), vec![STREAM.into()]).await;
         let s = create(db, e.project.id, 1, "Ollama", "m", None).unwrap();
         let (project, server, id) = (&e.project, &server, s.id);
+        let st = &e.st;
         let go = |text: &'static str, attachments: Vec<Attachment>| async move {
-            run_turn(db, &http_client(), &ollama_ep(server), &ModelParams::default(), MAX_ROUNDS, project, id, text, attachments, &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
+            run_turn(st, &http_client(), &ollama_ep(server), &ModelParams::default(), project, id, text, attachments, &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
                 .await
         };
         go("look", vec![img.clone()]).await.unwrap();
@@ -1919,8 +2009,9 @@ mod tests {
         assert_eq!(messages(db, s.id).unwrap()[1].tool_calls[0].images, 1);
         let (server, seen) = tool_server(json!(["completion", "vision"]), vec![STREAM.into()]).await;
         let (project, server, id) = (&e.project, &server, s.id);
+        let st = &e.st;
         let go = |text: &'static str| async move {
-            run_turn(db, &http_client(), &ollama_ep(server), &ModelParams::default(), MAX_ROUNDS, project, id, text, vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
+            run_turn(st, &http_client(), &ollama_ep(server), &ModelParams::default(), project, id, text, vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
                 .await
         };
         go("what do you see?").await.unwrap();
@@ -2018,8 +2109,9 @@ mod tests {
         // Its own name: the memory of refusals is shared by the process, wiremock reuses servers.
         let s = create(db, e.project.id, 1, "Ollama", "refuses-images", None).unwrap();
         let (project, server, id) = (&e.project, &server, s.id);
+        let st = &e.st;
         let go = |text: &'static str, attachments: Vec<Attachment>| async move {
-            run_turn(db, &http_client(), &ollama_ep(server), &ModelParams::default(), MAX_ROUNDS, project, id, text, attachments, &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
+            run_turn(st, &http_client(), &ollama_ep(server), &ModelParams::default(), project, id, text, attachments, &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
                 .await
         };
         go("look", vec![img]).await.unwrap();
@@ -2069,7 +2161,7 @@ mod tests {
             }
             _ => {}
         };
-        run_turn(db, &http_client(), &ollama_ep(&server), &ModelParams::default(), MAX_ROUNDS, &e.project, sid, "x", vec![], &confirmations, &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit)
+        run_turn(&e.st, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, sid, "x", vec![], &confirmations, &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit)
             .await
             .unwrap();
         let msgs = messages(db, sid).unwrap();
@@ -2099,7 +2191,7 @@ mod tests {
             }
             collect(ev);
         };
-        run_turn(db, &http_client(), &ollama_ep(&failing), &ModelParams::default(), MAX_ROUNDS, &e.project, sid, "y", vec![], &confirmations, &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit)
+        run_turn(&e.st, &http_client(), &ollama_ep(&failing), &ModelParams::default(), &e.project, sid, "y", vec![], &confirmations, &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit)
             .await
             .unwrap();
         assert!(evs.lock().unwrap().iter().any(|ev| matches!(ev, SessionEvent::Unsent { text, .. } if text == "lost?")));
@@ -2122,7 +2214,7 @@ mod tests {
         db.conn().unwrap().execute(
             "INSERT INTO plans (project_id, title, request, session_id, agents) VALUES (?1, 'x', 'x', ?2,
              '[{\"id\":2,\"name\":\"Coder\",\"providerId\":1,\"providerName\":\"O\",\"model\":\"m\"}]')", (e.project.id, s.id)).unwrap();
-        run_turn(db, &http_client(), &ollama_ep(&server), &ModelParams::default(), MAX_ROUNDS, &e.project, s.id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
+        run_turn(&e.st, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, s.id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
             .await
             .unwrap();
         let c = &messages(db, s.id).unwrap()[1].tool_calls[0];
@@ -2161,7 +2253,7 @@ mod tests {
         settings::set(config, ROUNDS_SETTING, &json!(3)).unwrap();
         let (server, seen) = tool_server(json!(["tools"]), vec![call_stream("nope", json!({}))]).await;
         let id = plain(&e).id;
-        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &ModelParams::default(), max_rounds(config).unwrap(), &e.project, id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
+        run_turn(&e.st, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
             .await
             .unwrap();
         assert_eq!(seen.lock().unwrap().len(), 3);
@@ -2206,7 +2298,7 @@ mod tests {
              BEGIN SELECT RAISE(ABORT, 'disk full'); END;").unwrap();
         let s = create(&e.st.data, e.project.id, 1, "Ollama", "m", None).unwrap();
         let (evs, emit) = collect();
-        let err = run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &ModelParams::default(), MAX_ROUNDS, &e.project, s.id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit)
+        let err = run_turn(&e.st, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, s.id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit)
             .await
             .unwrap_err();
         assert!(err.to_string().contains("disk full"), "{err}");
@@ -2280,7 +2372,7 @@ mod tests {
         let (evs, emit) = collect();
 
         let params = ModelParams { temperature: Some(0.3), num_ctx: Some(4096), ..Default::default() };
-        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &params, MAX_ROUNDS, &e.project, s.id, "Dis bonjour", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit)
+        run_turn(&e.st, &http_client(), &ollama_ep(&server), &params, &e.project, s.id, "Dis bonjour", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit)
             .await
             .unwrap();
 
@@ -2323,7 +2415,7 @@ mod tests {
         let ep = Endpoint { kind: ProviderKind::Ollama, base_url: "http://127.0.0.1:9".into(), api_key: None };
         let s = create(&e.st.data, e.project.id, 1, "Ollama", "m", None).unwrap();
         let (_evs, emit) = collect();
-        run_turn(&e.st.data, &http_client(), &ep, &ModelParams::default(), MAX_ROUNDS, &e.project, s.id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit).await.unwrap();
+        run_turn(&e.st, &http_client(), &ep, &ModelParams::default(), &e.project, s.id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit).await.unwrap();
         let msgs = messages(&e.st.data, s.id).unwrap();
         assert_eq!(msgs[1].status, "error");
         assert!(msgs[1].error.as_deref().unwrap().contains("Could not connect"));
@@ -2341,7 +2433,7 @@ mod tests {
         let cancel = CancellationToken::new();
         cancel.cancel();
         let (_evs, emit) = collect();
-        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &ModelParams::default(), MAX_ROUNDS, &e.project, s.id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &cancel, &emit).await.unwrap();
+        run_turn(&e.st, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, s.id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &cancel, &emit).await.unwrap();
         let msgs = messages(&e.st.data, s.id).unwrap();
         assert_eq!(msgs[1].status, "cancelled");
         assert_eq!(get(&e.st.data, s.id).unwrap().status, "cancelled");
@@ -2369,7 +2461,7 @@ mod tests {
             SessionEvent::Status { .. } => waiting.lock().unwrap().push(get(&e.st.data, id).unwrap().awaiting),
             _ => {}
         };
-        run_turn(&e.st.data, &http_client(), &ollama_ep(server), &ModelParams::default(), MAX_ROUNDS, &e.project, id, "x", vec![], &confirmations, &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit)
+        run_turn(&e.st, &http_client(), &ollama_ep(server), &ModelParams::default(), &e.project, id, "x", vec![], &confirmations, &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit)
             .await
             .unwrap();
         assert_eq!(answers.lock().unwrap().next(), None, "a question was not asked");
@@ -2498,7 +2590,7 @@ mod tests {
                     }
                 }
             };
-            run_turn(db, &http_client(), &ollama_ep(&server), &ModelParams::default(), MAX_ROUNDS, &e.project, id, "x", vec![], &conf, &servers, &Slots::default(), &CancellationToken::new(), &emit)
+            run_turn(&e.st, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, id, "x", vec![], &conf, &servers, &Slots::default(), &CancellationToken::new(), &emit)
                 .await
                 .unwrap();
             assert_eq!(answers.lock().unwrap().next(), None, "a question was not asked");
@@ -2520,7 +2612,7 @@ mod tests {
         assert_eq!(names, ["read_file", "fake__echo", "fake__fail", "fake__touch"]);
         assert!(sent[0]["messages"][0]["content"].as_str().unwrap().contains("give them full paths"));
         assert!(sent[1]["messages"].to_string().contains(r#"{\"secret\":1}"#), "{}", sent[1]["messages"]);
-        let infos = tools(db, &servers, id).unwrap();
+        let infos = tools(&e.st, &servers, id).unwrap();
         assert_eq!(infos.iter().filter_map(|t| t.description.as_deref()).collect::<Vec<_>>(), ["Tool echo", "Tool fail", "Tool touch"]);
         assert!(done.iter().all(|c| c.files.is_empty() && !c.undoable) && done[0].copied == Some(true) && done[3].copied.is_none());
 
@@ -2568,7 +2660,7 @@ mod tests {
         tool_calls::undo(db, first[0].id, &removed).unwrap();
         assert_eq!(read("a.txt").unwrap(), "mine");
         let (_, sent, _) = ask(id, &[], &[]).await;
-        assert!(sent[0]["messages"].to_string().contains("you had made to: a.txt, gone.txt, new.txt. "), "{}", sent[0]["messages"]);
+        assert!(sent[0]["messages"].to_string().contains("by an agent you asked, to: a.txt, gone.txt, new.txt. "), "{}", sent[0]["messages"]);
 
         // Another model server gets neither what the tool was given nor what it gave, and a
         // new agreement is needed.
@@ -2687,7 +2779,7 @@ mod tests {
                 }
             }
         };
-        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &ModelParams::default(), MAX_ROUNDS, &e.project, id, "x", vec![], &confirmations, &Servers::default(), &Slots::default(), &cancel, &emit)
+        run_turn(&e.st, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, id, "x", vec![], &confirmations, &Servers::default(), &Slots::default(), &cancel, &emit)
             .await
             .unwrap();
         let s = get(&e.st.data, id).unwrap();
@@ -2720,8 +2812,8 @@ mod tests {
             let (conf, cancel, client, ep) = (Confirmations::default(), CancellationToken::new(), http_client(), ollama_ep(&server));
             let servers = Servers::default();
             let (x, y) = tokio::join!(
-                run_turn(&e.st.data, &client, &ep, &params, MAX_ROUNDS, &e.project, a, "x", vec![], &conf, &servers, slots, &cancel, &emit),
-                run_turn(&e.st.data, &client, &ep, &params, MAX_ROUNDS, &e.project, b, "x", vec![], &conf, &servers, slots, &cancel, &emit),
+                run_turn(&e.st, &client, &ep, &params, &e.project, a, "x", vec![], &conf, &servers, slots, &cancel, &emit),
+                run_turn(&e.st, &client, &ep, &params, &e.project, b, "x", vec![], &conf, &servers, slots, &cancel, &emit),
             );
             x.unwrap();
             y.unwrap();
@@ -2763,13 +2855,13 @@ mod tests {
         };
         let other = async {
             let call = question.await.unwrap();
-            run_turn(&e.st.data, &client, &ep, &params, MAX_ROUNDS, &e.project, b, "x", vec![], &conf, &Servers::default(), &slots, &cancel, &|_| {}).await.unwrap();
+            run_turn(&e.st, &client, &ep, &params, &e.project, b, "x", vec![], &conf, &Servers::default(), &slots, &cancel, &|_| {}).await.unwrap();
             assert_eq!(get(&e.st.data, b).unwrap().status, "idle");
             assert!(get(&e.st.data, a).unwrap().awaiting);
             conf.answer(call, Answer::Once, None).unwrap();
         };
         let servers = Servers::default();
-        let first = run_turn(&e.st.data, &client, &ep, &params, MAX_ROUNDS, &e.project, a, "x", vec![], &conf, &servers, &slots, &cancel, &emit);
+        let first = run_turn(&e.st, &client, &ep, &params, &e.project, a, "x", vec![], &conf, &servers, &slots, &cancel, &emit);
         let (first, ()) = tokio::time::timeout(Duration::from_secs(20), async { tokio::join!(first, other) }).await.expect("blocked");
         first.unwrap();
         assert_eq!(get(&e.st.data, a).unwrap().status, "idle");
@@ -2790,7 +2882,7 @@ mod tests {
             }
         };
         let params = ModelParams { tools: Some(false), ..Default::default() };
-        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &params, MAX_ROUNDS, &e.project, id, "x", vec![], &Confirmations::default(), &Servers::default(), &slots, &cancel, &emit)
+        run_turn(&e.st, &http_client(), &ollama_ep(&server), &params, &e.project, id, "x", vec![], &Confirmations::default(), &Servers::default(), &slots, &cancel, &emit)
             .await
             .unwrap();
         drop(held);
@@ -2813,7 +2905,7 @@ mod tests {
             }
         };
         let params = ModelParams { tools: Some(false), ..Default::default() };
-        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &params, MAX_ROUNDS, &e.project, id, "x", vec![], &Confirmations::default(), &Servers::default(), &slots, &CancellationToken::new(), &emit)
+        run_turn(&e.st, &http_client(), &ollama_ep(&server), &params, &e.project, id, "x", vec![], &Confirmations::default(), &Servers::default(), &slots, &CancellationToken::new(), &emit)
             .await
             .unwrap();
         assert_eq!(get(&e.st.data, id).unwrap().status, "error");
@@ -2853,7 +2945,7 @@ mod tests {
                 message.tool_calls.iter().filter(|c| c.status == "awaiting").for_each(|c| decide(&confirmations, c));
             }
         };
-        run_turn(&e.st.data, &http_client(), &ollama_ep(server), &ModelParams::default(), MAX_ROUNDS, &e.project, id, "x", vec![], &confirmations, &Servers::default(), &Slots::default(), cancel, &emit)
+        run_turn(&e.st, &http_client(), &ollama_ep(server), &ModelParams::default(), &e.project, id, "x", vec![], &confirmations, &Servers::default(), &Slots::default(), cancel, &emit)
             .await
             .unwrap();
         let calls = messages(&e.st.data, id).unwrap().into_iter().skip(before).flat_map(|m| m.tool_calls).collect();
@@ -2984,7 +3076,7 @@ mod tests {
             }
         };
         let send = async |text: &str, params: &ModelParams| {
-            run_turn(&e.st.data, &http_client(), &ollama_ep(&server), params, MAX_ROUNDS, &e.project, id, text, vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit).await.unwrap();
+            run_turn(&e.st, &http_client(), &ollama_ep(&server), params, &e.project, id, text, vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit).await.unwrap();
         };
         // A larger context was just chosen: nothing to remove.
         send("a", &ModelParams { num_ctx: Some(40_000), ..Default::default() }).await;
@@ -3044,7 +3136,7 @@ mod tests {
             async move {
                 let ep = Endpoint { kind: ProviderKind::Openai, base_url, api_key: None };
                 let params = ModelParams::default();
-                run_turn(&e.st.data, client, &ep, &params, MAX_ROUNDS, &e.project, id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
+                run_turn(&e.st, client, &ep, &params, &e.project, id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
                     .await
                     .unwrap();
                 messages(&e.st.data, id).unwrap().pop().unwrap()
@@ -3101,7 +3193,7 @@ mod tests {
         let id = create(&e.st.data, e.project.id, 1, "Anthropic", "claude-x", None).unwrap().id;
         let ep = Endpoint { kind: ProviderKind::Anthropic, base_url: server.uri(), api_key: Some("k".into()) };
         for _ in 0..2 {
-            run_turn(&e.st.data, &http_client(), &ep, &ModelParams::default(), MAX_ROUNDS, &e.project, id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
+            run_turn(&e.st, &http_client(), &ep, &ModelParams::default(), &e.project, id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
                 .await
                 .unwrap();
         }
@@ -3171,7 +3263,7 @@ mod tests {
             let params = ModelParams { tools, ..Default::default() };
             let e = &e;
             async move {
-                run_turn(&e.st.data, &http_client(), &ep, &params, MAX_ROUNDS, &e.project, id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
+                run_turn(&e.st, &http_client(), &ep, &params, &e.project, id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
                     .await
                     .unwrap();
             }
@@ -3265,7 +3357,7 @@ mod tests {
         let server = MockServer::start().await;
         let (_, sent) = writing_turn(&e, &server, id, &[], &CancellationToken::new(), &decide).await;
         let sent = sent["messages"].as_array().unwrap();
-        assert!(sent.last().unwrap()["content"].as_str().unwrap().contains("the user undid changes you had made to: a.txt. "));
+        assert!(sent.last().unwrap()["content"].as_str().unwrap().contains("the user undid changes made by you, or by an agent you asked, to: a.txt. "));
         assert_eq!(sent.iter().filter(|m| m.to_string().contains("undid")).count(), 1);
         // At the same place in the next requests.
         let server = MockServer::start().await;
@@ -3344,7 +3436,7 @@ mod tests {
             }
         };
         let ep = Endpoint { kind: ProviderKind::Ollama, base_url: server.uri(), api_key: None };
-        run_turn(&e.st.data, &http_client(), &ep, &ModelParams::default(), MAX_ROUNDS, &e.project, id, "x", vec![], &conf, &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit)
+        run_turn(&e.st, &http_client(), &ep, &ModelParams::default(), &e.project, id, "x", vec![], &conf, &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit)
             .await
             .unwrap();
         assert_eq!(*asked.lock().unwrap(), [false, true]);
@@ -3373,7 +3465,7 @@ mod tests {
                 }
             }
         };
-        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &ModelParams::default(), MAX_ROUNDS, &e.project, id, "x", vec![], &conf, &Servers::default(), &Slots::default(), &cancel, &emit)
+        run_turn(&e.st, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, id, "x", vec![], &conf, &Servers::default(), &Slots::default(), &cancel, &emit)
             .await
             .unwrap();
         let m = messages(&e.st.data, id).unwrap();
@@ -3456,7 +3548,7 @@ mod tests {
             _ => {}
         };
         let start = Instant::now();
-        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &ModelParams::default(), MAX_ROUNDS, &e.project, id, "x", vec![], &conf, &Servers::default(), &Slots::default(), &cancel, &emit)
+        run_turn(&e.st, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, id, "x", vec![], &conf, &Servers::default(), &Slots::default(), &cancel, &emit)
             .await
             .unwrap();
         assert!(start.elapsed() < Duration::from_secs(20));
@@ -3614,7 +3706,7 @@ mod tests {
         let s = create(db, e.project.id, 1, "Ollama", "m", Some(&docs)).unwrap();
         crate::agents::delete(&e.st.config, docs.id).unwrap();
         assert_eq!(get(db, s.id).unwrap().agent, Some(SessionAgent::from(&docs)));
-        let names = |id| tools(db, &Servers::default(), id).unwrap().into_iter().map(|t| t.name).collect::<Vec<_>>();
+        let names = |id| tools(&e.st, &Servers::default(), id).unwrap().into_iter().map(|t| t.name).collect::<Vec<_>>();
         assert_eq!(names(s.id), ["read_file", "write_file"]);
 
         // A tool the agent does not have is refused even if the model calls it, also to read.
@@ -3769,5 +3861,331 @@ mod tests {
         assert!(lost.to_string().contains("no longer there"));
         delete(db, other.id, false).unwrap();
         projects::remove(db, e.project.id).unwrap();
+    }
+
+    fn answer(text: &str, calls: &[(&str, serde_json::Value)]) -> String {
+        let calls: Vec<_> = calls.iter().map(|(n, a)| json!({"function": {"name": n, "arguments": a}})).collect();
+        format!("{}\n", json!({"message": {"role": "assistant", "content": text, "tool_calls": calls}, "done": true, "done_reason": "stop"}))
+    }
+
+    fn ask(agent: &str, task: &str) -> (&'static str, serde_json::Value) {
+        ("ask_agent", json!({"agent": agent, "task": task}))
+    }
+
+    /// Server of several conversations: `say` gets the first message of the user and the number
+    /// of answers already given in the conversation.
+    async fn agents_server(delay: u64, say: impl Fn(&str, usize) -> String + Send + Sync + 'static) -> (MockServer, Seen) {
+        let server = MockServer::start().await;
+        Mock::given(method("POST")).and(path("/api/show"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "capabilities": ["tools"] })))
+            .mount(&server).await;
+        let seen = Seen::default();
+        let seen2 = seen.clone();
+        Mock::given(method("POST")).and(path("/api/chat"))
+            .respond_with(move |r: &Request| {
+                let body: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+                let all = body["messages"].as_array().unwrap();
+                let role = |m: &&serde_json::Value, role: &str| m["role"] == role;
+                let first = all.iter().find(|m| role(m, "user")).unwrap()["content"].as_str().unwrap().to_owned();
+                let text = say(&first, all.iter().filter(|m| role(m, "assistant")).count());
+                seen2.lock().unwrap().push(body);
+                ResponseTemplate::new(200).set_delay(Duration::from_millis(delay)).set_body_raw(text, "application/x-ndjson")
+            })
+            .mount(&server).await;
+        (server, seen)
+    }
+
+    fn agent(e: &Env, name: &str, level: PermissionLevel, tools: &[&str], model: Option<(i64, &str)>) -> Agent {
+        let mut spec = crate::agents::list(&e.st.config).unwrap().remove(1).spec;
+        spec.name = name.into();
+        spec.permission_level = level;
+        spec.tools = tools.iter().map(|t| (*t).to_owned()).collect();
+        (spec.provider_id, spec.model) = (model.map(|m| m.0), model.map(|m| m.1.to_owned()));
+        crate::agents::save(&e.st.config, None, &spec).unwrap()
+    }
+
+    /// One turn "go" of the session; `decide` is called for each question, `note` for each event.
+    async fn asking_turn(
+        e: &Env,
+        server: &MockServer,
+        id: i64,
+        cancel: &CancellationToken,
+        decide: &(dyn Fn(&Confirmations, &ToolCallRecord) + Send + Sync),
+        note: &(dyn Fn(&SessionEvent) + Send + Sync),
+    ) -> Vec<ToolCallRecord> {
+        let confirmations = Confirmations::default();
+        let slots = Slots::default();
+        slots.set_limit(1, 4);
+        let emit = |ev: SessionEvent| {
+            note(&ev);
+            if let SessionEvent::Message { message, .. } = ev {
+                message.tool_calls.iter().filter(|c| c.status == "awaiting").for_each(|c| decide(&confirmations, c));
+            }
+        };
+        run_turn(&e.st, &http_client(), &ollama_ep(server), &ModelParams::default(), &e.project, id, "go", vec![], &confirmations, &Servers::default(), &slots, cancel, &emit)
+            .await
+            .unwrap();
+        calls_of(e, id)
+    }
+
+    fn calls_of(e: &Env, id: i64) -> Vec<ToolCallRecord> {
+        messages(&e.st.data, id).unwrap().into_iter().flat_map(|m| m.tool_calls).collect()
+    }
+
+    fn no_question(_: &Confirmations, c: &ToolCallRecord) {
+        panic!("{c:?}");
+    }
+
+    #[tokio::test]
+    async fn an_agent_asks_another_one() {
+        let e = env();
+        let db = &e.st.data;
+        std::fs::write(Path::new(&e.project.path).join("a.txt"), "CONTENT_MARK").unwrap();
+        agent(&e, "Reader", PermissionLevel::ReadOnly, &["read_file", "ask_agent"], None);
+        let (server, seen) = agents_server(0, |first, n| match (first, n) {
+            ("go", 0) => answer("", &[ask("reader", "TASK_MARK"), ask("Nobody", "x"), ask("Reader", " ")]),
+            ("go", _) => answer("Over.", &[]),
+            (_, 0) => answer("HIDDEN_MARK", &[("read_file", json!({"path": "a.txt"})), ask("Coder", "more")]),
+            _ => answer("ANSWER_MARK", &[]),
+        })
+        .await;
+        let id = plain(&e).id;
+        let calls = asking_turn(&e, &server, id, &CancellationToken::new(), &no_question, &|_| ()).await;
+        assert_eq!(calls.iter().map(|c| c.status.as_str()).collect::<Vec<_>>(), ["done", "error", "error"], "{calls:?}");
+        assert_eq!(calls[0].result.as_deref(), Some("ANSWER_MARK"));
+        assert!(calls[1].result.as_deref().unwrap().contains("Unknown agent “Nobody”"));
+
+        // It has its own conversation, and cannot ask anyone, even with the tool.
+        let child = calls[0].asked_session.unwrap();
+        let of_child = calls_of(&e, child);
+        assert_eq!((of_child[0].status.as_str(), of_child[1].status.as_str()), ("done", "error"), "{of_child:?}");
+        let s = get(db, child).unwrap();
+        assert_eq!((s.parent_id, s.status.as_str(), s.permission_level), (Some(id), "idle", PermissionLevel::ReadOnly));
+        let seen = seen.lock().unwrap().iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(seen.len(), 4);
+        assert!(seen[0].contains("- Reader (coder, only reads the project)"), "{}", seen[0]);
+        assert!(seen[1].contains("TASK_MARK") && !seen[1].contains("\"go\"") && !seen[1].contains("- Reader ("), "{}", seen[1]);
+        assert!(seen[3].contains("ANSWER_MARK") && !seen[3].contains("HIDDEN_MARK") && !seen[3].contains("CONTENT_MARK"));
+
+        // Only seen through the session that asked, and deleted with it.
+        assert_eq!(list(db, e.project.id).unwrap().iter().map(|s| s.id).collect::<Vec<_>>(), [id]);
+        assert!(delete(db, child, false).is_err());
+        assert!(set_permission_level(db, child, PermissionLevel::Confirm).is_err());
+        delete(db, id, false).unwrap();
+        assert!(get(db, child).is_err());
+    }
+
+    /// Two that only read work at the same time; those that change files follow each other.
+    #[tokio::test]
+    async fn agents_that_only_read_work_together() {
+        let e = env();
+        for name in ["R1", "R2"] {
+            agent(&e, name, PermissionLevel::ReadOnly, &["read_file"], None);
+            agent(&e, &name.replace('R', "W"), PermissionLevel::Confirm, &["write_file"], None);
+        }
+        for (names, together) in [(["R1", "R2"], true), (["W1", "W2"], false)] {
+            let (server, _) = agents_server(300, move |first, n| match (first, n) {
+                ("go", 0) => answer("", &names.map(|a| ask(a, "t"))),
+                _ => answer("ok", &[]),
+            })
+            .await;
+            let id = plain(&e).id;
+            let order = Mutex::new(vec![]);
+            let note = |ev: &SessionEvent| {
+                if let SessionEvent::Status { session_id, status } = ev
+                    && *session_id != id
+                {
+                    order.lock().unwrap().push(status.clone());
+                }
+            };
+            let calls = asking_turn(&e, &server, id, &CancellationToken::new(), &no_question, &note).await;
+            assert!(calls.iter().all(|c| c.status == "done"), "{calls:?}");
+            let expected = if together { ["running", "running", "idle", "idle"] } else { ["running", "idle", "running", "idle"] };
+            assert_eq!(*order.lock().unwrap(), expected);
+        }
+    }
+
+    /// Never more rights than the session that asks, whose level it follows.
+    #[tokio::test]
+    async fn an_asked_agent_follows_the_level_of_the_session() {
+        let e = env();
+        let db = &e.st.data;
+        let root = Path::new(&e.project.path);
+        agent(&e, "Writer", PermissionLevel::Confirm, &["write_file"], None);
+        let write = |p: &str| ("write_file", json!({"path": p, "content": "x"}));
+        let (server, seen) = agents_server(0, move |first, n| match (first, n) {
+            ("go", 0) => answer("", &[ask("Writer", "t")]),
+            ("go", _) => answer("Over.", &[]),
+            (_, 0) => answer("", &[write("1.txt"), write("2.txt")]),
+            _ => answer("Written.", &[]),
+        })
+        .await;
+        let id = plain(&e).id;
+        let asked = Mutex::new(vec![]);
+        // The first question is seen on the session that asked, where every change is accepted.
+        let accept_all = |conf: &Confirmations, c: &ToolCallRecord| {
+            asked.lock().unwrap().push(c.target.clone().unwrap());
+            assert!(get(db, id).unwrap().awaiting);
+            set_permission_level(db, id, PermissionLevel::Edits).unwrap();
+            conf.answer(c.id, Answer::Once, None).unwrap();
+        };
+        let calls = asking_turn(&e, &server, id, &CancellationToken::new(), &accept_all, &|_| ()).await;
+        assert_eq!(*asked.lock().unwrap(), ["1.txt"]);
+        assert!(root.join("2.txt").exists());
+        assert_eq!(calls[0].result.as_deref(), Some("Written.\n\n[Files it changed: 1.txt, 2.txt]"));
+        // Undone from its conversation.
+        let of_child = calls_of(&e, calls[0].asked_session.unwrap());
+        tool_calls::undo(db, of_child[1].id, Path::new("")).unwrap();
+        assert!(!root.join("2.txt").exists());
+        let first = messages(db, id).unwrap()[0].id;
+        assert_eq!(restart_preview(db, id, first).unwrap().changes, 1);
+        // The agent that asked is told: the other one will not go on.
+        asking_turn(&e, &server, id, &CancellationToken::new(), &no_question, &|_| ()).await;
+        assert!(seen.lock().unwrap().last().unwrap().to_string().contains("by an agent you asked, to: 2.txt. "));
+
+        seen.lock().unwrap().clear();
+        let id = plain(&e).id;
+        set_permission_level(db, id, PermissionLevel::ReadOnly).unwrap();
+        let calls = asking_turn(&e, &server, id, &CancellationToken::new(), &no_question, &|_| ()).await;
+        let of_child = calls_of(&e, calls[0].asked_session.unwrap());
+        assert!(of_child.iter().all(|c| c.status == "denied"), "{of_child:?}");
+        assert!(!seen.lock().unwrap()[1].to_string().contains("\"write_file\",\"parameters\""));
+    }
+
+    /// The user is asked before anything goes to the server of another provider.
+    #[tokio::test]
+    async fn an_agent_of_another_provider_is_asked_about() {
+        let e = env();
+        let db = &e.st.data;
+        let (other, other_seen) = agents_server(0, |_, n| match n {
+            0 => answer("", &[("run_command", json!({"program": "where", "args": ["cmd"]}))]),
+            _ => answer("FAR_MARK", &[]),
+        })
+        .await;
+        let input = |name: &str, url: String| crate::providers::ProviderInput { id: None, kind: ProviderKind::Ollama, name: name.into(), base_url: url, enabled: true, max_parallel: None };
+        let (server, _) = agents_server(0, |_, n| if n == 0 { answer("", &[ask("Far", "t")]) } else { answer("Over.", &[]) }).await;
+        crate::providers::upsert(&e.st.config, &input("Here", server.uri())).unwrap();
+        let far = crate::providers::upsert(&e.st.config, &input("There", other.uri())).unwrap().id;
+        agent(&e, "Far", PermissionLevel::Confirm, &["run_command"], Some((far, "far-model")));
+
+        let id = plain(&e).id;
+        let refuse = |conf: &Confirmations, c: &ToolCallRecord| conf.answer(c.id, Answer::Deny, None).unwrap();
+        let calls = asking_turn(&e, &server, id, &CancellationToken::new(), &refuse, &|_| ()).await;
+        assert_eq!((calls[0].status.as_str(), calls[0].asked_session), ("denied", None));
+        assert!(other_seen.lock().unwrap().is_empty());
+
+        let id = plain(&e).id;
+        let accept = |conf: &Confirmations, c: &ToolCallRecord| conf.answer(c.id, Answer::Once, None).unwrap();
+        let calls = asking_turn(&e, &server, id, &CancellationToken::new(), &accept, &|_| ()).await;
+        assert_eq!(calls[0].result.as_deref(), Some("FAR_MARK"), "{calls:?}");
+        let target: serde_json::Value = serde_json::from_str(calls[0].target.as_deref().unwrap()).unwrap();
+        assert_eq!((&target["agent"], &target["model"]), (&json!("Far"), &json!("far-model")));
+        assert_eq!(get(db, calls[0].asked_session.unwrap()).unwrap().provider_name, "There");
+        assert_eq!(other_seen.lock().unwrap()[0]["model"], "far-model");
+        // It ran a command: what it says stays with the server that got it.
+        assert!(calls[0].full_result(&server.uri()).contains("FAR_MARK"));
+        assert!(!calls[0].full_result("http://elsewhere").contains("FAR_MARK"));
+    }
+
+    /// A secret file allowed for one server does not reach the other through a task or an answer.
+    #[tokio::test]
+    async fn a_secret_file_does_not_follow_the_asked_agent() {
+        let e = env();
+        std::fs::write(Path::new(&e.project.path).join(".env"), "KEY=SECRET_MARK").unwrap();
+        let read = || ("read_file", json!({"path": ".env"}));
+        let (other, _) = agents_server(0, move |first, n| match (first.starts_with("secret"), n) {
+            (true, 0) => answer("", &[read()]),
+            (true, _) => answer("SECRET_MARK", &[]),
+            _ => answer("HALF", &[]).replace("stop", "length"),
+        })
+        .await;
+        let (server, seen) = agents_server(0, move |_, n| match n {
+            0 => answer("", &[ask("Far", "secret"), ask("Far", "plain")]),
+            1 => answer("", &[read()]),
+            2 => answer("", &[ask("Far", "again")]),
+            _ => answer("Over.", &[]),
+        })
+        .await;
+        let input = |name: &str, url: String| crate::providers::ProviderInput { id: None, kind: ProviderKind::Ollama, name: name.into(), base_url: url, enabled: true, max_parallel: None };
+        crate::providers::upsert(&e.st.config, &input("Here", server.uri())).unwrap();
+        let far = crate::providers::upsert(&e.st.config, &input("There", other.uri())).unwrap().id;
+        agent(&e, "Far", PermissionLevel::ReadOnly, &["read_file"], Some((far, "far-model")));
+
+        let asked = Mutex::new(vec![]);
+        let accept = |conf: &Confirmations, c: &ToolCallRecord| {
+            let each_time = c.reason.as_deref().unwrap().contains("Kryn asks each time");
+            asked.lock().unwrap().push((c.tool.clone(), each_time));
+            if c.tool == ASK_AGENT.name && !each_time {
+                return conf.answer(c.id, Answer::Session, None).unwrap();
+            }
+            assert_eq!(conf.answer(c.id, Answer::Session, None).is_err(), each_time);
+            if each_time {
+                conf.answer(c.id, Answer::Once, None).unwrap();
+            }
+        };
+        let id = plain(&e).id;
+        let calls = asking_turn(&e, &server, id, &CancellationToken::new(), &accept, &|_| ()).await;
+        let of = |t: &str, each_time| (t.to_owned(), each_time);
+        assert_eq!(*asked.lock().unwrap(), [of("ask_agent", false), of("read_file", false), of("read_file", false), of("ask_agent", true)]);
+        assert!(calls[0].result.as_deref().unwrap().starts_with("[The answer is not given"), "{calls:?}");
+        assert_eq!(calls[1].result.as_deref(), Some("HALF\n\n[The limit of tokens stopped this answer: it is not complete.]"));
+        assert!(!seen.lock().unwrap()[1].to_string().contains("SECRET_MARK"));
+    }
+
+    /// The address and the key the turn started with may be out of date.
+    #[tokio::test]
+    async fn no_agent_is_asked_once_the_provider_has_changed() {
+        let e = env();
+        let (server, seen) = agents_server(0, |_, _| answer("", &[ask("Far", "t"), ask("Near", "t")])).await;
+        let input = |name: &str, url: &str| crate::providers::ProviderInput { id: None, kind: ProviderKind::Ollama, name: name.into(), base_url: url.into(), enabled: true, max_parallel: None };
+        crate::providers::upsert(&e.st.config, &input("Here", &server.uri())).unwrap();
+        let far = crate::providers::upsert(&e.st.config, &input("There", "http://127.0.0.1:1")).unwrap().id;
+        agent(&e, "Far", PermissionLevel::ReadOnly, &["read_file"], Some((far, "m")));
+        agent(&e, "Near", PermissionLevel::ReadOnly, &["read_file"], None);
+        let id = plain(&e).id;
+        let (confirmations, slots) = (Confirmations::default(), Slots::default());
+        let emit = |ev: SessionEvent| {
+            if let SessionEvent::Message { message, .. } = ev
+                && let Some(c) = message.tool_calls.iter().find(|c| c.status == "awaiting")
+            {
+                slots.provider_changed(1);
+                confirmations.answer(c.id, Answer::Deny, None).unwrap();
+            }
+        };
+        let _ = run_turn(&e.st, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, id, "go", vec![], &confirmations, &Servers::default(), &slots, &CancellationToken::new(), &emit).await;
+        let calls = calls_of(&e, id);
+        assert!(calls[1].result.as_deref().unwrap().contains("was changed meanwhile"), "{calls:?}");
+        assert_eq!((calls[1].asked_session, seen.lock().unwrap().len()), (None, 1));
+    }
+
+    #[tokio::test]
+    async fn stopping_stops_the_asked_agent() {
+        let e = env();
+        agent(&e, "Writer", PermissionLevel::Confirm, &["write_file"], None);
+        let (server, seen) = agents_server(0, |first, _| match first {
+            "go" => answer("", &[ask("Writer", "t"), ask("Writer", "again")]),
+            _ => answer("", &[("write_file", json!({"path": "1.txt", "content": "x"}))]),
+        })
+        .await;
+        let id = plain(&e).id;
+        let cancel = CancellationToken::new();
+        let calls = asking_turn(&e, &server, id, &cancel, &|_, _| cancel.cancel(), &|_| ()).await;
+        let child = calls[0].asked_session.unwrap();
+        let status = |id| get(&e.st.data, id).unwrap().status;
+        assert_eq!((status(id), status(child)), ("cancelled".into(), "cancelled".into()));
+        assert_eq!(calls.iter().map(|c| c.status.as_str()).collect::<Vec<_>>(), ["cancelled", "cancelled"]);
+        assert_eq!(calls[1].asked_session, None);
+        assert_eq!(seen.lock().unwrap().len(), 2);
+        assert!(!get(&e.st.data, id).unwrap().awaiting);
+    }
+
+    #[test]
+    fn the_assistant_may_work_alone() {
+        let e = env();
+        let has = |id| tools(&e.st, &Servers::default(), id).unwrap().iter().any(|t| t.name == ASK_AGENT.name);
+        let id = plain(&e).id;
+        assert!(has(id));
+        settings::set(&e.st.config, "agents.assistantAsks", &json!(false)).unwrap();
+        assert!(!has(id));
     }
 }

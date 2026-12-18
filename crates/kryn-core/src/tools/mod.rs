@@ -27,6 +27,7 @@ use tokio_util::sync::CancellationToken;
 use crate::error::{CoreError, Result};
 use crate::mcp::client::{Call, Offered};
 use crate::permissions::{PermissionLevel, Risk, Target};
+use crate::delegation::{Ask, ASK_AGENT};
 use crate::plans::PROPOSE_PLAN;
 use crate::sensitive::{is_env_file, is_sensitive};
 
@@ -41,7 +42,7 @@ pub struct ToolSpec {
     pub parameters: fn() -> Value,
 }
 
-pub const SPECS: &[ToolSpec] = &[fs::LIST_DIR, fs::READ_FILE, search::SEARCH_CODE, write::EDIT_FILE, write::WRITE_FILE, command::RUN_COMMAND, git::GIT_DIFF, git::GIT_COMMIT];
+pub const SPECS: &[ToolSpec] = &[fs::LIST_DIR, fs::READ_FILE, search::SEARCH_CODE, write::EDIT_FILE, write::WRITE_FILE, command::RUN_COMMAND, git::GIT_DIFF, git::GIT_COMMIT, ASK_AGENT];
 
 /// Tools worth declaring for a project: each one takes room in every request.
 /// `allowed`: the tools of the agent, `None` for all of them.
@@ -114,6 +115,8 @@ pub enum Action {
     GitCommit(git::Commit),
     /// Tool of an MCP server. Not from `prepare`: see `tool_calls::run`.
     External(Call),
+    /// Another agent. Not from `prepare` either, and run by `delegation::run`.
+    Agent(Ask),
 }
 
 impl Action {
@@ -133,6 +136,8 @@ impl Action {
             Self::GitDiff(d) => Target::Path(&d.rel),
             Self::GitCommit(_) => Target::Other,
             Self::External(_) => Target::External,
+            Self::Agent(a) if a.elsewhere() => Target::Elsewhere,
+            Self::Agent(_) => Target::Other,
         }
     }
 
@@ -149,6 +154,7 @@ impl Action {
             Self::Command(c) => Some(c.target()),
             Self::GitCommit(c) => Some(c.target()),
             Self::External(c) => Some(c.target()),
+            Self::Agent(a) => Some(a.target()),
             _ => None,
         }
     }
@@ -185,6 +191,7 @@ impl Action {
             Self::GitDiff(d) => d.execute(),
             Self::GitCommit(c) => c.execute(),
             Self::External(c) => c.execute(stop).map(|r| r.text),
+            Self::Agent(_) => Err(CoreError::Internal("an agent is not run here".into())),
         }
     }
 }
@@ -222,7 +229,7 @@ pub fn prepare(name: &str, args: &Value, root: &Path, env: &crate::project_file:
     Ok(Prepared { risk, action })
 }
 
-fn parse<T: DeserializeOwned>(args: &Value) -> Result<T> {
+pub(crate) fn parse<T: DeserializeOwned>(args: &Value) -> Result<T> {
     if !args.is_object() {
         return Err(CoreError::InvalidInput("Invalid arguments: a JSON object is expected.".into()));
     }
@@ -253,7 +260,8 @@ mod tests {
     fn schemas_match_implementations() {
         let (_tmp, repo) = crate::git::tests::repo();
         crate::git::tests::write(&repo, "Cargo.toml", "x");
-        for s in SPECS {
+        // `ask_agent` is prepared by `delegation`.
+        for s in SPECS.iter().filter(|s| s.name != ASK_AGENT.name) {
             let schema = (s.parameters)();
             assert_eq!(schema["additionalProperties"], false, "{}", s.name);
             let props = schema["properties"].as_object().unwrap();

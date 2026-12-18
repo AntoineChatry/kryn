@@ -4,21 +4,18 @@ import { StatusPill } from "@/components/ui/status-pill";
 import { useRequest } from "@/features/git/files";
 import { formatTime, t } from "@/i18n";
 import { formatBytes } from "@/lib/format";
-import { ipc, type Message, type Session, type ToolCall } from "@/lib/ipc";
+import { ipc, type Session, type ToolCall } from "@/lib/ipc";
 import { commandLine, isChange, parseCommand, parseExternal, sessionFiles, visibleLines, visibleText } from "@/lib/tool-calls";
-import { useSessions } from "@/stores/sessions";
 import { DiffView } from "./DiffView";
 import { Empty, Section } from "./inspector-parts";
 import { TOOL_TONE } from "./ToolCallView";
 import { UndoChange } from "./UndoChange";
+import { useAllMessages } from "./useAllMessages";
 import { useSupportsTools } from "./useChatModels";
-
-const NONE: Message[] = [];
-const useMessages = (session: Session) => useSessions((s) => s.messages[session.id]) ?? NONE;
 
 /** Files given by the user, read or changed by the agent. */
 export function FilesTab({ session }: { session: Session }) {
-  const messages = useMessages(session);
+  const messages = useAllMessages(session.id);
   const attachments = messages.flatMap((m) => m.attachments);
   const { read, changed } = sessionFiles(messages.flatMap((m) => m.toolCalls));
   const list = (paths: string[], none: string) =>
@@ -91,10 +88,11 @@ function ChangeItem({ call, at, session }: { call: ToolCall; at: string; session
 
 /** Changes of files proposed by the agent, the last one first. */
 export function ChangesTab({ session }: { session: Session }) {
-  const changes = useMessages(session)
+  const changes = useAllMessages(session.id)
     .flatMap((m) => m.toolCalls.map((call) => ({ call, at: call.endedAt ?? call.startedAt ?? m.createdAt })))
     .filter(({ call }) => isChange(call) && call.target !== null)
-    .reverse();
+    .reverse()
+    .sort((a, b) => b.at.localeCompare(a.at));
   return (
     <Section title={t("inspector.changesTitle", { n: changes.length })}>
       {changes.length === 0 ? (
@@ -114,7 +112,7 @@ export function ChangesTab({ session }: { session: Session }) {
 /** What the agent may use in the session, and what it did with it. */
 export function ToolsTab({ session }: { session: Session }) {
   const supported = useSupportsTools(session.providerId, session.model);
-  const calls = useMessages(session).flatMap((m) => m.toolCalls);
+  const calls = useAllMessages(session.id).flatMap((m) => m.toolCalls);
   const { data, error } = useRequest(() => ipc.sessionsTools(session.id), [session.id, session.permissionLevel, session.status]);
   const allowed = new Map(
     calls

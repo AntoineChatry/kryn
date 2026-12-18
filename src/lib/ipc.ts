@@ -249,6 +249,8 @@ export interface Session {
   agent: SessionAgent | null;
   /** Its own copy of the project; `null`: it works in the project folder. */
   worktree: Worktree | null;
+  /** Session whose agent asked this one; `null` for those of the list. */
+  parentId: number | null;
 }
 
 export type AgentRole = "planner" | "coder" | "reviewer" | "debugger" | "researcher" | "tester" | "custom";
@@ -536,10 +538,12 @@ export interface ToolCall {
   removedAt: string | null;
   /** Images given by an MCP server with the result. */
   images: number;
+  /** Conversation of the agent asked by this call (`ask_agent`). */
+  askedSession: number | null;
 }
 
 export interface ToolInfo {
-  name: "list_dir" | "read_file" | "search_code" | "edit_file" | "write_file" | "run_command" | "git_diff" | "git_commit" | "propose_plan";
+  name: "list_dir" | "read_file" | "search_code" | "edit_file" | "write_file" | "run_command" | "git_diff" | "git_commit" | "ask_agent" | "propose_plan";
   risk: "read" | "write" | "execute" | "critical";
   description: null;
 }

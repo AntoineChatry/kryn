@@ -21,7 +21,7 @@ import { useUi } from "@/stores/ui";
 export function UndoChange({ call, session }: { call: ToolCall; session: Session }) {
   // Only the sessions that work in the same folder.
   const running = useSessions((s) =>
-    s.sessions.some((x) => x.status === "running" && (session.worktree ? x.id === session.id : !x.worktree)),
+    s.sessions.some((x) => x.status === "running" && (session.worktree ? x.id === (session.parentId ?? session.id) : !x.worktree)),
   );
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);

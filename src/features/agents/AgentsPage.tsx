@@ -18,8 +18,9 @@ import { t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
 import { agentModel } from "@/lib/agent-model";
 import { errorMessage, ipc, type Agent, type AgentSpec } from "@/lib/ipc";
+import { KEYS, settings } from "@/lib/settings";
 import { cn } from "@/lib/utils";
-import { isExternal, visibleLines, visibleText } from "@/lib/tool-calls";
+import { ASK_AGENT, isExternal, visibleLines, visibleText } from "@/lib/tool-calls";
 import { useAgents } from "@/stores/agents";
 import { useMcp } from "@/stores/mcp";
 import { agentColor, agentDescription, AgentTile, roleColor, ROLES } from "./identity";
@@ -153,7 +154,10 @@ function AgentForm({
   const dirty = JSON.stringify(form) !== JSON.stringify(initial);
   const change = (c: Partial<AgentSpec>) => edit(key, { ...form, ...c });
   const external = form.tools.filter(isExternal);
-  const changes = external.length > 0 || tools.some((tool) => tool.risk !== "read" && form.tools.includes(tool.name));
+  // An agent it asks may change files, within its level.
+  const changes =
+    external.length > 0 ||
+    tools.some((tool) => (tool.risk !== "read" || tool.name === ASK_AGENT) && form.tools.includes(tool.name));
   // Same order as saved: those of Kryn, then those of the servers by name.
   const setExternal = (names: string[]) =>
     change({ tools: [...form.tools.filter((n) => !isExternal(n)), ...[...new Set(names)].sort()] });
@@ -392,6 +396,7 @@ function AssistantCard() {
   const servers = useMcp((s) => s.servers);
   const [saved, setSaved] = useState<string[] | null>(null);
   const [tools, setTools] = useState<string[]>([]);
+  const [asks, setAsks] = useState(() => settings.get(KEYS.assistantAsks, true));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -421,6 +426,22 @@ function AssistantCard() {
   return (
     <SectionCard icon={Bot} title={t("agents.assistant")}>
       <div className="flex flex-col gap-3 px-3 py-3 text-sm">
+        <label className="flex items-baseline gap-2">
+          <input
+            type="checkbox"
+            checked={asks}
+            onChange={(e) => {
+              setAsks(e.target.checked);
+              if (e.target.checked) void settings.remove(KEYS.assistantAsks);
+              else settings.set(KEYS.assistantAsks, false);
+            }}
+            className="translate-y-0.5 accent-primary"
+          />
+          <span className="flex flex-col">
+            {t("agents.assistantAsks")}
+            <span className="text-xs text-muted-foreground">{t("agents.assistantAsksHint")}</span>
+          </span>
+        </label>
         <p className="text-muted-foreground">{t("agents.assistantText")}</p>
         {servers.length === 0 ? (
           <p className="text-xs text-muted-foreground">{t("agents.assistantNoServer")}</p>

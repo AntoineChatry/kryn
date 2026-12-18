@@ -251,6 +251,7 @@ One enum, five APIs (`ollama`, `openai`, `responses`, `anthropic`, `google`), di
 
   A limit of rounds (25, or the number chosen in Settings) stops an endless loop with a visible error.
 - **Stored before emitted**: user message, tool calls, decisions and final message are written to the database before being emitted. Token deltas are only emitted, grouped every ~30 ms.
+- **Several agents in a session** (2026-12-18): an agent gives a task to another one with the tool `ask_agent`. The other works in its own conversation and only its answer comes back, so the context of the first stays small. It never has more rights than the session and cannot ask in turn; another model server is asked about first.
 - **Recovery**: after a restart, a `running` session becomes `interrupted`. It is **never** silently started again.
 
 ### 4.7 Tools and permissions

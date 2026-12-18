@@ -43,6 +43,7 @@ Kryn works with models that run on your computer: Ollama, LM Studio, or any Open
 
 ### Agents and tools
 
+- An agent can give a task to another one, such as a review, and gets its answer. You see the whole conversation and answer its questions in the same session.
 - Six ready-made agents: Planner, Coder, Reviewer, Debugger, Researcher and Tester. You can change them or create your own, each with its instructions, its tools, its icon and colour (or your own image) and, if you want, its model.
 - If the model supports tool calls, the agent lists, reads and searches the files of the project. Otherwise the session is a plain chat, and Kryn says so.
 - Reading a file that holds secrets (`.env`, keys...) needs your approval.

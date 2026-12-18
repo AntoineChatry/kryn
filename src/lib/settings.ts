@@ -35,6 +35,8 @@ export const KEYS = {
   defaultModel: "models.default",
   /** Answers with tool calls in one turn at most, read by the Rust side. Absent: 25. */
   maxRounds: "models.maxRounds",
+  /** Whether the assistant can ask the agents, read by the Rust side. Absent: yes. */
+  assistantAsks: "agents.assistantAsks",
 } as const;
 
 // Do not lose a pending write when the window closes.

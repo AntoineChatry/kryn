@@ -1,15 +1,15 @@
 import { useLayoutEffect, useRef } from "react";
 import { t } from "@/i18n";
-import type { Message } from "@/lib/ipc";
 import { commandLine, isCommand, parseCommand } from "@/lib/tool-calls";
 import { useSessions } from "@/stores/sessions";
-
-const NO_MESSAGES: Message[] = [];
+import { useAllMessages } from "./useAllMessages";
 
 /** Commands started in a session, the oldest first. */
 export function useCommands(sessionId: number | null) {
-  const messages = useSessions((s) => (sessionId === null ? undefined : s.messages[sessionId])) ?? NO_MESSAGES;
-  return messages.flatMap((m) => m.toolCalls).filter((c) => isCommand(c) && c.startedAt !== null && c.status !== "denied");
+  return useAllMessages(sessionId)
+    .flatMap((m) => m.toolCalls)
+    .filter((c) => isCommand(c) && c.startedAt !== null && c.status !== "denied")
+    .sort((a, b) => a.startedAt!.localeCompare(b.startedAt!));
 }
 
 /** What the agent ran and what it displayed. Read-only: nothing can be typed here. */

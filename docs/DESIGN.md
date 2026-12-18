@@ -99,7 +99,7 @@ A command run by an agent has **the same rights as the user**. → Permissions a
 
 **I10. Commits.** "Commits" and "no automatic commit" are compatible: the `git_commit` tool has the *Critical* risk and **always** asks for a confirmation, whatever the autonomy level.
 
-**I11. Accepting or refusing changes.** A concrete mechanism is needed. → In *Confirm* mode, a write by an agent is a **proposal**: the confirmation shows the diff, and the write only happens once accepted. In *Autonomous* mode, the write happens in a dedicated worktree, and the final acceptance is the merge of the worktree.
+**I11. Accepting or refusing changes.** A concrete mechanism is needed. → In *Confirm* mode, a write by an agent is a **proposal**: the confirmation shows the diff, and the write only happens once accepted. In *Edits* mode, ordinary files are written at once in the project and each change can be undone. In *Autonomous* mode, the write happens in a dedicated worktree, and the final acceptance is the merge of the worktree.
 
 ---
 
@@ -257,7 +257,7 @@ One enum, five APIs (`ollama`, `openai`, `responses`, `anthropic`, `google`), di
 
 ```rust
 pub enum Risk { Read, Write, Execute, Critical }       // Critical: commit, push, deletion, protected files
-pub enum PermissionLevel { ReadOnly, Confirm, Autonomous }
+pub enum PermissionLevel { ReadOnly, Confirm, Edits, Autonomous }
 pub enum Decision { Allow, Ask { reason: String }, Deny { reason: String } }
 
 pub enum Target<'a> { Path(&'a Path), Secret(&'a Path), Command(&'a [String]), Other }  // already validated
@@ -270,6 +270,7 @@ pub fn decide(level: PermissionLevel, policy: &ProjectPolicy, risk: Risk,
 |---|---|---|---|---|
 | ReadOnly | Allow (Ask for a secret file, at every level) | Deny | Deny | Deny |
 | Confirm | Allow | Ask (with diff) | Ask | Ask |
+| Edits | Allow | Allow (each change is kept and can be undone) | Ask | **Always Ask** |
 | Autonomous | Allow | Allow in a dedicated worktree (I11, step 3.2), otherwise Ask | Allow if the command is in the allowlist of the project, otherwise Ask | **Always Ask** |
 
 - **Revised in step 2.1**: `decide` gets the target already validated rather than the raw arguments. Resolving a path reads the disk, which would have prevented it from being pure. Consequence: a path outside the project is refused before the decision, whatever the level. Writing in `.git` or `.kryn` is always *Critical*.

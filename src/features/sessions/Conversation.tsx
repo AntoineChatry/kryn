@@ -159,6 +159,8 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
   const tools = useSupportsTools(session.providerId, session.model) && session.agent?.tools.length !== 0;
   const catalogue = useAgents((s) => s.tools);
   // The level only matters for an agent that can do more than read.
+  // Between these two, the level may change while the agent works.
+  const sameTools = session.permissionLevel === "confirm" || session.permissionLevel === "edits";
   const canChange =
     !session.agent || catalogue.some((x) => x.risk !== "read" && session.agent?.tools.includes(x.name));
 
@@ -273,15 +275,22 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
           {tools && canChange && (
             <select
               value={session.permissionLevel}
-              disabled={running}
+              disabled={running && !sameTools}
               onChange={(e) => setPermissionLevel(session.id, e.target.value as PermissionLevel)}
               aria-label={t("chat.permissionLevel")}
               title={t(`chat.${session.permissionLevel}Hint`)}
               className="h-6 rounded-md border border-input bg-popover px-1.5 text-[11px] text-foreground outline-none focus:border-ring disabled:opacity-50"
             >
-              <option value="readonly">{t("chat.readonly")}</option>
+              <option value="readonly" disabled={running}>
+                {t("chat.readonly")}
+              </option>
               <option value="confirm">{t("chat.confirm")}</option>
-              {session.worktree && <option value="autonomous">{t("chat.autonomous")}</option>}
+              <option value="edits">{t("chat.edits")}</option>
+              {session.worktree && (
+                <option value="autonomous" disabled={running}>
+                  {t("chat.autonomous")}
+                </option>
+              )}
             </select>
           )}
           <div className="ml-auto flex items-center gap-2">

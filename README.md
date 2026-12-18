@@ -57,6 +57,7 @@ Each session has a level:
 
 - **Read only**: the agent cannot change anything.
 - **Confirm** (default): the agent asks before each change and each command.
+- **Accepted edits**: the agent changes the files of the project without asking, and you can undo each change. Secret files, protected folders (`.git`, `.vscode`, `.claude`...), MCP tools, commits and the commands you have not allowed for the session still ask. You can switch to it while the agent works.
 - **Autonomous**: only in a session with its own copy of the project. The agent changes files without asking. Commands still ask, except the ones you allowed for this project. Secret files and commits always ask.
 
 ### Parallel work and plans

@@ -22,7 +22,7 @@ use crate::paths::display_rel;
 use crate::permissions::{allow_command, decide, effective_risk, Decision, PermissionLevel, ProjectPolicy, Risk, Target};
 use crate::plans::{self, PROPOSE_PLAN};
 use crate::project_file;
-use crate::sessions::{message, Message};
+use crate::sessions::{self, message, Message};
 use crate::sensitive::{is_env_file, is_sensitive};
 use crate::storage::Db;
 use crate::tools;
@@ -282,7 +282,6 @@ pub(crate) struct Runner<'a> {
     /// Address of the server the results are sent to.
     pub destination: &'a str,
     pub root: &'a Path,
-    pub level: PermissionLevel,
     /// Tools of the agent, `None` for all of them.
     pub allowed: Option<&'a [String]>,
     pub servers: &'a Servers,
@@ -634,8 +633,9 @@ pub(crate) async fn run(
     changed: &(dyn Fn(bool) -> Result<()> + Send + Sync),
 ) -> Result<()> {
     let db = cx.db;
-    // Read for each call: the user may have just allowed a command.
+    // Read for each call: the user may have just allowed a command, or the changes of files.
     let policy = ProjectPolicy::load(db, cx.project_id, cx.root)?;
+    let level = sessions::get(db, cx.session_id)?.permission_level;
     db.conn()?.execute("UPDATE tool_calls SET destination = ?1 WHERE id = ?2", (cx.destination, call.id))?;
     if let Some(plan) = cx.plan.filter(|_| call.tool == PROPOSE_PLAN.name) {
         // Nothing to decide: the user answers about the plan itself.
@@ -655,7 +655,7 @@ pub(crate) async fn run(
         if !tools::is_allowed(cx.allowed, spec.name) {
             return Some(format!("The agent of this session does not have the tool {}.", spec.name));
         }
-        match decide(cx.level, &policy, spec.risk, Target::Other) {
+        match decide(level, &policy, spec.risk, Target::Other) {
             Decision::Deny { reason } if spec.risk != Risk::Read => Some(reason),
             _ => None,
         }
@@ -706,7 +706,7 @@ pub(crate) async fn run(
         Target::Path(p) | Target::Secret(p) => Some(display_rel(p)),
         _ => action.description(),
     };
-    let decision = decide(cx.level, &policy, prepared.risk, target);
+    let decision = decide(level, &policy, prepared.risk, target);
     db.conn()?.execute(
         "UPDATE tool_calls SET risk = ?1, target = ?2 WHERE id = ?3",
         (risk.as_str(), &target_name, call.id),
@@ -740,7 +740,7 @@ pub(crate) async fn run(
                     sender,
                     maskable: action.maskable(),
                     rememberable,
-                    for_project: cx.level == PermissionLevel::Autonomous && rememberable && action.command().is_some_and(|c| c.at_root()),
+                    for_project: level == PermissionLevel::Autonomous && rememberable && action.command().is_some_and(|c| c.at_root()),
                     secret_diff,
                 };
                 cx.confirmations.lock()?.insert(call.id, pending);

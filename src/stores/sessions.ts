@@ -44,7 +44,8 @@ interface SessionsState {
   remove(id: number, loseChanges: boolean): Promise<void>;
   rename(id: number, title: string): Promise<void>;
   setModel(id: number, providerId: number, model: string): Promise<void>;
-  setPermissionLevel(id: number, level: PermissionLevel): Promise<void>;
+  /** Whether the level was changed. */
+  setPermissionLevel(id: number, level: PermissionLevel): Promise<boolean>;
   /** A message written while the session works: the model reads it after the current step. */
   tell(id: number, text: string): Promise<boolean>;
   takeGivenBack(id: number): string | null;
@@ -218,8 +219,10 @@ export const useSessions = create<SessionsState>((set, get) => {
       try {
         const s = await ipc.sessionsSetPermissionLevel(id, level);
         set((st) => ({ sessions: st.sessions.map((x) => (x.id === id ? s : x)) }));
+        return true;
       } catch (e) {
         fail(e, id);
+        return false;
       }
     },
 

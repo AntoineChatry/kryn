@@ -423,11 +423,12 @@ pub fn set_model(db: &Db, id: i64, provider_id: i64, provider_name: &str, model:
         .ok_or_else(|| not_found(id))
 }
 
-/// What the agent may do in this session. Not during an answer, which has started with
-/// the previous level.
+/// What the agent may do in this session. During an answer, which has started with the tools
+/// of its level, only whether the changes of files are asked may change.
 pub fn set_permission_level(db: &Db, id: i64, level: PermissionLevel) -> Result<Session> {
     let session = get(db, id)?;
-    if session.status == "running" {
+    let same_tools = |l| matches!(l, PermissionLevel::Confirm | PermissionLevel::Edits);
+    if session.status == "running" && !(same_tools(session.permission_level) && same_tools(level)) {
         return Err(CoreError::InvalidInput("Wait for the end of the answer to change the level.".into()));
     }
     if level == PermissionLevel::Autonomous && session.worktree.is_none() {
@@ -883,7 +884,7 @@ fn system_prompt(
             } else if level == PermissionLevel::ReadOnly {
                 "This session is read-only: you cannot change files nor run commands. If a change is asked, show it in \
                  your answer and say that the user must apply it or allow changes."
-            } else if level == PermissionLevel::Autonomous {
+            } else if matches!(level, PermissionLevel::Edits | PermissionLevel::Autonomous) {
                 "Your changes of files are made at once: the user reviews them later. They may refuse a command. \
                  Read a file before changing it, and never run a command only to read, search or change files."
             } else if agent.is_some_and(|a| !a.tools.iter().any(|t| t == "read_file")) {
@@ -1258,7 +1259,6 @@ async fn turn(
         session_id,
         destination: &ep.base_url,
         root: &root,
-        level,
         allowed: session.allowed_tools(),
         servers,
         external: &external,
@@ -3535,6 +3535,51 @@ mod tests {
         let offered = sent["tools"].to_string();
         assert!(sent["messages"][0]["content"].as_str().unwrap().contains("read-only"));
         assert!(offered.contains("read_file") && !offered.contains("write_file"), "{offered}");
+    }
+
+    #[tokio::test]
+    async fn accepted_changes_of_files() {
+        let e = env();
+        let db = &e.st.data;
+        let root = Path::new(&e.project.path);
+        let id = plain(&e).id;
+        assert_eq!(set_permission_level(db, id, PermissionLevel::Edits).unwrap().permission_level, PermissionLevel::Edits);
+        let write = |path: &str| ("write_file", json!({"path": path, "content": "x"}));
+        let run = ("run_command", json!({"program": "where", "args": ["cmd"]}));
+        let asked = Mutex::new(Vec::new());
+        let refuse = |conf: &Confirmations, c: &ToolCallRecord| {
+            asked.lock().unwrap().push(c.target.clone().unwrap_or_default());
+            conf.answer(c.id, Answer::Deny, None).unwrap();
+        };
+        let calls = [write("new.txt"), write(".env"), write(".kryn/x"), write(".vscode/tasks.json"), run];
+        let server = MockServer::start().await;
+        let (done, sent) = writing_turn(&e, &server, id, &calls, &CancellationToken::new(), &refuse).await;
+        let status: Vec<_> = done.iter().map(|c| c.status.as_str()).collect();
+        assert_eq!(status, ["done", "denied", "denied", "denied", "denied"], "{done:?}");
+        assert_eq!(asked.lock().unwrap().len(), 4, "{asked:?}");
+        assert_eq!((done[0].decision.as_deref(), done[0].scope.as_deref()), (Some("allow"), None));
+        assert_eq!(std::fs::read_to_string(root.join("new.txt")).unwrap(), "x");
+        assert!(sent["messages"][0]["content"].as_str().unwrap().contains("at once"));
+        tool_calls::undo(db, done[0].id, Path::new("")).unwrap();
+        assert!(!root.join("new.txt").exists());
+
+        // Chosen while the agent works, from its first question: the next change is not asked.
+        // Then taken back, from the question about a secret file.
+        set_permission_level(db, id, PermissionLevel::Confirm).unwrap();
+        asked.lock().unwrap().clear();
+        let accept_all = |conf: &Confirmations, c: &ToolCallRecord| {
+            asked.lock().unwrap().push(c.target.clone().unwrap_or_default());
+            for other in [PermissionLevel::ReadOnly, PermissionLevel::Autonomous] {
+                assert!(set_permission_level(db, id, other).is_err());
+            }
+            let next = if c.target.as_deref() == Some("1.txt") { PermissionLevel::Edits } else { PermissionLevel::Confirm };
+            set_permission_level(db, id, next).unwrap();
+            conf.answer(c.id, Answer::Once, None).unwrap();
+        };
+        let server = MockServer::start().await;
+        let (done, _) = writing_turn(&e, &server, id, &[write("1.txt"), write("2.txt"), write(".env"), write("3.txt")], &CancellationToken::new(), &accept_all).await;
+        assert!(done.iter().all(|c| c.status == "done"), "{done:?}");
+        assert_eq!(*asked.lock().unwrap(), ["1.txt", ".env", "3.txt"]);
     }
 
     /// The start of every request: any change makes the prompt caches useless.

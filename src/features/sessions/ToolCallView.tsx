@@ -42,8 +42,11 @@ function useAnswer(call: ToolCall) {
 }
 
 /** The question asked before changing a file. */
-function ChangeConfirmation({ call }: { call: ToolCall }) {
-  const { busy, error, answer } = useAnswer(call);
+function ChangeConfirmation({ call, session }: { call: ToolCall; session: Session }) {
+  const { busy: answering, error, answer } = useAnswer(call);
+  const [raising, setRaising] = useState(false);
+  const busy = answering || raising;
+  const setPermissionLevel = useSessions((s) => s.setPermissionLevel);
   const [note, setNote] = useState("");
   const box = useRef<HTMLDivElement>(null);
   const [loaded, setLoaded] = useState(false);
@@ -82,6 +85,22 @@ function ChangeConfirmation({ call }: { call: ToolCall }) {
         <Button type="button" size="xs" disabled={busy || !shown} onClick={() => answer("once")}>
           {t("tools.accept")}
         </Button>
+        {!sensitive && session.permissionLevel === "confirm" && (
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            disabled={busy || !shown}
+            onClick={async () => {
+              setRaising(true);
+              if (await setPermissionLevel(session.id, "edits")) await answer("once");
+              setRaising(false);
+            }}
+            title={t("tools.acceptAllHint")}
+          >
+            {t("tools.acceptAll")}
+          </Button>
+        )}
         <Button type="submit" size="xs" variant="destructive" disabled={busy}>
           {t("tools.refuse")}
         </Button>
@@ -123,7 +142,9 @@ function CommandConfirmation({ call, session }: { call: ToolCall; session: Sessi
         {t("tools.commandQuestion")}
       </div>
       {critical && <p className="text-warn">{t("tools.commandCritical")}</p>}
-      {!critical && session.permissionLevel === "autonomous" && <p className="text-warn">{t("tools.commandAutonomous")}</p>}
+      {!critical && (session.permissionLevel === "edits" || session.permissionLevel === "autonomous") && (
+        <p className="text-warn">{t("tools.commandAutonomous")}</p>
+      )}
       <p className="text-muted-foreground">{t("tools.commandConsequence", { destination: call.destination ?? "?" })}</p>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
         <dt>{t("tools.commandProgram")}</dt>
@@ -391,7 +412,7 @@ export function ToolCallView({ call, session }: { call: ToolCall; session: Sessi
   const change = isChange(call);
   const output = useSessions((s) => s.outputs[call.id]);
   if (call.status === "awaiting") {
-    if (change) return <ChangeConfirmation call={call} />;
+    if (change) return <ChangeConfirmation call={call} session={session} />;
     if (isExternal(call.tool)) return <ExternalConfirmation call={call} />;
     if (parseCommit(call)) return <CommitConfirmation call={call} session={session} />;
     return isCommand(call) ? <CommandConfirmation call={call} session={session} /> : <ReadConfirmation call={call} />;

@@ -115,7 +115,7 @@
   "An agent is already named “{}”.": "Ya hay un agente llamado “{}”.",
   "A preset agent cannot be deleted, only changed.": "Un agente predefinido no se puede eliminar, solo modificar.",
   "The Autonomous level needs a session with its own copy of the project.": "El nivel Autónomo necesita una sesión con su propia copia del proyecto.",
-  "An agent cannot start its sessions at the Autonomous level.": "Un agente no puede empezar sus sesiones en el nivel Autónomo.",
+  "An agent can only start its sessions read-only or with confirmed actions.": "Un agente solo puede empezar sus sesiones en solo lectura o con acciones confirmadas.",
   "The copy of this session is no longer there: {}": "La copia de esta sesión ya no está ahí: {}",
   "Sessions of this project have their own copy of it: delete these sessions first.": "Algunas sesiones de este proyecto tienen su propia copia de él: elimina primero esas sesiones.",
   "This repository has no commit yet: make one first, the copy starts from it.": "Este repositorio aún no tiene ningún commit: haz uno primero, la copia parte de él.",

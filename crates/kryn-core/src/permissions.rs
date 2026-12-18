@@ -41,6 +41,8 @@ impl Risk {
 pub enum PermissionLevel {
     ReadOnly,
     Confirm,
+    /// Ordinary files change without asking, the rest is as in `Confirm`.
+    Edits,
     Autonomous,
 }
 
@@ -50,6 +52,7 @@ impl PermissionLevel {
         match self {
             Self::ReadOnly => "readonly",
             Self::Confirm => "confirm",
+            Self::Edits => "edits",
             Self::Autonomous => "autonomous",
         }
     }
@@ -58,6 +61,7 @@ impl PermissionLevel {
     pub fn parse(s: &str) -> Self {
         match s {
             "confirm" => Self::Confirm,
+            "edits" => Self::Edits,
             "autonomous" => Self::Autonomous,
             _ => Self::ReadOnly,
         }
@@ -137,10 +141,13 @@ pub enum Decision {
 }
 
 /// Writing in these folders gives more than a file change: `.git` holds hooks that git
-/// executes, `.kryn` holds the project's own permissions and instructions. Some
-/// repositories keep their hooks among their files: the usual names, or `hooks`.
+/// executes, `.kryn` holds the project's own permissions and instructions, those of the
+/// editors and of other agents hold commands they run by themselves, `.cargo` the programs cargo uses. Some repositories keep their hooks among their files: the usual names, or `hooks`.
 fn is_protected(rel: &Path, policy: &ProjectPolicy) -> bool {
-    const NAMES: &[&str] = &[".git", ".kryn", ".husky", ".githooks"];
+    const NAMES: &[&str] = &[
+        ".git", ".kryn", ".husky", ".githooks", ".vscode", ".vs", ".idea", ".zed", ".cursor", ".claude", ".codex", ".gemini",
+        ".mcp.json", ".cargo",
+    ];
     let under = |folder: &Path| {
         let mut parts = rel.components();
         folder.components().all(|a| parts.next().is_some_and(|b| a.as_os_str().eq_ignore_ascii_case(b.as_os_str())))
@@ -173,8 +180,8 @@ pub fn decide(level: PermissionLevel, policy: &ProjectPolicy, risk: Risk, target
         (_, _) if target == Target::External => ask("Tool of an MCP server: Kryn does not know what it really does."),
         (_, Risk::Critical) => ask("Critical action: always confirmed."),
         (Confirm, Risk::Write) => ask("File change."),
-        (Confirm, Risk::Execute) => ask("Runs with your own rights."),
-        (Autonomous, Risk::Write) => match target {
+        (Confirm | Edits, Risk::Execute) => ask("Runs with your own rights."),
+        (Edits | Autonomous, Risk::Write) => match target {
             Target::Path(_) => Decision::Allow,
             _ => ask("Write whose target is not a file of the project."),
         },
@@ -221,7 +228,7 @@ mod tests {
 
     #[test]
     fn writing_a_secret_file_says_so() {
-        for level in [Confirm, Autonomous] {
+        for level in [Confirm, Edits, Autonomous] {
             let d = decide(level, &ProjectPolicy::default(), Risk::Write, Target::Secret(Path::new(".env")));
             assert!(matches!(d, Decision::Ask { reason } if reason.contains("secrets")));
         }
@@ -239,43 +246,43 @@ mod tests {
         let env = Target::Secret(Path::new(".env"));
         let git_config = Target::Secret(Path::new(".git/config"));
 
-        //                 target  ReadOnly Confirm Autonomous
+        //                 target  ReadOnly Confirm Edits Autonomous
         let table = [
-            (Risk::Read, file, [Allow, Allow, Allow]),
-            (Risk::Read, hook, [Allow, Allow, Allow]),
-            (Risk::Read, rules, [Allow, Allow, Allow]),
-            (Risk::Read, ok, [Allow, Allow, Allow]),
-            (Risk::Read, ko, [Allow, Allow, Allow]),
-            (Risk::Read, o, [Allow, Allow, Allow]),
-            (Risk::Read, env, [Ask, Ask, Ask]),
-            (Risk::Read, git_config, [Ask, Ask, Ask]),
-            (Risk::Write, env, [Deny, Ask, Ask]),
-            (Risk::Write, git_config, [Deny, Ask, Ask]),
-            (Risk::Execute, env, [Deny, Ask, Ask]),
-            (Risk::Execute, git_config, [Deny, Ask, Ask]),
-            (Risk::Critical, env, [Deny, Ask, Ask]),
-            (Risk::Critical, git_config, [Deny, Ask, Ask]),
-            (Risk::Write, file, [Deny, Ask, Allow]),
-            (Risk::Write, hook, [Deny, Ask, Ask]),
-            (Risk::Write, rules, [Deny, Ask, Ask]),
-            (Risk::Write, ok, [Deny, Ask, Ask]),
-            (Risk::Write, ko, [Deny, Ask, Ask]),
-            (Risk::Write, o, [Deny, Ask, Ask]),
-            (Risk::Execute, file, [Deny, Ask, Ask]),
-            (Risk::Execute, hook, [Deny, Ask, Ask]),
-            (Risk::Execute, rules, [Deny, Ask, Ask]),
-            (Risk::Execute, ok, [Deny, Ask, Allow]),
-            (Risk::Execute, ko, [Deny, Ask, Ask]),
-            (Risk::Execute, o, [Deny, Ask, Ask]),
-            (Risk::Critical, file, [Deny, Ask, Ask]),
-            (Risk::Critical, hook, [Deny, Ask, Ask]),
-            (Risk::Critical, rules, [Deny, Ask, Ask]),
-            (Risk::Critical, ok, [Deny, Ask, Ask]),
-            (Risk::Critical, ko, [Deny, Ask, Ask]),
-            (Risk::Critical, o, [Deny, Ask, Ask]),
+            (Risk::Read, file, [Allow, Allow, Allow, Allow]),
+            (Risk::Read, hook, [Allow, Allow, Allow, Allow]),
+            (Risk::Read, rules, [Allow, Allow, Allow, Allow]),
+            (Risk::Read, ok, [Allow, Allow, Allow, Allow]),
+            (Risk::Read, ko, [Allow, Allow, Allow, Allow]),
+            (Risk::Read, o, [Allow, Allow, Allow, Allow]),
+            (Risk::Read, env, [Ask, Ask, Ask, Ask]),
+            (Risk::Read, git_config, [Ask, Ask, Ask, Ask]),
+            (Risk::Write, env, [Deny, Ask, Ask, Ask]),
+            (Risk::Write, git_config, [Deny, Ask, Ask, Ask]),
+            (Risk::Execute, env, [Deny, Ask, Ask, Ask]),
+            (Risk::Execute, git_config, [Deny, Ask, Ask, Ask]),
+            (Risk::Critical, env, [Deny, Ask, Ask, Ask]),
+            (Risk::Critical, git_config, [Deny, Ask, Ask, Ask]),
+            (Risk::Write, file, [Deny, Ask, Allow, Allow]),
+            (Risk::Write, hook, [Deny, Ask, Ask, Ask]),
+            (Risk::Write, rules, [Deny, Ask, Ask, Ask]),
+            (Risk::Write, ok, [Deny, Ask, Ask, Ask]),
+            (Risk::Write, ko, [Deny, Ask, Ask, Ask]),
+            (Risk::Write, o, [Deny, Ask, Ask, Ask]),
+            (Risk::Execute, file, [Deny, Ask, Ask, Ask]),
+            (Risk::Execute, hook, [Deny, Ask, Ask, Ask]),
+            (Risk::Execute, rules, [Deny, Ask, Ask, Ask]),
+            (Risk::Execute, ok, [Deny, Ask, Ask, Allow]),
+            (Risk::Execute, ko, [Deny, Ask, Ask, Ask]),
+            (Risk::Execute, o, [Deny, Ask, Ask, Ask]),
+            (Risk::Critical, file, [Deny, Ask, Ask, Ask]),
+            (Risk::Critical, hook, [Deny, Ask, Ask, Ask]),
+            (Risk::Critical, rules, [Deny, Ask, Ask, Ask]),
+            (Risk::Critical, ok, [Deny, Ask, Ask, Ask]),
+            (Risk::Critical, ko, [Deny, Ask, Ask, Ask]),
+            (Risk::Critical, o, [Deny, Ask, Ask, Ask]),
         ];
         for (risk, target, expected) in table {
-            for (level, want) in [ReadOnly, Confirm, Autonomous].into_iter().zip(expected) {
+            for (level, want) in [ReadOnly, Confirm, Edits, Autonomous].into_iter().zip(expected) {
                 assert_eq!(run(level, risk, target), want, "{level:?} {risk:?} {target:?}");
             }
         }
@@ -283,8 +290,10 @@ mod tests {
 
     #[test]
     fn hooks_among_the_files_are_protected() {
-        for (p, want) in [("my/hooks/pre-commit", Ask), ("my/hooks2/x", Allow), ("my/x", Allow), (".husky/pre-commit", Ask), ("a/.githooks/x", Ask), ("tools/bin/git.cmd", Ask), ("tools/bin2/x", Allow)] {
-            assert_eq!(run(Autonomous, Risk::Write, Target::Path(Path::new(p))), want, "{p}");
+        for (p, want) in [("my/hooks/pre-commit", Ask), ("my/hooks2/x", Allow), ("my/x", Allow), (".husky/pre-commit", Ask), ("a/.githooks/x", Ask), ("tools/bin/git.cmd", Ask), ("tools/bin2/x", Allow), (".vscode/tasks.json", Ask), (".claude/settings.json", Ask), (".mcp.json", Ask), (".cargo/config.toml", Ask), (".vscodes/x", Allow), ("a/.idea/x", Ask)] {
+            for level in [Edits, Autonomous] {
+                assert_eq!(run(level, Risk::Write, Target::Path(Path::new(p))), want, "{level:?} {p}");
+            }
         }
     }
 

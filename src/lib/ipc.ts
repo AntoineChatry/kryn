@@ -293,7 +293,7 @@ export interface Route {
 export type SessionAgent = Pick<Agent, "id" | "name" | "role" | "systemPrompt" | "tools"> & Partial<AgentLook>;
 
 /** What the agent may do in a session. */
-export type PermissionLevel = "readonly" | "confirm" | "autonomous";
+export type PermissionLevel = "readonly" | "confirm" | "edits" | "autonomous";
 
 /** Copy of the project of a session: a Git worktree. */
 export interface Worktree {

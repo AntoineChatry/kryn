@@ -365,8 +365,8 @@ fn validated(db: &Db, spec: &AgentSpec) -> Result<AgentSpec> {
         _ => return bad("Choose a model."),
     }
     // Its sessions may work in the project folder: the user raises them one by one.
-    if s.permission_level == PermissionLevel::Autonomous {
-        return bad("An agent cannot start its sessions at the Autonomous level.");
+    if matches!(s.permission_level, PermissionLevel::Edits | PermissionLevel::Autonomous) {
+        return bad("An agent can only start its sessions read-only or with confirmed actions.");
     }
     // One that its MCP server no longer offers is kept: it may come back.
     let servers = mcp::list(db)?;
@@ -555,6 +555,7 @@ mod tests {
         assert_eq!(refused(&|s| s.system_prompt = "x".repeat(20_001)), "invalid_input");
         assert_eq!(refused(&|s| s.tools = vec!["rm_rf".into()]), "invalid_input");
         assert_eq!(refused(&|s| s.permission_level = PermissionLevel::Autonomous), "invalid_input");
+        assert_eq!(refused(&|s| s.permission_level = PermissionLevel::Edits), "invalid_input");
         assert_eq!(refused(&|s| s.model = Some("m".into())), "invalid_input");
         assert_eq!(refused(&|s| (s.provider_id, s.model) = (Some(99), Some("m".into()))), "not_found");
 

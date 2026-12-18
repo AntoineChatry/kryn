@@ -4,6 +4,7 @@
 //! history, branches. `write`: commit and branches, only when the user asks. `merge`: the work
 //! of the copies, shown then brought into the project.
 
+pub mod conflicts;
 pub mod merge;
 pub mod read;
 pub mod snapshot;

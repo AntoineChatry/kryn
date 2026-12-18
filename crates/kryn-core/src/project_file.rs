@@ -110,13 +110,18 @@ fn folder(path: PathBuf, written: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// With the separator of Windows: `F:/envs/demo` would be shown as `F:/envs/demo\python.exe`.
+fn native(written: &str) -> PathBuf {
+    PathBuf::from(if cfg!(windows) { written.replace('/', "\\") } else { written.to_owned() })
+}
+
 /// `project`: folder of the project, against which relative folders are read.
 pub fn parse(text: &str, project: &Path) -> Result<Environment> {
     let file: File = toml::from_str(text).map_err(|e| bad(format!("{FILE} is not valid: {}", e.message())))?;
     let section = file.environment;
     let mut env = Environment::default();
     if let Some(conda) = section.conda {
-        let prefix = PathBuf::from(&conda);
+        let prefix = native(&conda);
         if !prefix.is_absolute() {
             return Err(bad(format!("{FILE}: “conda” must be the full path of the environment.")));
         }
@@ -124,11 +129,11 @@ pub fn parse(text: &str, project: &Path) -> Result<Environment> {
             return Err(bad(format!("{FILE}: “{conda}” is not a conda environment (it has no conda-meta folder).")));
         }
         let prefix = folder(prefix, &conda)?;
-        env.folders.extend(CONDA_FOLDERS.iter().map(|f| prefix.join(f)).filter(|p| p.is_dir()));
+        env.folders.extend(CONDA_FOLDERS.iter().map(|f| prefix.join(native(f))).filter(|p| p.is_dir()));
         env.variables.push(("CONDA_PREFIX".into(), prefix.to_string_lossy().into_owned()));
     }
     for written in &section.path {
-        env.folders.push(folder(project.join(written), written)?);
+        env.folders.push(folder(project.join(native(written)), written)?);
     }
     for (name, value) in section.variables {
         if name.is_empty() || name.contains(['=', '\0']) || value.contains('\0') {
@@ -281,6 +286,8 @@ mod tests {
         let path = env.variables().into_iter().find(|(k, _)| k == "PATH").unwrap().1;
         assert_eq!(std::env::split_paths(&path).next(), Some(prefix.join("")));
         assert_eq!(parse("", tmp.path()).unwrap(), Environment::default());
+        let slashes = parse(&text.replace('\\', "/"), tmp.path()).unwrap();
+        assert!(slashes.folders.iter().all(|f| !f.to_string_lossy().contains('/')), "{:?}", slashes.folders);
     }
 
     #[test]

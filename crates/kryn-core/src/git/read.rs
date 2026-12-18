@@ -67,6 +67,8 @@ pub struct Changes {
     pub files: Vec<Change>,
     /// More than `files` when there are too many to show.
     pub total: usize,
+    /// During a merge: the first line of its message.
+    pub merging: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -134,6 +136,47 @@ pub struct GitDiff {
     pub binary: bool,
     /// "100644 → 100755", when the mode of the file changes.
     pub mode: Option<String>,
+    /// Blocks of changes, which a commit may take one by one.
+    pub hunks: Vec<Hunk>,
+}
+
+/// A block of changes as git gives it: lines `start..end` of `FileDiff::lines`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Hunk {
+    /// Changes with the text of the block: a block chosen and then changed is not taken.
+    pub id: String,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// FNV-1a: the same in every version of Kryn.
+fn fingerprint(text: &str) -> String {
+    let hash = text.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3));
+    format!("{hash:016x}")
+}
+
+/// Header of the patch of one file, and its blocks with their id. A second file (a rename
+/// with many changes) is left out.
+pub(super) fn split_hunks(patch: &str) -> (String, Vec<(String, String)>) {
+    let (mut header, mut hunks) = (String::new(), Vec::<(String, String)>::new());
+    for line in patch.split_inclusive('\n') {
+        // Lines of a block start with " ", "+", "-" or "\\": never "@@" nor "diff".
+        if line.starts_with("diff --git ") && !hunks.is_empty() {
+            break;
+        }
+        if line.starts_with("@@ ") {
+            hunks.push((String::new(), String::new()));
+        }
+        match hunks.last_mut() {
+            Some((_, text)) => text.push_str(line),
+            None => header.push_str(line),
+        }
+    }
+    for (id, text) in &mut hunks {
+        *id = fingerprint(text);
+    }
+    (header, hunks)
 }
 
 pub(super) fn bad(message: String) -> CoreError {
@@ -153,7 +196,7 @@ pub(super) fn read(dir: &Path, args: &[&str]) -> Result<Output> {
     Ok(out)
 }
 
-fn read_ok(dir: &Path, args: &[&str]) -> Result<String> {
+pub(super) fn read_ok(dir: &Path, args: &[&str]) -> Result<String> {
     let out = read(dir, args)?;
     if out.status.success() { Ok(out.text()) } else { Err(refusal(&out.stderr)) }
 }
@@ -203,7 +246,7 @@ impl Repo {
     }
 
     pub fn changes(&self) -> Result<Changes> {
-        Ok(limited(self.all_changes()?))
+        Ok(Changes { merging: super::conflicts::merging(self)?, ..limited(self.all_changes()?) })
     }
 
     /// Most recent first.
@@ -234,7 +277,7 @@ impl Repo {
     pub fn commit_detail(&self, hash: &str) -> Result<CommitDetail> {
         let hash = check_hash(hash)?;
         let message = read_ok(&self.top, &["show", "-s", "--no-color", "--no-show-signature", "--format=%B", hash])?;
-        let Changes { files, total } = limited(self.between(&self.parent(hash)?, hash)?);
+        let Changes { files, total, .. } = limited(self.between(&self.parent(hash)?, hash)?);
         Ok(CommitDetail { message: message.trim_end().to_owned(), files, total })
     }
 
@@ -275,14 +318,19 @@ impl Repo {
             .collect())
     }
 
-    pub fn diff(&self, q: &DiffQuery) -> Result<GitDiff> {
+    /// The patch as git writes it.
+    pub(super) fn patch(&self, q: &DiffQuery) -> Result<String> {
         for p in [Some(&q.path), q.old_path.as_ref()].into_iter().flatten() {
             let inside = Path::new(p).components().all(|c| matches!(c, Component::Normal(_)));
             if p.is_empty() || !inside || p.contains('\0') {
                 return Err(bad(format!("This path is not in the repository: {p}")));
             }
         }
-        let mut args = vec!["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative", "--submodule=short", "-M", "-U3"];
+        // The prefixes are fixed: `diff.noprefix` would make the blocks impossible to apply.
+        let mut args = vec![
+            "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative", "--submodule=short", "-M", "-U3",
+            "--src-prefix=a/", "--dst-prefix=b/",
+        ];
         // The name of a file also designates all that a folder of the same name holds, when
         // one replaced the other.
         let specs: Vec<String> = [Some(q.path.as_str()), q.old_path.as_deref()]
@@ -318,7 +366,11 @@ impl Repo {
         if !out.status.success() && !(q.untracked && out.status.code() == Some(1)) {
             return Err(refusal(&out.stderr));
         }
-        Ok(parse_patch(&q.path, &out.text()))
+        Ok(out.text())
+    }
+
+    pub fn diff(&self, q: &DiffQuery) -> Result<GitDiff> {
+        Ok(parse_patch(&q.path, &self.patch(q)?))
     }
 
     /// `None` on no branch.
@@ -367,7 +419,7 @@ fn check_hash(hash: &str) -> Result<&str> {
 fn limited(mut files: Vec<Change>) -> Changes {
     let total = files.len();
     files.truncate(MAX_FILES);
-    Changes { files, total }
+    Changes { files, total, merging: None }
 }
 
 /// Parses `git status --porcelain=v2 -z`.
@@ -447,7 +499,7 @@ fn parse_numstat(out: &str) -> HashMap<String, (Option<usize>, Option<usize>)> {
 }
 
 /// "@@ -12,3 +14,4 @@ …": first line and number of lines, before and after.
-fn parse_hunk(line: &str) -> Option<[usize; 4]> {
+pub(super) fn parse_hunk(line: &str) -> Option<[usize; 4]> {
     let mut ranges = line.strip_prefix("@@ ")?.split(' ');
     let range = |r: &str| -> Option<(usize, usize)> {
         match r.split_once(',') {
@@ -470,6 +522,8 @@ fn parse_patch(path: &str, patch: &str) -> GitDiff {
     // can be taken for a header.
     let (mut old_left, mut new_left) = (0, 0);
     let (mut old, mut new, mut next) = (0, 0, 1);
+    // Lines of each block, in order.
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
     for line in patch.split_terminator('\n') {
         // "\ No newline at end of file", about the line before.
         if line.starts_with('\\') {
@@ -491,6 +545,7 @@ fn parse_patch(path: &str, patch: &str) -> GitDiff {
                     lines.push(DiffLine { kind: LineKind::Gap, old: None, new: None, text, ending: "lf" });
                 }
                 next = old + n;
+                ranges.push((lines.len(), lines.len()));
             } else if line.starts_with("new file mode ") {
                 created = true;
             } else if line.starts_with("deleted file mode ") {
@@ -526,7 +581,11 @@ fn parse_patch(path: &str, patch: &str) -> GitDiff {
             new_left = new_left.saturating_sub(1);
         }
         lines.push(l);
+        if let Some(r) = ranges.last_mut() {
+            r.1 = lines.len();
+        }
     }
+    let hunks = split_hunks(patch).1.into_iter().zip(ranges).map(|((id, _), (start, end))| Hunk { id, start, end }).collect();
     let count = |k: LineKind| lines.iter().filter(|l| l.kind == k).count();
     let has = |e: &str| lines.iter().any(|l| l.kind != LineKind::Gap && l.ending == e);
     GitDiff {
@@ -541,6 +600,7 @@ fn parse_patch(path: &str, patch: &str) -> GitDiff {
         deleted: deleted && !created,
         binary,
         mode,
+        hunks,
     }
 }
 

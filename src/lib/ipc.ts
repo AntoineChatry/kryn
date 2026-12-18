@@ -37,7 +37,8 @@ export interface CheckRun {
 }
 
 export function errorMessage(e: unknown): string {
-  if (e && typeof e === "object" && "message" in e) return translateMessage(String((e as AppError).message));
+  if (e && typeof e === "object" && "message" in e)
+    return translateMessage(String((e as AppError).message));
   return String(e);
 }
 
@@ -47,7 +48,11 @@ export interface VaultItem {
   to: string | null;
   /** Seconds since 1970. */
   savedAt: number;
-  usedBy: { kind: "provider" | "value" | "signIn"; name: string; value: string | null } | null;
+  usedBy: {
+    kind: "provider" | "value" | "signIn";
+    name: string;
+    value: string | null;
+  } | null;
 }
 
 export type KeyPlace = "keychain" | "file";
@@ -83,7 +88,12 @@ export interface Load {
   cpu: number | null;
   memoryUsed: number | null;
   memoryTotal: number | null;
-  gpus: { name: string; usage: number | null; memoryUsed: number | null; memoryTotal: number }[];
+  gpus: {
+    name: string;
+    usage: number | null;
+    memoryUsed: number | null;
+    memoryTotal: number;
+  }[];
 }
 
 export interface ModelUse {
@@ -159,6 +169,8 @@ export interface GitExchanged {
   upstream: string;
   /** Commits sent or brought. */
   commits: number;
+  /** "proposed": both sides have new commits, nothing was done; "conflicts": the merge waits. */
+  merge: "none" | "proposed" | "done" | "conflicts";
 }
 
 export type GitStatus =
@@ -167,7 +179,8 @@ export type GitStatus =
   | ({ state: "repo" } & RepoStatus);
 
 /** "openai": OpenAI-compatible servers; "responses": OpenAI itself. */
-export type ProviderKind = "ollama" | "openai" | "responses" | "anthropic" | "google";
+export type ProviderKind =
+  "ollama" | "openai" | "responses" | "anthropic" | "google";
 
 export interface ProviderConfig {
   id: number;
@@ -249,7 +262,14 @@ export interface Session {
   worktree: Worktree | null;
 }
 
-export type AgentRole = "planner" | "coder" | "reviewer" | "debugger" | "researcher" | "tester" | "custom";
+export type AgentRole =
+  | "planner"
+  | "coder"
+  | "reviewer"
+  | "debugger"
+  | "researcher"
+  | "tester"
+  | "custom";
 
 export interface AgentSpec {
   name: string;
@@ -278,7 +298,10 @@ export interface Route {
   model: string;
 }
 
-export type SessionAgent = Pick<Agent, "id" | "name" | "role" | "systemPrompt" | "tools">;
+export type SessionAgent = Pick<
+  Agent,
+  "id" | "name" | "role" | "systemPrompt" | "tools"
+>;
 
 /** What the agent may do in a session. */
 export type PermissionLevel = "readonly" | "confirm" | "autonomous";
@@ -353,7 +376,8 @@ export interface GitChange {
   path: string;
   /** Name before a rename. */
   oldPath: string | null;
-  kind: "added" | "modified" | "deleted" | "renamed" | "untracked" | "conflicted";
+  kind:
+    "added" | "modified" | "deleted" | "renamed" | "untracked" | "conflicted";
   /** Probably holds secrets. */
   sensitive: boolean;
 }
@@ -362,6 +386,8 @@ export interface GitChange {
 export interface GitChanges {
   files: GitChange[];
   total: number;
+  /** During a merge: the first line of its message. */
+  merging: string | null;
 }
 
 /** A file that differs between two commits. Lines: `null` if it is not text. */
@@ -424,6 +450,21 @@ export interface GitDiff {
   binary: boolean;
   /** "100644 → 100755" */
   mode: string | null;
+  /** Blocks of changes: lines `start..end` of `diff.lines`. */
+  hunks: GitHunk[];
+}
+
+export interface GitHunk {
+  /** Changes with the text of the block. */
+  id: string;
+  start: number;
+  end: number;
+}
+
+/** Only these blocks of a modified file are committed. */
+export interface GitPartial {
+  path: string;
+  hunks: string[];
 }
 
 export interface AttachmentMeta {
@@ -449,7 +490,14 @@ export interface ModelParams {
 }
 
 /** From none to the most. */
-export const REASONING = ["none", "low", "medium", "high", "xhigh", "max"] as const;
+export const REASONING = [
+  "none",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const;
 export type Reasoning = (typeof REASONING)[number];
 
 export type ExportFormat = "markdown" | "json";
@@ -483,7 +531,15 @@ export interface ToolCall {
   /** `null` when the call was invalid. */
   risk: "read" | "write" | "execute" | "critical" | null;
   decision: "allow" | "deny" | null;
-  status: "pending" | "awaiting" | "running" | "done" | "error" | "denied" | "cancelled" | "interrupted";
+  status:
+    | "pending"
+    | "awaiting"
+    | "running"
+    | "done"
+    | "error"
+    | "denied"
+    | "cancelled"
+    | "interrupted";
   result: string | null;
   startedAt: string | null;
   endedAt: string | null;
@@ -500,7 +556,11 @@ export interface ToolCall {
   undoable: boolean;
   undoneAt: string | null;
   /** Files of the project that changed during a call to an MCP server, by it or not. */
-  files: { path: string; kind: "created" | "changed" | "deleted"; /** It can be put back. */ kept: boolean }[];
+  files: {
+    path: string;
+    kind: "created" | "changed" | "deleted";
+    /** It can be put back. */ kept: boolean;
+  }[];
   /** `false`: the files could not be followed, what changed is not known. */
   copied: boolean | null;
   /** Since when the result is no longer sent to the model, to make room. */
@@ -510,7 +570,16 @@ export interface ToolCall {
 }
 
 export interface ToolInfo {
-  name: "list_dir" | "read_file" | "search_code" | "edit_file" | "write_file" | "run_command" | "git_diff" | "git_commit" | "propose_plan";
+  name:
+    | "list_dir"
+    | "read_file"
+    | "search_code"
+    | "edit_file"
+    | "write_file"
+    | "run_command"
+    | "git_diff"
+    | "git_commit"
+    | "propose_plan";
   risk: "read" | "write" | "execute" | "critical";
   description: null;
 }
@@ -630,7 +699,8 @@ export interface PlanTask extends TaskInput {
   number: number;
   agentName: string;
   providerName: string;
-  status: "waiting" | "running" | "done" | "error" | "cancelled" | "interrupted";
+  status:
+    "waiting" | "running" | "done" | "error" | "cancelled" | "interrupted";
   error: string | null;
   sessionId: number | null;
   startedAt: string | null;
@@ -663,142 +733,273 @@ export type TerminalMessage = ArrayBuffer | { exitCode: number };
 
 export const ipc = {
   appStatus: () => invoke<AppStatus>("app_status"),
-  settingsGet: <T = unknown>(key: string) => invoke<T | null>("settings_get", { key }),
-  settingsSet: (key: string, value: unknown) => invoke<void>("settings_set", { key, value }),
+  settingsGet: <T = unknown>(key: string) =>
+    invoke<T | null>("settings_get", { key }),
+  settingsSet: (key: string, value: unknown) =>
+    invoke<void>("settings_set", { key, value }),
   settingsDelete: (key: string) => invoke<boolean>("settings_delete", { key }),
   settingsList: (prefix: string) =>
     invoke<Record<string, unknown>>("settings_list", { prefix }),
-  eventsRecent: (limit: number) => invoke<EventRecord[]>("events_recent", { limit }),
+  eventsRecent: (limit: number) =>
+    invoke<EventRecord[]>("events_recent", { limit }),
   systemLoad: () => invoke<Load>("system_load"),
-  modelUsage: (hours: number | null) => invoke<ModelUse[]>("model_usage", { hours }),
-  activityLog: (filter: LogFilter, limit: number) => invoke<LogEntry[]>("activity_log", { filter, limit }),
+  modelUsage: (hours: number | null) =>
+    invoke<ModelUse[]>("model_usage", { hours }),
+  activityLog: (filter: LogFilter, limit: number) =>
+    invoke<LogEntry[]>("activity_log", { filter, limit }),
   projectsList: () => invoke<Project[]>("projects_list"),
-  projectsPickFolder: () => invoke<string | null>("projects_pick_folder", { title: t("dialogs.addProject") }),
+  projectsPickFolder: () =>
+    invoke<string | null>("projects_pick_folder", {
+      title: t("dialogs.addProject"),
+    }),
   projectsAdd: (path: string) => invoke<Project>("projects_add", { path }),
   projectsRemove: (id: number) => invoke<void>("projects_remove", { id }),
-  projectsMarkOpened: (id: number) => invoke<Project>("projects_mark_opened", { id }),
-  projectsOpenFolder: (id: number) => invoke<void>("projects_open_folder", { id }),
-  projectsGitStatus: (id: number) => invoke<GitStatus>("projects_git_status", { id }),
-  gitChanges: (place: GitPlace) => invoke<GitChanges>("git_changes", { ...place }),
+  projectsMarkOpened: (id: number) =>
+    invoke<Project>("projects_mark_opened", { id }),
+  projectsOpenFolder: (id: number) =>
+    invoke<void>("projects_open_folder", { id }),
+  projectsGitStatus: (id: number) =>
+    invoke<GitStatus>("projects_git_status", { id }),
+  gitChanges: (place: GitPlace) =>
+    invoke<GitChanges>("git_changes", { ...place }),
   /** `commit`: what this commit changed, instead of what changed since the last one. */
   /** `from`: compares `commit` with this one instead of its parent. */
-  gitDiff: (place: GitPlace, file: GitChange, commit: string | null, from: string | null = null) =>
+  gitDiff: (
+    place: GitPlace,
+    file: GitChange,
+    commit: string | null,
+    from: string | null = null,
+  ) =>
     invoke<GitDiff>("git_diff", {
       ...place,
-      query: { path: file.path, oldPath: file.oldPath, untracked: file.kind === "untracked", commit, from },
+      query: {
+        path: file.path,
+        oldPath: file.oldPath,
+        untracked: file.kind === "untracked",
+        commit,
+        from,
+      },
     }),
-  gitLog: (place: GitPlace, skip: number) => invoke<GitCommit[]>("git_log", { ...place, skip }),
+  gitLog: (place: GitPlace, skip: number) =>
+    invoke<GitCommit[]>("git_log", { ...place, skip }),
   gitCommitDetail: (place: GitPlace, hash: string) =>
     invoke<GitCommitDetail>("git_commit_detail", { ...place, hash }),
-  gitBranches: (place: GitPlace) => invoke<GitBranch[]>("git_branches", { ...place }),
+  gitBranches: (place: GitPlace) =>
+    invoke<GitBranch[]>("git_branches", { ...place }),
   /** The whole content of these files, as it is on the disk. */
-  gitCommit: (place: GitPlace, paths: string[], message: string) =>
-    invoke<{ head: string; files: number }>("git_commit", { ...place, paths, message }),
+  /** A file of a merge in conflict: the whole version of one side ("ours": the current branch). */
+  gitConflictTake: (place: GitPlace, path: string, side: "ours" | "theirs") =>
+    invoke<void>("git_conflict_take", { ...place, path, side }),
+  /** Refused while the file still has conflict markers. */
+  gitConflictResolved: (place: GitPlace, path: string) =>
+    invoke<void>("git_conflict_resolved", { ...place, path }),
+  gitConflictFinish: (place: GitPlace) =>
+    invoke<{ head: string; files: number }>("git_conflict_finish", {
+      ...place,
+    }),
+  gitConflictAbort: (place: GitPlace) =>
+    invoke<void>("git_conflict_abort", { ...place }),
+  gitCommit: (
+    place: GitPlace,
+    paths: string[],
+    message: string,
+    partial: GitPartial[] = [],
+  ) =>
+    invoke<{ head: string; files: number }>("git_commit", {
+      ...place,
+      paths,
+      partial,
+      message,
+    }),
   /** Only in the folder of the project. Never forced. */
   gitPush: (project: number) => invoke<GitExchanged>("git_push", { project }),
   /** Only when the branch has no commit of its own since: the files move forward. */
-  gitPull: (project: number) => invoke<GitExchanged>("git_pull", { project }),
+  /** `merge`: the user agreed to merge if both sides have new commits. */
+  gitPull: (project: number, merge = false) =>
+    invoke<GitExchanged>("git_pull", { project, merge }),
   /** Reads what the server has, without changing the files. */
   gitFetch: (project: number) => invoke<void>("git_fetch", { project }),
-  gitCreateBranch: (place: GitPlace, name: string) => invoke<void>("git_create_branch", { ...place, name }),
-  gitWork: (project: number, session: number) => invoke<GitWork>("git_work", { project, session }),
-  gitMergePreview: (project: number, sessions: number[]) => invoke<MergePreview>("git_merge_preview", { project, sessions }),
-  gitMerge: (project: number, sessions: number[], { branch, head, work }: MergePreview, message: string) =>
-    invoke<{ head: string; files: number }>("git_merge", { project, sessions, agreed: { branch, head, work }, message }),
-  gitSwitchBranch: (place: GitPlace, name: string) => invoke<void>("git_switch_branch", { ...place, name }),
+  gitCreateBranch: (place: GitPlace, name: string) =>
+    invoke<void>("git_create_branch", { ...place, name }),
+  gitWork: (project: number, session: number) =>
+    invoke<GitWork>("git_work", { project, session }),
+  gitMergePreview: (project: number, sessions: number[]) =>
+    invoke<MergePreview>("git_merge_preview", { project, sessions }),
+  gitMerge: (
+    project: number,
+    sessions: number[],
+    { branch, head, work }: MergePreview,
+    message: string,
+  ) =>
+    invoke<{ head: string; files: number }>("git_merge", {
+      project,
+      sessions,
+      agreed: { branch, head, work },
+      message,
+    }),
+  gitSwitchBranch: (place: GitPlace, name: string) =>
+    invoke<void>("git_switch_branch", { ...place, name }),
   vaultStatus: () => invoke<VaultStatus>("vault_status"),
   vaultMoveKey: (to: KeyPlace) => invoke<void>("vault_move_key", { to }),
-  vaultRemove: (reference: string) => invoke<void>("vault_remove", { reference }),
+  vaultRemove: (reference: string) =>
+    invoke<void>("vault_remove", { reference }),
   vaultStartOver: () => invoke<void>("vault_start_over"),
   providersList: () => invoke<ProviderConfig[]>("providers_list"),
-  providersUpsert: (input: ProviderInput) => invoke<ProviderConfig>("providers_upsert", { input }),
+  providersUpsert: (input: ProviderInput) =>
+    invoke<ProviderConfig>("providers_upsert", { input }),
   providersDelete: (id: number) => invoke<void>("providers_delete", { id }),
   /** `null` removes the key. The key is never returned by the backend. */
   providersSetSecret: (id: number, value: string | null) =>
     invoke<ProviderConfig>("providers_set_secret", { id, value }),
   providersTest: (id: number) => invoke<Health>("providers_test", { id }),
-  providersModels: (id: number) => invoke<ModelInfo[]>("providers_models", { id }),
-  runtimeStatus: (force: boolean) => invoke<ProviderRuntime[]>("runtime_status", { force }),
-  sessionsList: (projectId: number) => invoke<Session[]>("sessions_list", { projectId }),
+  providersModels: (id: number) =>
+    invoke<ModelInfo[]>("providers_models", { id }),
+  runtimeStatus: (force: boolean) =>
+    invoke<ProviderRuntime[]>("runtime_status", { force }),
+  sessionsList: (projectId: number) =>
+    invoke<Session[]>("sessions_list", { projectId }),
   agentsList: () => invoke<Agent[]>("agents_list"),
   agentsPresets: () => invoke<AgentSpec[]>("agents_presets"),
   agentsTools: () => invoke<ToolInfo[]>("agents_tools"),
   /** Tools of MCP servers given to the sessions without agent, created from now on. */
   agentsAssistantTools: () => invoke<string[]>("agents_assistant_tools"),
-  agentsSetAssistantTools: (tools: string[]) => invoke<string[]>("agents_set_assistant_tools", { tools }),
-  agentsSave: (id: number | null, spec: AgentSpec) => invoke<Agent>("agents_save", { id, spec }),
+  agentsSetAssistantTools: (tools: string[]) =>
+    invoke<string[]>("agents_set_assistant_tools", { tools }),
+  agentsSave: (id: number | null, spec: AgentSpec) =>
+    invoke<Agent>("agents_save", { id, spec }),
   agentsDelete: (id: number) => invoke<void>("agents_delete", { id }),
   routingList: () => invoke<Route[]>("routing_list"),
   routingSet: (role: AgentRole, model: Omit<Route, "role"> | null) =>
-    invoke<Route[]>("routing_set", { role, providerId: model?.providerId ?? null, model: model?.model ?? null }),
+    invoke<Route[]>("routing_set", {
+      role,
+      providerId: model?.providerId ?? null,
+      model: model?.model ?? null,
+    }),
   mcpList: () => invoke<McpServer[]>("mcp_list"),
   /** Starts it (again) if it is turned on. Returns its id. */
   mcpSave: (input: McpInput) => invoke<number>("mcp_save", { input }),
   mcpRestart: (id: number) => invoke<void>("mcp_restart", { id }),
   mcpDelete: (id: number) => invoke<void>("mcp_delete", { id }),
   /** Opens the browser; resolves once the user signed in. `page`: what the browser then shows. */
-  mcpSignIn: (id: number, page: string) => invoke<void>("mcp_sign_in", { id, page }),
+  mcpSignIn: (id: number, page: string) =>
+    invoke<void>("mcp_sign_in", { id, page }),
   mcpSignOut: (id: number) => invoke<void>("mcp_sign_out", { id }),
-  sessionsCreate: (projectId: number, providerId: number, model: string, agentId: number | null, ownCopy: boolean) =>
-    invoke<Session>("sessions_create", { projectId, providerId, model, agentId, ownCopy }),
-  sessionsMessages: (id: number) => invoke<Message[]>("sessions_messages", { id }),
-  sessionsRestartPreview: (id: number, messageId: number) => invoke<LeftBehind>("sessions_restart_preview", { id, messageId }),
+  sessionsCreate: (
+    projectId: number,
+    providerId: number,
+    model: string,
+    agentId: number | null,
+    ownCopy: boolean,
+  ) =>
+    invoke<Session>("sessions_create", {
+      projectId,
+      providerId,
+      model,
+      agentId,
+      ownCopy,
+    }),
+  sessionsMessages: (id: number) =>
+    invoke<Message[]>("sessions_messages", { id }),
+  sessionsRestartPreview: (id: number, messageId: number) =>
+    invoke<LeftBehind>("sessions_restart_preview", { id, messageId }),
   /** Hides this message and the following ones; returns it, to be written again. */
-  sessionsRestart: (id: number, messageId: number) => invoke<Message>("sessions_restart", { id, messageId }),
+  sessionsRestart: (id: number, messageId: number) =>
+    invoke<Message>("sessions_restart", { id, messageId }),
   sessionsActive: () => invoke<Session[]>("sessions_active"),
   /** Native save dialog; resolves to the written path, or null if cancelled. */
   sessionsExport: (id: number, format: ExportFormat) =>
-    invoke<string | null>("sessions_export", { id, format, title: t("dialogs.exportSession") }),
-  modelParamsGet: (providerId: number, model: string) => invoke<ModelParams>("model_params_get", { providerId, model }),
+    invoke<string | null>("sessions_export", {
+      id,
+      format,
+      title: t("dialogs.exportSession"),
+    }),
+  modelParamsGet: (providerId: number, model: string) =>
+    invoke<ModelParams>("model_params_get", { providerId, model }),
   modelParamsSet: (providerId: number, model: string, params: ModelParams) =>
     invoke<ModelParams>("model_params_set", { providerId, model, params }),
-  sessionsRename: (id: number, title: string) => invoke<Session>("sessions_rename", { id, title }),
+  sessionsRename: (id: number, title: string) =>
+    invoke<Session>("sessions_rename", { id, title }),
   sessionsSetModel: (id: number, providerId: number, model: string) =>
     invoke<Session>("sessions_set_model", { id, providerId, model }),
-  sessionsDelete: (id: number, loseChanges: boolean) => invoke<void>("sessions_delete", { id, loseChanges }),
-  sessionsWorktree: (id: number) => invoke<WorktreeState | null>("sessions_worktree", { id }),
-  sessionsOpenFolder: (id: number) => invoke<void>("sessions_open_folder", { id }),
-  allowedCommandsList: (project: number) => invoke<AllowedCommand[]>("allowed_commands_list", { project }),
-  allowedCommandsRemove: (id: number) => invoke<void>("allowed_commands_remove", { id }),
-  projectFileGet: (project: number) => invoke<ProjectFileStatus>("project_file_get", { project }),
+  sessionsDelete: (id: number, loseChanges: boolean) =>
+    invoke<void>("sessions_delete", { id, loseChanges }),
+  sessionsWorktree: (id: number) =>
+    invoke<WorktreeState | null>("sessions_worktree", { id }),
+  sessionsOpenFolder: (id: number) =>
+    invoke<void>("sessions_open_folder", { id }),
+  allowedCommandsList: (project: number) =>
+    invoke<AllowedCommand[]>("allowed_commands_list", { project }),
+  allowedCommandsRemove: (id: number) =>
+    invoke<void>("allowed_commands_remove", { id }),
+  projectFileGet: (project: number) =>
+    invoke<ProjectFileStatus>("project_file_get", { project }),
   /** `content`: the text shown to the user; refused if the file has changed since. */
-  projectFileApprove: (project: number, content: string) => invoke<void>("project_file_approve", { project, content }),
-  projectFileRevoke: (project: number) => invoke<void>("project_file_revoke", { project }),
+  projectFileApprove: (project: number, content: string) =>
+    invoke<void>("project_file_approve", { project, content }),
+  projectFileRevoke: (project: number) =>
+    invoke<void>("project_file_revoke", { project }),
   sessionsCancel: (id: number) => invoke<void>("sessions_cancel", { id }),
   /** A message written while the session works. False: the turn is ending, send it afterwards. */
-  sessionsTell: (id: number, text: string) => invoke<boolean>("sessions_tell", { id, text }),
+  sessionsTell: (id: number, text: string) =>
+    invoke<boolean>("sessions_tell", { id, text }),
   /** Returns once the turn has started; the answer arrives as `kryn://session` events. */
   sessionsSend: (id: number, text: string, attachments: string[]) =>
     invoke<void>("sessions_send", { id, text, attachments }),
   sessionsSetPermissionLevel: (id: number, level: PermissionLevel) =>
     invoke<Session>("sessions_set_permission_level", { id, level }),
-  toolCallsAnswer: (id: number, answer: ToolAnswer, note: string | null = null) =>
-    invoke<void>("tool_calls_answer", { id, answer, note }),
+  toolCallsAnswer: (
+    id: number,
+    answer: ToolAnswer,
+    note: string | null = null,
+  ) => invoke<void>("tool_calls_answer", { id, answer, note }),
   toolCallsDiff: (id: number) => invoke<FileDiff>("tool_calls_diff", { id }),
   /** Returns the message of the call. */
   toolCallsUndo: (id: number) => invoke<Message>("tool_calls_undo", { id }),
-  sessionsTools: (id: number) => invoke<(ToolInfo | ExternalToolInfo)[]>("sessions_tools", { id }),
+  sessionsTools: (id: number) =>
+    invoke<(ToolInfo | ExternalToolInfo)[]>("sessions_tools", { id }),
   sessionsPickAttachments: (startDir: string | null) =>
-    invoke<PickedAttachments>("sessions_pick_attachments", { startDir, title: t("dialogs.attachFiles") }),
+    invoke<PickedAttachments>("sessions_pick_attachments", {
+      startDir,
+      title: t("dialogs.attachFiles"),
+    }),
   plansList: (projectId: number) => invoke<Plan[]>("plans_list", { projectId }),
   /** Approved plans not finished, all projects. */
   plansUnderWay: () => invoke<Plan[]>("plans_under_way"),
   /** The tasks arrive when the agent answers (`kryn://plan` and session events). */
-  plansCreate: (projectId: number, agentId: number, providerId: number, model: string, request: string) =>
-    invoke<Plan>("plans_create", { projectId, agentId, providerId, model, request }),
-  plansSave: (id: number, title: string, tasks: TaskInput[]) => invoke<Plan>("plans_save", { id, title, tasks }),
-  plansApprove: (id: number, autonomous: boolean) => invoke<void>("plans_approve", { id, autonomous }),
+  plansCreate: (
+    projectId: number,
+    agentId: number,
+    providerId: number,
+    model: string,
+    request: string,
+  ) =>
+    invoke<Plan>("plans_create", {
+      projectId,
+      agentId,
+      providerId,
+      model,
+      request,
+    }),
+  plansSave: (id: number, title: string, tasks: TaskInput[]) =>
+    invoke<Plan>("plans_save", { id, title, tasks }),
+  plansApprove: (id: number, autonomous: boolean) =>
+    invoke<void>("plans_approve", { id, autonomous }),
   plansRefuse: (id: number) => invoke<void>("plans_refuse", { id }),
   plansStop: (id: number) => invoke<void>("plans_stop", { id }),
   plansResume: (id: number) => invoke<void>("plans_resume", { id }),
-  plansRetry: (id: number, number: number) => invoke<void>("plans_retry", { id, number }),
-  plansMarkDone: (id: number, number: number) => invoke<void>("plans_mark_done", { id, number }),
+  plansRetry: (id: number, number: number) =>
+    invoke<void>("plans_retry", { id, number }),
+  plansMarkDone: (id: number, number: number) =>
+    invoke<void>("plans_mark_done", { id, number }),
   plansDelete: (id: number) => invoke<void>("plans_delete", { id }),
 
-  checksGet: (project: number) => invoke<ProjectCheck>("checks_get", { project }),
+  checksGet: (project: number) =>
+    invoke<ProjectCheck>("checks_get", { project }),
   /** `null` removes the command. */
-  checksSet: (project: number, check: { command: string; timeoutS: number } | null) =>
-    invoke<ProjectCheck["check"]>("checks_set", { project, check }),
+  checksSet: (
+    project: number,
+    check: { command: string; timeoutS: number } | null,
+  ) => invoke<ProjectCheck["check"]>("checks_set", { project, check }),
   /** Runs the command of the project in the folder of the session; `onOutput` gets the output so far. */
   checksRun: (session: number, onOutput: (output: string) => void) =>
     invoke<CheckRun>("checks_run", { session, channel: new Channel(onOutput) }),
@@ -809,12 +1010,23 @@ export const ipc = {
   projectInstructionsEdit: (projectId: number) =>
     invoke<ProjectInstructions>("project_instructions_edit", { projectId }),
   /** Opens a terminal in the folder of a project (`null`: folder of the user). */
-  terminalOpen: (projectId: number | null, size: TerminalSize, onMessage: (m: TerminalMessage) => void) =>
-    invoke<{ id: number; windowsBuild: number }>("terminal_open", { projectId, size, channel: new Channel(onMessage) }),
-  terminalWrite: (id: number, text: string) => invoke<void>("terminal_write", { id, text }),
-  terminalResize: (id: number, size: TerminalSize) => invoke<void>("terminal_resize", { id, size }),
+  terminalOpen: (
+    projectId: number | null,
+    size: TerminalSize,
+    onMessage: (m: TerminalMessage) => void,
+  ) =>
+    invoke<{ id: number; windowsBuild: number }>("terminal_open", {
+      projectId,
+      size,
+      channel: new Channel(onMessage),
+    }),
+  terminalWrite: (id: number, text: string) =>
+    invoke<void>("terminal_write", { id, text }),
+  terminalResize: (id: number, size: TerminalSize) =>
+    invoke<void>("terminal_resize", { id, size }),
   /** This much output was displayed: the backend waits for it before sending more. */
-  terminalSeen: (id: number, bytes: number) => invoke<void>("terminal_seen", { id, bytes }),
+  terminalSeen: (id: number, bytes: number) =>
+    invoke<void>("terminal_seen", { id, bytes }),
   terminalClose: (id: number) => invoke<void>("terminal_close", { id }),
   terminalCloseAll: () => invoke<void>("terminal_close_all"),
   openExternal: (url: string) => invoke<void>("open_external", { url }),

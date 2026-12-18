@@ -1,3 +1,4 @@
+use kryn_core::git::conflicts::{self, Side};
 use kryn_core::git::merge::{self, Agreed, Preview, Work};
 use kryn_core::git::read::{Branch, Changes, Commit, CommitDetail, DiffQuery, GitDiff, Repo};
 use kryn_core::git::write::{self, Committed, Exchanged};
@@ -45,8 +46,15 @@ pub async fn git_branches(state: State<'_, AppState>, project: i64, session: Opt
 }
 
 #[tauri::command]
-pub async fn git_commit(state: State<'_, AppState>, project: i64, session: Option<i64>, paths: Vec<String>, message: String) -> Result<Committed> {
-    with_storage(&state, move |s| write::commit_project(&s.data, project, session, &paths, &message)).await
+pub async fn git_commit(
+    state: State<'_, AppState>,
+    project: i64,
+    session: Option<i64>,
+    paths: Vec<String>,
+    partial: Vec<write::Partial>,
+    message: String,
+) -> Result<Committed> {
+    with_storage(&state, move |s| write::commit_project(&s.data, project, session, &paths, &partial, &message)).await
 }
 
 /// Only in the folder of the project: the copies of the sessions have no server.
@@ -56,8 +64,8 @@ pub async fn git_push(state: State<'_, AppState>, project: i64) -> Result<Exchan
 }
 
 #[tauri::command]
-pub async fn git_pull(state: State<'_, AppState>, project: i64) -> Result<Exchanged> {
-    with_storage(&state, move |s| write::pull_project(&s.data, project)).await
+pub async fn git_pull(state: State<'_, AppState>, project: i64, merge: bool) -> Result<Exchanged> {
+    with_storage(&state, move |s| write::pull_project(&s.data, project, merge)).await
 }
 
 #[tauri::command]
@@ -89,4 +97,26 @@ pub async fn git_merge_preview(state: State<'_, AppState>, project: i64, session
 #[tauri::command]
 pub async fn git_merge(state: State<'_, AppState>, project: i64, sessions: Vec<i64>, agreed: Agreed, message: String) -> Result<Committed> {
     with_storage(&state, move |s| merge::merge_sessions(&s.data, project, &sessions, &agreed, &message)).await
+}
+
+/// A file of a merge in conflict: the whole version of one side.
+#[tauri::command]
+pub async fn git_conflict_take(state: State<'_, AppState>, project: i64, session: Option<i64>, path: String, side: Side) -> Result<()> {
+    with_storage(&state, move |s| conflicts::take_in(&s.data, project, session, &path, side)).await
+}
+
+/// A file of a merge in conflict, as the user corrected it.
+#[tauri::command]
+pub async fn git_conflict_resolved(state: State<'_, AppState>, project: i64, session: Option<i64>, path: String) -> Result<()> {
+    with_storage(&state, move |s| conflicts::resolved_in(&s.data, project, session, &path)).await
+}
+
+#[tauri::command]
+pub async fn git_conflict_finish(state: State<'_, AppState>, project: i64, session: Option<i64>) -> Result<Committed> {
+    with_storage(&state, move |s| conflicts::finish_in(&s.data, project, session)).await
+}
+
+#[tauri::command]
+pub async fn git_conflict_abort(state: State<'_, AppState>, project: i64, session: Option<i64>) -> Result<()> {
+    with_storage(&state, move |s| conflicts::abort_in(&s.data, project, session)).await
 }

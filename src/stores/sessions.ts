@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { translateMessage } from "@/i18n/messages";
+import { named } from "@/lib/mention";
 import { taken } from "@/lib/waiting";
 import { errorMessage, ipc, type AttachmentMeta, type Message, type PermissionLevel, type Session, type SessionEvent } from "@/lib/ipc";
 import { KEYS, settings } from "@/lib/settings";
@@ -48,8 +49,13 @@ interface SessionsState {
   setModel(id: number, providerId: number, model: string): Promise<void>;
   /** Whether the level was changed. */
   setPermissionLevel(id: number, level: PermissionLevel): Promise<boolean>;
-  /** A message written while the session works: the model reads it after the current step. */
+  /**
+   * A message written while the session works: the model reads it after the current step. One for
+   * another agent (`@name`) waits for the end of the answer.
+   */
   tell(id: number, text: string): Promise<boolean>;
+  /** Whether a message written during an answer names an agent that is not the one answering. */
+  waitsForEnd(id: number, text: string): boolean;
   takeGivenBack(id: number): string | null;
   /** Starts the conversation again from this message of the user, which is returned. */
   restart(id: number, messageId: number): Promise<Message | null>;
@@ -78,8 +84,14 @@ export const useSessions = create<SessionsState>((set, get) => {
   const giveBack = (id: number, text: string) =>
     set((s) => ({ givenBack: { ...s.givenBack, [id]: s.givenBack[id] ? `${s.givenBack[id]}\n\n${text}` : text } }));
 
-  // Written as a turn was ending: sent once it has ended well, as one message; otherwise
-  // (stopped, failed) back in the box, as those the turn gave back.
+  const ownAgent = (id: number) => get().sessions.find((x) => x.id === id)?.agent?.id ?? null;
+  const namedAgent = (text: string) => named(text, useAgents.getState().agents)?.id ?? null;
+  /** Agent of the last message sent by session, `null`: that of the session. It may still be answering. */
+  const answering = new Map<number, number | null>();
+
+  // Written as a turn was ending, or for another agent: sent once it has ended well, as one
+  // message up to the next one for an agent; otherwise (stopped, failed) back in the box, as
+  // those the turn gave back.
   const later = new Map<number, string[]>();
   const turnEnded = (id: number, status: string) => {
     // The turn takes no more: what was shown as waiting was taken, or given back.
@@ -90,9 +102,21 @@ export const useSessions = create<SessionsState>((set, get) => {
     const texts = later.get(id);
     if (!texts) return;
     later.delete(id);
-    const text = texts.join("\n\n");
-    if (status !== "idle") giveBack(id, text);
-    else void get().send(id, text, []).then((sent) => sent || giveBack(id, text));
+    if (status !== "idle") return giveBack(id, texts.join("\n\n"));
+    const next = texts.findIndex((text, i) => i > 0 && namedAgent(text) !== null);
+    const [now, rest] = next === -1 ? [texts, []] : [texts.slice(0, next), texts.slice(next)];
+    if (rest.length > 0) {
+      later.set(id, rest);
+      set((s) => ({ waiting: { ...s.waiting, [id]: rest } }));
+    }
+    void get()
+      .send(id, now.join("\n\n"), [])
+      .then((sent) => {
+        if (sent) return;
+        giveBack(id, now.join("\n\n"));
+        // Nothing would send them any more.
+        turnEnded(id, "error");
+      });
   };
 
   const reloadMessages = async (id: number) => {
@@ -184,7 +208,10 @@ export const useSessions = create<SessionsState>((set, get) => {
     async send(id, text, attachments) {
       try {
         get().clearError(id);
-        await ipc.sessionsSend(id, text, attachments.map((a) => a.path));
+        const asked = namedAgent(text);
+        const agent = asked === ownAgent(id) ? null : asked;
+        await ipc.sessionsSend(id, text, attachments.map((a) => a.path), agent);
+        answering.set(id, agent);
         return true;
       } catch (e) {
         fail(e, id);
@@ -243,13 +270,24 @@ export const useSessions = create<SessionsState>((set, get) => {
       }
     },
 
+    waitsForEnd(id, text) {
+      const asked = namedAgent(text);
+      return asked !== null && asked !== (answering.get(id) ?? ownAgent(id));
+    },
+
     async tell(id, text) {
       get().clearError(id);
-      // Shown at once: the turn may store it before this call returns.
-      set((s) => ({ waiting: { ...s.waiting, [id]: [...(s.waiting[id] ?? []), text] } }));
+      // Shown at once: the turn may store it before this call returns. Before those that the
+      // turn does not take.
+      const other = get().waitsForEnd(id, text);
+      set((s) => {
+        const all = s.waiting[id] ?? [];
+        const place = other ? all.length : Math.max(all.length - (later.get(id)?.length ?? 0), 0);
+        return { waiting: { ...s.waiting, [id]: [...all.slice(0, place), text, ...all.slice(place)] } };
+      });
       try {
         // Taken by the turn under way; otherwise it is ending: sent when it has ended.
-        if (!(await ipc.sessionsTell(id, text))) {
+        if (other || !(await ipc.sessionsTell(id, text))) {
           later.set(id, [...(later.get(id) ?? []), text]);
           const status = get().sessions.find((x) => x.id === id)?.status;
           if (status !== "running") turnEnded(id, status ?? "idle");
@@ -329,6 +367,7 @@ export const useSessions = create<SessionsState>((set, get) => {
           break;
         case "failed":
           setQueued(ev.sessionId, false);
+          turnEnded(ev.sessionId, "error");
           set({ error: { sessionId: ev.sessionId, text: translateMessage(ev.error) } });
           void reloadList().catch(fail);
           if (msgs) void reloadMessages(ev.sessionId).catch(fail);

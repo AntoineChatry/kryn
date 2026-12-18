@@ -17,6 +17,7 @@ const msg = (id: number, content: string, reasoning: string | null = null): Mess
   createdAt: "",
   finishedAt: null,
   toolCalls: [],
+  agent: null,
 });
 
 const delta = (messageId: number, textOffset: number, text: string, reasoningOffset = 0, reasoning = "") => ({

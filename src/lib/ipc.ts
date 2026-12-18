@@ -249,8 +249,8 @@ export interface Session {
   agent: SessionAgent | null;
   /** Its own copy of the project; `null`: it works in the project folder. */
   worktree: Worktree | null;
-  /** Session whose agent asked this one; `null` for those of the list. */
-  parentId: number | null;
+  /** Of an agent asked by another one: the session of the list it works for. */
+  rootId: number | null;
 }
 
 export type AgentRole = "planner" | "coder" | "reviewer" | "debugger" | "researcher" | "tester" | "custom";
@@ -611,6 +611,8 @@ export interface Message {
   createdAt: string;
   finishedAt: string | null;
   toolCalls: ToolCall[];
+  /** Of an answer: the agent chosen for it with `@name`; `null`: that of the session. */
+  agent: Pick<Agent, "id" | "name"> | null;
 }
 
 export type SessionEvent =
@@ -808,8 +810,8 @@ export const ipc = {
   /** A message written while the session works. False: the turn is ending, send it afterwards. */
   sessionsTell: (id: number, text: string) => invoke<boolean>("sessions_tell", { id, text }),
   /** Returns once the turn has started; the answer arrives as `kryn://session` events. */
-  sessionsSend: (id: number, text: string, attachments: string[]) =>
-    invoke<void>("sessions_send", { id, text, attachments }),
+  sessionsSend: (id: number, text: string, attachments: string[], agentId: number | null) =>
+    invoke<void>("sessions_send", { id, text, attachments, agentId }),
   sessionsSetPermissionLevel: (id: number, level: PermissionLevel) =>
     invoke<Session>("sessions_set_permission_level", { id, level }),
   toolCallsAnswer: (id: number, answer: ToolAnswer, note: string | null = null) =>

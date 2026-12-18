@@ -59,7 +59,7 @@ fn start_ready(app: &AppHandle, plan: i64) -> Pin<Box<dyn Future<Output = Result
 /// A message that cannot be sent is the error of its task, not of the plan.
 async fn launch_task(app: &AppHandle, launch: Launch) -> Result<()> {
     let session = launch.session_id;
-    if let Err(e) = send(app, session, launch.text, vec![]).await {
+    if let Err(e) = send(app, session, launch.text, vec![], None).await {
         let error = e.to_string();
         with(app, move |s| plans::session_ended(&s.data, session, Some(&error))).await?;
     }
@@ -89,7 +89,7 @@ pub async fn plans_create(
 ) -> Result<Plan> {
     let (plan, launch) =
         with(&app, move |s| plans::create(s, project_id, agent_id, provider_id, &model, &request)).await?;
-    if let Err(e) = send(&app, launch.session_id, launch.text, vec![]).await {
+    if let Err(e) = send(&app, launch.session_id, launch.text, vec![], None).await {
         let (id, session) = (plan.id, launch.session_id);
         with(&app, move |s| {
             plans::delete(&s.data, id)?;

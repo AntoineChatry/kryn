@@ -1,4 +1,4 @@
-import type { GitChange, ToolCall } from "./ipc";
+import type { GitChange, Message, ToolCall } from "./ipc";
 
 /** Tool arguments on one line: the values alone, or the raw text if it was not an object. */
 export function summarizeArgs(args: unknown): string {
@@ -59,6 +59,24 @@ export function parseAsk(call: { tool: string; target: string | null }): { agent
 export function askedTask(call: { args: unknown }): string {
   const task = (call.args as { task?: unknown } | null)?.task;
   return typeof task === "string" ? task : summarizeArgs(call.args);
+}
+
+/** Messages of a session, then those of the agents it asked, and of those they asked. `missing`: not loaded yet. */
+export function withAsked(all: Record<number, Message[]>, sessionId: number): { messages: Message[]; missing: number[] } {
+  const ids = [sessionId];
+  const messages: Message[] = [];
+  const missing: number[] = [];
+  // The list grows while it is read.
+  for (const id of ids) {
+    const own = all[id];
+    if (own === undefined) {
+      if (id !== sessionId) missing.push(id);
+      continue;
+    }
+    messages.push(...own);
+    ids.push(...own.flatMap((m) => m.toolCalls).flatMap((c) => c.askedSession ?? []));
+  }
+  return { messages, missing };
 }
 
 /** A commit proposed by the agent. */

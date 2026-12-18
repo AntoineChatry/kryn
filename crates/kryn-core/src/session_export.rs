@@ -48,6 +48,7 @@ pub fn export(db: &Db, session_id: i64, format: ExportFormat, exported_at: &str)
                     let m = &s.msg;
                     json!({
                         "role": m.role,
+                        "agent": m.agent,
                         "content": m.content,
                         "reasoning": m.reasoning,
                         "attachments": s.attachments,
@@ -101,7 +102,8 @@ fn message_md(m: &Message, attachments: &[sessions::Attachment]) -> String {
             (Some(model), None) => format!(" · {model}"),
             _ => String::new(),
         };
-        format!("## Assistant{who} · {}\n\n", short_time(&m.created_at))
+        let name = m.agent.as_ref().map_or("Assistant", |a| a.name.as_str());
+        format!("## {name}{who} · {}\n\n", short_time(&m.created_at))
     };
     for a in attachments {
         // Named, not copied: the export stays a text of a reasonable size.

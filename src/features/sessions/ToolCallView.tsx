@@ -94,7 +94,7 @@ function ChangeConfirmation({ call, session }: { call: ToolCall; session: Sessio
             disabled={busy || !shown}
             onClick={async () => {
               setRaising(true);
-              if (await setPermissionLevel(session.parentId ?? session.id, "edits")) await answer("once");
+              if (await setPermissionLevel(session.rootId ?? session.id, "edits")) await answer("once");
               setRaising(false);
             }}
             title={t("tools.acceptAllHint")}

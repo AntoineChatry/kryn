@@ -14,6 +14,7 @@ import { formatNumber, formatTime, t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
 import { formatBytes, sessionTitle } from "@/lib/format";
 import { errorMessage, ipc, type AttachmentMeta, type ExportFormat, type Message, type Session, type PermissionLevel } from "@/lib/ipc";
+import { mentioned, named } from "@/lib/mention";
 import { ASK_AGENT } from "@/lib/tool-calls";
 import { cn } from "@/lib/utils";
 import { useAgents } from "@/stores/agents";
@@ -22,6 +23,7 @@ import { useSessions } from "@/stores/sessions";
 import { AGENT_TAB, useTerminals } from "@/stores/terminals";
 import { useCommands } from "./AgentTerminal";
 import { ContextGauge } from "./ContextGauge";
+import { Answerer, useAgentNames } from "./Mention";
 import { ModelPicker } from "./ModelPicker";
 import { RestartFrom } from "./RestartFrom";
 import { CheckButton, CheckPanel } from "./ProjectCheck";
@@ -92,7 +94,7 @@ export function MessageView({ m, session, onRestarted }: { m: Message; session: 
       <div className="group flex flex-col gap-1.5 rounded-lg bg-accent/40 px-3 py-2">
         <div className="flex items-center gap-2 text-[11px] font-medium text-muted-foreground">
           <span>
-            {t(session.parentId === null ? "chat.you" : "chat.task")} · {formatTime(m.createdAt)}
+            {t(session.rootId === null ? "chat.you" : "chat.task")} · {formatTime(m.createdAt)}
           </span>
           <RestartFrom m={m} session={session} onRestarted={onRestarted} />
         </div>
@@ -105,7 +107,7 @@ export function MessageView({ m, session, onRestarted }: { m: Message; session: 
   return (
     <div className="flex flex-col gap-1 px-3 py-1">
       <div className="text-[11px] font-medium text-muted-foreground">
-        <span className="uppercase">{agentName(session.agent)}</span> · {formatTime(m.createdAt)}
+        <span className="uppercase">{agentName(m.agent ?? session.agent)}</span> · {formatTime(m.createdAt)}
         {m.model && <span className="font-normal"> · {m.model}</span>}
         {m.providerName && <span className="font-normal"> ({m.providerName})</span>}
       </div>
@@ -171,8 +173,13 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
     if (selected && !here) ref.current?.focus();
   }, [selected]);
 
+  const agents = useAgents((s) => s.agents);
+  const own = session.agent?.id ?? null;
+  const names = useAgentNames(ref, text, setText, own);
+
   const waiting = useSessions((s) => s.waiting[session.id]);
   const tell = useSessions((s) => s.tell);
+  const waitsForEnd = useSessions((s) => s.waitsForEnd);
   const takeGivenBack = useSessions((s) => s.takeGivenBack);
   const givenBack = useSessions((s) => s.givenBack[session.id]);
   // Not taken by the turn (stopped, failed): back in the box, before what is being written.
@@ -194,7 +201,8 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
     }
     if (!text.trim() && attachments.length === 0) return;
     if (await send(session.id, text, attachments)) {
-      setText("");
+      // What was written meanwhile stays.
+      setText((cur) => (cur.startsWith(text) ? cur.slice(text.length) : cur));
       setAttachments([]);
       setNotice(null);
     }
@@ -226,13 +234,14 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
         <div className="mb-2 flex flex-col gap-1" title={t("chat.queuedHint")}>
           {waiting.map((w, i) => (
             <div key={i} className="flex items-start gap-2 rounded-md border border-dashed border-border px-2 py-1 text-xs">
-              <span className="shrink-0 text-muted-foreground">{t("chat.queued")}</span>
+              <span className="shrink-0 text-muted-foreground">{t(waitsForEnd(session.id, w) ? "chat.queuedAfter" : "chat.queued")}</span>
               <span className="line-clamp-2 whitespace-pre-wrap select-text">{w}</span>
             </div>
           ))}
         </div>
       )}
-      <div className="rounded-lg border border-input bg-input/20 focus-within:border-ring">
+      <div className="relative rounded-lg border border-input bg-input/20 focus-within:border-ring">
+        {names.list}
         {attachments.length > 0 && (
           <div className="px-2 pt-2">
             <AttachmentChips items={attachments} onRemove={(p) => setAttachments((a) => a.filter((x) => x.path !== p))} />
@@ -244,8 +253,13 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
           rows={compact ? 1 : 3}
           placeholder={t(running ? "chat.placeholderRunning" : compact ? "chat.placeholderShort" : "chat.placeholder")}
           title={compact ? t("chat.placeholder") : undefined}
-          onChange={(e) => setText(e.target.value)}
+          {...names.input}
+          onChange={(e) => {
+            setText(e.target.value);
+            names.moved(e.target);
+          }}
           onKeyDown={(e) => {
+            if (names.key(e)) return;
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               void submit();
@@ -253,6 +267,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
           }}
           className={cn("block max-h-60 w-full resize-y bg-transparent px-3 py-2 outline-none select-text placeholder:text-muted-foreground", compact ? "min-h-9" : "min-h-16")}
         />
+        <Answerer agent={!running ? mentioned(text, agents, own) : waitsForEnd(session.id, text) ? named(text, agents) : null} session={session} />
         <div className="flex flex-wrap items-center gap-2 px-2 pb-2">
           <Button type="button" size="sm" variant="ghost" onClick={attach} title={t("chat.attachHint")}>
             <Paperclip /> {t("chat.attach")}

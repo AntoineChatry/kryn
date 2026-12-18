@@ -21,7 +21,7 @@ export function RestartFrom({ m, session, onRestarted }: { m: Message; session: 
   const restart = useSessions((s) => s.restart);
   const [left, setLeft] = useState<LeftBehind | null>(null);
   const [error, setError] = useState<string | null>(null);
-  if (session.status === "running" || session.parentId !== null) return null;
+  if (session.status === "running" || session.rootId !== null) return null;
 
   const open = async () => {
     try {

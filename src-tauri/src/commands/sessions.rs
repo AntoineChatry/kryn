@@ -257,18 +257,22 @@ pub async fn sessions_send(
     id: i64,
     text: String,
     attachments: Vec<String>,
+    agent_id: Option<i64>,
 ) -> Result<()> {
-    send(&app, id, text, attachments).await
+    send(&app, id, text, attachments, agent_id).await
 }
 
-/// Also used for the tasks of a plan. Returns once the answer has started.
-pub async fn send(app: &AppHandle, id: i64, text: String, attachments: Vec<String>) -> Result<()> {
+/// Also used for the tasks of a plan. Returns once the answer has started. `agent_id`: who
+/// answers this message, when the user chose another agent than that of the session.
+pub async fn send(app: &AppHandle, id: i64, text: String, attachments: Vec<String>, agent_id: Option<i64>) -> Result<()> {
     let state = app.state::<AppState>();
-    let (project, ep, params, atts, provider, model) = with_storage(&state, move |s| {
+    let (project, ep, params, atts, provider, model, by) = with_storage(&state, move |s| {
         let session = sessions::get(&s.data, id)?;
         sessions::check_own(&session)?;
         let project = projects::get(&s.data, session.project_id)?;
-        let cfg = providers::get(&s.config, session.provider_id).map_err(|_| {
+        let by = agent_id.map(|a| sessions::answerer(s, &session, a)).transpose()?.flatten();
+        let (provider_id, model) = by.as_ref().map_or((session.provider_id, session.model.clone()), |b| (b.provider_id, b.model.clone()));
+        let cfg = providers::get(&s.config, provider_id).map_err(|_| {
             CoreError::InvalidInput(format!(
                 "The provider “{}” no longer exists: choose another model for this session.",
                 session.provider_name
@@ -282,8 +286,8 @@ pub async fn send(app: &AppHandle, id: i64, text: String, attachments: Vec<Strin
             .iter()
             .map(|p| sessions::read_attachment(&PathBuf::from(p)))
             .collect::<Result<Vec<_>>>()?;
-        let params = model_params::get(&s.config, session.provider_id, &session.model)?;
-        Ok((project, Endpoint::new(&cfg, key), params, atts, cfg, session.model))
+        let params = model_params::get(&s.config, provider_id, &model)?;
+        Ok((project, Endpoint::new(&cfg, key), params, atts, cfg, model, by))
     })
     .await?;
     let images = atts.iter().filter(|a| a.mime.is_some()).count();
@@ -328,7 +332,7 @@ pub async fn send(app: &AppHandle, id: i64, text: String, attachments: Vec<Strin
             let _ = emit_app.emit(SESSION_EVENT, ev);
         };
         let res = sessions::run_turn(
-            &storage, &http, &ep, &params, &project, id, &text, atts, &confirmations, &servers, &slots, &token,
+            &storage, &http, &ep, &params, &project, id, &text, atts, by.as_ref(), &confirmations, &servers, &slots, &token,
             &emit,
         )
         .await;

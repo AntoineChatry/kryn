@@ -163,7 +163,7 @@ pub fn log(db: &Db, filter: &Filter, limit: u32) -> Result<Vec<Entry>> {
              SELECT 'event', ts, id, NULL, kind, NULL, NULL, NULL, NULL, NULL, NULL, NULL, payload, kind = 'mcp.failed'
              FROM events
          )
-         SELECT e.source, e.ts, e.id, COALESCE(s.parent_id, e.session_id), s.project_id, s.title, e.name, e.provider, e.status, e.error,
+         SELECT e.source, e.ts, e.id, COALESCE(s.root_id, e.session_id), s.project_id, s.title, e.name, e.provider, e.status, e.error,
                 e.target, e.duration, e.input, e.output, e.payload, e.problem
          FROM entries e LEFT JOIN sessions s ON s.id = e.session_id
          WHERE (?2 IS NULL OR e.source = ?2) AND (NOT ?3 OR e.problem)

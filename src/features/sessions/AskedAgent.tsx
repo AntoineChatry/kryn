@@ -12,6 +12,7 @@ import { useAgents } from "@/stores/agents";
 import { useSessions } from "@/stores/sessions";
 import { MessageView } from "./Conversation";
 import { TOOL_TONE, useAnswer } from "./ToolCallView";
+import { useAllMessages } from "./useAllMessages";
 
 /** The usual reason, which the text of the question already says (`permissions.rs`). */
 const ELSEWHERE = "This agent works with another model server.";
@@ -99,7 +100,8 @@ export function AskedAgent({ call, session }: { call: ToolCall; session: Session
   const [open, setOpen] = useState(false);
   const running = call.status === "running";
   const loaded = messages !== undefined;
-  const waits = messages?.some((m) => m.toolCalls.some((c) => c.status === "awaiting")) ?? false;
+  // Also the question of an agent that this one asked.
+  const waits = useAllMessages(loaded ? id : null).some((m) => m.toolCalls.some((c) => c.status === "awaiting"));
 
   useEffect(() => {
     if (id !== null && (running || open) && !loaded) void load(id);
@@ -141,7 +143,7 @@ export function AskedAgent({ call, session }: { call: ToolCall; session: Session
               <MessageView
                 key={m.id}
                 m={m}
-                session={{ ...session, id, parentId: session.id, agent, status: running ? "running" : "idle" }}
+                session={{ ...session, id, rootId: session.rootId ?? session.id, agent, status: running ? "running" : "idle" }}
                 onRestarted={() => undefined}
               />
             ))}

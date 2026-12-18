@@ -176,16 +176,16 @@ pub fn undo(db: &Db, call_id: i64, removed: &Path) -> Result<Message> {
             .filter(|c| c.undoable)
             .ok_or_else(|| CoreError::NotFound("This change cannot be undone.".into()))?;
         let (project, session, copy): (i64, i64, bool) = conn.query_row(
-            "SELECT s.project_id, COALESCE(s.parent_id, s.id),
-                    COALESCE(s.worktree, (SELECT p.worktree FROM sessions p WHERE p.id = s.parent_id)) IS NOT NULL
+            "SELECT s.project_id, COALESCE(s.root_id, s.id),
+                    COALESCE(s.worktree, (SELECT p.worktree FROM sessions p WHERE p.id = s.root_id)) IS NOT NULL
              FROM tool_calls c JOIN sessions s ON s.id = c.session_id WHERE c.id = ?1",
             [call_id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
         // The sessions that work in the same folder: this one with the agents it asked, or those
         // without a copy.
-        let same_folder = "s.project_id = ?1 AND CASE WHEN ?2 THEN COALESCE(s.parent_id, s.id) = ?3
-            ELSE COALESCE(s.worktree, (SELECT p.worktree FROM sessions p WHERE p.id = s.parent_id)) IS NULL END";
+        let same_folder = "s.project_id = ?1 AND CASE WHEN ?2 THEN COALESCE(s.root_id, s.id) = ?3
+            ELSE COALESCE(s.worktree, (SELECT p.worktree FROM sessions p WHERE p.id = s.root_id)) IS NULL END";
         let running: bool = conn.query_row(
             &format!("SELECT EXISTS (SELECT 1 FROM sessions s WHERE {same_folder} AND s.status = 'running')"),
             (project, copy, session),
@@ -655,9 +655,9 @@ pub(crate) fn finish(db: &Db, id: i64, status: &str, result: &str) -> Result<()>
 /// the session.
 fn allowed_for_session(conn: &Connection, cx: &Runner<'_>, tool: &str, target: &str) -> Result<bool> {
     Ok(conn.query_row(
-        // In this conversation, or in those of the agents of the same session. `o`: the call that asked.
-        "SELECT EXISTS (SELECT 1 FROM tool_calls t JOIN sessions s ON s.id = t.session_id LEFT JOIN tool_calls o ON o.id = s.parent_call
-                        WHERE COALESCE(s.parent_id, s.id) = (SELECT COALESCE(parent_id, id) FROM sessions WHERE id = ?1)
+        // In this conversation, or in those of the agents of the same session. `o`: the call of the session that led to it.
+        "SELECT EXISTS (SELECT 1 FROM tool_calls t JOIN sessions s ON s.id = t.session_id LEFT JOIN tool_calls o ON o.id = s.root_call
+                        WHERE COALESCE(s.root_id, s.id) = (SELECT COALESCE(root_id, id) FROM sessions WHERE id = ?1)
                         AND t.tool = ?2 AND t.target = ?3 AND t.destination = ?4
                         AND t.decision = 'allow' AND t.decided_by = 'user' AND t.scope = 'session'
                         AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.id IN (t.message_id, o.message_id) AND m.left_at IS NOT NULL))",
@@ -678,7 +678,11 @@ pub(crate) async fn run(
     let db = cx.db;
     // Read for each call: the user may have just allowed a command, or the changes of files.
     let policy = ProjectPolicy::load(db, cx.project_id, cx.root)?;
-    let level = sessions::get(db, cx.session_id)?.permission_level;
+    // The agent that the user chose for this message may only read: its level does not change.
+    let level = match cx.session.permission_level {
+        PermissionLevel::ReadOnly => PermissionLevel::ReadOnly,
+        _ => sessions::get(db, cx.session_id)?.permission_level,
+    };
     db.conn()?.execute("UPDATE tool_calls SET destination = ?1 WHERE id = ?2", (cx.destination, call.id))?;
     if let Some(plan) = cx.plan.filter(|_| call.tool == PROPOSE_PLAN.name) {
         // Nothing to decide: the user answers about the plan itself.

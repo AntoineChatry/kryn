@@ -2,8 +2,8 @@
 //!
 //! The other agent works in a session of its own (`sessions.parent_id`), so that its tools,
 //! confirmations and history follow the rules of every session. It works in the folder of the
-//! session that asked, never with more rights, and cannot ask anyone itself. Only its last
-//! answer goes back.
+//! session that asked, never with more rights. Only its last answer goes back. It may ask
+//! others in turn if it has the tool, within `MAX_DEPTH` and `MAX_ASKED`.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -18,7 +18,7 @@ use crate::model_params::{self, ModelParams};
 use crate::permissions::{PermissionLevel, Risk};
 use crate::providers::{self, ProviderConfig};
 use crate::sessions::{self, Session};
-use crate::storage::{settings, Storage};
+use crate::storage::{settings, Db, Storage};
 use crate::tool_calls::{self, Runner, ToolCallRecord};
 use crate::tools::{self, ToolSpec};
 use crate::{mcp, routing};
@@ -26,6 +26,10 @@ use crate::{mcp, routing};
 /// Characters of the task, and of the answer given back.
 const MAX_TASK: usize = 20_000;
 const MAX_ANSWER: usize = 12_000;
+/// Agents that work for one another at most, without counting the one of the session.
+const MAX_DEPTH: usize = 3;
+/// Agents asked for one message of the user at most, whoever asks: each one may ask several.
+const MAX_ASKED: i64 = 30;
 
 /// Declared with the list of the agents: see `declaration`.
 pub const ASK_AGENT: ToolSpec = ToolSpec {
@@ -56,24 +60,37 @@ pub(crate) struct Helper {
 }
 
 impl Helper {
+    /// Nothing it does, nor the agents it may ask, changes the project.
     fn only_reads(&self) -> bool {
-        self.agent.spec.permission_level == PermissionLevel::ReadOnly
-            || self.agent.spec.tools.iter().all(|t| !mcp::is_external(t) && tools::spec(t).is_none_or(|s| s.risk == Risk::Read))
+        self.agent.spec.permission_level == PermissionLevel::ReadOnly || (self.has_only_reads() && !self.asks())
+    }
+
+    fn has_only_reads(&self) -> bool {
+        self.agent.spec.tools.iter().all(|t| !mcp::is_external(t) && tools::spec(t).is_none_or(|s| s.risk == Risk::Read))
+    }
+
+    fn asks(&self) -> bool {
+        self.agent.spec.tools.iter().any(|t| t == ASK_AGENT.name)
     }
 }
 
 /// Whether the general assistant can ask the agents. The others need the tool.
 const ASSISTANT_SETTING: &str = "agents.assistantAsks";
 
-/// The agents `session` can ask. One whose provider is missing or turned off is left out.
+/// The agents `session` can ask. One whose provider is missing or turned off is left out, and
+/// so is one that already waits for this answer: they would ask each other forever.
 pub(crate) fn team(st: &Storage, session: &Session) -> Result<Vec<Helper>> {
     if session.agent.is_none() && settings::get(&st.config, ASSISTANT_SETTING)?.and_then(|v| v.as_bool()) == Some(false) {
+        return Ok(vec![]);
+    }
+    let above = sessions::asked_by(&st.data, session.id)?;
+    if above.len() >= MAX_DEPTH {
         return Ok(vec![]);
     }
     let routes = routing::list(&st.config)?;
     let mut team = vec![];
     for agent in agents::list(&st.config)? {
-        if session.agent.as_ref().is_some_and(|a| a.id == agent.id) {
+        if session.agent.as_ref().is_some_and(|a| a.id == agent.id) || above.iter().any(|(_, a)| *a == Some(agent.id)) {
             continue;
         }
         let own = match routing::model_of(&agent, &routes) {
@@ -95,7 +112,11 @@ pub(crate) fn declaration(team: &[Helper]) -> Value {
     let mut text = format!("{}\n\nAgents:", ASK_AGENT.description);
     for h in team {
         let spec = &h.agent.spec;
-        let does = if h.only_reads() { "only reads the project" } else { "can change the project" };
+        let does = match h.only_reads() {
+            true => "only reads the project",
+            false if h.has_only_reads() => "only reads the project, but can ask other agents",
+            false => "can change the project",
+        };
         text.push_str(&format!("\n- {} ({}, {does})", spec.name, spec.role.as_str()));
         if !spec.description.is_empty() {
             text.push_str(&format!(": {}", spec.description));
@@ -151,6 +172,7 @@ impl Ask {
             let known: Vec<_> = cx.team.iter().map(|h| h.agent.spec.name.as_str()).collect();
             return bad(format!("Unknown agent “{agent}”. Agents: {}.", known.join(", ")));
         };
+        check_number(cx)?;
         let task = task.trim().to_owned();
         if task.is_empty() {
             return bad("The task is empty.".into());
@@ -172,12 +194,19 @@ impl Ask {
     }
 
     /// Whether the conversation that asks holds what the server of the agent must not get: the
-    /// task may repeat it. What this agent answered before came from that server.
+    /// task may repeat it. What this agent answered before came from that server. The task that
+    /// the one that asks got itself may also repeat what the conversations above hold.
     pub(crate) fn may_repeat(&self, cx: &Runner<'_>) -> Result<bool> {
-        Ok(sessions::messages(&cx.st.data, cx.session_id)?
-            .iter()
-            .flat_map(|m| &m.tool_calls)
-            .any(|c| c.started_at.is_some() && c.target.as_ref() != Some(&self.target) && c.is_private(&self.address)))
+        let above = sessions::asked_by(cx.db, cx.session_id)?;
+        for id in std::iter::once(cx.session_id).chain(above.into_iter().map(|(id, _)| id)) {
+            let private = |c: &ToolCallRecord| {
+                c.started_at.is_some() && c.target.as_ref() != Some(&self.target) && c.is_private(&self.address)
+            };
+            if sessions::messages(cx.db, id)?.iter().flat_map(|m| &m.tool_calls).any(private) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub(crate) fn target(&self) -> String {
@@ -188,6 +217,8 @@ impl Ask {
 /// Session of the agent that is asked, and what its requests need.
 fn start(cx: &Runner<'_>, call_id: i64, ask: &Ask) -> Result<(Session, Endpoint, ModelParams)> {
     let db = &cx.st.data;
+    // Again: several may have waited for the user together.
+    check_number(cx)?;
     let Helper { agent, own } = &cx.team[ask.helper];
     let (provider, name, model, ep, params) = match own {
         Some((shown, model)) => {
@@ -213,6 +244,63 @@ fn start(cx: &Runner<'_>, call_id: i64, ask: &Ask) -> Result<(Session, Endpoint,
     Ok((child, ep, params))
 }
 
+fn calls_of(db: &Db, session: i64) -> Result<Vec<ToolCallRecord>> {
+    Ok(sessions::messages(db, session)?.into_iter().flat_map(|m| m.tool_calls).collect())
+}
+
+/// Whether this conversation holds a secret file that `destination` must not get, read by its
+/// agent or told by one it asked. The answer of the latter was withheld if its own server was
+/// not to get it either.
+fn holds_secret(db: &Db, session: i64, destination: &str) -> Result<bool> {
+    for c in calls_of(db, session)? {
+        if gave_secret(db, &c, destination)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Same, for one call.
+pub(crate) fn gave_secret(db: &Db, c: &ToolCallRecord, destination: &str) -> Result<bool> {
+    Ok(c.holds_secret(destination)
+        || match c.asked_session {
+            Some(asked) => {
+                !holds_secret(db, asked, c.destination.as_deref().unwrap_or_default())? && holds_secret(db, asked, destination)?
+            }
+            None => false,
+        })
+}
+
+/// Refused once the agents asked for the last message of the user are too many.
+fn check_number(cx: &Runner<'_>) -> Result<()> {
+    // The last message of the user, or the last one given during the answer.
+    let asked: i64 = cx.db.conn()?.query_row(
+        "SELECT count(*) FROM sessions s JOIN tool_calls o ON o.id = s.root_call
+         WHERE s.root_id = ?1 AND o.message_id > (SELECT max(id) FROM messages WHERE session_id = ?1 AND role = 'user')",
+        [cx.session.root_id.unwrap_or(cx.session_id)],
+        |r| r.get(0),
+    )?;
+    if asked >= MAX_ASKED {
+        let error = format!("{MAX_ASKED} agents were already asked for this message of the user, the maximum: do the rest yourself.");
+        return Err(CoreError::InvalidInput(error));
+    }
+    Ok(())
+}
+
+/// Files changed by this agent and by those it asked.
+fn changed_files(db: &Db, session: i64, files: &mut Vec<String>) -> Result<()> {
+    for c in calls_of(db, session)? {
+        if matches!(c.tool.as_str(), "edit_file" | "write_file") && c.status == "done" {
+            files.extend(c.target);
+        }
+        files.extend(c.files.into_iter().map(|f| f.path));
+        if let Some(asked) = c.asked_session {
+            changed_files(db, asked, files)?;
+        }
+    }
+    Ok(())
+}
+
 /// Boxed: a turn runs a tool that runs a turn.
 fn turn<'a>(
     cx: &'a Runner<'_>,
@@ -222,7 +310,7 @@ fn turn<'a>(
     text: &'a str,
 ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
     Box::pin(sessions::run_turn(
-        cx.st, cx.client, ep, params, cx.project, child, text, vec![], cx.confirmations, cx.servers, cx.slots, cx.cancel, cx.emit,
+        cx.st, cx.client, ep, params, cx.project, child, text, vec![], None, cx.confirmations, cx.servers, cx.slots, cx.cancel, cx.emit,
     ))
 }
 
@@ -246,14 +334,12 @@ pub(crate) async fn run(cx: &Runner<'_>, call_id: i64, ask: &Ask, changed: &(dyn
     }
 
     let messages = sessions::messages(db, child.id)?;
-    let calls = || messages.iter().flat_map(|m| &m.tool_calls);
     // It may tell what a command wrote, or a secret file: as for these, only for this server.
-    if calls().any(|c| c.is_private("")) {
+    if messages.iter().flat_map(|m| &m.tool_calls).any(|c| c.is_private("")) {
         db.conn()?.execute("UPDATE tool_calls SET risk = ?1 WHERE id = ?2", (Risk::Execute.as_str(), call_id))?;
     }
-    let written = calls().filter(|c| matches!(c.tool.as_str(), "edit_file" | "write_file") && c.status == "done");
-    let mut files: Vec<&str> =
-        written.filter_map(|c| c.target.as_deref()).chain(calls().flat_map(|c| &c.files).map(|f| f.path.as_str())).collect();
+    let mut files = vec![];
+    changed_files(db, child.id, &mut files)?;
     files.sort_unstable();
     files.dedup();
     let mut answer = messages.last().filter(|m| m.role == "assistant").map(|m| m.content.trim().to_owned()).unwrap_or_default();
@@ -264,7 +350,7 @@ pub(crate) async fn run(cx: &Runner<'_>, call_id: i64, ask: &Ask, changed: &(dyn
     if messages.last().and_then(|m| m.metrics.as_ref()).is_some_and(|m| m.finish_reason.as_deref() == Some("length")) {
         answer.push_str("\n\n[The limit of tokens stopped this answer: it is not complete.]");
     }
-    if calls().any(|c| c.holds_secret(cx.destination)) {
+    if holds_secret(db, child.id, cx.destination)? {
         answer = "[The answer is not given: this agent worked on a secret file that the user allowed for its model server only. \
                   The user can read it in its conversation.]"
             .into();

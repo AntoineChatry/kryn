@@ -249,7 +249,7 @@ One enum, five APIs (`ollama`, `openai`, `responses`, `anthropic`, `google`), di
   - text → deltas emitted;
   - tool call → permission decision → execution, or waiting for the user → result added to the context → new round.
 
-  A limit of rounds (25) stops an endless loop with a visible error.
+  A limit of rounds (25, or the number chosen in Settings) stops an endless loop with a visible error.
 - **Stored before emitted**: user message, tool calls, decisions and final message are written to the database before being emitted. Token deltas are only emitted, grouped every ~30 ms.
 - **Recovery**: after a restart, a `running` session becomes `interrupted`. It is **never** silently started again.
 

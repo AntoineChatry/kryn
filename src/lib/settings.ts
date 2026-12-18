@@ -33,6 +33,8 @@ export const KEYS = {
   terminalHeight: "ui.terminal.height",
   /** Model preselected for new sessions ({ providerId, model }). Not a UI setting. */
   defaultModel: "models.default",
+  /** Answers with tool calls in one turn at most, read by the Rust side. Absent: 25. */
+  maxRounds: "models.maxRounds",
 } as const;
 
 // Do not lose a pending write when the window closes.

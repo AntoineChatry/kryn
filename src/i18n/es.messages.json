@@ -58,7 +58,7 @@
   "Ollama: {e}": "Ollama: {e}",
   "No answer from {url} in time.": "{url} no respondió a tiempo.",
   "Unexpected answer from {url}: {e}": "Respuesta inesperada de {url}: {e}",
-  "Stopped after {MAX_ROUNDS} answers in a row with tool calls, without a conclusion from the model.": "Detenido tras {MAX_ROUNDS} respuestas seguidas con llamadas a herramientas, sin una conclusión del modelo.",
+  "Stopped after {max_rounds} answers in a row with tool calls, without a conclusion from the model.": "Detenido tras {max_rounds} respuestas seguidas con llamadas a herramientas, sin una conclusión del modelo.",
   "{} is not a UTF-8 text file: only text files and images can be attached.": "{} no es un archivo de texto UTF-8: solo se pueden adjuntar archivos de texto e imágenes.",
   "{} is too large ({} KB, maximum {} KB for an image).": "{} es demasiado grande ({} KB, máximo {} KB para una imagen).",
   "{} is not a PNG, JPEG, GIF or WebP image.": "{} no es una imagen PNG, JPEG, GIF o WebP.",

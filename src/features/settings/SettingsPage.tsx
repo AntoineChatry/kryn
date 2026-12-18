@@ -1,5 +1,5 @@
-import { Database, Keyboard, MonitorCog, type LucideIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { Bot, Database, Keyboard, MonitorCog, type LucideIcon } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import { SectionCard } from "@/components/layout/SectionCard";
 import { Button } from "@/components/ui/button";
 import { LANGUAGES, isLanguage, setLanguage, systemLanguage, t } from "@/i18n";
@@ -11,6 +11,9 @@ import { useUi, type Density } from "@/stores/ui";
 import { VaultSection } from "./VaultSection";
 
 const DENSITIES: Density[] = ["compact", "comfortable"];
+/** `MAX_ROUNDS` of the Rust side. */
+const DEFAULT_ROUNDS = 25;
+const ROUNDS = [DEFAULT_ROUNDS, 50, 100, 200];
 
 function Section({
   icon,
@@ -39,6 +42,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 
 export function SettingsPage() {
   const { density, setDensity, bumpLayout, status, language } = useUi();
+  const [maxRounds, setMaxRounds] = useState(() => settings.get(KEYS.maxRounds, DEFAULT_ROUNDS));
 
   const changeLanguage = (value: string) => {
     const l = isLanguage(value) ? value : null;
@@ -51,6 +55,12 @@ export function SettingsPage() {
   const changeDensity = (d: Density) => {
     setDensity(d);
     settings.set(KEYS.density, d);
+  };
+
+  const changeMaxRounds = (n: number) => {
+    setMaxRounds(n);
+    if (n === DEFAULT_ROUNDS) void settings.remove(KEYS.maxRounds);
+    else settings.set(KEYS.maxRounds, n);
   };
 
   const resetLayout = async () => {
@@ -105,6 +115,24 @@ export function SettingsPage() {
             {t("settings.reset")}
           </Button>
         </Row>
+      </Section>
+
+      <Section icon={Bot} title={t("settings.agents")}>
+        <Row label={t("settings.maxRounds")}>
+          <select
+            name="max-rounds"
+            value={maxRounds}
+            onChange={(e) => changeMaxRounds(Number(e.target.value))}
+            className="h-7 rounded-md border border-input bg-input/30 px-2 text-xs outline-none focus-visible:border-ring"
+          >
+            {ROUNDS.map((n) => (
+              <option key={n} value={n}>
+                {n === DEFAULT_ROUNDS ? t("settings.defaultRounds", { count: n }) : n}
+              </option>
+            ))}
+          </select>
+        </Row>
+        <p className="text-xs text-muted-foreground">{t("settings.maxRoundsHint")}</p>
       </Section>
 
       <VaultSection />

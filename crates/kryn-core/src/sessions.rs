@@ -3,7 +3,7 @@
 //! A turn: the user message is stored, the context is built (system prompt + project
 //! instructions + history with attached files), the answer is streamed. If the model
 //! called tools, they are run, their results are added to the context and the model is
-//! asked again, up to `MAX_ROUNDS` times. Each answer is its own message. The assistant
+//! asked again, up to `max_rounds` times. Each answer is its own message. The assistant
 //! message row exists from the start (`streaming`), its text is saved every
 //! `PARTIAL_SAVE` and at the end, so a crash loses at most that much text. At startup,
 //! sessions and messages left `running`/`streaming` become `interrupted`: nothing is
@@ -35,7 +35,7 @@ use crate::plans::{self, PROPOSE_PLAN};
 use crate::providers::ProviderKind;
 use crate::projects::Project;
 use crate::slots::{Refused, Slots};
-use crate::storage::{events, Db};
+use crate::storage::{events, settings, Db};
 use crate::agents::{Agent, SessionAgent};
 use crate::mcp;
 use crate::mcp::client::Servers;
@@ -52,8 +52,12 @@ pub const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
 pub const MAX_IMAGES: usize = 5;
 /// Largest project instructions file read.
 pub const MAX_INSTRUCTIONS_BYTES: u64 = 64 * 1024;
-/// Requests to the model in one turn at most: stops a model that calls tools forever.
+/// Requests to the model in one turn at most, unless the user chose another number: stops a
+/// model that calls tools forever.
 pub const MAX_ROUNDS: usize = 25;
+/// Highest number the user can choose.
+const ROUNDS_LIMIT: u64 = 200;
+const ROUNDS_SETTING: &str = "models.maxRounds";
 /// Tool calls run for one answer at most; the others are refused.
 pub const MAX_CALLS: usize = 20;
 pub const INSTRUCTIONS_PATH: &str = ".kryn/INSTRUCTIONS.md";
@@ -1109,6 +1113,12 @@ fn utf16_len(s: &str) -> usize {
     s.encode_utf16().count()
 }
 
+/// Requests to the model in one turn at most, as chosen in Settings.
+pub fn max_rounds(config: &Db) -> Result<usize> {
+    let chosen = settings::get(config, ROUNDS_SETTING)?.and_then(|v| v.as_u64());
+    Ok(chosen.map_or(MAX_ROUNDS, |n| n.clamp(1, ROUNDS_LIMIT) as usize))
+}
+
 /// Runs one turn: stores the user message, then streams answers and runs the tools they
 /// call, until the model answers without calling any.
 ///
@@ -1124,6 +1134,7 @@ pub async fn run_turn(
     client: &HttpClient,
     ep: &Endpoint,
     params: &ModelParams,
+    max_rounds: usize,
     project: &Project,
     session_id: i64,
     text: &str,
@@ -1135,7 +1146,7 @@ pub async fn run_turn(
     emit: &(dyn Fn(SessionEvent) + Send + Sync),
 ) -> Result<()> {
     confirmations.open(session_id)?;
-    let res = turn(db, client, ep, params, project, session_id, text, attachments, confirmations, servers, slots, cancel, emit).await;
+    let res = turn(db, client, ep, params, max_rounds, project, session_id, text, attachments, confirmations, servers, slots, cancel, emit).await;
     let unsent = confirmations.close(session_id)?;
     if !unsent.is_empty() {
         emit(SessionEvent::Unsent { session_id, text: unsent.join("\n\n") });
@@ -1167,6 +1178,7 @@ async fn turn(
     client: &HttpClient,
     ep: &Endpoint,
     params: &ModelParams,
+    max_rounds: usize,
     project: &Project,
     session_id: i64,
     text: &str,
@@ -1274,7 +1286,7 @@ async fn turn(
     // Context of the model, once known, and how many times it was asked.
     let (mut size, mut asked) = (None, 0);
     let mut status = "error";
-    for round in 1..=MAX_ROUNDS {
+    for round in 1..=max_rounds {
         // Held for this answer only, not while its tools run or wait for the user.
         let mut waited = false;
         let slot = slots
@@ -1352,7 +1364,7 @@ async fn turn(
         status = answer_status;
         if answer_status == "error"
             && gives_images(&req.messages)
-            && round < MAX_ROUNDS
+            && round < max_rounds
             && message(db, asst_id)?.error.as_deref().is_some_and(refused_request)
         {
             (blind, retried) = (Some(true), true);
@@ -1376,7 +1388,7 @@ async fn turn(
         };
         if calls.is_empty() {
             // The model concluded: it answers them before the turn ends.
-            if round < MAX_ROUNDS && answer_status == "idle" && written(confirmations.take_or_close(session_id)?)? {
+            if round < max_rounds && answer_status == "idle" && written(confirmations.take_or_close(session_id)?)? {
                 continue;
             }
             break;
@@ -1411,12 +1423,12 @@ async fn turn(
             status = "cancelled";
             break;
         }
-        if round < MAX_ROUNDS {
+        if round < max_rounds {
             written(confirmations.take(session_id)?)?;
         }
-        if round == MAX_ROUNDS {
+        if round == max_rounds {
             let error = format!(
-                "Stopped after {MAX_ROUNDS} answers in a row with tool calls, without a conclusion from the model."
+                "Stopped after {max_rounds} answers in a row with tool calls, without a conclusion from the model."
             );
             db.conn()?
                 .execute("UPDATE messages SET status = 'error', error = ?1 WHERE id = ?2", (error, asst_id))?;
@@ -1780,7 +1792,7 @@ mod tests {
 
     async fn turn(e: &Env, server: &MockServer, cancel: &CancellationToken, emit: &(dyn Fn(SessionEvent) + Send + Sync)) -> i64 {
         let s = create(&e.st.data, e.project.id, 1, "Ollama", "m", None).unwrap();
-        run_turn(&e.st.data, &http_client(), &ollama_ep(server), &ModelParams::default(), &e.project, s.id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), cancel, emit)
+        run_turn(&e.st.data, &http_client(), &ollama_ep(server), &ModelParams::default(), MAX_ROUNDS, &e.project, s.id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), cancel, emit)
             .await
             .unwrap();
         s.id
@@ -1855,7 +1867,7 @@ mod tests {
         let s = create(db, e.project.id, 1, "Ollama", "m", None).unwrap();
         let (project, server, id) = (&e.project, &server, s.id);
         let go = |text: &'static str, attachments: Vec<Attachment>| async move {
-            run_turn(db, &http_client(), &ollama_ep(server), &ModelParams::default(), project, id, text, attachments, &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
+            run_turn(db, &http_client(), &ollama_ep(server), &ModelParams::default(), MAX_ROUNDS, project, id, text, attachments, &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
                 .await
         };
         go("look", vec![img.clone()]).await.unwrap();
@@ -1908,7 +1920,7 @@ mod tests {
         let (server, seen) = tool_server(json!(["completion", "vision"]), vec![STREAM.into()]).await;
         let (project, server, id) = (&e.project, &server, s.id);
         let go = |text: &'static str| async move {
-            run_turn(db, &http_client(), &ollama_ep(server), &ModelParams::default(), project, id, text, vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
+            run_turn(db, &http_client(), &ollama_ep(server), &ModelParams::default(), MAX_ROUNDS, project, id, text, vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
                 .await
         };
         go("what do you see?").await.unwrap();
@@ -2007,7 +2019,7 @@ mod tests {
         let s = create(db, e.project.id, 1, "Ollama", "refuses-images", None).unwrap();
         let (project, server, id) = (&e.project, &server, s.id);
         let go = |text: &'static str, attachments: Vec<Attachment>| async move {
-            run_turn(db, &http_client(), &ollama_ep(server), &ModelParams::default(), project, id, text, attachments, &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
+            run_turn(db, &http_client(), &ollama_ep(server), &ModelParams::default(), MAX_ROUNDS, project, id, text, attachments, &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
                 .await
         };
         go("look", vec![img]).await.unwrap();
@@ -2057,7 +2069,7 @@ mod tests {
             }
             _ => {}
         };
-        run_turn(db, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, sid, "x", vec![], &confirmations, &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit)
+        run_turn(db, &http_client(), &ollama_ep(&server), &ModelParams::default(), MAX_ROUNDS, &e.project, sid, "x", vec![], &confirmations, &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit)
             .await
             .unwrap();
         let msgs = messages(db, sid).unwrap();
@@ -2087,7 +2099,7 @@ mod tests {
             }
             collect(ev);
         };
-        run_turn(db, &http_client(), &ollama_ep(&failing), &ModelParams::default(), &e.project, sid, "y", vec![], &confirmations, &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit)
+        run_turn(db, &http_client(), &ollama_ep(&failing), &ModelParams::default(), MAX_ROUNDS, &e.project, sid, "y", vec![], &confirmations, &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit)
             .await
             .unwrap();
         assert!(evs.lock().unwrap().iter().any(|ev| matches!(ev, SessionEvent::Unsent { text, .. } if text == "lost?")));
@@ -2110,7 +2122,7 @@ mod tests {
         db.conn().unwrap().execute(
             "INSERT INTO plans (project_id, title, request, session_id, agents) VALUES (?1, 'x', 'x', ?2,
              '[{\"id\":2,\"name\":\"Coder\",\"providerId\":1,\"providerName\":\"O\",\"model\":\"m\"}]')", (e.project.id, s.id)).unwrap();
-        run_turn(db, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, s.id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
+        run_turn(db, &http_client(), &ollama_ep(&server), &ModelParams::default(), MAX_ROUNDS, &e.project, s.id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
             .await
             .unwrap();
         let c = &messages(db, s.id).unwrap()[1].tool_calls[0];
@@ -2134,6 +2146,26 @@ mod tests {
         assert!(last.error.unwrap().contains("25 answers"));
         assert!(last.tool_calls[0].result.as_deref().unwrap().contains("Unknown tool “nope”"));
         assert_eq!(get(&e.st.data, id).unwrap().status, "error");
+    }
+
+    #[tokio::test]
+    async fn the_number_of_answers_in_a_turn_is_chosen_by_the_user() {
+        let e = env();
+        let config = &e.st.config;
+        assert_eq!(max_rounds(config).unwrap(), MAX_ROUNDS);
+        for (value, expected) in [(json!(3), 3), (json!(0), 1), (json!(9999), 200), (json!("x"), MAX_ROUNDS)] {
+            settings::set(config, ROUNDS_SETTING, &value).unwrap();
+            assert_eq!(max_rounds(config).unwrap(), expected, "{value}");
+        }
+
+        settings::set(config, ROUNDS_SETTING, &json!(3)).unwrap();
+        let (server, seen) = tool_server(json!(["tools"]), vec![call_stream("nope", json!({}))]).await;
+        let id = plain(&e).id;
+        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &ModelParams::default(), max_rounds(config).unwrap(), &e.project, id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
+            .await
+            .unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 3);
+        assert!(messages(&e.st.data, id).unwrap().pop().unwrap().error.unwrap().contains("after 3 answers"));
     }
 
     #[tokio::test]
@@ -2174,7 +2206,7 @@ mod tests {
              BEGIN SELECT RAISE(ABORT, 'disk full'); END;").unwrap();
         let s = create(&e.st.data, e.project.id, 1, "Ollama", "m", None).unwrap();
         let (evs, emit) = collect();
-        let err = run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, s.id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit)
+        let err = run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &ModelParams::default(), MAX_ROUNDS, &e.project, s.id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit)
             .await
             .unwrap_err();
         assert!(err.to_string().contains("disk full"), "{err}");
@@ -2248,7 +2280,7 @@ mod tests {
         let (evs, emit) = collect();
 
         let params = ModelParams { temperature: Some(0.3), num_ctx: Some(4096), ..Default::default() };
-        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &params, &e.project, s.id, "Dis bonjour", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit)
+        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &params, MAX_ROUNDS, &e.project, s.id, "Dis bonjour", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit)
             .await
             .unwrap();
 
@@ -2291,7 +2323,7 @@ mod tests {
         let ep = Endpoint { kind: ProviderKind::Ollama, base_url: "http://127.0.0.1:9".into(), api_key: None };
         let s = create(&e.st.data, e.project.id, 1, "Ollama", "m", None).unwrap();
         let (_evs, emit) = collect();
-        run_turn(&e.st.data, &http_client(), &ep, &ModelParams::default(), &e.project, s.id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit).await.unwrap();
+        run_turn(&e.st.data, &http_client(), &ep, &ModelParams::default(), MAX_ROUNDS, &e.project, s.id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit).await.unwrap();
         let msgs = messages(&e.st.data, s.id).unwrap();
         assert_eq!(msgs[1].status, "error");
         assert!(msgs[1].error.as_deref().unwrap().contains("Could not connect"));
@@ -2309,7 +2341,7 @@ mod tests {
         let cancel = CancellationToken::new();
         cancel.cancel();
         let (_evs, emit) = collect();
-        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, s.id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &cancel, &emit).await.unwrap();
+        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &ModelParams::default(), MAX_ROUNDS, &e.project, s.id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &cancel, &emit).await.unwrap();
         let msgs = messages(&e.st.data, s.id).unwrap();
         assert_eq!(msgs[1].status, "cancelled");
         assert_eq!(get(&e.st.data, s.id).unwrap().status, "cancelled");
@@ -2337,7 +2369,7 @@ mod tests {
             SessionEvent::Status { .. } => waiting.lock().unwrap().push(get(&e.st.data, id).unwrap().awaiting),
             _ => {}
         };
-        run_turn(&e.st.data, &http_client(), &ollama_ep(server), &ModelParams::default(), &e.project, id, "x", vec![], &confirmations, &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit)
+        run_turn(&e.st.data, &http_client(), &ollama_ep(server), &ModelParams::default(), MAX_ROUNDS, &e.project, id, "x", vec![], &confirmations, &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit)
             .await
             .unwrap();
         assert_eq!(answers.lock().unwrap().next(), None, "a question was not asked");
@@ -2466,7 +2498,7 @@ mod tests {
                     }
                 }
             };
-            run_turn(db, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, id, "x", vec![], &conf, &servers, &Slots::default(), &CancellationToken::new(), &emit)
+            run_turn(db, &http_client(), &ollama_ep(&server), &ModelParams::default(), MAX_ROUNDS, &e.project, id, "x", vec![], &conf, &servers, &Slots::default(), &CancellationToken::new(), &emit)
                 .await
                 .unwrap();
             assert_eq!(answers.lock().unwrap().next(), None, "a question was not asked");
@@ -2655,7 +2687,7 @@ mod tests {
                 }
             }
         };
-        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, id, "x", vec![], &confirmations, &Servers::default(), &Slots::default(), &cancel, &emit)
+        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &ModelParams::default(), MAX_ROUNDS, &e.project, id, "x", vec![], &confirmations, &Servers::default(), &Slots::default(), &cancel, &emit)
             .await
             .unwrap();
         let s = get(&e.st.data, id).unwrap();
@@ -2688,8 +2720,8 @@ mod tests {
             let (conf, cancel, client, ep) = (Confirmations::default(), CancellationToken::new(), http_client(), ollama_ep(&server));
             let servers = Servers::default();
             let (x, y) = tokio::join!(
-                run_turn(&e.st.data, &client, &ep, &params, &e.project, a, "x", vec![], &conf, &servers, slots, &cancel, &emit),
-                run_turn(&e.st.data, &client, &ep, &params, &e.project, b, "x", vec![], &conf, &servers, slots, &cancel, &emit),
+                run_turn(&e.st.data, &client, &ep, &params, MAX_ROUNDS, &e.project, a, "x", vec![], &conf, &servers, slots, &cancel, &emit),
+                run_turn(&e.st.data, &client, &ep, &params, MAX_ROUNDS, &e.project, b, "x", vec![], &conf, &servers, slots, &cancel, &emit),
             );
             x.unwrap();
             y.unwrap();
@@ -2731,13 +2763,13 @@ mod tests {
         };
         let other = async {
             let call = question.await.unwrap();
-            run_turn(&e.st.data, &client, &ep, &params, &e.project, b, "x", vec![], &conf, &Servers::default(), &slots, &cancel, &|_| {}).await.unwrap();
+            run_turn(&e.st.data, &client, &ep, &params, MAX_ROUNDS, &e.project, b, "x", vec![], &conf, &Servers::default(), &slots, &cancel, &|_| {}).await.unwrap();
             assert_eq!(get(&e.st.data, b).unwrap().status, "idle");
             assert!(get(&e.st.data, a).unwrap().awaiting);
             conf.answer(call, Answer::Once, None).unwrap();
         };
         let servers = Servers::default();
-        let first = run_turn(&e.st.data, &client, &ep, &params, &e.project, a, "x", vec![], &conf, &servers, &slots, &cancel, &emit);
+        let first = run_turn(&e.st.data, &client, &ep, &params, MAX_ROUNDS, &e.project, a, "x", vec![], &conf, &servers, &slots, &cancel, &emit);
         let (first, ()) = tokio::time::timeout(Duration::from_secs(20), async { tokio::join!(first, other) }).await.expect("blocked");
         first.unwrap();
         assert_eq!(get(&e.st.data, a).unwrap().status, "idle");
@@ -2758,7 +2790,7 @@ mod tests {
             }
         };
         let params = ModelParams { tools: Some(false), ..Default::default() };
-        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &params, &e.project, id, "x", vec![], &Confirmations::default(), &Servers::default(), &slots, &cancel, &emit)
+        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &params, MAX_ROUNDS, &e.project, id, "x", vec![], &Confirmations::default(), &Servers::default(), &slots, &cancel, &emit)
             .await
             .unwrap();
         drop(held);
@@ -2781,7 +2813,7 @@ mod tests {
             }
         };
         let params = ModelParams { tools: Some(false), ..Default::default() };
-        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &params, &e.project, id, "x", vec![], &Confirmations::default(), &Servers::default(), &slots, &CancellationToken::new(), &emit)
+        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &params, MAX_ROUNDS, &e.project, id, "x", vec![], &Confirmations::default(), &Servers::default(), &slots, &CancellationToken::new(), &emit)
             .await
             .unwrap();
         assert_eq!(get(&e.st.data, id).unwrap().status, "error");
@@ -2821,7 +2853,7 @@ mod tests {
                 message.tool_calls.iter().filter(|c| c.status == "awaiting").for_each(|c| decide(&confirmations, c));
             }
         };
-        run_turn(&e.st.data, &http_client(), &ollama_ep(server), &ModelParams::default(), &e.project, id, "x", vec![], &confirmations, &Servers::default(), &Slots::default(), cancel, &emit)
+        run_turn(&e.st.data, &http_client(), &ollama_ep(server), &ModelParams::default(), MAX_ROUNDS, &e.project, id, "x", vec![], &confirmations, &Servers::default(), &Slots::default(), cancel, &emit)
             .await
             .unwrap();
         let calls = messages(&e.st.data, id).unwrap().into_iter().skip(before).flat_map(|m| m.tool_calls).collect();
@@ -2952,7 +2984,7 @@ mod tests {
             }
         };
         let send = async |text: &str, params: &ModelParams| {
-            run_turn(&e.st.data, &http_client(), &ollama_ep(&server), params, &e.project, id, text, vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit).await.unwrap();
+            run_turn(&e.st.data, &http_client(), &ollama_ep(&server), params, MAX_ROUNDS, &e.project, id, text, vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit).await.unwrap();
         };
         // A larger context was just chosen: nothing to remove.
         send("a", &ModelParams { num_ctx: Some(40_000), ..Default::default() }).await;
@@ -3012,7 +3044,7 @@ mod tests {
             async move {
                 let ep = Endpoint { kind: ProviderKind::Openai, base_url, api_key: None };
                 let params = ModelParams::default();
-                run_turn(&e.st.data, client, &ep, &params, &e.project, id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
+                run_turn(&e.st.data, client, &ep, &params, MAX_ROUNDS, &e.project, id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
                     .await
                     .unwrap();
                 messages(&e.st.data, id).unwrap().pop().unwrap()
@@ -3069,7 +3101,7 @@ mod tests {
         let id = create(&e.st.data, e.project.id, 1, "Anthropic", "claude-x", None).unwrap().id;
         let ep = Endpoint { kind: ProviderKind::Anthropic, base_url: server.uri(), api_key: Some("k".into()) };
         for _ in 0..2 {
-            run_turn(&e.st.data, &http_client(), &ep, &ModelParams::default(), &e.project, id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
+            run_turn(&e.st.data, &http_client(), &ep, &ModelParams::default(), MAX_ROUNDS, &e.project, id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
                 .await
                 .unwrap();
         }
@@ -3139,7 +3171,7 @@ mod tests {
             let params = ModelParams { tools, ..Default::default() };
             let e = &e;
             async move {
-                run_turn(&e.st.data, &http_client(), &ep, &params, &e.project, id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
+                run_turn(&e.st.data, &http_client(), &ep, &params, MAX_ROUNDS, &e.project, id, "x", vec![], &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
                     .await
                     .unwrap();
             }
@@ -3312,7 +3344,7 @@ mod tests {
             }
         };
         let ep = Endpoint { kind: ProviderKind::Ollama, base_url: server.uri(), api_key: None };
-        run_turn(&e.st.data, &http_client(), &ep, &ModelParams::default(), &e.project, id, "x", vec![], &conf, &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit)
+        run_turn(&e.st.data, &http_client(), &ep, &ModelParams::default(), MAX_ROUNDS, &e.project, id, "x", vec![], &conf, &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit)
             .await
             .unwrap();
         assert_eq!(*asked.lock().unwrap(), [false, true]);
@@ -3341,7 +3373,7 @@ mod tests {
                 }
             }
         };
-        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, id, "x", vec![], &conf, &Servers::default(), &Slots::default(), &cancel, &emit)
+        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &ModelParams::default(), MAX_ROUNDS, &e.project, id, "x", vec![], &conf, &Servers::default(), &Slots::default(), &cancel, &emit)
             .await
             .unwrap();
         let m = messages(&e.st.data, id).unwrap();
@@ -3424,7 +3456,7 @@ mod tests {
             _ => {}
         };
         let start = Instant::now();
-        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, id, "x", vec![], &conf, &Servers::default(), &Slots::default(), &cancel, &emit)
+        run_turn(&e.st.data, &http_client(), &ollama_ep(&server), &ModelParams::default(), MAX_ROUNDS, &e.project, id, "x", vec![], &conf, &Servers::default(), &Slots::default(), &cancel, &emit)
             .await
             .unwrap();
         assert!(start.elapsed() < Duration::from_secs(20));

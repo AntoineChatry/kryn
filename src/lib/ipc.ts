@@ -253,7 +253,7 @@ export interface Session {
 
 export type AgentRole = "planner" | "coder" | "reviewer" | "debugger" | "researcher" | "tester" | "custom";
 
-export interface AgentSpec {
+export interface AgentSpec extends AgentLook {
   name: string;
   role: AgentRole;
   /** Empty: the interface describes the role. */
@@ -267,6 +267,15 @@ export interface AgentSpec {
   permissionLevel: PermissionLevel;
 }
 
+/** How an agent is shown; each `null` comes from its role. */
+export interface AgentLook {
+  /** Name of a Lucide icon among `AGENT_ICONS`. */
+  icon: string | null;
+  /** "#rrggbb". */
+  color: string | null;
+  /** PNG as a data URL, in place of the icon. */
+  image: string | null;
+}
 
 export interface Agent extends AgentSpec {
   id: number;
@@ -281,7 +290,7 @@ export interface Route {
   model: string;
 }
 
-export type SessionAgent = Pick<Agent, "id" | "name" | "role" | "systemPrompt" | "tools">;
+export type SessionAgent = Pick<Agent, "id" | "name" | "role" | "systemPrompt" | "tools"> & Partial<AgentLook>;
 
 /** What the agent may do in a session. */
 export type PermissionLevel = "readonly" | "confirm" | "autonomous";

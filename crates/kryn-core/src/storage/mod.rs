@@ -31,6 +31,7 @@ pub const CONFIG_MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/config/0007_remote_mcp.sql"),
     include_str!("../../migrations/config/0008_routing.sql"),
     include_str!("../../migrations/config/0009_provider_kinds.sql"),
+    include_str!("../../migrations/config/0010_agent_look.sql"),
 ];
 pub const DATA_MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/data/0001_init.sql"),

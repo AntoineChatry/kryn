@@ -267,7 +267,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
                     : t("chat.toolsHint")
             }
           >
-            <AgentTile role={session.agent?.role ?? null} className="size-4 rounded-sm" />
+            <AgentTile role={session.agent?.role ?? null} look={session.agent} className="size-4 rounded-sm" />
             {t(tools ? "chat.agent" : "chat.agentNoTools", { name: agentName(session.agent) })}
           </span>
           {tools && canChange && (
@@ -415,7 +415,7 @@ export function Conversation({ session, panel }: { session: Session; panel?: { o
       <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-3 py-1.5">
         <Title session={session} />
         <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground" title={session.agent?.systemPrompt}>
-          <AgentTile role={session.agent?.role ?? null} className="size-5 rounded" />
+          <AgentTile role={session.agent?.role ?? null} look={session.agent} className="size-5 rounded" />
           {!panel && agentName(session.agent)}
         </span>
         <StatusPill {...status} className="shrink-0" />

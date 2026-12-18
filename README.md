@@ -43,7 +43,7 @@ Kryn works with models that run on your computer: Ollama, LM Studio, or any Open
 
 ### Agents and tools
 
-- Six ready-made agents: Planner, Coder, Reviewer, Debugger, Researcher and Tester. You can change them or create your own, each with its instructions, its tools and, if you want, its model.
+- Six ready-made agents: Planner, Coder, Reviewer, Debugger, Researcher and Tester. You can change them or create your own, each with its instructions, its tools, its icon and colour (or your own image) and, if you want, its model.
 - If the model supports tool calls, the agent lists, reads and searches the files of the project. Otherwise the session is a plain chat, and Kryn says so.
 - Reading a file that holds secrets (`.env`, keys...) needs your approval.
 - The agent runs commands, each one after your approval. "Stop" ends the command and everything it started.

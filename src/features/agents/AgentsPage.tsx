@@ -22,7 +22,8 @@ import { cn } from "@/lib/utils";
 import { isExternal, visibleLines, visibleText } from "@/lib/tool-calls";
 import { useAgents } from "@/stores/agents";
 import { useMcp } from "@/stores/mcp";
-import { agentDescription, AgentTile, roleColor, ROLES } from "./identity";
+import { agentColor, agentDescription, AgentTile, roleColor, ROLES } from "./identity";
+import { LookPicker } from "./LookPicker";
 import { RoutingCard } from "./RoutingCard";
 
 const label = "text-muted-foreground";
@@ -37,6 +38,9 @@ const EMPTY: AgentSpec = {
   model: null,
   tools: ["list_dir", "read_file", "search_code"],
   permissionLevel: "confirm",
+  icon: null,
+  color: null,
+  image: null,
 };
 
 const specOf = ({ id: _id, preset: _preset, ...spec }: Agent): AgentSpec => spec;
@@ -58,10 +62,10 @@ function AgentCard({
       type="button"
       aria-pressed={selected}
       onClick={onSelect}
-      style={{ borderColor: roleColor(agent.role) }}
+      style={{ borderColor: agentColor(agent.role, agent) }}
       className={cn("flex gap-3 rounded-lg border bg-card/40 p-3 text-left hover:bg-accent/60", selected && "bg-accent")}
     >
-      <AgentTile role={agent.role} />
+      <AgentTile role={agent.role} look={agent} />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate font-medium">{agent.name}</span>
         <span className="truncate text-xs text-muted-foreground">{model?.model.model ?? t("agents.anyModel")}</span>
@@ -234,6 +238,9 @@ function AgentForm({
             </Button>
           ))}
         </div>
+
+        <span className={cn(label, "pt-1.5")}>{t("agents.look.title")}</span>
+        <LookPicker role={form.role} look={form} onChange={change} />
 
         <label htmlFor="ag-description" className={cn(label, "pt-1.5")}>{t("agents.description")}</label>
         <Input

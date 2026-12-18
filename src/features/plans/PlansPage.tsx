@@ -166,11 +166,11 @@ function TaskEditor({
   onRemove(): void;
 }) {
   const { agents, routes } = useAgents();
-  const role = agents.find((a) => a.id === task.agentId)?.role ?? "custom";
+  const agent = agents.find((a) => a.id === task.agentId);
   return (
     <li className="flex gap-2.5 px-3 py-2.5">
       <TaskNumber n={number} />
-      <AgentTile role={role} className="size-7" />
+      <AgentTile role={agent?.role ?? "custom"} look={agent} className="size-7" />
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
         <div className="flex items-center gap-2">
           <Input
@@ -257,7 +257,8 @@ function TaskPill({ plan, task }: { plan: Plan; task: PlanTask }) {
 }
 
 function TaskRow({ plan, task }: { plan: Plan; task: PlanTask }) {
-  const role = useAgents((s) => s.agents.find((a) => a.id === task.agentId)?.role) ?? "custom";
+  const agent = useAgents((s) => s.agents.find((a) => a.id === task.agentId));
+  const role = agent?.role ?? "custom";
   const queued = useSessions((s) => task.sessionId !== null && s.queued.has(task.sessionId));
   const act = usePlans((s) => s.act);
   const session = task.sessionId;
@@ -268,7 +269,7 @@ function TaskRow({ plan, task }: { plan: Plan; task: PlanTask }) {
   return (
     <li className="flex gap-2.5 px-3 py-2.5">
       <TaskNumber n={task.number} />
-      <AgentTile role={role} className="size-7" />
+      <AgentTile role={role} look={agent} className="size-7" />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex items-start gap-2">
           <span className="min-w-0 flex-1 font-medium break-words select-text">{task.title}</span>

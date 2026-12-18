@@ -256,5 +256,9 @@
   "This file has a version staged in a terminal that is neither the last commit nor the disk: commit it whole, or unstage it first: {path}": "Ce fichier a une version mise en attente dans un terminal qui n'est ni le dernier commit ni le disque : committez-le en entier, ou retirez-le de l'index d'abord : {path}",
   "The commit {head} is made, but the index of Git did not follow ({e}): run git reset -- with these files in a terminal before committing there.": "Le commit {head} est fait, mais l'index de Git n'a pas suivi ({e}) : lancez git reset -- avec ces fichiers dans un terminal avant d'y committer.",
   "{branch} and {upstream} both have new commits: commit your changes first, then bring them again to merge them.": "{branch} et {upstream} ont tous deux de nouveaux commits : committez d'abord vos modifications, puis récupérez à nouveau pour les fusionner.",
-  "This conflict is on a submodule: resolve it in a terminal: {path}": "Ce conflit porte sur un sous-module : résolvez-le dans un terminal : {path}"
+  "This conflict is on a submodule: resolve it in a terminal: {path}": "Ce conflit porte sur un sous-module : résolvez-le dans un terminal : {path}",
+  "Unknown icon.": "Icône inconnue.",
+  "A colour is written #rrggbb.": "Une couleur s'écrit #rrggbb.",
+  "The image of an agent must be a PNG.": "L'image d'un agent doit être un PNG.",
+  "The image of an agent has at most 32 KB.": "L'image d'un agent fait au plus 32 Ko."
 }

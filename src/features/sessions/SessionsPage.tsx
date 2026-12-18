@@ -12,7 +12,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { agentDescription, agentName, AgentTile, roleColor } from "@/features/agents/identity";
+import { agentColor, agentDescription, agentName, AgentTile } from "@/features/agents/identity";
 import { t } from "@/i18n";
 import { agentModel } from "@/lib/agent-model";
 import { relativeTime, sessionTitle } from "@/lib/format";
@@ -77,10 +77,10 @@ function NewSession({ onCancel }: { onCancel?: () => void }) {
                 setAgent(a);
                 setPicked(null);
               }}
-              style={on ? { borderColor: roleColor(a?.role ?? null) } : undefined}
+              style={on ? { borderColor: agentColor(a?.role ?? null, a) } : undefined}
               className={cn("flex items-start gap-2.5 rounded-lg border p-2.5 text-left hover:bg-accent/60", on && "bg-accent")}
             >
-              <AgentTile role={a?.role ?? null} className="size-7" />
+              <AgentTile role={a?.role ?? null} look={a} className="size-7" />
               <span className="flex min-w-0 flex-col">
                 <span className="truncate font-medium">{agentName(a)}</span>
                 <span className="line-clamp-2 text-xs text-muted-foreground">

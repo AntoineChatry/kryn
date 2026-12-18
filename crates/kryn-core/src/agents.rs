@@ -18,6 +18,58 @@ use crate::tools;
 const MAX_NAME_CHARS: usize = 60;
 const MAX_DESCRIPTION_CHARS: usize = 300;
 const MAX_PROMPT_CHARS: usize = 20_000;
+/// Size of the image of an agent, once decoded: the interface makes it 64 × 64 pixels.
+const MAX_IMAGE_BYTES: usize = 32 * 1024;
+const IMAGE_PREFIX: &str = "data:image/png;base64,";
+
+/// Icons that can be chosen (names of Lucide icons, `src/features/agents/identity.tsx`).
+pub const ICONS: [&str; 20] = [
+    "list-todo", "code", "scan-search", "bug", "telescope", "flask-conical", "sparkles", "bot", "brain", "rocket",
+    "shield", "book-open", "pen-tool", "database", "globe", "terminal", "palette", "wrench", "message-circle", "zap",
+];
+
+/// How an agent is shown. Each `None` comes from its role.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Look {
+    /// One of `ICONS`.
+    pub icon: Option<String>,
+    /// "#rrggbb".
+    pub color: Option<String>,
+    /// PNG as a data URL, shown in place of the icon.
+    pub image: Option<String>,
+}
+
+impl Look {
+    fn validated(&self) -> Result<Self> {
+        let bad = |m: &str| Err(CoreError::InvalidInput(m.into()));
+        let mut look = self.clone();
+        look.icon = look.icon.filter(|i| !i.is_empty());
+        look.color = look.color.map(|c| c.trim().to_lowercase()).filter(|c| !c.is_empty());
+        look.image = look.image.filter(|i| !i.is_empty());
+        if look.icon.as_deref().is_some_and(|i| !ICONS.contains(&i)) {
+            return bad("Unknown icon.");
+        }
+        if let Some(c) = &look.color
+            && (c.len() != 7 || !c.starts_with('#') || !c[1..].chars().all(|h| h.is_ascii_hexdigit()))
+        {
+            return bad("A colour is written #rrggbb.");
+        }
+        if let Some(image) = &look.image {
+            use base64::Engine;
+            let bytes = image
+                .strip_prefix(IMAGE_PREFIX)
+                .and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok())
+                .filter(|b| crate::sessions::image_type(b) == Some("image/png"));
+            match bytes {
+                None => return bad("The image of an agent must be a PNG."),
+                Some(b) if b.len() > MAX_IMAGE_BYTES => return bad("The image of an agent has at most 32 KB."),
+                Some(_) => {}
+            }
+        }
+        Ok(look)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -70,6 +122,8 @@ pub struct AgentSpec {
     pub tools: Vec<String>,
     /// Level its sessions start with.
     pub permission_level: PermissionLevel,
+    #[serde(flatten)]
+    pub look: Look,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -91,6 +145,9 @@ pub struct SessionAgent {
     pub role: Role,
     pub system_prompt: String,
     pub tools: Vec<String>,
+    /// Absent from the copies kept before it existed.
+    #[serde(flatten)]
+    pub look: Look,
 }
 
 impl From<&Agent> for SessionAgent {
@@ -101,6 +158,7 @@ impl From<&Agent> for SessionAgent {
             role: a.spec.role,
             system_prompt: a.spec.system_prompt.clone(),
             tools: a.spec.tools.clone(),
+            look: a.spec.look.clone(),
         }
     }
 }
@@ -212,11 +270,13 @@ pub fn presets() -> Vec<AgentSpec> {
         model: None,
         tools: tools.iter().map(|t| (*t).to_owned()).collect(),
         permission_level,
+        look: Look::default(),
     })
     .collect()
 }
 
-const COLUMNS: &str = "id, preset, name, role, description, system_prompt, provider_id, model, tools, permission_level";
+const COLUMNS: &str =
+    "id, preset, name, role, description, system_prompt, provider_id, model, tools, permission_level, icon, color, image";
 
 fn from_row(r: &Row<'_>) -> rusqlite::Result<Agent> {
     let provider_id: Option<i64> = r.get(6)?;
@@ -234,6 +294,7 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<Agent> {
             provider_id,
             tools: json_col(8, &r.get::<_, String>(8)?)?,
             permission_level: PermissionLevel::parse(&r.get::<_, String>(9)?),
+            look: Look { icon: r.get(10)?, color: r.get(11)?, image: r.get(12)? },
         },
     })
 }
@@ -288,6 +349,7 @@ fn validated(db: &Db, spec: &AgentSpec) -> Result<AgentSpec> {
     if s.name.is_empty() {
         return bad("The name is required.");
     }
+    s.look = s.look.validated()?;
     if s.name.chars().count() > MAX_NAME_CHARS || s.name.chars().any(char::is_control) {
         return bad("The name of an agent has at most 60 characters, on one line.");
     }
@@ -343,16 +405,21 @@ pub fn save(db: &Db, id: Option<i64>, spec: &AgentSpec) -> Result<Agent> {
         serde_json::to_string(&s.tools)?,
         level,
         id,
+        &s.look.icon,
+        &s.look.color,
+        &s.look.image,
     );
     let sql = match id {
         // `?9` is always NULL here: SQLite picks the id.
         None => format!(
-            "INSERT INTO agents (name, role, description, system_prompt, provider_id, model, tools, permission_level, id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) RETURNING {COLUMNS}"
+            "INSERT INTO agents (name, role, description, system_prompt, provider_id, model, tools, permission_level, id,
+                                 icon, color, image)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) RETURNING {COLUMNS}"
         ),
         Some(_) => format!(
             "UPDATE agents SET name = ?1, role = ?2, description = ?3, system_prompt = ?4, provider_id = ?5,
-                    model = ?6, tools = ?7, permission_level = ?8, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                    model = ?6, tools = ?7, permission_level = ?8, icon = ?10, color = ?11, image = ?12,
+                    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
              WHERE id = ?9 RETURNING {COLUMNS}"
         ),
     };
@@ -493,6 +560,40 @@ mod tests {
 
         delete(db, a.id).unwrap();
         assert_eq!(get(db, a.id).unwrap_err().code(), "not_found");
+    }
+
+    #[test]
+    fn look() {
+        use base64::Engine;
+        let (_tmp, st) = setup();
+        let db = &st.config;
+        let png = |len: usize| {
+            let bytes = [&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A][..], &vec![7; len]].concat();
+            format!("{IMAGE_PREFIX}{}", base64::engine::general_purpose::STANDARD.encode(bytes))
+        };
+        let mut s = spec("Painter");
+        s.look = Look { icon: Some("palette".into()), color: Some(" #AA00ff ".into()), image: Some(png(100)) };
+        let a = save(db, None, &s).unwrap();
+        assert_eq!(a.spec.look.color.as_deref(), Some("#aa00ff"));
+        assert_eq!(get(db, a.id).unwrap().spec.look, a.spec.look);
+        assert_eq!(SessionAgent::from(&a).look, a.spec.look);
+        // Emptied: back to the role.
+        s.look = Look { icon: Some(String::new()), color: Some(" ".into()), image: None };
+        assert_eq!(save(db, Some(a.id), &s).unwrap().spec.look, Look::default());
+
+        let refused = |look: Look| save(db, None, &AgentSpec { look, ..spec("Z") }).unwrap_err().code();
+        assert_eq!(refused(Look { icon: Some("skull".into()), ..Look::default() }), "invalid_input");
+        for c in ["red", "#12345", "#12345g", "#1234567"] {
+            assert_eq!(refused(Look { color: Some(c.into()), ..Look::default() }), "invalid_input", "{c}");
+        }
+        let gif = format!("{IMAGE_PREFIX}{}", base64::engine::general_purpose::STANDARD.encode(b"GIF89a......"));
+        for image in [gif, "data:image/svg+xml;base64,PHN2Zz4=".into(), png(MAX_IMAGE_BYTES)] {
+            assert_eq!(refused(Look { image: Some(image), ..Look::default() }), "invalid_input");
+        }
+        // Copies kept before the look existed are read.
+        let old: SessionAgent =
+            serde_json::from_str(r#"{"id":1,"name":"A","role":"coder","systemPrompt":"","tools":[]}"#).unwrap();
+        assert_eq!(old.look, Look::default());
     }
 
     #[test]

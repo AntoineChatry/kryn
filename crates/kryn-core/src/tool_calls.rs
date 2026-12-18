@@ -21,6 +21,7 @@ use crate::mcp::client::{Call, Offered, Servers};
 use crate::paths::display_rel;
 use crate::permissions::{allow_command, decide, effective_risk, Decision, PermissionLevel, ProjectPolicy, Risk, Target};
 use crate::plans::{self, PROPOSE_PLAN};
+use crate::project_file;
 use crate::sessions::{message, Message};
 use crate::sensitive::{is_env_file, is_sensitive};
 use crate::storage::Db;
@@ -674,10 +675,19 @@ pub(crate) async fn run(
             .map(|c| (tools::Prepared { risk: Risk::Execute, action: tools::Action::External(c) }, None))
     } else {
         let (name, args, root) = (call.tool.clone(), call.args.clone(), PathBuf::from(cx.root));
+        // Read at each command: the user may have just approved the file.
+        let env = if name == "run_command" {
+            match project_file::applied(db, cx.project_id) {
+                Ok(env) => env,
+                Err(e) => return finish(db, call.id, "error", &e.to_string()),
+            }
+        } else {
+            Default::default()
+        };
         tokio::select! {
             _ = cx.cancel.cancelled() => return Ok(()),
             r = blocking(move || {
-                let p = tools::prepare(&name, &args, &root)?;
+                let p = tools::prepare(&name, &args, &root, &env)?;
                 let secret = matches!(p.action.target(), Target::Secret(_));
                 let diff = p.action.change().filter(|_| secret).map(|c| c.diff());
                 Ok((p, diff))

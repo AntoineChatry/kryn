@@ -11,6 +11,7 @@ use tokio_util::sync::CancellationToken;
 use crate::error::{CoreError, Result};
 use crate::process::End;
 use crate::storage::{events, Db};
+use crate::project_file::Applied;
 use crate::tools::RunCommand;
 
 pub const DEFAULT_TIMEOUT: u64 = 600;
@@ -148,12 +149,17 @@ pub fn suggest(dir: &Path) -> Option<String> {
 
 /// Blocking. Runs the check in `dir` with everything it starts under control
 /// (see `process`); `live` gets the output kept so far.
-pub fn run(check: &Check, dir: &Path, stop: &CancellationToken, live: &dyn Fn(String)) -> Result<CheckRun> {
+/// `env`: that of `.kryn/project.toml`; why it was not applied comes first in the output.
+pub fn run(check: &Check, dir: &Path, env: &Applied, stop: &CancellationToken, live: &dyn Fn(String)) -> Result<CheckRun> {
     validate(check)?;
     let mut words = words(&check.command)?;
     let program = words.remove(0);
-    let command = RunCommand::at(dir, program, words, check.timeout_s)?;
-    let o = command.run(stop, live)?;
+    let command = RunCommand::at(dir, program, words, check.timeout_s, env)?;
+    let with_note = |output: String| match &env.note {
+        Some(note) => format!("{note}\n{output}"),
+        None => output,
+    };
+    let o = command.run(stop, &|text| live(with_note(text)))?;
     let (ending, exit_code) = match o.end {
         End::Exited(code) => (Ending::Exited, Some(code)),
         End::TimedOut => (Ending::TimedOut, None),
@@ -165,7 +171,7 @@ pub fn run(check: &Check, dir: &Path, stop: &CancellationToken, live: &dyn Fn(St
         ending,
         exit_code,
         duration_ms: u64::try_from(o.duration.as_millis()).unwrap_or(u64::MAX),
-        output: o.output,
+        output: with_note(o.output),
     })
 }
 
@@ -245,7 +251,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         let go = |command: &str, stop: &CancellationToken| {
-            run(&Check { command: command.into(), timeout_s: 30 }, dir, stop, &|_| {})
+            run(&Check { command: command.into(), timeout_s: 30 }, dir, &Applied::default(), stop, &|_| {})
         };
         let ok = go("where where", &CancellationToken::new()).unwrap();
         assert!(ok.passed && ok.ending == Ending::Exited && ok.exit_code == Some(0), "{ok:?}");

@@ -136,6 +136,7 @@ function ProjectDetail({ project, onRemove }: { project: Project; onRemove(): vo
         <dd>{relativeTime(project.lastOpenedAt)}</dd>
       </dl>
       <AllowedCommands key={project.id} project={project.id} />
+      <ProjectFile key={`file-${project.id}`} project={project.id} />
     </SectionCard>
   );
 }
@@ -167,6 +168,74 @@ function AllowedCommands({ project }: { project: number }) {
         ))}
       </ul>
       {(error || failure) && <p className="mt-1 text-destructive">{error ?? failure}</p>}
+    </div>
+  );
+}
+
+/** `.kryn/project.toml`: environment of the commands, applied once the user approved this exact content. */
+function ProjectFile({ project }: { project: number }) {
+  const [epoch, setEpoch] = useState(0);
+  const [failure, setFailure] = useState<string | null>(null);
+  const { data, error } = useRequest(() => ipc.projectFileGet(project), [project, epoch]);
+  if (!error && data?.content == null && !data?.error) return null;
+  const reload = () => setEpoch((e) => e + 1);
+  const act = (request: Promise<void>) =>
+    request.then(
+      () => {
+        setFailure(null);
+        reload();
+      },
+      (e) => {
+        setFailure(errorMessage(e));
+        reload();
+      },
+    );
+  return (
+    <div className="border-t border-border px-3 py-3">
+      <div className="flex items-center gap-2">
+        <p className="text-muted-foreground">{t("projects.fileTitle")}</p>
+        {data?.content != null && (
+          <StatusPill
+            tone={!data.approved ? "warn" : data.error ? "error" : "ok"}
+            label={
+              !data.approved ? t("projects.fileWaiting") : data.error ? t("projects.fileNotApplied") : t("projects.fileApproved")
+            }
+          />
+        )}
+        <button
+          type="button"
+          title={t("projects.fileReload")}
+          onClick={reload}
+          className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+        >
+          <RefreshCw className="size-3.5" />
+        </button>
+      </div>
+      <p className="mt-1 text-xs text-muted-foreground">
+        {!data?.approved ? t("projects.fileHint") : data.error ? t("projects.fileNotAppliedHint") : t("projects.fileApprovedHint")}
+      </p>
+      {data && data.inside.length > 0 && (
+        <p className="mt-1 text-xs text-warn">
+          {t("projects.fileInside", { folders: data.inside.map((f) => f || ".").join(", ") })}
+        </p>
+      )}
+      {data?.content != null && (
+        <pre className="mt-2 max-h-60 overflow-auto rounded-md border border-border bg-background/60 px-2.5 py-1.5 font-mono text-[11px] whitespace-pre-wrap select-text">
+          {data.content}
+        </pre>
+      )}
+      {data?.error && <p className="mt-1 whitespace-pre-wrap text-destructive select-text">{translateMessage(data.error)}</p>}
+      {(error || failure) && <p className="mt-1 text-destructive">{translateMessage(error ?? failure ?? "")}</p>}
+      {data?.content != null && !data.approved && !data.error && (
+        <Button size="sm" className="mt-2" onClick={() => void act(ipc.projectFileApprove(project, data.content ?? ""))}>
+          {t("projects.fileApprove")}
+        </Button>
+      )}
+      {data?.approved && (
+        <Button size="sm" variant="outline" className="mt-2" onClick={() => void act(ipc.projectFileRevoke(project))}>
+          {t("projects.fileRevoke")}
+        </Button>
+      )}
     </div>
   );
 }

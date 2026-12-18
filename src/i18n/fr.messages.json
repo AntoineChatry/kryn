@@ -226,5 +226,20 @@
   "The branch {} is not on a server yet: send it first.": "La branche {} n'est pas encore sur un serveur : envoyez-la d'abord.",
   "{} and {} both have new commits ({} here, {} there): Kryn does not merge them yet. Do it in a terminal (git pull).": "{} et {} ont toutes deux de nouveaux commits ({} ici, {} là-bas) : Kryn ne les fusionne pas encore. Faites-le dans un terminal (git pull).",
   "An agent is working in the folder of the project: wait for the end of its answer, or stop it.": "Un agent travaille dans le dossier du projet : attendez la fin de sa réponse, ou arrêtez-le.",
-  "The server has commits that are not here: bring them first. If this branch also has new commits, merge them in a terminal.": "Le serveur a des commits qui ne sont pas ici : récupérez-les d'abord. Si cette branche a aussi de nouveaux commits, fusionnez-les dans un terminal."
+  "The server has commits that are not here: bring them first. If this branch also has new commits, merge them in a terminal.": "Le serveur a des commits qui ne sont pas ici : récupérez-les d'abord. Si cette branche a aussi de nouveaux commits, fusionnez-les dans un terminal.",
+  "{FILE} cannot be read: {e}.": "{FILE} ne peut pas être lu : {e}.",
+  "{FILE} is not a file.": "{FILE} n'est pas un fichier.",
+  "{FILE} is too large (maximum {} KB).": "{FILE} est trop grand (maximum {} Ko).",
+  "{FILE}: the folder “{written}” does not exist.": "{FILE} : le dossier « {written} » n'existe pas.",
+  "{FILE}: the folder “{written}” cannot be placed in PATH.": "{FILE} : le dossier « {written} » ne peut pas être placé dans PATH.",
+  "{FILE} is not valid: {}": "{FILE} n'est pas valide : {}",
+  "{FILE}: “conda” must be the full path of the environment.": "{FILE} : « conda » doit être le chemin complet de l'environnement.",
+  "{FILE}: “{conda}” is not a conda environment (it has no conda-meta folder).": "{FILE} : « {conda} » n'est pas un environnement conda (il n'a pas de dossier conda-meta).",
+  "{FILE}: invalid variable “{name}”.": "{FILE} : variable « {name} » invalide.",
+  "{FILE}: put the folders of PATH in “path”, not in the variables.": "{FILE} : mettez les dossiers de PATH dans « path », pas dans les variables.",
+  "The project no longer has a {FILE} file.": "Le projet n'a plus de fichier {FILE}.",
+  "{FILE} has changed since it was shown: look at it again.": "{FILE} a changé depuis son affichage : relisez-le.",
+  "{FILE}: the variable “{name}” is set by Kryn or Windows and cannot be changed here.": "{FILE} : la variable « {name} » est fixée par Kryn ou Windows et ne peut pas être changée ici.",
+  "{FILE}: “{name}” looks like a secret: keep secrets out of this file.": "{FILE} : « {name} » ressemble à un secret : ne mettez pas de secret dans ce fichier.",
+  "the user has not approved this version of the file in Kryn.": "vous n'avez pas approuvé cette version du fichier dans Kryn."
 }

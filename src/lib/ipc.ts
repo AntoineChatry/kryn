@@ -318,6 +318,17 @@ export interface AllowedCommand {
   command: string[];
 }
 
+/** `.kryn/project.toml` of a project: environment of its commands. */
+export interface ProjectFileStatus {
+  content: string | null;
+  /** This exact content was approved by the user. */
+  approved: boolean;
+  /** Why the file cannot be applied, even approved. */
+  error: string | null;
+  /** Folders of the environment inside the project: their programs come with it. */
+  inside: string[];
+}
+
 export interface DiffLine {
   kind: "add" | "del" | "context" | "gap";
   old: number | null;
@@ -749,6 +760,10 @@ export const ipc = {
   sessionsOpenFolder: (id: number) => invoke<void>("sessions_open_folder", { id }),
   allowedCommandsList: (project: number) => invoke<AllowedCommand[]>("allowed_commands_list", { project }),
   allowedCommandsRemove: (id: number) => invoke<void>("allowed_commands_remove", { id }),
+  projectFileGet: (project: number) => invoke<ProjectFileStatus>("project_file_get", { project }),
+  /** `content`: the text shown to the user; refused if the file has changed since. */
+  projectFileApprove: (project: number, content: string) => invoke<void>("project_file_approve", { project, content }),
+  projectFileRevoke: (project: number) => invoke<void>("project_file_revoke", { project }),
   sessionsCancel: (id: number) => invoke<void>("sessions_cancel", { id }),
   /** A message written while the session works. False: the turn is ending, send it afterwards. */
   sessionsTell: (id: number, text: string) => invoke<boolean>("sessions_tell", { id, text }),

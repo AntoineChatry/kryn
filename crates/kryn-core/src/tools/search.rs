@@ -201,7 +201,7 @@ mod tests {
     use crate::tools::prepare;
 
     fn run(root: &std::path::Path, args: Value) -> String {
-        prepare("search_code", &args, root).unwrap().action.execute(false, &CancellationToken::new(), &|_| {}).unwrap()
+        prepare("search_code", &args, root, &Default::default()).unwrap().action.execute(false, &CancellationToken::new(), &|_| {}).unwrap()
     }
 
     #[test]
@@ -243,7 +243,7 @@ mod tests {
         assert_eq!(run(&root, json!({"pattern": "needle", "path": "dist"})), "No match.");
         assert_eq!(run(&root, json!({"pattern": "needle", "path": "node_modules"})), "node_modules/lib.js:1: needle");
 
-        let err = |a: Value| prepare("search_code", &a, &root).unwrap_err().to_string();
+        let err = |a: Value| prepare("search_code", &a, &root, &Default::default()).unwrap_err().to_string();
         assert!(err(json!({"pattern": " "})).contains("empty"));
         assert!(err(json!({"pattern": "(", "regex": true})).contains("Invalid regular"));
         assert!(err(json!({"pattern": "x", "path": ".."})).contains("outside"));
@@ -302,7 +302,7 @@ mod tests {
 
         let stop = CancellationToken::new();
         stop.cancel();
-        let call = prepare("search_code", &json!({"pattern": "a"}), tmp.path()).unwrap();
+        let call = prepare("search_code", &json!({"pattern": "a"}), tmp.path(), &Default::default()).unwrap();
         assert!(call.action.execute(false, &stop, &|_| {}).unwrap().contains("incomplete"));
     }
 }

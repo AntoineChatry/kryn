@@ -226,5 +226,20 @@
   "The branch {} is not on a server yet: send it first.": "A branch {} ainda não está em um servidor: envie-a primeiro.",
   "{} and {} both have new commits ({} here, {} there): Kryn does not merge them yet. Do it in a terminal (git pull).": "{} e {} têm ambas commits novos ({} aqui, {} lá): o Kryn ainda não os mescla. Faça isso em um terminal (git pull).",
   "An agent is working in the folder of the project: wait for the end of its answer, or stop it.": "Um agente está trabalhando na pasta do projeto: espere o fim da resposta dele, ou pare-o.",
-  "The server has commits that are not here: bring them first. If this branch also has new commits, merge them in a terminal.": "O servidor tem commits que não estão aqui: traga-os primeiro. Se esta branch também tiver commits novos, mescle-os em um terminal."
+  "The server has commits that are not here: bring them first. If this branch also has new commits, merge them in a terminal.": "O servidor tem commits que não estão aqui: traga-os primeiro. Se esta branch também tiver commits novos, mescle-os em um terminal.",
+  "{FILE} cannot be read: {e}.": "{FILE} não pode ser lido: {e}.",
+  "{FILE} is not a file.": "{FILE} não é um arquivo.",
+  "{FILE} is too large (maximum {} KB).": "{FILE} é grande demais (máximo {} KB).",
+  "{FILE}: the folder “{written}” does not exist.": "{FILE}: a pasta “{written}” não existe.",
+  "{FILE}: the folder “{written}” cannot be placed in PATH.": "{FILE}: a pasta “{written}” não pode ser colocada no PATH.",
+  "{FILE} is not valid: {}": "{FILE} não é válido: {}",
+  "{FILE}: “conda” must be the full path of the environment.": "{FILE}: “conda” deve ser o caminho completo do ambiente.",
+  "{FILE}: “{conda}” is not a conda environment (it has no conda-meta folder).": "{FILE}: “{conda}” não é um ambiente conda (não tem pasta conda-meta).",
+  "{FILE}: invalid variable “{name}”.": "{FILE}: variável “{name}” inválida.",
+  "{FILE}: put the folders of PATH in “path”, not in the variables.": "{FILE}: coloque as pastas do PATH em “path”, não nas variáveis.",
+  "The project no longer has a {FILE} file.": "O projeto não tem mais um arquivo {FILE}.",
+  "{FILE} has changed since it was shown: look at it again.": "{FILE} mudou desde que foi exibido: veja-o de novo.",
+  "{FILE}: the variable “{name}” is set by Kryn or Windows and cannot be changed here.": "{FILE}: a variável “{name}” é definida pelo Kryn ou pelo Windows e não pode ser alterada aqui.",
+  "{FILE}: “{name}” looks like a secret: keep secrets out of this file.": "{FILE}: “{name}” parece um segredo: não coloque segredos neste arquivo.",
+  "the user has not approved this version of the file in Kryn.": "você não aprovou esta versão do arquivo no Kryn."
 }

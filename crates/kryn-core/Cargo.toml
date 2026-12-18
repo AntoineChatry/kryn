@@ -39,6 +39,8 @@ chacha20poly1305 = "0.11"
 base64 = "0.22"
 # Monitoring: processor and memory of the computer.
 sysinfo = { version = "0.38", default-features = false, features = ["system"] }
+# .kryn/project.toml of the projects.
+toml = "1.2"
 
 [target.'cfg(windows)'.dependencies]
 keyring-core = "1.1"

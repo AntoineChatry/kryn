@@ -15,6 +15,16 @@ export function failureMessage(r: CheckRun): string {
   return t("check.toAgent", { command: r.command, ending: ending.toLowerCase(), output, fence });
 }
 
+const ENV_NOTE = "Note: the environment of .kryn/project.toml was not applied: ";
+
+/** The output, with the line Kryn adds when `.kryn/project.toml` was not applied in the language of the interface. */
+export function shownOutput(output: string): string {
+  if (!output.startsWith(ENV_NOTE)) return output;
+  const end = output.indexOf("\n");
+  const why = output.slice(ENV_NOTE.length, end < 0 ? undefined : end);
+  return t("check.envNote", { why: translateMessage(why) }) + (end < 0 ? "" : output.slice(end));
+}
+
 function endingLabel(r: CheckRun): string {
   if (r.ending === "timedOut") return t("check.timedOut");
   if (r.ending === "stopped") return t("check.stopped");
@@ -114,7 +124,7 @@ export function CheckPanel({
         )}
       </div>
       {state.error && <p className="border-t border-border px-2.5 py-1.5 whitespace-pre-wrap text-destructive select-text">{translateMessage(state.error)}</p>}
-      {(state.running || (r && !r.passed)) && <Output text={state.output} follow={state.running} />}
+      {(state.running || (r && !r.passed)) && <Output text={shownOutput(state.output)} follow={state.running} />}
     </div>
   );
 }

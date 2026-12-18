@@ -194,7 +194,8 @@ pub fn spec(name: &str) -> Option<&'static ToolSpec> {
     SPECS.iter().chain([&PROPOSE_PLAN]).find(|s| s.name == name)
 }
 
-pub fn prepare(name: &str, args: &Value, root: &Path) -> Result<Prepared> {
+/// `env`: that of `.kryn/project.toml`, for `run_command`.
+pub fn prepare(name: &str, args: &Value, root: &Path, env: &crate::project_file::Applied) -> Result<Prepared> {
     let Some(spec) = SPECS.iter().find(|s| s.name == name) else {
         let known: Vec<&str> = SPECS.iter().map(|s| s.name).collect();
         return Err(CoreError::InvalidInput(format!(
@@ -208,7 +209,7 @@ pub fn prepare(name: &str, args: &Value, root: &Path) -> Result<Prepared> {
         "search_code" => Action::SearchCode(search::SearchCode::prepare(parse(args)?, root)?),
         "edit_file" => Action::Change(write::Change::edit(parse(args)?, root)?),
         "write_file" => Action::Change(write::Change::write(parse(args)?, root)?),
-        "run_command" => Action::Command(command::RunCommand::prepare(parse(args)?, root)?),
+        "run_command" => Action::Command(command::RunCommand::prepare(parse(args)?, root, env)?),
         "git_diff" => Action::GitDiff(git::Diff::prepare(parse(args)?, root)?),
         "git_commit" => Action::GitCommit(git::Commit::prepare(parse(args)?, root)?),
         other => return Err(CoreError::Internal(format!("tool {other} has no implementation"))),
@@ -233,7 +234,7 @@ mod tests {
     use super::*;
 
     fn err(name: &str, args: Value) -> String {
-        prepare(name, &args, Path::new(".")).unwrap_err().to_string()
+        prepare(name, &args, Path::new("."), &Default::default()).unwrap_err().to_string()
     }
 
     #[test]
@@ -276,7 +277,7 @@ mod tests {
                 .collect::<serde_json::Map<_, _>>()
                 .into();
             let root = if s.name.starts_with("git_") { &repo } else { Path::new(".") };
-            prepare(s.name, &args, root).unwrap_or_else(|e| panic!("{}: {e}", s.name));
+            prepare(s.name, &args, root, &Default::default()).unwrap_or_else(|e| panic!("{}: {e}", s.name));
             for r in schema["required"].as_array().unwrap() {
                 let mut without = args.clone();
                 without.as_object_mut().unwrap().remove(r.as_str().unwrap());

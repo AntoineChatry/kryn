@@ -15,6 +15,7 @@ pub mod paths;
 pub mod permissions;
 pub mod plans;
 pub mod process;
+pub mod project_file;
 pub mod projects;
 pub mod providers;
 pub mod routing;

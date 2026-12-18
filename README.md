@@ -48,6 +48,7 @@ Kryn works with models that run on your computer: Ollama, LM Studio, or any Open
 - Reading a file that holds secrets (`.env`, keys...) needs your approval.
 - The agent runs commands, each one after your approval. "Stop" ends the command and everything it started.
 - A **Check** button runs the command you chose for the project (its tests, its build...) in the folder of the session. A failure can be given to the agent, after you read it.
+- A `.kryn/project.toml` file sets the environment of the commands (a conda environment, folders of PATH, variables). It applies once you approve its content, and again after each change.
 - MCP servers (Model Context Protocol), local or remote: you choose which of their tools each agent may use, and you approve each call.
 
 ### Permission levels

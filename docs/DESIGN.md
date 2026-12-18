@@ -217,7 +217,7 @@ Each step adds its tables with a new migration. The schema below is the target; 
 - `events(id, session_id NULL, ts, kind, payload JSON)`: activity journal (Dashboard, Logs)
 - `tasks(id, plan_id, title, agent_id, session_id NULL, status, depends_on JSON, result JSON)` (MVP 3)
 
-**Project**: `<project>/.kryn/project.toml` (rules, preferred model, allowed commands) and `.kryn/INSTRUCTIONS.md` (instructions sent to the model and visible in the Context tab).
+**Project**: `<project>/.kryn/project.toml` and `.kryn/INSTRUCTIONS.md` (instructions sent to the model and visible in the Context tab). Since 2026-12-18 `project.toml` holds the environment of the commands (conda environment, folders of PATH, variables), applied by Kryn without being sent to the model, and only once the user approved its exact content. Allowed commands stay in `data.db` (§2.4).
 
 Planned: export of a session (Markdown and JSON), deletion (session, project or all data, by deleting `data.db`), backup (`VACUUM INTO` a chosen file).
 

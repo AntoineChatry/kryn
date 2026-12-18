@@ -306,6 +306,17 @@
   "projects": {
     "allowedCommands": "Commands run without asking at the Autonomous level",
     "forgetCommand": "Ask again",
+    "fileTitle": "Environment of the commands (.kryn/project.toml)",
+    "fileApproved": "Approved",
+    "fileWaiting": "Waiting for your approval",
+    "fileReload": "Read the file again",
+    "fileHint": "Kryn applies this file to the commands of the agents and to the Check button, only once you have approved this exact content: it decides which programs run. Any change to the file asks again.",
+    "fileApprovedHint": "Applied to the commands of the agents and to the Check button. Any change to the file asks again.",
+    "fileApprove": "Approve this content",
+    "fileRevoke": "Withdraw the approval",
+    "fileNotApplied": "Not applied",
+    "fileNotAppliedHint": "Approved, but it cannot be applied: the commands run without it.",
+    "fileInside": "In the project: {{folders}}. The programs of these folders come with the project, check them before approving. The agents cannot write there without asking.",
     "intro": "Each project is a local folder. Removing it from the list deletes no file.",
     "addFolder": "Add a folder",
     "title": "Projects ({{n}})",
@@ -688,6 +699,7 @@
     "error": "The check could not run",
     "giveToAgent": "Give to the agent",
     "toAgentHint": "Puts the failure in your message: you read it before sending.",
+    "envNote": "The environment of .kryn/project.toml was not applied: {{why}}",
     "toAgent": "The check `{{command}}` failed ({{ending}}). Here is its output:\n\n{{fence}}\n{{output}}\n{{fence}}\n\nFind the cause and fix it."
   },
   "chat": {

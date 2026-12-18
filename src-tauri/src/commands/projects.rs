@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use kryn_core::git::{self, GitStatus};
 use kryn_core::permissions::{self, AllowedCommand};
+use kryn_core::project_file::{self, Status};
 use kryn_core::projects::{self, Project};
 use kryn_core::sessions;
 use kryn_core::{CoreError, Result};
@@ -92,4 +93,21 @@ pub async fn allowed_commands_list(state: State<'_, AppState>, project: i64) -> 
 #[tauri::command]
 pub async fn allowed_commands_remove(state: State<'_, AppState>, id: i64) -> Result<()> {
     with_storage(&state, move |s| permissions::forget_command(&s.data, id)).await
+}
+
+/// `.kryn/project.toml` of the project and whether the user approved it.
+#[tauri::command]
+pub async fn project_file_get(state: State<'_, AppState>, project: i64) -> Result<Status> {
+    with_storage(&state, move |s| project_file::status(&s.data, project)).await
+}
+
+/// `content`: the text shown to the user.
+#[tauri::command]
+pub async fn project_file_approve(state: State<'_, AppState>, project: i64, content: String) -> Result<()> {
+    with_storage(&state, move |s| project_file::approve(&s.data, project, &content)).await
+}
+
+#[tauri::command]
+pub async fn project_file_revoke(state: State<'_, AppState>, project: i64) -> Result<()> {
+    with_storage(&state, move |s| project_file::revoke(&s.data, project)).await
 }

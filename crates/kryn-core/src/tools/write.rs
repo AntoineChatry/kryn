@@ -304,7 +304,7 @@ mod tests {
     use crate::tools::{prepare, Action};
 
     fn change(root: &Path, tool: &str, args: Value) -> Result<Change> {
-        match prepare(tool, &args, root)?.action {
+        match prepare(tool, &args, root, &Default::default())?.action {
             Action::Change(c) => Ok(c),
             other => panic!("{other:?}"),
         }

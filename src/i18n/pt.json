@@ -307,6 +307,17 @@
   "projects": {
     "allowedCommands": "Comandos executados sem perguntar no nível Autônomo",
     "forgetCommand": "Voltar a perguntar",
+    "fileTitle": "Ambiente dos comandos (.kryn/project.toml)",
+    "fileApproved": "Aprovado",
+    "fileWaiting": "Aguardando sua aprovação",
+    "fileReload": "Ler o arquivo de novo",
+    "fileHint": "O Kryn aplica este arquivo aos comandos dos agentes e ao botão Verificar, só depois que você aprovar este conteúdo exato: ele decide quais programas são executados. Qualquer mudança no arquivo pede a aprovação de novo.",
+    "fileApprovedHint": "Aplicado aos comandos dos agentes e ao botão Verificar. Qualquer mudança no arquivo pede a aprovação de novo.",
+    "fileApprove": "Aprovar este conteúdo",
+    "fileRevoke": "Retirar a aprovação",
+    "fileNotApplied": "Não aplicado",
+    "fileNotAppliedHint": "Aprovado, mas não pode ser aplicado: os comandos rodam sem ele.",
+    "fileInside": "No projeto: {{folders}}. Os programas dessas pastas vêm com o projeto; verifique-os antes de aprovar. Os agentes não podem escrever ali sem perguntar.",
     "intro": "Cada projeto é uma pasta local. Removê-lo da lista não exclui nenhum arquivo.",
     "addFolder": "Adicionar uma pasta",
     "title": "Projetos ({{n}})",
@@ -689,6 +700,7 @@
     "error": "A verificação não pôde rodar",
     "giveToAgent": "Passar ao agente",
     "toAgentHint": "Coloca a falha na sua mensagem: você a lê antes de enviar.",
+    "envNote": "O ambiente de .kryn/project.toml não foi aplicado: {{why}}",
     "toAgent": "A verificação `{{command}}` falhou ({{ending}}). Esta é a saída:\n\n{{fence}}\n{{output}}\n{{fence}}\n\nEncontre a causa e corrija."
   },
   "chat": {

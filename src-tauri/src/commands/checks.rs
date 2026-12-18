@@ -1,6 +1,7 @@
 //! "Check" button of a session: the command of the project chosen by the user.
 
 use kryn_core::checks::{self, Check, CheckRun};
+use kryn_core::project_file;
 use kryn_core::sessions::{self, CancellationToken};
 use kryn_core::{projects, CoreError, Result};
 use serde::Serialize;
@@ -70,12 +71,13 @@ pub async fn checks_run(state: State<'_, AppState>, session: i64, channel: Chann
         let project = sessions::get(&s.data, session)?.project_id;
         let check = checks::get(&s.data, project)?
             .ok_or_else(|| CoreError::InvalidInput("No check command for this project.".into()))?;
-        Ok((check, sessions::folder(&s.data, project, Some(session))?))
+        let env = project_file::applied(&s.data, project)?;
+        Ok((check, sessions::folder(&s.data, project, Some(session))?, env))
     })
     .await;
     let result = match prepared {
-        Ok((check, dir)) => tauri::async_runtime::spawn_blocking(move || {
-            checks::run(&check, &dir, &stop, &|text| {
+        Ok((check, dir, env)) => tauri::async_runtime::spawn_blocking(move || {
+            checks::run(&check, &dir, &env, &stop, &|text| {
                 let _ = channel.send(text);
             })
         })

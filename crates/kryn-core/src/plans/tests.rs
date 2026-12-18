@@ -192,7 +192,7 @@ fn tasks_run_in_order_from_the_work_of_the_others() {
     assert!(e.copy(l.session_id).join("one.txt").exists());
     // The next agent can read what the first one changed.
     let commits = l.text.split("commits=\"").nth(1).unwrap().split('"').next().unwrap();
-    let shown = tools::prepare("git_diff", &json!({"path": "one.txt", "commits": commits}), &e.copy(l.session_id)).unwrap();
+    let shown = tools::prepare("git_diff", &json!({"path": "one.txt", "commits": commits}), &e.copy(l.session_id), &Default::default()).unwrap();
     let shown = shown.action.execute(false, &Default::default(), &|_| {});
     assert_eq!(shown.unwrap(), "new: one.txt\n+1");
     assert_eq!(std::fs::read_to_string(e.copy(l.session_id).join("a.txt")).unwrap(), "one\n");

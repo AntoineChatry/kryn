@@ -307,6 +307,17 @@
   "projects": {
     "allowedCommands": "Commandes lancées sans demander au niveau Autonome",
     "forgetCommand": "Redemander",
+    "fileTitle": "Environnement des commandes (.kryn/project.toml)",
+    "fileApproved": "Approuvé",
+    "fileWaiting": "En attente de votre accord",
+    "fileReload": "Relire le fichier",
+    "fileHint": "Kryn applique ce fichier aux commandes des agents et au bouton Vérifier, seulement une fois que vous avez approuvé ce contenu exact : il décide quels programmes sont lancés. Toute modification du fichier redemande votre accord.",
+    "fileApprovedHint": "Appliqué aux commandes des agents et au bouton Vérifier. Toute modification du fichier redemande votre accord.",
+    "fileApprove": "Approuver ce contenu",
+    "fileRevoke": "Retirer l'accord",
+    "fileNotApplied": "Non appliqué",
+    "fileNotAppliedHint": "Approuvé, mais il ne peut pas être appliqué : les commandes tournent sans lui.",
+    "fileInside": "Dans le projet : {{folders}}. Les programmes de ces dossiers viennent avec le projet, vérifiez-les avant d'approuver. Les agents ne peuvent pas y écrire sans demander.",
     "intro": "Chaque projet est un dossier local. Le retirer de la liste ne supprime aucun fichier.",
     "addFolder": "Ajouter un dossier",
     "title": "Projets ({{n}})",
@@ -689,6 +700,7 @@
     "error": "La vérification n'a pas pu se lancer",
     "giveToAgent": "Donner à l'agent",
     "toAgentHint": "Met l'échec dans votre message : vous le relisez avant de l'envoyer.",
+    "envNote": "L'environnement de .kryn/project.toml n'a pas été appliqué : {{why}}",
     "toAgent": "La vérification `{{command}}` a échoué ({{ending}}). Voici sa sortie :\n\n{{fence}}\n{{output}}\n{{fence}}\n\nTrouve la cause et corrige-la."
   },
   "chat": {

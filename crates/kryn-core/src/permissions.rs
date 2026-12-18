@@ -72,6 +72,9 @@ pub struct ProjectPolicy {
     pub allowed_commands: Vec<Vec<String>>,
     /// Folder of the Git hooks, if the repository keeps them among its files.
     pub hooks: Option<PathBuf>,
+    /// Folders of `.kryn/project.toml` inside the project, placed first in PATH: a program
+    /// written there would run in place of an allowed one.
+    pub program_folders: Vec<PathBuf>,
 }
 
 impl ProjectPolicy {
@@ -80,6 +83,7 @@ impl ProjectPolicy {
         Ok(Self {
             allowed_commands: allowed_commands(db, project_id)?.into_iter().map(|c| c.command).collect(),
             hooks: crate::git::hooks_folder(root),
+            program_folders: crate::project_file::protected_folders(db, project_id)?,
         })
     }
 }
@@ -135,19 +139,21 @@ pub enum Decision {
 /// Writing in these folders gives more than a file change: `.git` holds hooks that git
 /// executes, `.kryn` holds the project's own permissions and instructions. Some
 /// repositories keep their hooks among their files: the usual names, or `hooks`.
-fn is_protected(rel: &Path, hooks: Option<&Path>) -> bool {
+fn is_protected(rel: &Path, policy: &ProjectPolicy) -> bool {
     const NAMES: &[&str] = &[".git", ".kryn", ".husky", ".githooks"];
-    let in_hooks = hooks.is_some_and(|h| {
+    let under = |folder: &Path| {
         let mut parts = rel.components();
-        h.components().all(|a| parts.next().is_some_and(|b| a.as_os_str().eq_ignore_ascii_case(b.as_os_str())))
-    });
-    in_hooks || rel.components().any(|c| NAMES.iter().any(|n| c.as_os_str().eq_ignore_ascii_case(n)))
+        folder.components().all(|a| parts.next().is_some_and(|b| a.as_os_str().eq_ignore_ascii_case(b.as_os_str())))
+    };
+    policy.hooks.as_deref().is_some_and(under)
+        || policy.program_folders.iter().any(|f| under(f))
+        || rel.components().any(|c| NAMES.iter().any(|n| c.as_os_str().eq_ignore_ascii_case(n)))
 }
 
 /// Risk of an action on its target: writing in a protected folder is critical.
 pub fn effective_risk(policy: &ProjectPolicy, risk: Risk, target: Target<'_>) -> Risk {
     match (risk, target) {
-        (Risk::Write, Target::Path(p) | Target::Secret(p)) if is_protected(p, policy.hooks.as_deref()) => Risk::Critical,
+        (Risk::Write, Target::Path(p) | Target::Secret(p)) if is_protected(p, policy) => Risk::Critical,
         _ => risk,
     }
 }
@@ -197,7 +203,11 @@ mod tests {
     use D::*;
 
     fn run(level: PermissionLevel, risk: Risk, target: Target<'_>) -> D {
-        let policy = ProjectPolicy { allowed_commands: vec![vec!["cargo".into(), "test".into()], vec![]], hooks: Some("my/Hooks".into()) };
+        let policy = ProjectPolicy {
+            allowed_commands: vec![vec!["cargo".into(), "test".into()], vec![]],
+            hooks: Some("my/Hooks".into()),
+            program_folders: vec!["tools/Bin".into()],
+        };
         match decide(level, &policy, risk, target) {
             Decision::Allow => Allow,
             Decision::Ask { .. } => Ask,
@@ -273,7 +283,7 @@ mod tests {
 
     #[test]
     fn hooks_among_the_files_are_protected() {
-        for (p, want) in [("my/hooks/pre-commit", Ask), ("my/hooks2/x", Allow), ("my/x", Allow), (".husky/pre-commit", Ask), ("a/.githooks/x", Ask)] {
+        for (p, want) in [("my/hooks/pre-commit", Ask), ("my/hooks2/x", Allow), ("my/x", Allow), (".husky/pre-commit", Ask), ("a/.githooks/x", Ask), ("tools/bin/git.cmd", Ask), ("tools/bin2/x", Allow)] {
             assert_eq!(run(Autonomous, Risk::Write, Target::Path(Path::new(p))), want, "{p}");
         }
     }

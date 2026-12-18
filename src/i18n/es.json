@@ -307,6 +307,17 @@
   "projects": {
     "allowedCommands": "Comandos ejecutados sin preguntar en el nivel Autónomo",
     "forgetCommand": "Volver a preguntar",
+    "fileTitle": "Entorno de los comandos (.kryn/project.toml)",
+    "fileApproved": "Aprobado",
+    "fileWaiting": "Esperando su aprobación",
+    "fileReload": "Volver a leer el archivo",
+    "fileHint": "Kryn aplica este archivo a los comandos de los agentes y al botón Verificar, solo cuando usted haya aprobado este contenido exacto: decide qué programas se ejecutan. Cualquier cambio en el archivo vuelve a pedir su aprobación.",
+    "fileApprovedHint": "Aplicado a los comandos de los agentes y al botón Verificar. Cualquier cambio en el archivo vuelve a pedir su aprobación.",
+    "fileApprove": "Aprobar este contenido",
+    "fileRevoke": "Retirar la aprobación",
+    "fileNotApplied": "No aplicado",
+    "fileNotAppliedHint": "Aprobado, pero no se puede aplicar: los comandos se ejecutan sin él.",
+    "fileInside": "En el proyecto: {{folders}}. Los programas de estas carpetas vienen con el proyecto; revíselos antes de aprobar. Los agentes no pueden escribir allí sin preguntar.",
     "intro": "Cada proyecto es una carpeta local. Quitarlo de la lista no elimina ningún archivo.",
     "addFolder": "Añadir una carpeta",
     "title": "Proyectos ({{n}})",
@@ -689,6 +700,7 @@
     "error": "La verificación no se pudo ejecutar",
     "giveToAgent": "Dar al agente",
     "toAgentHint": "Pone el fallo en su mensaje: lo lee antes de enviarlo.",
+    "envNote": "El entorno de .kryn/project.toml no se aplicó: {{why}}",
     "toAgent": "La verificación `{{command}}` falló ({{ending}}). Esta es su salida:\n\n{{fence}}\n{{output}}\n{{fence}}\n\nEncuentra la causa y corrígela."
   },
   "chat": {

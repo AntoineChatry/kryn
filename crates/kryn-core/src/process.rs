@@ -5,6 +5,7 @@
 //! way to stop them, not isolation: they have the user's rights.
 
 use std::collections::VecDeque;
+use std::ffi::OsStr;
 use std::io::{self, Read};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -47,15 +48,15 @@ pub fn run(
     stop: &CancellationToken,
     live: &dyn Fn(String),
 ) -> io::Result<Outcome> {
-    run_with(program, args, cwd, &[], timeout, stop, live)
+    run_with::<&str, &str>(program, args, cwd, &[], timeout, stop, live)
 }
 
 /// `run`, with these variables added.
-pub fn run_with(
+pub fn run_with<K: AsRef<OsStr>, V: AsRef<OsStr>>(
     program: &Path,
     args: &[String],
     cwd: &Path,
-    env: &[(&str, &str)],
+    env: &[(K, V)],
     timeout: Duration,
     stop: &CancellationToken,
     live: &dyn Fn(String),
@@ -64,7 +65,7 @@ pub fn run_with(
     let mut cmd = Command::new(program);
     cmd.args(args).current_dir(cwd).stdin(Stdio::null()).stdout(writer.try_clone()?).stderr(writer);
     safe_environment(&mut cmd);
-    cmd.envs(env.iter().copied());
+    cmd.envs(env.iter().map(|(k, v)| (k, v)));
     let job = Job::new()?;
     let start = Instant::now();
     let mut child = job.spawn(&mut cmd)?;
@@ -136,7 +137,7 @@ pub(crate) fn collect(mut from: impl Read, to: &Mutex<Output>) {
 
 /// Variables that commands do not get: the usual names of keys and passwords, addresses
 /// with a user or a key, and connection strings with a password.
-fn is_secret_variable(name: &str, value: &str) -> bool {
+pub(crate) fn is_secret_variable(name: &str, value: &str) -> bool {
     const WORDS: &[&str] = &["KEY", "KEYS", "PASS", "PAT", "PWD"];
     const PARTS: &[&str] = &["TOKEN", "SECRET", "PASSWORD", "PASSWD", "PASSPHRASE", "CREDENTIAL", "APIKEY"];
     let name = name.to_uppercase();

@@ -1,5 +1,6 @@
 //! `run_command`: a program and its arguments, without a shell (docs/DESIGN.md §4.7).
 
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -12,6 +13,7 @@ use crate::error::{CoreError, Result};
 use crate::paths::{resolve_existing, ProjectPath};
 use crate::permissions::Risk;
 use crate::process::{self, End};
+use crate::project_file::Applied;
 use crate::projects::strip_verbatim;
 use crate::sensitive::is_sensitive;
 
@@ -63,6 +65,10 @@ pub struct RunCommand {
     pub argv: Vec<String>,
     cwd: ProjectPath,
     timeout: Duration,
+    /// From `.kryn/project.toml`, PATH included.
+    variables: Vec<(OsString, OsString)>,
+    /// Why `.kryn/project.toml` was not applied: given with the result.
+    note: Option<String>,
 }
 
 fn bad(msg: String) -> CoreError {
@@ -89,9 +95,13 @@ fn candidates(base: &Path) -> impl Iterator<Item = PathBuf> + '_ {
 
 /// Program chosen by the user: in the folders of PATH, or by its full path.
 pub fn installed_program(program: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
+    installed_in(program, &std::env::var_os("PATH").unwrap_or_default())
+}
+
+/// `installed_program`, with this PATH.
+fn installed_in(program: &str, path: &OsStr) -> Option<PathBuf> {
     // Joining a full path gives this path.
-    std::env::split_paths(&path)
+    std::env::split_paths(path)
         .filter(|d| d.is_absolute() && (Path::new(program).is_absolute() || !program.contains(['/', '\\', ':'])))
         .flat_map(|d| candidates(&d.join(program)).collect::<Vec<_>>())
         // Not `is_file`: the programs of the Microsoft Store are links it cannot follow.
@@ -100,7 +110,7 @@ pub fn installed_program(program: &str) -> Option<PathBuf> {
 
 /// An installed program is looked for in the folders of PATH only: Windows would also look
 /// in the current folder, where a project could place its own `git.exe`.
-fn find_program(root: &Path, program: &str) -> Result<PathBuf> {
+fn find_program(root: &Path, program: &str, path: &OsStr) -> Result<PathBuf> {
     if program.contains(['/', '\\', ':']) {
         let mut error = None;
         for c in candidates(Path::new(program)) {
@@ -112,7 +122,7 @@ fn find_program(root: &Path, program: &str) -> Result<PathBuf> {
         }
         return Err(error.unwrap_or_else(|| bad(format!("“{program}” is not a program."))));
     }
-    installed_program(program)
+    installed_in(program, path)
         .ok_or_else(|| {
             let in_project = candidates(Path::new(program)).any(|c| root.join(c).is_file());
             let hint = if in_project {
@@ -147,13 +157,14 @@ fn is_critical(argv: &[String]) -> bool {
 }
 
 impl RunCommand {
-    pub fn prepare(a: Args, root: &Path) -> Result<Self> {
-        Self::build(a, root, false)
+    /// `env`: that of `.kryn/project.toml`, which also says where the programs are.
+    pub fn prepare(a: Args, root: &Path, env: &Applied) -> Result<Self> {
+        Self::build(a, root, false, env)
     }
 
     /// `anywhere`: a full path may name a program outside the project. Only for a
     /// program the user wrote, never for one the model asks for.
-    fn build(a: Args, root: &Path, anywhere: bool) -> Result<Self> {
+    fn build(a: Args, root: &Path, anywhere: bool, env: &Applied) -> Result<Self> {
         if a.program.trim().is_empty() {
             return Err(bad("The program is empty.".into()));
         }
@@ -176,11 +187,12 @@ impl RunCommand {
                 .find(|p| std::fs::symlink_metadata(p).is_ok_and(|m| !m.is_dir()))
                 .ok_or_else(|| bad(format!("Program “{}” not found.", a.program)))?
         } else {
-            find_program(root, &a.program)?
+            find_program(root, &a.program, &env.environment.search_path())?
         };
         let mut argv = vec![a.program];
         argv.extend(a.args);
-        Ok(Self { program, argv, cwd, timeout: Duration::from_secs(timeout) })
+        let (variables, note) = (env.environment.variables(), env.note.clone());
+        Ok(Self { program, argv, cwd, timeout: Duration::from_secs(timeout), variables, note })
     }
 
     pub fn risk(&self) -> Risk {
@@ -202,20 +214,23 @@ impl RunCommand {
 
     /// The program chosen by the user and its arguments, run at the root of `root`. The
     /// program may also be given by its full path, anywhere on the computer.
-    pub fn at(root: &Path, program: String, args: Vec<String>, timeout_s: u64) -> Result<Self> {
-        Self::build(Args { program, args, cwd: None, timeout_s: Some(timeout_s) }, root, true)
+    pub fn at(root: &Path, program: String, args: Vec<String>, timeout_s: u64, env: &Applied) -> Result<Self> {
+        Self::build(Args { program, args, cwd: None, timeout_s: Some(timeout_s) }, root, true, env)
     }
 
     pub fn run(&self, stop: &CancellationToken, live: &dyn Fn(String)) -> Result<process::Outcome> {
         let cwd = strip_verbatim(self.cwd.abs.clone());
-        process::run(&self.program, &self.argv[1..], &cwd, self.timeout, stop, live)
+        process::run_with(&self.program, &self.argv[1..], &cwd, &self.variables, self.timeout, stop, live)
             .map_err(|e| bad(format!("The program could not be started: {e}.")))
     }
 
     pub fn execute(&self, stop: &CancellationToken, live: &dyn Fn(String)) -> Result<String> {
         let o = self.run(stop, live)?;
         let seconds = o.duration.as_secs_f64();
-        let output = if o.output.is_empty() { "(no output)" } else { &o.output };
+        let mut output = if o.output.is_empty() { "(no output)".to_owned() } else { o.output };
+        if let Some(note) = &self.note {
+            output = format!("{note}\n{output}");
+        }
         match o.end {
             End::Exited(code) => Ok(format!("Exit code: {code} ({seconds:.1} s)\n{output}")),
             End::TimedOut => Err(bad(format!(
@@ -232,7 +247,7 @@ mod tests {
     use super::*;
 
     fn prepare(root: &Path, args: Value) -> Result<RunCommand> {
-        RunCommand::prepare(serde_json::from_value(args).unwrap(), root)
+        RunCommand::prepare(serde_json::from_value(args).unwrap(), root, &Applied::default())
     }
 
     fn refused(root: &Path, args: Value, why: &str) {
@@ -279,6 +294,31 @@ mod tests {
         refused(root, json!({"program": "where", "timeout_s": 0}), "timeout_s");
         refused(root, json!({"program": " "}), "empty");
         refused(root, json!({"program": "where", "args": [" ".repeat(8000)]}), "too long");
+    }
+
+    #[test]
+    fn the_environment_of_the_project_file() {
+        use crate::project_file::Environment;
+        let tmp = tempfile::tempdir().unwrap();
+        let (root, tools) = (tmp.path().join("proj"), tmp.path().join("tools"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&tools).unwrap();
+        std::fs::write(tools.join("greet.cmd"), "@echo %GREETING% from greet").unwrap();
+        let args = || serde_json::from_value::<Args>(json!({"program": "greet"})).unwrap();
+        let stop = CancellationToken::new();
+
+        let none = Applied::default();
+        assert!(RunCommand::prepare(args(), &root, &none).unwrap_err().to_string().contains("not found"));
+
+        let environment = Environment { folders: vec![tools.clone()], variables: vec![("GREETING".into(), "hello".into())] };
+        let env = Applied { environment, note: None };
+        let c = RunCommand::prepare(args(), &root, &env).unwrap();
+        assert!(c.target().contains("greet.cmd"));
+        assert!(c.execute(&stop, &|_| {}).unwrap().contains("hello from greet"));
+
+        let not_applied = Applied { environment: Default::default(), note: Some("Note: not applied.".into()) };
+        let c = RunCommand::prepare(serde_json::from_value(json!({"program": "where", "args": ["where"]})).unwrap(), &root, &not_applied).unwrap();
+        assert!(c.execute(&stop, &|_| {}).unwrap().contains("Note: not applied.\n"));
     }
 
     #[test]

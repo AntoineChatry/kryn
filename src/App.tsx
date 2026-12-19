@@ -41,6 +41,7 @@ export default function App() {
         useUi.getState().setDensity(settings.get<Density>(KEYS.density, "compact"));
         useTerminals.setState({ open: settings.get(KEYS.terminalOpen, true) });
         await useProjects.getState().load();
+        useTerminals.getState().restore();
         await useProviders.getState().load();
         await useAgents.getState().load();
         await useMcp.getState().load();

@@ -31,6 +31,8 @@ export const KEYS = {
   /** Bottom panel (terminals and commands of the agent): shown or not, height in pixels. */
   terminalOpen: "ui.terminal.open",
   terminalHeight: "ui.terminal.height",
+  /** Terminals opened again after a restart ({ projects, active }, see stores/terminals.ts). */
+  terminalTabs: "ui.terminal.tabs",
   /** Model preselected for new sessions ({ providerId, model }). Not a UI setting. */
   defaultModel: "models.default",
   /** Answers with tool calls in one turn at most, read by the Rust side. Absent: 25. */

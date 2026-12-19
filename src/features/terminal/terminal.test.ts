@@ -7,6 +7,7 @@ const fake = vi.hoisted(() => ({
   written: [] as [number, string][],
 }));
 
+vi.hoisted(() => vi.stubGlobal("window", { addEventListener() {} }));
 vi.mock("@xterm/xterm/css/xterm.css", () => ({}));
 vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
 vi.mock("@xterm/xterm", () => ({

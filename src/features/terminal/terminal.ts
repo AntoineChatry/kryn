@@ -34,6 +34,15 @@ const THEME: ITheme = {
 };
 
 /**
+ * Whether the user clicked or typed since the interface started. `navigator.userActivation`
+ * does not tell: WebView2 says yes from the start.
+ */
+let used = false;
+for (const type of ["pointerdown", "keydown"]) {
+  window.addEventListener(type, () => (used = true), { once: true, capture: true });
+}
+
+/**
  * One terminal: the display and its link with the shell. It lives outside React, so that
  * changing tab or screen keeps its content.
  */
@@ -76,7 +85,7 @@ export class Terminal {
     if (this.isClosed()) return;
     this.xterm.open(this.element);
     this.fit.fit();
-    this.xterm.focus();
+    this.focus();
     await this.start();
   }
 
@@ -85,7 +94,8 @@ export class Terminal {
   }
 
   focus() {
-    this.xterm.focus();
+    // A terminal opened again at startup does not take the keyboard by itself.
+    if (used) this.xterm.focus();
   }
 
   resize() {

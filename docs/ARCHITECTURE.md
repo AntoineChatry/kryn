@@ -67,7 +67,7 @@ Top bar: current project and branch (or "No project open"), title of the view, r
 | Panel proportions | `config.db` → `ui.layout.main` (`{ panelId: % }`, `requestedLayout` of the library) |
 | Current project | `config.db` → `ui.currentProject` (id; ignored at startup if the project is gone) |
 | Last open width of the sidebar | `config.db` → `ui.sidebar.width` (px): the library only remembers the size before collapsing in memory |
-| Bottom panel | `config.db` → `ui.terminal.open`, `ui.terminal.height` (px) |
+| Bottom panel | `config.db` → `ui.terminal.open`, `ui.terminal.height` (px), `ui.terminal.tabs` (project of each terminal, tab on screen) |
 | Size, position, maximised state of the window | `.window-state.json` in the data folder (official plugin `tauri-plugin-window-state`, saved on close) |
 
 Density only changes the Tailwind spacing variable (`--spacing`: 0.2 rem in compact, 0.25 rem in comfortable).
@@ -529,6 +529,7 @@ RUST_LOG = "debug"
 - **Separate from the agent**: no tool reads or writes in them. They have the rights and the whole environment of the user, secret variables included, like any terminal.
 - **Folder**: that of the current project, otherwise that of the user. The interface gives the id of a project, not a path.
 - **End**: `exit` closes the tab; another exit code keeps it, to read the last messages. Closing the tab, reloading the interface, closing Kryn or a crash of it ends the shell and the programs of its console. A program with its own window goes on.
+- **After a restart** of Kryn, the tabs come back in order, each with a new shell in the folder of its project. A shell only starts when its tab is displayed, and does not take the keyboard at startup. What a terminal displayed is not stored, as it may hold secrets: neither the text, nor the programs, nor the folder reached with `cd` come back. A tab whose project was removed does not come back.
 - **Long outputs**: reading stops at 256 KB not displayed yet (`terminal_seen` tells what was). The program then waits, memory does not grow, and Ctrl+C acts at once.
 - **Ctrl+C**: Windows passes "ignore Ctrl+C" from a program to those it starts. This state is removed before starting a shell, otherwise nothing could be stopped when Kryn was itself started by such a program.
 - **Copy and paste**: Ctrl+C copies if text is selected, otherwise it goes to the program; Ctrl+V pastes. Links hidden behind a text only open if they are http(s).
@@ -587,7 +588,7 @@ Each step is also checked **in the running application**, driven with real keybo
 
 - Check of the project: two sessions without a copy of the same project can run it at the same time in the same folder. A program ignored by Git (a `.venv`) is missing in a copy: give its full path. A program not found gives a message written for the model, in English.
 - Nothing can be typed in the commands of the agent: a program that asks a question gets no answer. Run it in a terminal instead.
-- Terminals: PowerShell only (type `cmd` or `bash` to get another one); tabs and their content are not restored after a restart; the environment is that of Kryn when it started; no search, no clickable plain addresses. Pasting several lines runs them at once, without a warning.
+- Terminals: PowerShell only (type `cmd` or `bash` to get another one); after a restart the tabs come back empty, in the folder of their project; the environment is that of Kryn when it started; no search, no clickable plain addresses. Pasting several lines runs them at once, without a warning.
 - A command has the rights of the user, network included. Only processes it starts itself are stopped: not what it asks a service to run (Docker, WSL, scheduled tasks).
 - The output of a command in progress is not stored: it is lost if Kryn stops suddenly. Programs that write neither UTF-8 nor the OEM code page show wrong accents.
 - MCP servers: those of this computer have the rights of the user, network included, and are not isolated. They do not know the project nor the copy of a session. Kryn only shows and puts back the files of the folder of the session: not what they change elsewhere, nor what a remote server does. A file that someone else changes during a call is listed with the others. A server still working after its answer is not seen. Signing in was only tried with a simulated server, and the renewal of a token by the SDK was not; a server that uses the older SSE transport does not work. Resources and prompts are not used; images they answer are not given to the model.

@@ -1,10 +1,12 @@
 import { create } from "zustand";
 import { Terminal } from "@/features/terminal/terminal";
 import { KEYS, settings } from "@/lib/settings";
+import type { Project } from "@/lib/ipc";
 import { useProjects } from "@/stores/projects";
 
 export interface TerminalTab {
   key: number;
+  projectId: number | null;
   /** Project whose folder it was opened in. */
   project: string | null;
   terminal: Terminal;
@@ -22,45 +24,86 @@ interface TerminalsState {
   open: boolean;
 
   add(): void;
+  /** Opens the tabs of the last time again. To call once the settings and the projects are loaded. */
+  restore(): void;
   close(key: number): void;
   select(tab: PanelTab): void;
   setOpen(open: boolean): void;
 }
 
+/** Tabs as stored: never what they displayed, which may hold secrets. */
+interface SavedTabs {
+  /** Project of each tab, in order (`null`: folder of the user). */
+  projects: (number | null)[];
+  /** Position of the tab on screen, `null` for the one of the agent. */
+  active: number | null;
+}
+
 let lastKey = 0;
 
-export const useTerminals = create<TerminalsState>((set, get) => ({
-  tabs: [],
-  active: AGENT_TAB,
-  open: true,
-
-  add() {
-    const { currentId, projects } = useProjects.getState();
-    const project = projects.find((p) => p.id === currentId) ?? null;
+export const useTerminals = create<TerminalsState>((set, get) => {
+  const newTab = (project: Project | null): TerminalTab => {
     const key = ++lastKey;
     const terminal = new Terminal(project?.id ?? null, (code) => {
       // Left with "exit": nothing to read. Otherwise the last messages stay.
       if (code === 0) get().close(key);
       else set((s) => ({ tabs: s.tabs.map((x) => (x.key === key ? { ...x, ended: true } : x)) }));
     });
-    set((s) => ({ tabs: [...s.tabs, { key, project: project?.name ?? null, terminal, ended: false }], active: key }));
-    get().setOpen(true);
-  },
+    return { key, projectId: project?.id ?? null, project: project?.name ?? null, terminal, ended: false };
+  };
 
-  close(key) {
-    const { tabs, active } = get();
-    const i = tabs.findIndex((x) => x.key === key);
-    if (i < 0) return;
-    const rest = tabs.filter((x) => x.key !== key);
-    set({ tabs: rest, active: active === key ? (rest[Math.min(i, rest.length - 1)]?.key ?? AGENT_TAB) : active });
-    tabs[i].terminal.close();
-  },
+  return {
+    tabs: [],
+    active: AGENT_TAB,
+    open: true,
 
-  select: (active) => set({ active }),
+    add() {
+      const { currentId, projects } = useProjects.getState();
+      const project = projects.find((p) => p.id === currentId) ?? null;
+      const tab = newTab(project);
+      set((s) => ({ tabs: [...s.tabs, tab], active: tab.key }));
+      get().setOpen(true);
+    },
 
-  setOpen(open) {
-    if (open === get().open) return;
-    set({ open });
-    settings.set(KEYS.terminalOpen, open);
-  },
-}));
+    restore() {
+      const saved = settings.get<SavedTabs | null>(KEYS.terminalTabs, null);
+      // A damaged value must not keep Kryn from starting.
+      if (!Array.isArray(saved?.projects) || get().tabs.length > 0) return;
+      const { projects } = useProjects.getState();
+      let active: PanelTab = AGENT_TAB;
+      const tabs = saved.projects.flatMap((id, i) => {
+        const project = projects.find((p) => p.id === id) ?? null;
+        // Its project was removed from Kryn.
+        if (id !== null && !project) return [];
+        const tab = newTab(project);
+        if (i === saved.active) active = tab.key;
+        return [tab];
+      });
+      set({ tabs, active });
+    },
+
+    close(key) {
+      const { tabs, active } = get();
+      const i = tabs.findIndex((x) => x.key === key);
+      if (i < 0) return;
+      const rest = tabs.filter((x) => x.key !== key);
+      set({ tabs: rest, active: active === key ? (rest[Math.min(i, rest.length - 1)]?.key ?? AGENT_TAB) : active });
+      tabs[i].terminal.close();
+    },
+
+    select: (active) => set({ active }),
+
+    setOpen(open) {
+      if (open === get().open) return;
+      set({ open });
+      settings.set(KEYS.terminalOpen, open);
+    },
+  };
+});
+
+useTerminals.subscribe(({ tabs, active }, before) => {
+  if (tabs === before.tabs && active === before.active) return;
+  const i = tabs.findIndex((x) => x.key === active);
+  const saved: SavedTabs = { projects: tabs.map((x) => x.projectId), active: i < 0 ? null : i };
+  settings.set(KEYS.terminalTabs, saved);
+});

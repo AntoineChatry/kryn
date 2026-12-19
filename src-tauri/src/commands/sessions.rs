@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use kryn_core::git::worktree::WorktreeState;
 use kryn_core::llm::Endpoint;
+use kryn_core::mcp::offers;
 use kryn_core::sessions::{
     self, AttachmentMeta, CancellationToken, LeftBehind, Message, ProjectInstructions, Session, SessionEvent,
 };
@@ -266,6 +267,7 @@ pub async fn sessions_send(
 /// answers this message, when the user chose another agent than that of the session.
 pub async fn send(app: &AppHandle, id: i64, text: String, attachments: Vec<String>, agent_id: Option<i64>) -> Result<()> {
     let state = app.state::<AppState>();
+    let mut resources = offers::read_all(&state.mcp, &attachments).await?;
     let (project, ep, params, atts, provider, model, by) = with_storage(&state, move |s| {
         let session = sessions::get(&s.data, id)?;
         sessions::check_own(&session)?;
@@ -284,7 +286,7 @@ pub async fn send(app: &AppHandle, id: i64, text: String, attachments: Vec<Strin
         let key = providers::key(&cfg)?;
         let atts = attachments
             .iter()
-            .map(|p| sessions::read_attachment(&PathBuf::from(p)))
+            .map(|p| resources.remove(p).map_or_else(|| sessions::read_attachment(&PathBuf::from(p)), Ok))
             .collect::<Result<Vec<_>>>()?;
         let params = model_params::get(&s.config, provider_id, &model)?;
         Ok((project, Endpoint::new(&cfg, key), params, atts, cfg, model, by))

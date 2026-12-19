@@ -42,6 +42,8 @@ interface SessionsState {
   closePanel(id: number): void;
   create(providerId: number, model: string, agentId: number | null, ownCopy: boolean): Promise<Session | null>;
   send(id: number, text: string, attachments: AttachmentMeta[]): Promise<boolean>;
+  /** Sessions whose message is on its way: reading a resource of an MCP server may take time. */
+  sending: ReadonlySet<number>;
   cancel(id: number): Promise<void>;
   /** `loseChanges`: what is not committed in its copy of the project. */
   remove(id: number, loseChanges: boolean): Promise<void>;
@@ -205,7 +207,11 @@ export const useSessions = create<SessionsState>((set, get) => {
       }
     },
 
+    sending: new Set<number>(),
+
     async send(id, text, attachments) {
+      if (get().sending.has(id)) return false;
+      set((s) => ({ sending: new Set(s.sending).add(id) }));
       try {
         get().clearError(id);
         const asked = namedAgent(text);
@@ -216,6 +222,8 @@ export const useSessions = create<SessionsState>((set, get) => {
       } catch (e) {
         fail(e, id);
         return false;
+      } finally {
+        set((s) => ({ sending: new Set([...s.sending].filter((x) => x !== id)) }));
       }
     },
 

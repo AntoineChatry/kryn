@@ -105,8 +105,9 @@ export function exitCode(call: { tool: string; status: string; result: string | 
   return found ? Number(found[1]) : null;
 }
 
+/** The last part: selectors of the look of an emoji, when they follow none. */
 const INVISIBLE =
-  /[\u0000-\u0008\u000a-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\u{e0000}-\u{e007f}]/gu;
+  /[\u0000-\u0008\u000a-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\u034f\u115f\u1160\u3164\uffa0\ufe00-\ufe0d\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]|(?<![\p{Extended_Pictographic}#*0-9])[\ufe0e\ufe0f]/gu;
 
 /** Shows the characters that are not seen or change the reading order, so that a text is read as it is written. */
 export function visibleText(text: string): string {

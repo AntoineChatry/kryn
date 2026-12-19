@@ -5,10 +5,11 @@
 //! decides nothing. A program runs with the user's rights: Kryn does not isolate it.
 //!
 //! This file holds the configuration; `client` runs the servers and talks to them, `login`
-//! signs in to the remote ones.
+//! signs in to the remote ones, `offers` has their prompts and resources.
 
 pub mod client;
 pub mod login;
+pub mod offers;
 
 use std::collections::HashSet;
 

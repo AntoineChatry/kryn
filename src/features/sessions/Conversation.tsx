@@ -23,6 +23,7 @@ import { useSessions } from "@/stores/sessions";
 import { AGENT_TAB, useTerminals } from "@/stores/terminals";
 import { useCommands } from "./AgentTerminal";
 import { ContextGauge } from "./ContextGauge";
+import { McpOffers } from "./McpOffers";
 import { Answerer, useAgentNames } from "./Mention";
 import { ModelPicker } from "./ModelPicker";
 import { RestartFrom } from "./RestartFrom";
@@ -159,6 +160,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
   const ref = useRef<HTMLTextAreaElement>(null);
   const selected = useSessions((s) => s.selectedId === session.id);
   const running = session.status === "running";
+  const sending = useSessions((s) => s.sending.has(session.id));
   const tools = useSupportsTools(session.providerId, session.model) && session.agent?.tools.length !== 0;
   const catalogue = useAgents((s) => s.tools);
   // The level only matters for an agent that can do more than read, or ask one that can.
@@ -201,17 +203,28 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
     }
     if (!text.trim() && attachments.length === 0) return;
     if (await send(session.id, text, attachments)) {
-      // What was written meanwhile stays.
-      setText((cur) => (cur.startsWith(text) ? cur.slice(text.length) : cur));
-      setAttachments([]);
+      // What was written or attached meanwhile stays.
+      const restText = (cur: string) => (cur.startsWith(text) ? cur.slice(text.length) : cur);
+      const restFiles = (cur: AttachmentMeta[]) => cur.filter((a) => !attachments.includes(a));
+      setText(restText);
+      setAttachments(restFiles);
+      // Another view may be shown by now.
+      const draft = drafts.get(session.id);
+      if (draft) drafts.set(session.id, { text: restText(draft.text), attachments: restFiles(draft.attachments) });
       setNotice(null);
     }
   };
 
+  const add = (more: string) => {
+    setText((cur) => (cur.trim() ? `${cur.trimEnd()}\n\n${more}` : more));
+    ref.current?.focus();
+  };
+  const join = (files: AttachmentMeta[]) => setAttachments((cur) => [...cur, ...files.filter((f) => !cur.some((c) => c.path === f.path))]);
+
   const attach = async () => {
     try {
       const r = await ipc.sessionsPickAttachments(session.worktree?.path ?? project?.path ?? null);
-      setAttachments((cur) => [...cur, ...r.files.filter((f) => !cur.some((c) => c.path === f.path))]);
+      join(r.files);
       setNotice(r.errors.length ? r.errors.map((e) => translateMessage(e)).join("\n") : null);
     } catch (e) {
       setNotice(errorMessage(e));
@@ -225,10 +238,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
         session={session}
         editing={editingCheck}
         onEditing={setEditingCheck}
-        onGiveToAgent={(failure) => {
-          setText((cur) => (cur.trim() ? `${cur.trimEnd()}\n\n${failure}` : failure));
-          ref.current?.focus();
-        }}
+        onGiveToAgent={add}
       />
       {waiting && waiting.length > 0 && (
         <div className="mb-2 flex flex-col gap-1" title={t("chat.queuedHint")}>
@@ -272,6 +282,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
           <Button type="button" size="sm" variant="ghost" onClick={attach} title={t("chat.attachHint")}>
             <Paperclip /> {t("chat.attach")}
           </Button>
+          <McpOffers onText={add} onAttach={(f) => join([f])} onClosed={() => ref.current?.focus()} />
           <CheckButton session={session} onEdit={() => setEditingCheck(true)} />
           <span
             className="flex items-center gap-1.5 text-[11px] text-muted-foreground"
@@ -323,7 +334,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
                 </Button>
               </>
             ) : (
-              <Button type="button" size="sm" onClick={submit} disabled={!text.trim() && attachments.length === 0}>
+              <Button type="button" size="sm" onClick={submit} disabled={sending || (!text.trim() && attachments.length === 0)}>
                 <Send /> {t("chat.send")}
               </Button>
             )}

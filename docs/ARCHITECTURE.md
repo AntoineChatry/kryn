@@ -175,6 +175,9 @@ If the storage cannot be opened, the application still starts: `app_status.stora
 | `mcp_list` | — | `McpServer[]`: configuration (names of the variables or headers, never their values), state, error, tools, messages, whether the user signed in |
 | `mcp_save` | `input {id\|null, name, url\|null, command, args, env: [{name, value\|null}], enabled}` | the id; `null` keeps a stored value. The server is started again if it is on, stopped otherwise |
 | `mcp_restart`, `mcp_delete` | `id` | — |
+| `mcp_offers` | — | `McpOffer[]`: prompts and resources of the servers that run, or the error of a server |
+| `mcp_prompt` | `server, name, args` | Text of the prompt |
+| `mcp_resource` | `server, uri` | `AttachmentMeta`, to give to `sessions_send` |
 | `mcp_sign_in` | `id, page` | — once the user signed in, in their browser (5 min at most). `page`: text the browser then shows |
 | `mcp_sign_out` | `id` | —; forgets the tokens kept by Kryn |
 | `sessions_create` | `projectId, providerId, model, agentId \| null` | `Session` |
@@ -389,7 +392,7 @@ Eight tools. The two Git ones are only declared if the project is in a repositor
 
 ### MCP servers
 
-`mcp.rs`, `mcp/client.rs`, `mcp/login.rs` (official SDK `rmcp`): servers added by the user that give more tools to the agents, either programs of this computer or remote ones. They are **not trusted**.
+`mcp.rs`, `mcp/client.rs`, `mcp/login.rs`, `mcp/offers.rs` (official SDK `rmcp`): servers added by the user that give more tools to the agents, either programs of this computer or remote ones. They are **not trusted**.
 
 - **Local**: a server that is on starts with Kryn and stops with it, with all the programs it started (job object, also after a crash of Kryn). It is found like a command (`PATH`, no shell), works in the folder of the user, and does not get the variables of the user that look like secrets. The ones added in its form are given to it; their values are in the vault, `config.db` only has their names.
 - **Remote** (Streamable HTTP): `https`, or `http` for this computer and the local network only. A redirection is only followed to the same server. The headers added in the form are kept like the variables. If the address moves to another server, its headers and its sign-in are deleted.
@@ -400,6 +403,12 @@ Eight tools. The two Git ones are only declared if the project is in a repositor
 - **Permissions**: every call is *Execute* and asked, at the Autonomous level too: once, or for the session (this tool of this server, whatever its arguments, until its program, address, arguments, variables or sign-in change). A read-only session has no MCP tools. What the server says of its own tools (`readOnlyHint`) is ignored.
 - **The question** shows the server, the tool and all the arguments, never cut. The result is bounded like that of a command, kept in the history, and not sent to another model server than the one agreed.
 - **What a call changed** (`tools/outside.rs`): before and after each call to a server of this computer, Kryn looks at the files of the folder of the session, and keeps both versions of those that changed. The call lists them, and the user can put back all those that were kept, or none if one has changed since. A file that Kryn had not seen before may come from a place it does not look at: it is never deleted but moved to `removed\<call>` in the data folder, which nothing empties. The copy before the call is only in memory, and files whose size and date are the same are not read again. Not looked at: what Git ignores, installed packages and what is outside the project. Listed but not kept: secret files, those over 1 MB, new ones if a `.gitignore` or `.ignore` changed too, names that only changed case, all of them beyond 500 files (the first 500 are listed) or 20 MB. Beyond 50,000 files or 20 s, before or after the call, nothing is listed and the call says so. Stopping during the first copy prevents the call.
+- **Prompts and resources** (`mcp/offers.rs`, `McpOffers.tsx`): chosen by the user with the "MCP" button under the message being written, which is there when a running server has some. No model, agent or tool reaches them.
+  - A **prompt** goes in the message being written, after its arguments are asked. The user reads it, changes it and sends it like their own text; invisible characters are spelled out (`⟨U+202E⟩`). If it has answers of an assistant, each part starts with “User:” or “Assistant:”. If it names an agent (`@Name`), that agent answers, as the line under the message says before it is sent. Its images are only named.
+  - A **resource** is attached like a file, with the same limits (a text of 256 KB or an image of 5 MB). Its path is `mcp:<server>:<uri>`. It is read when chosen, then again when the message is sent (without the cache of the SDK), which fails if the server no longer runs. The server is found by its name: if the user replaced it by another one of the same name, that one is asked. Its text cannot close the `<attached_file>` it is given in. Like a file, it goes to the model server of the one who answers.
+  - Addresses with variables (RFC 6570) are filled in when they only have `{name}`, `{name*}` or `{+name}`; the others are listed but cannot be chosen.
+  - The lists are asked each time the window opens (30 s at most), 500 prompts and 500 resources shown per server; long descriptions are cut, and those with too long a name or address, or more than 50 arguments, are left out, which the window says. Not handled: suggestions for the arguments (`completion`), being told that a resource changed (`subscribe`).
+  - A server that has only prompts or resources, without tools, works too.
 - **Offered to the servers**: nothing (no sampling, no questions to the user, no list of folders).
 
 ### Reasoning and tool calls

@@ -43,6 +43,7 @@ describe("commands", () => {
 describe("visibleText", () => {
   it("shows invisible and reordering characters, and leaves the rest", () => {
     expect(visibleText("run\u202etxt.bat\u200b\ufeff\r")).toBe("run⟨U+202E⟩txt.bat⟨U+200B⟩⟨U+FEFF⟩⟨U+000D⟩");
+    expect(visibleText("a\ufe0f\u{e0101}\u3164 ❤\ufe0f 1\ufe0f\u20e3")).toBe("a⟨U+FE0F⟩⟨U+E0101⟩⟨U+3164⟩ ❤\ufe0f 1\ufe0f\u20e3");
     expect(visibleText("\tété = 'à'; // 日本 😀")).toBe("\tété = 'à'; // 日本 😀");
   });
 });

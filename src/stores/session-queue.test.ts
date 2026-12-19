@@ -47,6 +47,18 @@ test("each agent gets its own message, in order", async () => {
   expect(store().waiting[id]).toBeUndefined();
 });
 
+test("a message is not sent twice while it is on its way", async () => {
+  let sent = () => {};
+  send.mockReturnValue(new Promise<void>((r) => (sent = r)));
+  const first = store().send(id, "go", []);
+  expect(store().sending.has(id)).toBe(true);
+  expect(await store().send(id, "go", [])).toBe(false);
+  sent();
+  expect(await first).toBe(true);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(store().sending.has(id)).toBe(false);
+});
+
 test("nothing is lost when the answer stops, fails or cannot start", async () => {
   await store().send(id, "go", []);
   const queue = async () => {

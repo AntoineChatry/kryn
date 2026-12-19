@@ -122,7 +122,7 @@ pub fn resolve_existing(root: &Path, input: &str) -> Result<ProjectPath> {
 
 /// Characters that are not seen or change the order of the others: a name could be read
 /// as another one.
-fn is_invisible(c: char) -> bool {
+pub(crate) fn is_invisible(c: char) -> bool {
     matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
         | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
 }

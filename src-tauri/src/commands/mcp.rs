@@ -1,8 +1,10 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use kryn_core::mcp::client::Status;
+use kryn_core::mcp::offers::{self, Offer};
 use kryn_core::mcp::{self, login, McpInput, McpServer};
-use kryn_core::sessions::CancellationToken;
+use kryn_core::sessions::{AttachmentMeta, CancellationToken};
 use kryn_core::storage::Storage;
 use kryn_core::Result;
 use serde::Serialize;
@@ -99,6 +101,26 @@ pub async fn mcp_sign_out(state: State<'_, AppState>, id: i64) -> Result<()> {
     .await?;
     apply(&state, &state.storage()?, server);
     Ok(())
+}
+
+/// Prompts and resources of the servers that run, for the user to choose from.
+#[tauri::command]
+pub async fn mcp_offers(state: State<'_, AppState>) -> Result<Vec<Offer>> {
+    Ok(state.mcp.clone().offers().await)
+}
+
+/// Text of a prompt, to put in the message being written.
+#[tauri::command]
+pub async fn mcp_prompt(state: State<'_, AppState>, server: String, name: String, args: BTreeMap<String, String>) -> Result<String> {
+    let args = args.into_iter().map(|(k, v)| (k, v.into())).collect();
+    state.mcp.clone().prompt(&server, &name, args).await
+}
+
+/// Reads a resource to attach; it is read again when the message is sent, like a file.
+#[tauri::command]
+pub async fn mcp_resource(state: State<'_, AppState>, server: String, uri: String) -> Result<Option<AttachmentMeta>> {
+    let a = state.mcp.clone().resource(&offers::resource_path(&server, &uri)).await?;
+    Ok(a.map(|a| AttachmentMeta { name: a.name, path: a.path, size: a.size, mime: a.mime }))
 }
 
 /// Adds or changes a server, then starts it (again) if it is turned on.

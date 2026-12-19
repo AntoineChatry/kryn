@@ -581,6 +581,34 @@ export interface McpServer {
   /** What it wrote on its error output. */
   log: string;
   signedIn: boolean;
+  /** Whether it has prompts or resources, while it runs. */
+  offers: boolean;
+}
+
+export interface McpPrompt {
+  name: string;
+  title: string | null;
+  description: string;
+  arguments: { name: string; description: string; required: boolean }[];
+}
+
+export interface McpResource {
+  /** With variables (`{name}`) if it is a template. */
+  uri: string;
+  name: string;
+  title: string | null;
+  description: string;
+  template: boolean;
+}
+
+/** What a server offers to the user. */
+export interface McpOffer {
+  server: string;
+  prompts: McpPrompt[];
+  resources: McpResource[];
+  /** It has more than what is listed. */
+  more: boolean;
+  error: string | null;
 }
 
 export interface McpInput {
@@ -780,6 +808,10 @@ export const ipc = {
   mcpDelete: (id: number) => invoke<void>("mcp_delete", { id }),
   /** Opens the browser; resolves once the user signed in. `page`: what the browser then shows. */
   mcpSignIn: (id: number, page: string) => invoke<void>("mcp_sign_in", { id, page }),
+  mcpOffers: () => invoke<McpOffer[]>("mcp_offers"),
+  mcpPrompt: (server: string, name: string, args: Record<string, string>) => invoke<string>("mcp_prompt", { server, name, args }),
+  /** Read now, and again when the message is sent. */
+  mcpResource: (server: string, uri: string) => invoke<AttachmentMeta>("mcp_resource", { server, uri }),
   mcpSignOut: (id: number) => invoke<void>("mcp_sign_out", { id }),
   sessionsCreate: (projectId: number, providerId: number, model: string, agentId: number | null, ownCopy: boolean) =>
     invoke<Session>("sessions_create", { projectId, providerId, model, agentId, ownCopy }),

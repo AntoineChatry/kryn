@@ -5,6 +5,7 @@ import { errorMessage, ipc } from "@/lib/ipc";
 import { KEYS, settings } from "@/lib/settings";
 import { applyTheme, isThemeChoice } from "@/lib/theme";
 import { useAgents } from "@/stores/agents";
+import { useCosts } from "@/stores/costs";
 import { useMcp } from "@/stores/mcp";
 import { usePlans } from "@/stores/plans";
 import { useProjects } from "@/stores/projects";
@@ -43,6 +44,7 @@ export default function App() {
         useUi.getState().setDensity(settings.get<Density>(KEYS.density, "compact"));
         const theme = settings.get<unknown>(KEYS.theme, null);
         useUi.getState().setTheme(isThemeChoice(theme) ? theme : "system");
+        useCosts.getState().load();
         useTerminals.setState({ open: settings.get(KEYS.terminalOpen, true) });
         await useProjects.getState().load();
         useTerminals.getState().restore();

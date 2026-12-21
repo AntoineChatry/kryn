@@ -17,6 +17,8 @@ export const KEYS = {
   density: "ui.density",
   /** Absent: that of the system. */
   theme: "ui.theme",
+  /** Estimated cost: shown or not, currency, prices given by the user (src/lib/cost.ts). */
+  costs: "ui.costs",
   /** Absent: language of the system. */
   language: "ui.language",
   mainLayout: "ui.layout.main",

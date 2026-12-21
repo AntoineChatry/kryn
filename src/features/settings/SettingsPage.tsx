@@ -9,6 +9,7 @@ import { THEMES, type ThemeChoice } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { useTerminals } from "@/stores/terminals";
 import { useUi, type Density } from "@/stores/ui";
+import { CostSection } from "./CostSection";
 import { VaultSection } from "./VaultSection";
 
 const DENSITIES: Density[] = ["compact", "comfortable"];
@@ -158,6 +159,8 @@ export function SettingsPage() {
         </Row>
         <p className="text-xs text-muted-foreground">{t("settings.maxRoundsHint")}</p>
       </Section>
+
+      <CostSection />
 
       <VaultSection />
 

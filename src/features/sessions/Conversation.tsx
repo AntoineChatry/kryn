@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { StatusPill, type StatusTone } from "@/components/ui/status-pill";
 import { agentName, AgentTile } from "@/features/agents/identity";
+import { answerCost, formatCost, priceOf, providerOf } from "@/lib/cost";
 import { formatNumber, formatTime, t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
 import { formatBytes, sessionTitle } from "@/lib/format";
@@ -18,6 +19,8 @@ import { mentioned, named } from "@/lib/mention";
 import { ASK_AGENT } from "@/lib/tool-calls";
 import { cn } from "@/lib/utils";
 import { useAgents } from "@/stores/agents";
+import { useCosts } from "@/stores/costs";
+import { useProviders } from "@/stores/providers";
 import { useCurrentProject } from "@/stores/projects";
 import { useSessions } from "@/stores/sessions";
 import { AGENT_TAB, useTerminals } from "@/stores/terminals";
@@ -53,13 +56,17 @@ export function formatMs(ms: number | null): string {
 }
 
 function MetricsLine({ m }: { m: Message }) {
+  const costs = useCosts((s) => s.costs);
+  const providers = useProviders((s) => s.providers);
   const x = m.metrics;
   if (!x) return null;
+  const cost = costs.enabled ? answerCost(x, priceOf(costs.prices, m.model, providerOf(providers, m.providerName))) : null;
   const parts = [
     x.completionTokens !== null && `${x.completionTokens} tokens`,
     x.tokensPerSecond !== null &&
       `${formatNumber(x.tokensPerSecond, 1)} tok/s${x.throughputSource === "measured" ? ` ${t("chat.measured")}` : ""}`,
     formatMs(x.totalMs),
+    cost !== null && `~${formatCost(cost, costs.currency, formatNumber)}`,
     x.finishReason === "length" && t("chat.cut"),
   ].filter(Boolean);
   return <div className="mt-1.5 text-[11px] text-muted-foreground">{parts.join(" · ")}</div>;

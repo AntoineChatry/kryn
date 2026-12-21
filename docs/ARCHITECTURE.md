@@ -64,6 +64,7 @@ Top bar: current project and branch (or "No project open"), title of the view, r
 |---|---|
 | Density | `config.db` → `ui.density` (`compact` \| `comfortable`) |
 | Theme | `config.db` → `ui.theme` (`night` \| `graphite` \| `light`; absent: that of Windows) |
+| Estimated cost | `config.db` → `ui.costs` (`{ enabled, currency, prices: [{ model, providerId, input, output, cacheRead, cacheWrite }] }`, per million tokens) |
 | Language | `config.db` → `ui.language` (absent: that of the system) |
 | Panel proportions | `config.db` → `ui.layout.main` (`{ panelId: % }`, `requestedLayout` of the library) |
 | Current project | `config.db` → `ui.currentProject` (id; ignored at startup if the project is gone) |
@@ -72,6 +73,10 @@ Top bar: current project and branch (or "No project open"), title of the view, r
 | Size, position, maximised state of the window | `.window-state.json` in the data folder (official plugin `tauri-plugin-window-state`, saved on close) |
 
 Density only changes the Tailwind spacing variable (`--spacing`: 0.2 rem in compact, 0.25 rem in comfortable).
+
+### Estimated cost
+
+Off by default (Settings → Estimated cost). Kryn knows no price: the user gives those of the models, per million tokens, for the input, the output, and optionally the reading and writing of the cache (otherwise at the input price). `src/lib/cost.ts` computes the cost of an answer from the tokens counted by the server: the plain input (`promptTokens` minus those read from or written to the cache), those of the cache and the output. It is shown under each answer and in the details of the session (total, and the number of answers left out: no price for their model, or no token count from the server). A price is found by the name of the model, and the provider: a price given for a provider comes before the one given for all of them. An answer keeps the name its provider had: after a rename, its price is the one for all providers.
 
 ### Themes
 

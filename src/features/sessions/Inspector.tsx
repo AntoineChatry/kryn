@@ -5,9 +5,11 @@ import { useRequest } from "@/features/git/files";
 import { MergeDialog } from "@/features/git/MergeDialog";
 import { agentName } from "@/features/agents/identity";
 import { formatNumber, t } from "@/i18n";
+import { answerCost, formatCost, priceOf, providerOf, totalCost } from "@/lib/cost";
 import { formatBytes, formatContext, formatShare, relativeTime, sessionTitle } from "@/lib/format";
 import { errorMessage, ipc, type ModelParams, type ProjectInstructions, type Session, type Worktree } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
+import { useCosts } from "@/stores/costs";
 import { useCurrentProject } from "@/stores/projects";
 import { useProviders } from "@/stores/providers";
 import { useUi } from "@/stores/ui";
@@ -181,6 +183,12 @@ function DetailsTab({ session }: { session: Session }) {
   };
   const cached = sum("cachedTokens");
   const status = useSessionStatus(session);
+  const costs = useCosts((s) => s.costs);
+  const providers = useProviders((s) => s.providers);
+  const spent = costs.enabled ? totalCost(messages, costs.prices, providers) : null;
+  const lastCost =
+    costs.enabled && x ? answerCost(x, priceOf(costs.prices, last?.model ?? null, providerOf(providers, last?.providerName ?? null))) : null;
+  const money = (n: number) => `~${formatCost(n, costs.currency, formatNumber)}`;
 
   return (
     <>
@@ -197,6 +205,12 @@ function DetailsTab({ session }: { session: Session }) {
           <Row label={t("inspector.cachedTokens")} title={t("inspector.cachedHint")}>
             {cached === null ? NA(t("inspector.notReturned")) : formatShare(cached, sum("promptTokens"))}
           </Row>
+          {spent && (
+            <Row label={t("inspector.cost")} title={t("inspector.costHint")}>
+              {money(spent.total)}
+              {spent.missing > 0 && <span className="text-muted-foreground"> · {t("inspector.costMissing", { count: spent.missing })}</span>}
+            </Row>
+          )}
         </dl>
       </Section>
       {session.worktree && <CopySection session={session} worktree={session.worktree} />}
@@ -216,6 +230,11 @@ function DetailsTab({ session }: { session: Session }) {
               <Row label={t("inspector.cacheWrites")} title={t("inspector.cacheWritesHint")}>{formatNumber(x.cacheWriteTokens)}</Row>
             )}
             <Row label={t("inspector.outputTokens")}>{x.completionTokens ?? NA(t("inspector.notReturned"))}</Row>
+            {costs.enabled && (
+              <Row label={t("inspector.cost")} title={t("inspector.costHint")}>
+                {lastCost === null ? NA(t("inspector.noPrice")) : money(lastCost)}
+              </Row>
+            )}
             <Row
               label={t("inspector.speed")}
               title={

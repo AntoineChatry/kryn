@@ -80,6 +80,7 @@
   "This change was not kept.": "Esta alteração não foi mantida.",
   "This request no longer waits for an answer.": "Esta solicitação não espera mais uma resposta.",
   "Link not opened: only http(s) links are allowed ({url}).": "Link não aberto: somente links http(s) são permitidos ({url}).",
+  "not a #rrggbb colour: {background}": "não é uma cor #rrggbb: {background}",
   "Unsupported path: {e}": "Caminho não compatível: {e}",
   "The provider “{}” no longer exists: choose another model for this session.": "O provedor “{}” não existe mais: escolha outro modelo para esta sessão.",
   "An answer is already in progress in this session.": "Já há uma resposta em andamento nesta sessão.",

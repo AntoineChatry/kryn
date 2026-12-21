@@ -5,11 +5,12 @@ import { t } from "@/i18n";
 import { batch } from "@/lib/batch";
 import { errorMessage, ipc } from "@/lib/ipc";
 import { TOGGLE_TERMINAL } from "@/lib/shortcuts";
+import { currentTheme, onTheme, type Theme } from "@/lib/theme";
 
 const FONT = '"JetBrains Mono Variable", monospace';
 
 /** Palette of the interface (globals.css), completed for the 16 colours of a terminal. */
-const THEME: ITheme = {
+const NIGHT: ITheme = {
   background: "#08111d",
   foreground: "#e6ebf2",
   cursor: "#e6ebf2",
@@ -33,6 +34,43 @@ const THEME: ITheme = {
   brightWhite: "#ffffff",
 };
 
+const PALETTES: Record<Theme, ITheme> = {
+  night: NIGHT,
+  graphite: {
+    ...NIGHT,
+    background: "#161718",
+    foreground: "#e8e8e9",
+    cursor: "#e8e8e9",
+    cursorAccent: "#161718",
+    black: "#2e3033",
+    brightBlack: "#9a9da3",
+  },
+  // Dark enough to be read on the light background.
+  light: {
+    background: "#f6f8fb",
+    foreground: "#0f1a2a",
+    cursor: "#0f1a2a",
+    cursorAccent: "#f6f8fb",
+    selectionBackground: "#2563eb40",
+    black: "#24292f",
+    red: "#cf222e",
+    green: "#116329",
+    yellow: "#4d2d00",
+    blue: "#0969da",
+    magenta: "#8250df",
+    cyan: "#1b7c83",
+    white: "#6e7781",
+    brightBlack: "#57606a",
+    brightRed: "#a40e26",
+    brightGreen: "#1a7f37",
+    brightYellow: "#633c01",
+    brightBlue: "#218bff",
+    brightMagenta: "#a475f9",
+    brightCyan: "#3192aa",
+    brightWhite: "#8c959f",
+  },
+};
+
 /**
  * Whether the user clicked or typed since the interface started. `navigator.userActivation`
  * does not tell: WebView2 says yes from the start.
@@ -50,6 +88,7 @@ export class Terminal {
   private readonly element = document.createElement("div");
   private readonly xterm: Xterm;
   private readonly fit = new FitAddon();
+  private readonly stopTheme: () => void;
   /** `null` before the shell starts and after it has ended. */
   private id: number | null = null;
   private state: "new" | "started" | "ended" | "closed" = "new";
@@ -64,11 +103,12 @@ export class Terminal {
       fontSize: 12,
       cursorBlink: true,
       scrollback: 5000,
-      theme: THEME,
+      theme: PALETTES[currentTheme()],
       // Links hidden behind a text (OSC 8): http(s) only, checked by the backend.
       linkHandler: { activate: (_, url) => void ipc.openExternal(url).catch(() => {}) },
     });
     this.xterm.loadAddon(this.fit);
+    this.stopTheme = onTheme((theme) => (this.xterm.options.theme = PALETTES[theme]));
     this.xterm.attachCustomKeyEventHandler((e) => this.isForShell(e));
   }
 
@@ -108,6 +148,7 @@ export class Terminal {
     if (this.id !== null) void ipc.terminalClose(this.id);
     this.id = null;
     this.element.remove();
+    this.stopTheme();
     this.xterm.dispose();
   }
 

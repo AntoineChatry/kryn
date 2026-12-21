@@ -43,7 +43,7 @@ function CodeBlock({ code, lang, live }: { code: string; lang: string; live: boo
   }, [code, lang, live]);
 
   return (
-    <div className="group/code relative my-2 overflow-hidden rounded-md border border-border bg-[#0a1220]">
+    <div className="group/code relative my-2 overflow-hidden rounded-md border border-border bg-(--code)">
       <div className="flex items-center justify-between border-b border-border px-3 py-1 text-[11px] text-muted-foreground">
         <span className="font-mono">{lang || t("markdown.plainText")}</span>
         <button

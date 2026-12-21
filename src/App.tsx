@@ -3,6 +3,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import { isLanguage, setLanguage, systemLanguage, t } from "@/i18n";
 import { errorMessage, ipc } from "@/lib/ipc";
 import { KEYS, settings } from "@/lib/settings";
+import { applyTheme, isThemeChoice } from "@/lib/theme";
 import { useAgents } from "@/stores/agents";
 import { useMcp } from "@/stores/mcp";
 import { usePlans } from "@/stores/plans";
@@ -19,6 +20,7 @@ export default function App() {
   const [ready, setReady] = useState(false);
   const [fatal, setFatal] = useState<string | null>(null);
   const density = useUi((s) => s.density);
+  const theme = useUi((s) => s.theme);
   const language = useUi((s) => s.language);
 
   useEffect(() => {
@@ -39,6 +41,8 @@ export default function App() {
           useUi.getState().setLanguage(language);
         }
         useUi.getState().setDensity(settings.get<Density>(KEYS.density, "compact"));
+        const theme = settings.get<unknown>(KEYS.theme, null);
+        useUi.getState().setTheme(isThemeChoice(theme) ? theme : "system");
         useTerminals.setState({ open: settings.get(KEYS.terminalOpen, true) });
         await useProjects.getState().load();
         useTerminals.getState().restore();
@@ -46,8 +50,13 @@ export default function App() {
         await useAgents.getState().load();
         await useMcp.getState().load();
       }
+      // Without storage, or a failure before the theme was read.
+      if (useUi.getState().theme === null) useUi.getState().setTheme("system");
       setReady(true);
-    })().catch((e) => setFatal(errorMessage(e)));
+    })().catch((e) => {
+      if (useUi.getState().theme === null) useUi.getState().setTheme("system");
+      setFatal(errorMessage(e));
+    });
   }, []);
 
   // Runtime state of the providers (sidebar), refreshed periodically once started.
@@ -78,6 +87,10 @@ export default function App() {
   useEffect(() => {
     document.documentElement.dataset.density = density;
   }, [density]);
+
+  useEffect(() => {
+    if (theme) applyTheme(theme);
+  }, [theme]);
 
   if (fatal) {
     return (

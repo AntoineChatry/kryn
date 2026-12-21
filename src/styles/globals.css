@@ -58,7 +58,71 @@
   --role-tester: #e58a2e;
   --role-custom: #5f7191;
 
+  /* Background of the code blocks of the conversation. */
+  --code: #0a1220;
+
   color-scheme: dark;
+}
+
+/*
+ * Other themes (Settings → Interface, src/lib/theme.ts): only what differs from the night one.
+ * The colours of the roles stay: white glyphs are drawn on them in every theme.
+ */
+html[data-theme="graphite"] {
+  --background: #161718;
+  --foreground: #e8e8e9;
+  --card: #1d1e20;
+  --card-foreground: #e8e8e9;
+  --popover: #212224;
+  --popover-foreground: #e8e8e9;
+  --secondary: #1d1e20;
+  --secondary-foreground: #e8e8e9;
+  --muted: #1d1e20;
+  --muted-foreground: #9a9da3;
+  --accent: #2a2c2f;
+  --accent-foreground: #e8e8e9;
+  --border: #2e3033;
+  --input: #2e3033;
+  --sidebar: #121314;
+  --sidebar-foreground: #e8e8e9;
+  --sidebar-accent: #26282b;
+  --sidebar-accent-foreground: #e8e8e9;
+  --sidebar-border: #2e3033;
+  --code: #121314;
+}
+
+/* Darker status colours: they are also read as text on a light background. */
+html[data-theme="light"] {
+  --background: #f6f8fb;
+  --foreground: #0f1a2a;
+  --card: #ffffff;
+  --card-foreground: #0f1a2a;
+  --popover: #ffffff;
+  --popover-foreground: #0f1a2a;
+  --primary: #2563eb;
+  --secondary: #eef2f7;
+  --secondary-foreground: #0f1a2a;
+  --muted: #eef2f7;
+  --muted-foreground: #556479;
+  --accent: #e2e8f1;
+  --accent-foreground: #0f1a2a;
+  --destructive: #d23a50;
+  --border: #d5dde8;
+  --input: #cbd5e2;
+  --ring: #2563eb;
+  --sidebar: #edf1f6;
+  --sidebar-foreground: #0f1a2a;
+  --sidebar-primary: #2563eb;
+  --sidebar-accent: #dde5f0;
+  --sidebar-accent-foreground: #0f1a2a;
+  --sidebar-border: #d5dde8;
+  --sidebar-ring: #2563eb;
+  --ok: #0b7a56;
+  --warn: #8f5a00;
+  --paused: #b45309;
+  --info: #1d6fd1;
+  --code: #f0f3f8;
+  color-scheme: light;
 }
 
 @theme inline {
@@ -200,5 +264,20 @@ html[data-density="comfortable"] {
   .shiki-block pre.shiki {
     background-color: transparent !important;
     margin: 0;
+  }
+  /* Two palettes in each block (src/lib/highlight.ts): that of the theme is shown. */
+  .shiki,
+  .shiki span {
+    color: var(--shiki-light);
+    font-style: var(--shiki-light-font-style);
+    font-weight: var(--shiki-light-font-weight);
+    text-decoration: var(--shiki-light-text-decoration);
+  }
+  .dark .shiki,
+  .dark .shiki span {
+    color: var(--shiki-dark);
+    font-style: var(--shiki-dark-font-style);
+    font-weight: var(--shiki-dark-font-weight);
+    text-decoration: var(--shiki-dark-text-decoration);
   }
 }

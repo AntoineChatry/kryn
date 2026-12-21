@@ -63,6 +63,7 @@ Top bar: current project and branch (or "No project open"), title of the view, r
 | Data | Where |
 |---|---|
 | Density | `config.db` → `ui.density` (`compact` \| `comfortable`) |
+| Theme | `config.db` → `ui.theme` (`night` \| `graphite` \| `light`; absent: that of Windows) |
 | Language | `config.db` → `ui.language` (absent: that of the system) |
 | Panel proportions | `config.db` → `ui.layout.main` (`{ panelId: % }`, `requestedLayout` of the library) |
 | Current project | `config.db` → `ui.currentProject` (id; ignored at startup if the project is gone) |
@@ -71,6 +72,12 @@ Top bar: current project and branch (or "No project open"), title of the view, r
 | Size, position, maximised state of the window | `.window-state.json` in the data folder (official plugin `tauri-plugin-window-state`, saved on close) |
 
 Density only changes the Tailwind spacing variable (`--spacing`: 0.2 rem in compact, 0.25 rem in comfortable).
+
+### Themes
+
+Night (the palette of DESIGN §5.0), Graphite (neutral dark), Light, or that of Windows ("System": night or light, followed live). `src/lib/theme.ts` sets `data-theme` and the `dark` class on `<html>`; `globals.css` gives each theme only the variables that differ from the night one. The colours of the roles stay the same in every theme. Syntax highlighting puts both Shiki palettes (GitHub light and dark) in each block and the CSS shows the right one, so a block is not computed again. Terminals get the palette of the theme, changed live. The Rust command `window_set_theme` sets the Windows title bar and the background of the window; with "System" it leaves the title bar to Windows, since it decides `prefers-color-scheme`.
+
+Limit: the background set in `tauri.conf.json` is the night one, so the light theme shows a dark window for an instant at startup, before the interface is drawn.
 
 ### Shortcuts
 

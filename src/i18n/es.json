@@ -366,6 +366,13 @@
     "interface": "Interfaz",
     "language": "Idioma",
     "systemLanguage": "Sistema ({{name}})",
+    "theme": "Tema",
+    "themes": {
+      "system": "Sistema",
+      "night": "Noche",
+      "graphite": "Grafito",
+      "light": "Claro"
+    },
     "density": "Densidad de visualización",
     "compact": "Compacta",
     "comfortable": "Cómoda",

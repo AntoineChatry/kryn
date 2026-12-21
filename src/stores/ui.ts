@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { Language } from "@/i18n";
 import type { AppStatus } from "@/lib/ipc";
+import type { ThemeChoice } from "@/lib/theme";
 
 /** Screens that actually exist. Add an entry only when its page is implemented. */
 export type View = "dashboard" | "projects" | "sessions" | "plans" | "git" | "agents" | "providers" | "mcp" | "monitoring" | "logs" | "settings";
@@ -12,6 +13,8 @@ interface UiState {
   /** Git screen: session whose copy is shown, `null` for the project folder. */
   gitSession: number | null;
   density: Density;
+  /** `null` until the settings are read: the window keeps the night one meanwhile. */
+  theme: ThemeChoice | null;
   /** `null`: the one of the system. */
   language: Language | null;
   sidebarCollapsed: boolean;
@@ -24,6 +27,7 @@ interface UiState {
   setView(v: View): void;
   setGitSession(id: number | null): void;
   setDensity(d: Density): void;
+  setTheme(t: ThemeChoice): void;
   setLanguage(l: Language | null): void;
   setSidebarCollapsed(c: boolean): void;
   setPersistError(e: string | null): void;
@@ -35,6 +39,7 @@ export const useUi = create<UiState>((set) => ({
   view: "dashboard",
   gitSession: null,
   density: "compact",
+  theme: null,
   language: null,
   sidebarCollapsed: false,
   persistError: null,
@@ -44,6 +49,7 @@ export const useUi = create<UiState>((set) => ({
   setView: (view) => set({ view }),
   setGitSession: (gitSession) => set({ gitSession }),
   setDensity: (density) => set({ density }),
+  setTheme: (theme) => set({ theme }),
   setLanguage: (language) => set({ language }),
   setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
   setPersistError: (persistError) => set({ persistError }),

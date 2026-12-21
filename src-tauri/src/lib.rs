@@ -34,6 +34,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::app::app_status,
             commands::app::open_external,
+            commands::app::window_set_theme,
             commands::vault::vault_status,
             commands::vault::vault_move_key,
             commands::vault::vault_remove,

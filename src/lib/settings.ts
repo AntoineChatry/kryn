@@ -15,6 +15,8 @@ export const settings = createSettingsCache(
 /** Keys used by the UI. All UI settings live under the "ui." prefix. */
 export const KEYS = {
   density: "ui.density",
+  /** Absent: that of the system. */
+  theme: "ui.theme",
   /** Absent: language of the system. */
   language: "ui.language",
   mainLayout: "ui.layout.main",

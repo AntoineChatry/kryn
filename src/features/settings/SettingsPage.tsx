@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { LANGUAGES, isLanguage, setLanguage, systemLanguage, t } from "@/i18n";
 import { KEYS, settings } from "@/lib/settings";
 import { describeShortcut, SHORTCUTS } from "@/lib/shortcuts";
+import { THEMES, type ThemeChoice } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { useTerminals } from "@/stores/terminals";
 import { useUi, type Density } from "@/stores/ui";
@@ -41,7 +42,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 }
 
 export function SettingsPage() {
-  const { density, setDensity, bumpLayout, status, language } = useUi();
+  const { density, setDensity, theme, setTheme, bumpLayout, status, language } = useUi();
   const [maxRounds, setMaxRounds] = useState(() => settings.get(KEYS.maxRounds, DEFAULT_ROUNDS));
 
   const changeLanguage = (value: string) => {
@@ -50,6 +51,12 @@ export function SettingsPage() {
     useUi.getState().setLanguage(l);
     if (l) settings.set(KEYS.language, l);
     else void settings.remove(KEYS.language);
+  };
+
+  const changeTheme = (choice: ThemeChoice) => {
+    setTheme(choice);
+    if (choice === "system") void settings.remove(KEYS.theme);
+    else settings.set(KEYS.theme, choice);
   };
 
   const changeDensity = (d: Density) => {
@@ -90,6 +97,23 @@ export function SettingsPage() {
               </option>
             ))}
           </select>
+        </Row>
+        <Row label={t("settings.theme")}>
+          <div className="inline-flex rounded-md border border-border p-0.5">
+            {THEMES.map((x) => (
+              <button
+                key={x}
+                type="button"
+                onClick={() => changeTheme(x)}
+                className={cn(
+                  "rounded-sm px-3 py-1 text-xs",
+                  theme === x ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {t(`settings.themes.${x}`)}
+              </button>
+            ))}
+          </div>
         </Row>
         <Row label={t("settings.density")}>
           <div className="inline-flex rounded-md border border-border p-0.5">

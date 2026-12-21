@@ -3,7 +3,8 @@
 // 'wasm-unsafe-eval'. Languages are loaded on first use (one chunk per language).
 import type { HighlighterCore } from "shiki/core";
 
-const THEME = "github-dark-default";
+/** Both are in each block; globals.css shows that of the theme of the interface. */
+const THEMES = { light: "github-light-default", dark: "github-dark-default" } as const;
 let highlighter: Promise<HighlighterCore> | null = null;
 
 async function getHighlighter(): Promise<HighlighterCore> {
@@ -14,7 +15,7 @@ async function getHighlighter(): Promise<HighlighterCore> {
       import("shiki/themes"),
     ]);
     return createHighlighterCore({
-      themes: [bundledThemes[THEME]()],
+      themes: [bundledThemes[THEMES.light](), bundledThemes[THEMES.dark]()],
       langs: [],
       engine: createJavaScriptRegexEngine(),
     });
@@ -36,5 +37,5 @@ export async function highlight(code: string, lang: string): Promise<string | nu
   const h = await getHighlighter();
   const loaded = h.getLoadedLanguages();
   if (!loaded.includes(key)) await h.loadLanguage(loader());
-  return h.codeToHtml(code, { lang: key, theme: THEME });
+  return h.codeToHtml(code, { lang: key, themes: THEMES, defaultColor: false });
 }

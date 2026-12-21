@@ -378,6 +378,11 @@
     "cacheWrite": "Écriture cache",
     "add": "Ajouter un modèle"
   },
+  "notify": {
+    "done": "L'agent a terminé.",
+    "failed": "L'agent s'est arrêté sur une erreur.",
+    "awaiting": "Une action attend votre décision."
+  },
   "settings": {
     "interface": "Interface",
     "language": "Langue",
@@ -389,6 +394,8 @@
       "graphite": "Graphite",
       "light": "Clair"
     },
+    "notifications": "Notifications",
+    "notificationsHint": "Quand Kryn n'est pas au premier plan : un agent a fini ou échoué, ou attend votre décision.",
     "density": "Densité d'affichage",
     "compact": "Compacte",
     "comfortable": "Confortable",

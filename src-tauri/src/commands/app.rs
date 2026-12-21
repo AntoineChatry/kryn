@@ -37,6 +37,51 @@ pub fn open_external(app: tauri::AppHandle, url: String) -> kryn_core::Result<()
         .map_err(|e| kryn_core::CoreError::Internal(format!("could not open the link: {e}")))
 }
 
+/// A notification of Windows (end of a turn, a decision awaited), shown by the interface when
+/// Kryn is not in front. Texts are cut: they come from session titles.
+#[tauri::command]
+pub async fn notify(app: tauri::AppHandle, state: State<'_, AppState>, title: String, body: String) -> kryn_core::Result<()> {
+    let id = app.config().identifier.clone();
+    let dir = state.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let cut = |s: &str, n: usize| s.chars().take(n).collect::<String>();
+        let mut n = notify_rust::Notification::new();
+        n.summary(&cut(&title, 120)).body(&cut(&body, 240));
+        #[cfg(windows)]
+        {
+            register_notifications(&id, &dir);
+            n.app_id(&id);
+        }
+        #[cfg(not(windows))]
+        let _ = (&id, &dir);
+        n.show().map(|_| ())
+    })
+    .await
+    .map_err(|e| kryn_core::CoreError::Internal(format!("could not show the notification: {e}")))?
+    .map_err(|e| kryn_core::CoreError::Internal(format!("could not show the notification: {e}")))
+}
+
+/// Windows shows a notification under the name and icon given to its sender, `id`. An installer
+/// gives them through its shortcut; without one (run from `target`), they are given here, for
+/// the user only. Otherwise they would come from "PowerShell". Once per start; a failure only
+/// leaves the default name.
+#[cfg(windows)]
+fn register_notifications(id: &str, dir: &std::path::Path) {
+    use winreg::{RegKey, enums::HKEY_CURRENT_USER};
+    static DONE: std::sync::Once = std::sync::Once::new();
+    DONE.call_once(|| {
+        let icon = dir.join("notification-icon.png");
+        if !icon.exists() {
+            let _ = std::fs::write(&icon, include_bytes!("../../icons/128x128.png"));
+        }
+        let path = format!(r"Software\Classes\AppUserModelId\{id}");
+        if let Ok((key, _)) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(path) {
+            let _ = key.set_value("DisplayName", &"Kryn");
+            let _ = key.set_value("IconUri", &icon.display().to_string());
+        }
+    });
+}
+
 /// Title bar and background of the window, for the theme of the interface. `dark`: `None`
 /// follows Windows. `background`: `#rrggbb`, shown before the interface is drawn.
 #[tauri::command]

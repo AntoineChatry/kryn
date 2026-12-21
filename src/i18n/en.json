@@ -377,6 +377,11 @@
     "cacheWrite": "Cache write",
     "add": "Add a model"
   },
+  "notify": {
+    "done": "The agent has finished.",
+    "failed": "The agent stopped on an error.",
+    "awaiting": "An action awaits your decision."
+  },
   "settings": {
     "interface": "Interface",
     "language": "Language",
@@ -388,6 +393,8 @@
       "graphite": "Graphite",
       "light": "Light"
     },
+    "notifications": "Notifications",
+    "notificationsHint": "When Kryn is not in front: an agent has finished or failed, or awaits your decision.",
     "density": "Display density",
     "compact": "Compact",
     "comfortable": "Comfortable",

@@ -40,6 +40,7 @@ pub fn run() {
             commands::app::app_status,
             commands::app::open_external,
             commands::app::window_set_theme,
+            commands::app::notify,
             commands::vault::vault_status,
             commands::vault::vault_move_key,
             commands::vault::vault_remove,

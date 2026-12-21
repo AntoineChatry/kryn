@@ -65,6 +65,7 @@ Top bar: current project and branch (or "No project open"), title of the view, r
 | Density | `config.db` → `ui.density` (`compact` \| `comfortable`) |
 | Theme | `config.db` → `ui.theme` (`night` \| `graphite` \| `light`; absent: that of Windows) |
 | Estimated cost | `config.db` → `ui.costs` (`{ enabled, currency, prices: [{ model, providerId, input, output, cacheRead, cacheWrite }] }`, per million tokens) |
+| Notifications | `config.db` → `ui.notifications` (`false` when turned off; absent: on) |
 | Language | `config.db` → `ui.language` (absent: that of the system) |
 | Panel proportions | `config.db` → `ui.layout.main` (`{ panelId: % }`, `requestedLayout` of the library) |
 | Current project | `config.db` → `ui.currentProject` (id; ignored at startup if the project is gone) |
@@ -73,6 +74,10 @@ Top bar: current project and branch (or "No project open"), title of the view, r
 | Size, position, maximised state of the window | `.window-state.json` in the data folder (official plugin `tauri-plugin-window-state`, saved on close) |
 
 Density only changes the Tailwind spacing variable (`--spacing`: 0.2 rem in compact, 0.25 rem in comfortable).
+
+### Notifications
+
+When Kryn is not in front (`document.hasFocus()`), a notification of Windows says that a session of the user has finished or stopped on an error, or that an action awaits a decision (once per call, also for an agent it asked). A stop asked by the user says nothing, nor the end of the turn of an asked agent. `src/lib/notify.ts` reads the events of the sessions; the titles come from `sessions_active`, read when a turn starts, so a turn ended before that answer is not told. The Rust command `notify` shows it with `notify-rust`, under the identifier of the application. Windows takes the name and icon of a sender from its registration: an installer makes it through its shortcut; so that it is also right when Kryn runs from `target`, `notify` writes `HKCU\Software\Classes\AppUserModelId\<identifier>` (`DisplayName` Kryn, `IconUri` a copy of the icon in the data folder), for the current user only. Uninstalling does not remove this key. If the banners are turned off in Windows, the notifications are only in the notification centre.
 
 ### Estimated cost
 

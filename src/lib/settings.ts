@@ -19,6 +19,8 @@ export const KEYS = {
   theme: "ui.theme",
   /** Estimated cost: shown or not, currency, prices given by the user (src/lib/cost.ts). */
   costs: "ui.costs",
+  /** Notifications of Windows when Kryn is not in front. Absent: yes. */
+  notifications: "ui.notifications",
   /** Absent: language of the system. */
   language: "ui.language",
   mainLayout: "ui.layout.main",

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { isLanguage, setLanguage, systemLanguage, t } from "@/i18n";
 import { errorMessage, ipc } from "@/lib/ipc";
+import { notifyFor } from "@/lib/notify";
 import { KEYS, settings } from "@/lib/settings";
 import { applyTheme, isThemeChoice } from "@/lib/theme";
 import { useAgents } from "@/stores/agents";
@@ -66,6 +67,7 @@ export default function App() {
   useEffect(() => {
     const off = listen<SessionEvent>("kryn://session", (e) => {
       useSessions.getState().apply(e.payload);
+      notifyFor(e.payload);
       // A turn may load or swap a model: refresh the runtime panel when it ends.
       if (e.payload.type === "status" && e.payload.status !== "running") void useProviders.getState().refreshRuntime();
       // It may be the session of a plan.

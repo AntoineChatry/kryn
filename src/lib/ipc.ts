@@ -899,5 +899,6 @@ export const ipc = {
   terminalCloseAll: () => invoke<void>("terminal_close_all"),
   openExternal: (url: string) => invoke<void>("open_external", { url }),
   /** `dark`: `null` follows Windows. */
+  notify: (title: string, body: string) => invoke<void>("notify", { title, body }),
   windowSetTheme: (dark: boolean | null, background: string) => invoke<void>("window_set_theme", { dark, background }),
 };

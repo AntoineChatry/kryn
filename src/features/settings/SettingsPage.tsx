@@ -1,6 +1,7 @@
 import { Bot, Database, Keyboard, MonitorCog, type LucideIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { SectionCard } from "@/components/layout/SectionCard";
+import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { LANGUAGES, isLanguage, setLanguage, systemLanguage, t } from "@/i18n";
 import { KEYS, settings } from "@/lib/settings";
@@ -45,6 +46,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 export function SettingsPage() {
   const { density, setDensity, theme, setTheme, bumpLayout, status, language } = useUi();
   const [maxRounds, setMaxRounds] = useState(() => settings.get(KEYS.maxRounds, DEFAULT_ROUNDS));
+  const [notifications, setNotifications] = useState(() => settings.get(KEYS.notifications, true));
 
   const changeLanguage = (value: string) => {
     const l = isLanguage(value) ? value : null;
@@ -133,6 +135,20 @@ export function SettingsPage() {
                 {t(`settings.${d}`)}
               </button>
             ))}
+          </div>
+        </Row>
+        <Row label={t("settings.notifications")}>
+          <div className="flex items-center gap-3">
+            <Switch
+              checked={notifications}
+              label={t("settings.notifications")}
+              onChange={(on) => {
+                setNotifications(on);
+                if (on) void settings.remove(KEYS.notifications);
+                else settings.set(KEYS.notifications, false);
+              }}
+            />
+            <span className="text-xs text-muted-foreground">{t("settings.notificationsHint")}</span>
           </div>
         </Row>
         <Row label={t("settings.panelLayout")}>

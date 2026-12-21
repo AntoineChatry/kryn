@@ -123,6 +123,16 @@ pub async fn sessions_rename(state: State<'_, AppState>, id: i64, title: String)
 }
 
 #[tauri::command]
+pub async fn sessions_set_pinned(state: State<'_, AppState>, id: i64, pinned: bool) -> Result<Session> {
+    with_storage(&state, move |s| sessions::set_pinned(&s.data, id, pinned)).await
+}
+
+#[tauri::command]
+pub async fn sessions_set_archived(state: State<'_, AppState>, id: i64, archived: bool) -> Result<Session> {
+    with_storage(&state, move |s| sessions::set_archived(&s.data, id, archived)).await
+}
+
+#[tauri::command]
 pub async fn sessions_set_model(
     state: State<'_, AppState>,
     id: i64,

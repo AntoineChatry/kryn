@@ -1,4 +1,4 @@
-import { Columns2, GitBranch, MessageSquarePlus, Square, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, ChevronRight, Columns2, GitBranch, MessageSquarePlus, Pin, PinOff, Square, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Group, Panel, Separator, type Layout } from "react-resizable-panels";
 import {
@@ -165,8 +165,66 @@ function Counts() {
 }
 
 function SessionList({ view, onView, onNew }: { view: View; onView(v: View): void; onNew(): void }) {
-  const { sessions, selectedId, panels, queued, select, remove } = useSessions();
+  const { sessions, selectedId, panels, queued, select, remove, setPinned, setArchived } = useSessions();
   const [confirm, setConfirm] = useState<Session | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
+  const archived = sessions.filter((s) => s.archived);
+  const action = "rounded p-0.5 text-muted-foreground hover:text-foreground disabled:opacity-40";
+
+  const row = (s: Session) => (
+    <li key={s.id} className="group relative">
+      <button
+        type="button"
+        onClick={() => select(s.id)}
+        title={`${sessionTitle(s.title)}\n${agentName(s.agent)} · ${s.model} · ${queued.has(s.id) ? t("sessions.queued") : t(`sessions.status.${s.status}`)}`}
+        className={cn(
+          "flex w-full flex-col gap-0.5 px-3 py-1.5 text-left hover:bg-accent/60",
+          s.id === selectedId ? "bg-primary/10" : view === "grid" && panels.includes(s.id) && "bg-accent/40",
+        )}
+      >
+        <span className="flex items-center gap-2">
+          <span className={cn("size-1.5 shrink-0 rounded-full", s.awaiting ? "bg-warn animate-pulse" : queued.has(s.id) ? QUEUED_DOT : STATUS_DOT[s.status])} />
+          {s.pinned && <Pin className="-ml-1 size-3 shrink-0 text-muted-foreground" aria-label={t("sessions.pin")} />}
+          <span className="truncate pr-5">{sessionTitle(s.title)}</span>
+          {s.worktree && (
+            <span className="mr-5 ml-auto shrink-0 text-muted-foreground" title={t("sessions.inCopy", { branch: s.worktree.branch })}>
+              <GitBranch className="size-3.5" />
+            </span>
+          )}
+        </span>
+        <span className="truncate pl-3.5 text-[11px] text-muted-foreground">
+          {s.awaiting ? (
+            <span className="text-warn">{t("sessions.awaiting")}</span>
+          ) : queued.has(s.id) ? (
+            t("sessions.queued")
+          ) : (
+            [s.agent?.name, s.model].filter(Boolean).join(" · ")
+          )}{" "}
+          ·{" "}
+          {relativeTime(s.updatedAt)}
+        </span>
+      </button>
+      <div className="absolute top-1 right-1.5 hidden items-center gap-0.5 rounded-md bg-popover px-0.5 shadow-sm group-hover:flex">
+        {!s.archived && (
+          <button type="button" title={t(s.pinned ? "sessions.unpin" : "sessions.pin")} onClick={() => void setPinned(s.id, !s.pinned)} className={action}>
+            {s.pinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
+          </button>
+        )}
+        <button
+          type="button"
+          title={t(s.archived ? "sessions.unarchive" : s.status === "running" ? "sessions.archiveRunning" : "sessions.archive")}
+          disabled={!s.archived && s.status === "running"}
+          onClick={() => void setArchived(s.id, !s.archived)}
+          className={action}
+        >
+          {s.archived ? <ArchiveRestore className="size-3.5" /> : <Archive className="size-3.5" />}
+        </button>
+        <button type="button" title={t("sessions.delete")} onClick={() => setConfirm(s)} className={cn(action, "hover:text-destructive")}>
+          <Trash2 className="size-3.5" />
+        </button>
+      </div>
+    </li>
+  );
   const copy = useRequest(confirm?.worktree ? () => ipc.sessionsWorktree(confirm.id) : null, [confirm?.id]);
   return (
     <div className="flex h-full flex-col">
@@ -193,48 +251,21 @@ function SessionList({ view, onView, onNew }: { view: View; onView(v: View): voi
       </div>
       <Counts />
       <ul className="min-h-0 flex-1 overflow-y-auto py-1">
-        {sessions.map((s) => (
-          <li key={s.id} className="group relative">
+        {sessions.filter((s) => !s.archived).map(row)}
+        {archived.length > 0 && (
+          <li>
             <button
               type="button"
-              onClick={() => select(s.id)}
-              title={`${sessionTitle(s.title)}\n${agentName(s.agent)} · ${s.model} · ${queued.has(s.id) ? t("sessions.queued") : t(`sessions.status.${s.status}`)}`}
-              className={cn(
-                "flex w-full flex-col gap-0.5 px-3 py-1.5 text-left hover:bg-accent/60",
-                s.id === selectedId ? "bg-primary/10" : view === "grid" && panels.includes(s.id) && "bg-accent/40",
-              )}
+              aria-expanded={showArchived}
+              onClick={() => setShowArchived((x) => !x)}
+              className="flex w-full items-center gap-1 px-3 pt-2 pb-1 text-[11px] font-medium text-muted-foreground hover:text-foreground"
             >
-              <span className="flex items-center gap-2">
-                <span className={cn("size-1.5 shrink-0 rounded-full", s.awaiting ? "bg-warn animate-pulse" : queued.has(s.id) ? QUEUED_DOT : STATUS_DOT[s.status])} />
-                <span className="truncate pr-5">{sessionTitle(s.title)}</span>
-                {s.worktree && (
-                  <span className="mr-5 ml-auto shrink-0 text-muted-foreground" title={t("sessions.inCopy", { branch: s.worktree.branch })}>
-                    <GitBranch className="size-3.5" />
-                  </span>
-                )}
-              </span>
-              <span className="truncate pl-3.5 text-[11px] text-muted-foreground">
-                {s.awaiting ? (
-                  <span className="text-warn">{t("sessions.awaiting")}</span>
-                ) : queued.has(s.id) ? (
-                  t("sessions.queued")
-                ) : (
-                  [s.agent?.name, s.model].filter(Boolean).join(" · ")
-                )}{" "}
-                ·{" "}
-                {relativeTime(s.updatedAt)}
-              </span>
-            </button>
-            <button
-              type="button"
-              title={t("sessions.delete")}
-              onClick={() => setConfirm(s)}
-              className="absolute top-1.5 right-2 hidden rounded p-0.5 text-muted-foreground group-hover:block hover:text-destructive"
-            >
-              <Trash2 className="size-3.5" />
+              <ChevronRight className={cn("size-3.5 transition-transform", showArchived && "rotate-90")} />
+              {t("sessions.archived", { count: archived.length })}
             </button>
           </li>
-        ))}
+        )}
+        {showArchived && archived.map(row)}
       </ul>
       <AlertDialog open={confirm !== null} onOpenChange={(o) => !o && setConfirm(null)}>
         <AlertDialogContent>

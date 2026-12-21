@@ -251,6 +251,10 @@ export interface Session {
   worktree: Worktree | null;
   /** Of an agent asked by another one: the session of the list it works for. */
   rootId: number | null;
+  /** First in the list. */
+  pinned: boolean;
+  /** Hidden under the list, until taken back. */
+  archived: boolean;
 }
 
 export type AgentRole = "planner" | "coder" | "reviewer" | "debugger" | "researcher" | "tester" | "custom";
@@ -827,6 +831,8 @@ export const ipc = {
   modelParamsSet: (providerId: number, model: string, params: ModelParams) =>
     invoke<ModelParams>("model_params_set", { providerId, model, params }),
   sessionsRename: (id: number, title: string) => invoke<Session>("sessions_rename", { id, title }),
+  sessionsSetPinned: (id: number, pinned: boolean) => invoke<Session>("sessions_set_pinned", { id, pinned }),
+  sessionsSetArchived: (id: number, archived: boolean) => invoke<Session>("sessions_set_archived", { id, archived }),
   sessionsSetModel: (id: number, providerId: number, model: string) =>
     invoke<Session>("sessions_set_model", { id, providerId, model }),
   sessionsDelete: (id: number, loseChanges: boolean) => invoke<void>("sessions_delete", { id, loseChanges }),

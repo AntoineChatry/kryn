@@ -80,6 +80,7 @@
   "This change was not kept.": "Este cambio no se conservó.",
   "This request no longer waits for an answer.": "Esta solicitud ya no espera respuesta.",
   "Link not opened: only http(s) links are allowed ({url}).": "Enlace no abierto: solo se permiten enlaces http(s) ({url}).",
+  "The session is working: stop it before archiving it.": "La sesión está trabajando: deténgala antes de archivarla.",
   "not a #rrggbb colour: {background}": "no es un color #rrggbb: {background}",
   "Unsupported path: {e}": "Ruta no compatible: {e}",
   "The provider “{}” no longer exists: choose another model for this session.": "El proveedor “{}” ya no existe: elige otro modelo para esta sesión.",

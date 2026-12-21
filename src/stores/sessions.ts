@@ -48,6 +48,8 @@ interface SessionsState {
   /** `loseChanges`: what is not committed in its copy of the project. */
   remove(id: number, loseChanges: boolean): Promise<void>;
   rename(id: number, title: string): Promise<void>;
+  setPinned(id: number, pinned: boolean): Promise<void>;
+  setArchived(id: number, archived: boolean): Promise<void>;
   setModel(id: number, providerId: number, model: string): Promise<void>;
   /** Whether the level was changed. */
   setPermissionLevel(id: number, level: PermissionLevel): Promise<boolean>;
@@ -252,6 +254,25 @@ export const useSessions = create<SessionsState>((set, get) => {
       try {
         const s = await ipc.sessionsRename(id, title);
         set((st) => ({ sessions: st.sessions.map((x) => (x.id === id ? s : x)) }));
+      } catch (e) {
+        fail(e, id);
+      }
+    },
+
+    async setPinned(id, pinned) {
+      try {
+        await ipc.sessionsSetPinned(id, pinned);
+        // Its place in the list changes.
+        await reloadList();
+      } catch (e) {
+        fail(e, id);
+      }
+    },
+
+    async setArchived(id, archived) {
+      try {
+        await ipc.sessionsSetArchived(id, archived);
+        await reloadList();
       } catch (e) {
         fail(e, id);
       }

@@ -103,6 +103,8 @@ pub fn run() {
             commands::sessions::model_params_get,
             commands::sessions::model_params_set,
             commands::sessions::sessions_rename,
+            commands::sessions::sessions_set_pinned,
+            commands::sessions::sessions_set_archived,
             commands::sessions::sessions_set_model,
             commands::sessions::sessions_delete,
             commands::sessions::sessions_worktree,

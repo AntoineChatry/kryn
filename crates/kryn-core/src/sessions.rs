@@ -90,6 +90,10 @@ pub struct Session {
     /// Of an agent asked by another one (see `delegation`): the session of the user it works
     /// for. It has its folder, and its level unless it only reads.
     pub root_id: Option<i64>,
+    /// First in the list.
+    pub pinned: bool,
+    /// Hidden under the list, until taken back.
+    pub archived: bool,
 }
 
 impl Session {
@@ -240,7 +244,7 @@ const SESSION_COLUMNS: &str =
              (SELECT c.id FROM sessions c WHERE c.id = sessions.id OR c.root_id = sessions.id)), \
      CASE WHEN root_id IS NULL OR permission_level = 'readonly' THEN permission_level \
           ELSE (SELECT p.permission_level FROM sessions p WHERE p.id = sessions.root_id) END, \
-     agent, COALESCE(worktree, (SELECT p.worktree FROM sessions p WHERE p.id = sessions.root_id)), mcp_tools, root_id";
+     agent, COALESCE(worktree, (SELECT p.worktree FROM sessions p WHERE p.id = sessions.root_id)), mcp_tools, root_id, pinned, archived";
 const MESSAGE_COLUMNS: &str = "id, session_id, role, content, reasoning, attachments, status, error, \
      provider_name, model, metrics, created_at, finished_at, reasoning_details, agent";
 
@@ -261,6 +265,8 @@ fn session_from_row(r: &Row<'_>) -> rusqlite::Result<Session> {
         worktree: r.get::<_, Option<String>>(12)?.map(|s| json_col(12, &s)).transpose()?,
         mcp_tools: r.get::<_, Option<String>>(13)?.map(|s| json_col(13, &s)).transpose()?.unwrap_or_default(),
         root_id: r.get(14)?,
+        pinned: r.get(15)?,
+        archived: r.get(16)?,
     })
 }
 
@@ -470,7 +476,7 @@ pub fn get(db: &Db, id: i64) -> Result<Session> {
 pub fn list(db: &Db, project_id: i64) -> Result<Vec<Session>> {
     let conn = db.conn()?;
     let mut st = conn.prepare(&format!(
-        "SELECT {SESSION_COLUMNS} FROM sessions WHERE project_id = ?1 AND root_id IS NULL ORDER BY updated_at DESC, id DESC"
+        "SELECT {SESSION_COLUMNS} FROM sessions WHERE project_id = ?1 AND root_id IS NULL ORDER BY pinned DESC, updated_at DESC, id DESC"
     ))?;
     let rows = st.query_map([project_id], session_from_row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -496,6 +502,37 @@ pub fn rename(db: &Db, id: i64, title: &str) -> Result<Session> {
         .query_row(
             &format!("UPDATE sessions SET title = ?1 WHERE id = ?2 RETURNING {SESSION_COLUMNS}"),
             (title, id),
+            session_from_row,
+        )
+        .optional()?
+        .ok_or_else(|| not_found(id))
+}
+
+/// Pins a session at the top of the list, or not. Its place among the others does not change.
+pub fn set_pinned(db: &Db, id: i64, pinned: bool) -> Result<Session> {
+    db.conn()?
+        .query_row(
+            &format!("UPDATE sessions SET pinned = ?1 WHERE id = ?2 RETURNING {SESSION_COLUMNS}"),
+            (pinned, id),
+            session_from_row,
+        )
+        .optional()?
+        .ok_or_else(|| not_found(id))
+}
+
+/// Archives a session, or takes it back. Not while it works: what it asks would be hidden.
+/// An archived session is no longer pinned.
+pub fn set_archived(db: &Db, id: i64, archived: bool) -> Result<Session> {
+    if archived && get(db, id)?.status == "running" {
+        return Err(CoreError::InvalidInput("The session is working: stop it before archiving it.".into()));
+    }
+    db.conn()?
+        .query_row(
+            &format!(
+                "UPDATE sessions SET archived = ?1, pinned = CASE WHEN ?1 THEN 0 ELSE pinned END WHERE id = ?2 \
+                 RETURNING {SESSION_COLUMNS}"
+            ),
+            (archived, id),
             session_from_row,
         )
         .optional()?
@@ -1873,6 +1910,30 @@ mod tests {
     }
 
     const STREAM: &str = include_str!("llm/fixtures/ollama_chat.ndjson");
+
+    #[test]
+    fn pinned_first_archived_not_while_working() {
+        let e = env();
+        let db = &e.st.data;
+        let old = create(db, e.project.id, 1, "Ollama", "m", None).unwrap();
+        let new = create(db, e.project.id, 1, "Ollama", "m", None).unwrap();
+        db.conn().unwrap().execute("UPDATE sessions SET updated_at = '2000-01-01' WHERE id = ?1", [old.id]).unwrap();
+        let order = || list(db, e.project.id).unwrap().iter().map(|s| s.id).collect::<Vec<_>>();
+        assert_eq!(order(), [new.id, old.id]);
+        assert!(set_pinned(db, old.id, true).unwrap().pinned);
+        assert_eq!(order(), [old.id, new.id]);
+
+        // Archived: no longer pinned, still listed (the list shows it apart).
+        let s = set_archived(db, old.id, true).unwrap();
+        assert_eq!((s.archived, s.pinned), (true, false));
+        assert_eq!(order(), [new.id, old.id]);
+        assert!(!set_archived(db, old.id, false).unwrap().archived);
+
+        set_status(db, new.id, "running").unwrap();
+        assert_eq!(set_archived(db, new.id, true).unwrap_err().code(), "invalid_input");
+        assert!(!get(db, new.id).unwrap().archived);
+        assert_eq!(set_pinned(db, 999, true).unwrap_err().code(), "not_found");
+    }
 
     #[test]
     fn crud_and_cascade() {

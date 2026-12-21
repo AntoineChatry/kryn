@@ -17,7 +17,10 @@ export function useAgentNames(box: RefObject<HTMLTextAreaElement | null>, text: 
   const chosen = useRef<HTMLLIElement>(null);
   const found = caret === null ? null : suggestions(text, caret, agents, own);
   const current = found ? Math.min(index, found.agents.length - 1) : 0;
-  useEffect(() => chosen.current?.scrollIntoView({ block: "nearest" }), [current]);
+  // Not returned: WebView2 gives a Promise, which React would take for a clean-up.
+  useEffect(() => {
+    chosen.current?.scrollIntoView({ block: "nearest" });
+  }, [current]);
 
   const close = () => setCaret(null);
   const choose = (agent: Agent) => {

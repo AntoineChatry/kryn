@@ -1,4 +1,4 @@
-import { ArrowDownToLine, ArrowUpFromLine, RefreshCw, X } from "lucide-react";
+import { ArrowDownToLine, ArrowUpFromLine, RefreshCw, Sparkles, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertDialog,
@@ -26,8 +26,10 @@ import {
   type GitPlace,
   type RepoStatus,
 } from "@/lib/ipc";
+import { KEYS, settings } from "@/lib/settings";
 import { visibleText } from "@/lib/tool-calls";
 import { cn } from "@/lib/utils";
+import { readSmallModel } from "@/features/settings/SmallModelSection";
 import { useCurrentProject, useProjects } from "@/stores/projects";
 import { useSessions } from "@/stores/sessions";
 import { useUi } from "@/stores/ui";
@@ -225,6 +227,9 @@ function ChangesTab({
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [writing, setWriting] = useState(false);
+  // Only when a small model writes the messages of commits (Settings).
+  const canPropose = readSmallModel(settings.get<unknown>(KEYS.smallModel, null))?.commits === true;
 
   const setText = (v: string) => {
     drafts.set(keyOf(place), v);
@@ -277,6 +282,17 @@ function ChangesTab({
     onDone();
   };
   const secrets = chosen.filter((f) => f.sensitive);
+
+  const propose = async () => {
+    setWriting(true);
+    setError(null);
+    try {
+      setText(await ipc.assistCommitMessage(place, whole, partial));
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+    setWriting(false);
+  };
 
   return (
     <>
@@ -358,10 +374,23 @@ function ChangesTab({
             </div>
           )}
           {done && <p className="text-xs text-ok">{done}</p>}
+          {canPropose && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="self-end"
+              disabled={busy || writing || chosen.length === 0}
+              onClick={() => void propose()}
+              title={t("git.proposeHint")}
+            >
+              <Sparkles />
+              {writing ? t("git.proposing") : t("git.propose")}
+            </Button>
+          )}
           <textarea
             value={text}
             rows={3}
-            disabled={busy}
+            disabled={busy || writing}
             onChange={(e) => setText(e.target.value)}
             placeholder={t("git.message")}
             aria-label={t("git.message")}

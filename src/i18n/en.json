@@ -195,6 +195,9 @@
     "commit_one": "Commit {{count}} file…",
     "commit_other": "Commit {{count}} files…",
     "committing": "Commit in progress…",
+    "propose": "Propose a message",
+    "proposing": "Writing…",
+    "proposeHint": "The small model chosen in Settings writes a message from the chosen changes. Read it before committing.",
     "tracking": "{{upstream}} ↑{{ahead}} ↓{{behind}}",
     "trackingHint": "Follows {{upstream}}: {{ahead}} commits to send, {{behind}} to bring (as last read from the server).",
     "noUpstream": "Not on a server yet",
@@ -360,6 +363,15 @@
     "added": "Added",
     "removeTitle": "Remove “{{name}}” from the list?",
     "removeText": "The project and its chat sessions disappear from Kryn. The folder [[path]] and its files are not deleted."
+  },
+  "smallModel": {
+    "title": "Small model",
+    "intro": "A second model, quick and cheap (a small local one for example), for side work. Optional: nothing is sent to it until you choose it.",
+    "model": "Model",
+    "none": "No small model",
+    "titles": "Write the titles of sessions",
+    "commits": "Propose commit messages",
+    "hint": "Titles: after the first answer, the start of the conversation is sent to it, unless you renamed the session. Commits: the chosen changes are sent to it when you ask, never the content of files that may hold secrets. With an online model, this costs tokens."
   },
   "costs": {
     "title": "Estimated cost",

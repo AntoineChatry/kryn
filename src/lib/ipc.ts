@@ -900,5 +900,9 @@ export const ipc = {
   openExternal: (url: string) => invoke<void>("open_external", { url }),
   /** `dark`: `null` follows Windows. */
   notify: (title: string, body: string) => invoke<void>("notify", { title, body }),
+  /** A title written by the small model; `null`: unchanged. */
+  assistTitle: (id: number) => invoke<Session | null>("assist_title", { id }),
+  assistCommitMessage: (place: GitPlace, paths: string[], partial: GitPartial[]) =>
+    invoke<string>("assist_commit_message", { ...place, paths, partial }),
   windowSetTheme: (dark: boolean | null, background: string) => invoke<void>("window_set_theme", { dark, background }),
 };

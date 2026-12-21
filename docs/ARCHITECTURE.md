@@ -66,6 +66,7 @@ Top bar: current project and branch (or "No project open"), title of the view, r
 | Theme | `config.db` → `ui.theme` (`night` \| `graphite` \| `light`; absent: that of Windows) |
 | Estimated cost | `config.db` → `ui.costs` (`{ enabled, currency, prices: [{ model, providerId, input, output, cacheRead, cacheWrite }] }`, per million tokens) |
 | Notifications | `config.db` → `ui.notifications` (`false` when turned off; absent: on) |
+| Small model | `config.db` → `models.small` (`{ providerId, model, titles, commits }`; absent: none) |
 | Language | `config.db` → `ui.language` (absent: that of the system) |
 | Panel proportions | `config.db` → `ui.layout.main` (`{ panelId: % }`, `requestedLayout` of the library) |
 | Current project | `config.db` → `ui.currentProject` (id; ignored at startup if the project is gone) |
@@ -74,6 +75,15 @@ Top bar: current project and branch (or "No project open"), title of the view, r
 | Size, position, maximised state of the window | `.window-state.json` in the data folder (official plugin `tauri-plugin-window-state`, saved on close) |
 
 Density only changes the Tailwind spacing variable (`--spacing`: 0.2 rem in compact, 0.25 rem in comfortable).
+
+### Small model
+
+Optional, off until the user chooses one in Settings (`models.small`, read by `kryn_core::assist`): a second model, quick and cheap, for side work, with no tools and its own parameters (`model_params`).
+
+- **Titles** (`titles`): when a turn of a session of the user ends, `assist_title` sends the first message and the first answer (cut to 2000 and 1500 characters) and asks for at most 6 words. Only while the title is still the one taken from the first message (`sessions::first_title`): a session renamed by the user is never touched, and `sessions::retitle` changes it only if it has not changed meanwhile. The answer loses its reasoning (`</think>`), quotes, Markdown and final period; 60 characters at most. A failure leaves the title, and it is tried again at the end of the next turn.
+- **Commit messages** (`commits`): the button « Propose a message » of the Git screen sends what would be committed (`git::write::commit_patch`: the whole files and the chosen blocks, cut to 12,000 characters); the content of a file that may hold secrets is never sent, only its name. The message goes in the box: the user reads it and commits as usual.
+
+With an online model, this sends these texts to its provider and costs tokens.
 
 ### Notifications
 

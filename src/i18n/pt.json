@@ -195,6 +195,9 @@
     "commit_one": "Fazer commit de {{count}} arquivo…",
     "commit_other": "Fazer commit de {{count}} arquivos…",
     "committing": "Commit em andamento…",
+    "propose": "Propor uma mensagem",
+    "proposing": "Redigindo…",
+    "proposeHint": "O modelo pequeno escolhido nas Configurações redige uma mensagem a partir das alterações escolhidas. Leia-a antes de fazer o commit.",
     "tracking": "{{upstream}} ↑{{ahead}} ↓{{behind}}",
     "trackingHint": "Acompanha {{upstream}}: {{ahead}} commits a enviar, {{behind}} a trazer (segundo a última leitura do servidor).",
     "noUpstream": "Ainda não está em um servidor",
@@ -361,6 +364,15 @@
     "added": "Adicionado",
     "removeTitle": "Remover “{{name}}” da lista?",
     "removeText": "O projeto e suas sessões de chat desaparecem do Kryn. A pasta [[path]] e seus arquivos não são excluídos."
+  },
+  "smallModel": {
+    "title": "Modelo pequeno",
+    "intro": "Um segundo modelo, rápido e barato (um modelo local pequeno, por exemplo), para tarefas secundárias. Opcional: nada é enviado a ele até você escolhê-lo.",
+    "model": "Modelo",
+    "none": "Nenhum modelo pequeno",
+    "titles": "Escrever os títulos das sessões",
+    "commits": "Propor as mensagens de commit",
+    "hint": "Títulos: após a primeira resposta, o início da conversa é enviado a ele, a menos que você tenha renomeado a sessão. Commits: as alterações escolhidas são enviadas quando você pede, nunca o conteúdo de arquivos que possam conter segredos. Com um modelo online, isso custa tokens."
   },
   "costs": {
     "title": "Custo estimado",

@@ -393,6 +393,12 @@ export const useSessions = create<SessionsState>((set, get) => {
           }));
           // Title (first message) and ordering change during a turn.
           void reloadList().catch(fail);
+          // Nothing when no small model writes the titles. A failure only leaves the title.
+          if (ev.status === "idle")
+            void ipc.assistTitle(ev.sessionId).then(
+              (s) => s && reloadList(),
+              () => {},
+            );
           break;
         case "failed":
           setQueued(ev.sessionId, false);

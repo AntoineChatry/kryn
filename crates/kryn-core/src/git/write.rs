@@ -353,6 +353,34 @@ pub fn commit_parts(repo: &Repo, paths: &[String], partial: &[Partial], message:
     }
 }
 
+/// What `commit_parts` would commit, as a patch, for the small model to describe it. The
+/// content of a file that may hold secrets is left out: only its name is given.
+pub fn commit_patch(repo: &Repo, paths: &[String], partial: &[Partial]) -> Result<String> {
+    let changes = repo.all_changes()?;
+    let mut out = String::new();
+    for c in whole(&changes, paths)? {
+        if c.sensitive {
+            out.push_str(&format!("(changes of {} left out: it may hold secrets)\n", c.path));
+            continue;
+        }
+        let query = DiffQuery {
+            path: c.path.clone(),
+            old_path: c.old_path.clone(),
+            untracked: c.kind == ChangeKind::Untracked,
+            commit: None,
+            from: None,
+        };
+        out.push_str(&repo.patch(&query)?);
+    }
+    for p in partial {
+        match changes.iter().find(|c| c.path == p.path) {
+            Some(c) if c.sensitive => out.push_str(&format!("(changes of {} left out: it may hold secrets)\n", c.path)),
+            _ => out.push_str(&chosen_blocks(repo, &changes, p)?),
+        }
+    }
+    Ok(out)
+}
+
 /// The patch of the chosen blocks of a file, against the last commit. The blocks left out
 /// move the lines of the following ones.
 fn chosen_blocks(repo: &Repo, changes: &[Change], p: &Partial) -> Result<String> {
@@ -584,6 +612,30 @@ mod tests {
     fn refused(r: &Repo, p: &[&str], message: &str, why: &str) {
         let e = commit(r, &paths(p), message).unwrap_err().to_string();
         assert!(e.contains(why), "{e}");
+    }
+
+    /// What the small model reads: the chosen blocks, new files, never the content of a secret.
+    #[test]
+    fn patch_of_a_commit() {
+        let (_t, d) = repo();
+        let r = Repo::open(&d).unwrap();
+        let lines: Vec<String> = (1..=30).map(|i| format!("line {i}")).collect();
+        write(&d, "a.txt", &(lines.join("\n") + "\n"));
+        git(&d, &["add", "."]);
+        super::super::tests::commit(&d, "one");
+        let mut changed = lines.clone();
+        changed[1] = "first change".into();
+        changed[27] = "second change".into();
+        write(&d, "a.txt", &(changed.join("\n") + "\n"));
+        write(&d, "new.txt", "brand new\n");
+        write(&d, ".env", "TOKEN=hidden\n");
+        let q = DiffQuery { path: "a.txt".into(), old_path: None, untracked: false, commit: None, from: None };
+        let second = r.diff(&q).unwrap().hunks[1].id.clone();
+
+        let p = commit_patch(&r, &paths(&["new.txt", ".env"]), &[Partial { path: "a.txt".into(), hunks: vec![second] }]).unwrap();
+        assert!(p.contains("+brand new") && p.contains("+second change"), "{p}");
+        assert!(!p.contains("first change") && !p.contains("hidden"), "{p}");
+        assert!(p.contains("changes of .env left out"), "{p}");
     }
 
     /// Some blocks only: the others stay on the disk, the index follows the commit.

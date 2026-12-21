@@ -508,6 +508,31 @@ pub fn rename(db: &Db, id: i64, title: &str) -> Result<Session> {
         .ok_or_else(|| not_found(id))
 }
 
+/// The title taken from the first message of the user (`DEFAULT_TITLE` without one): while the
+/// session has it, the user did not rename it.
+pub fn first_title(db: &Db, id: i64) -> Result<String> {
+    Ok(stored(db, id)?
+        .into_iter()
+        .find(|s| s.msg.role == "user")
+        .map_or_else(|| DEFAULT_TITLE.to_owned(), |s| auto_title(&s.msg.content, &s.attachments)))
+}
+
+/// Renames a session only if its title is still `old`: the user may have renamed it meanwhile.
+pub fn retitle(db: &Db, id: i64, old: &str, title: &str) -> Result<Option<Session>> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Ok(None);
+    }
+    Ok(db
+        .conn()?
+        .query_row(
+            &format!("UPDATE sessions SET title = ?1 WHERE id = ?2 AND title = ?3 RETURNING {SESSION_COLUMNS}"),
+            (title, id, old),
+            session_from_row,
+        )
+        .optional()?)
+}
+
 /// Pins a session at the top of the list, or not. Its place among the others does not change.
 pub fn set_pinned(db: &Db, id: i64, pinned: bool) -> Result<Session> {
     db.conn()?

@@ -41,6 +41,8 @@ export const KEYS = {
   terminalTabs: "ui.terminal.tabs",
   /** Model preselected for new sessions ({ providerId, model }). Not a UI setting. */
   defaultModel: "models.default",
+  /** Small model for side work ({ providerId, model, titles, commits }), read by the Rust side. Absent: none. */
+  smallModel: "models.small",
   /** Answers with tool calls in one turn at most, read by the Rust side. Absent: 25. */
   maxRounds: "models.maxRounds",
   /** Whether the assistant can ask the agents, read by the Rust side. Absent: yes. */

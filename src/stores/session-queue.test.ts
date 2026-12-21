@@ -1,7 +1,7 @@
 import { beforeEach, expect, test, vi } from "vitest";
 
 const { send, tell } = vi.hoisted(() => ({ send: vi.fn(), tell: vi.fn() }));
-vi.mock("@/lib/ipc", () => ({ ipc: { sessionsSend: send, sessionsTell: tell, sessionsList: async () => [] }, errorMessage: String }));
+vi.mock("@/lib/ipc", () => ({ ipc: { sessionsSend: send, sessionsTell: tell, sessionsList: async () => [], assistTitle: async () => null }, errorMessage: String }));
 vi.mock("@/lib/settings", () => ({ KEYS: {}, settings: { set: () => undefined } }));
 vi.mock("@/i18n/messages", () => ({ translateMessage: (text: string) => text }));
 vi.mock("./agents", () => ({ useAgents: { getState: () => ({ agents: [{ id: 1, name: "Coder" }, { id: 2, name: "Reviewer" }] }) } }));

@@ -1,4 +1,7 @@
 {
+  "The provider of the small model no longer exists: choose another one in Settings.": "El proveedor del modelo pequeño ya no existe: elija otro en Ajustes.",
+  "Choose a small model for the commit messages in Settings.": "Elija un modelo pequeño para los mensajes de commit en Ajustes.",
+  "Choose the changes to commit first.": "Elija primero los cambios del commit.",
   "The task may repeat the output of a command or a secret file, which the server of this agent did not get. Kryn asks each time.": "La tarea puede repetir la salida de un comando o un archivo secreto que el servidor de este agente no ha recibido. Kryn pregunta cada vez.",
   "This agent works with another model server.": "Este agente trabaja con otro servidor de modelos.",
   "This conversation belongs to another session.": "Esta conversación pertenece a otra sesión.",

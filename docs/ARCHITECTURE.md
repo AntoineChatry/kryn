@@ -77,7 +77,7 @@ Density only changes the Tailwind spacing variable (`--spacing`: 0.2 rem in comp
 
 Night (the palette of DESIGN §5.0), Graphite (neutral dark), Light, or that of Windows ("System": night or light, followed live). `src/lib/theme.ts` sets `data-theme` and the `dark` class on `<html>`; `globals.css` gives each theme only the variables that differ from the night one. The colours of the roles stay the same in every theme. Syntax highlighting puts both Shiki palettes (GitHub light and dark) in each block and the CSS shows the right one, so a block is not computed again. Terminals get the palette of the theme, changed live. The Rust command `window_set_theme` sets the Windows title bar and the background of the window; with "System" it leaves the title bar to Windows, since it decides `prefers-color-scheme`.
 
-Limit: the background set in `tauri.conf.json` is the night one, so the light theme shows a dark window for an instant at startup, before the interface is drawn.
+At startup, nothing waits for the settings: the window is created hidden (`tauri.conf.json`), and the Rust side gives it the title bar and background of `ui.theme` before showing it, and `bootTheme` (`main.tsx`) paints the theme saved in `localStorage` (`kryn.theme`, a copy of the choice) before React renders. The settings stay the reference and correct a copy that differs.
 
 ### Shortcuts
 

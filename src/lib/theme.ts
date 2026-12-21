@@ -45,8 +45,27 @@ let stopFollowing: (() => void) | null = null;
 /** Counts the choices: the answer of the window for an older one is ignored. */
 let choices = 0;
 
+/** Copy of the choice, read before the settings at startup (`bootTheme`). */
+const CACHE = "kryn.theme";
+
+/** Before the first drawing: the theme chosen last time, without waiting for the settings. */
+export function bootTheme() {
+  let saved: unknown = null;
+  try {
+    saved = localStorage.getItem(CACHE);
+  } catch {
+    // No storage: the night theme until the settings are read.
+  }
+  if (isThemeChoice(saved)) paint(resolveTheme(saved));
+}
+
 /** Shows the chosen theme; "system" follows the changes of Windows. */
 export function applyTheme(choice: ThemeChoice) {
+  try {
+    localStorage.setItem(CACHE, choice);
+  } catch {
+    // Only the start is slower to show the theme.
+  }
   stopFollowing?.();
   stopFollowing = null;
   const mine = ++choices;

@@ -28,6 +28,11 @@ pub fn run() {
             let dir = app.path().app_data_dir()?;
             kryn_core::secrets::init(&dir, &app.config().identifier);
             app.manage(AppState::init(&dir));
+            if let Some(window) = app.get_webview_window("main") {
+                // Hidden until then (tauri.conf.json): no instant in another theme.
+                commands::app::startup_theme(&window, &app.state::<AppState>());
+                window.show()?;
+            }
             commands::mcp::init(app.handle());
             Ok(())
         })

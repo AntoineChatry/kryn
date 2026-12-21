@@ -55,6 +55,31 @@ fn parse_color(hex: &str) -> Option<tauri::window::Color> {
     Some(tauri::window::Color(byte(0)?, byte(2)?, byte(4)?, 255))
 }
 
+/// Backgrounds of the themes, as `BACKGROUND` in `src/lib/theme.ts`.
+const NIGHT: &str = "#08111d";
+const GRAPHITE: &str = "#161718";
+const LIGHT: &str = "#f6f8fb";
+
+/// At startup, before the interface is drawn: the title bar and background of the theme
+/// chosen in Settings (`ui.theme`, absent: that of Windows), so that the window does not
+/// show another one for an instant.
+pub fn startup_theme(window: &tauri::WebviewWindow, state: &AppState) {
+    let chosen = state
+        .storage()
+        .ok()
+        .and_then(|s| kryn_core::storage::settings::get(&s.config, "ui.theme").ok().flatten());
+    let (theme, background) = match chosen.as_ref().and_then(|v| v.as_str()) {
+        Some("night") => (Some(tauri::Theme::Dark), NIGHT),
+        Some("graphite") => (Some(tauri::Theme::Dark), GRAPHITE),
+        Some("light") => (Some(tauri::Theme::Light), LIGHT),
+        _ => (None, if window.theme().is_ok_and(|t| t == tauri::Theme::Light) { LIGHT } else { NIGHT }),
+    };
+    let _ = window.set_theme(theme);
+    if let Some(color) = parse_color(background) {
+        let _ = window.set_background_color(Some(color));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::parse_color;

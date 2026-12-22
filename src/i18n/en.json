@@ -828,6 +828,26 @@
       "interrupted": "interrupted"
     }
   },
+  "side": {
+    "button": "Side question",
+    "title": "Side question",
+    "hint": "Ask a question about this conversation without disturbing the agent: it does not see it, and nothing is saved",
+    "answering": "A side question is being answered: open to see it or stop it",
+    "empty": "The model answers from this conversation, without any tool. The agent does not see the question, and nothing is saved: it all goes when Kryn closes. While the agent works, the question may wait its turn, then the agent waits for the end of its answer.",
+    "placeholder": "Ask without disturbing the agent",
+    "ask": "Ask",
+    "clear": "Erase these questions",
+    "queued": "Waits its turn: the model is answering elsewhere…",
+    "thinking": "Thinking…",
+    "wantedTools": "This question needs tools, which do not run here: ask it in the session.",
+    "stopped": "Stopped.",
+    "use": "Add to the message",
+    "useHint": "Puts this answer in the message box of the session. Nothing is sent.",
+    "read": "{{read}} tokens read",
+    "readCached": "{{read}} tokens read, {{cached}} of them from the cache",
+    "written": "{{written}} written",
+    "usageHint": "The whole conversation is read again for each question. These tokens are not counted in the statistics and costs of Kryn."
+  },
   "check": {
     "button": "Check",
     "hint": "Runs the command that checks this project (its tests, its build…) in the folder of this session.",

@@ -53,6 +53,7 @@ pub async fn projects_remove(state: State<'_, AppState>, id: i64) -> Result<()> 
             t.cancel();
         }
         super::checks::stop_and_wait(&state, s.id).await?;
+        super::side::stop_and_wait(&state, s.id).await?;
     }
     with_storage(&state, move |s| projects::remove(&s.data, id)).await
 }

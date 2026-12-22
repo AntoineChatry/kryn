@@ -1,0 +1,220 @@
+//! A question asked beside a session: answered with its whole conversation, by its model,
+//! without a tool. Nothing is stored: the session does not know about it.
+//!
+//! The request starts exactly like the next one of the session (same instructions, tools and
+//! messages), the question comes at the end: the cache of the provider serves both. This is
+//! why the tools are declared, though none runs.
+
+use super::*;
+
+const NOTE: &str = "[Side question from the user, apart from your work. Answer it from what this conversation already says, \
+in the language of the question. Do not call any tool: none would run. If the answer needs one, say what you would have to look at. \
+It changes nothing in your work.]";
+
+/// A question already asked beside this session, with its answer.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Exchange {
+    pub question: String,
+    pub answer: String,
+    /// Server that gave the answer: it may quote a secret file, no other one gets it.
+    pub destination: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum SideEvent {
+    /// Waits for other answers of the provider to end, or no longer does.
+    Queued { queued: bool },
+    /// The model reasons before it answers.
+    Thinking,
+    Text { text: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SideAnswer {
+    pub text: String,
+    /// See `Exchange`.
+    pub destination: String,
+    /// It called a tool instead of answering, or as well: not run.
+    pub wanted_tools: bool,
+    pub stopped: bool,
+    /// The answer reached the limit of tokens.
+    pub cut: bool,
+    pub prompt_tokens: Option<u64>,
+    pub cached_tokens: Option<u64>,
+    pub completion_tokens: Option<u64>,
+    pub total_ms: u64,
+}
+
+impl SideAnswer {
+    fn stopped(ep: &Endpoint) -> Self {
+        Self { text: String::new(), destination: ep.base_url.clone(), wanted_tools: false, stopped: true, cut: false, prompt_tokens: None, cached_tokens: None, completion_tokens: None, total_ms: 0 }
+    }
+}
+
+/// Of the earlier questions and answers, the last ones are sent up to this many characters: they
+/// are not counted in the room left in the context.
+const EARLIER_CHARS: usize = 12_000;
+
+/// The earlier exchanges to send: of the same server, the last ones, the very last one in any case.
+fn recent<'a>(earlier: &'a [Exchange], destination: &str) -> Vec<&'a Exchange> {
+    let mut size = 0;
+    let mut out: Vec<_> = earlier
+        .iter()
+        .rev()
+        .filter(|e| e.destination == destination)
+        .enumerate()
+        .take_while(|(n, e)| {
+            size += e.question.len() + e.answer.len();
+            *n == 0 || size <= EARLIER_CHARS
+        })
+        .map(|(_, e)| e)
+        .collect();
+    out.reverse();
+    out
+}
+
+async fn request(requests: &mut Requests<'_>, question: &str, earlier: &[Exchange]) -> Result<ChatRequest> {
+    let (db, ep) = (requests.db, requests.ep);
+    // Read now: the session may have gone on while this waited.
+    let mut history = requests.history()?;
+    let old = requests.excess(&history).await;
+    if !old.is_empty() {
+        requests.leave_out(&old, &mut history)?;
+    }
+    let earlier = recent(earlier, &ep.base_url);
+    let asked = |q: &str| format!("{NOTE}\n\n{q}");
+    // As the next message of the user would be, with the notes of Kryn (another agent answered
+    // before, changes were undone).
+    let now: String = db.conn()?.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", [], |r| r.get(0))?;
+    history.push(Stored {
+        msg: Message {
+            id: 0,
+            session_id: requests.session.id,
+            role: "user".into(),
+            content: asked(earlier.first().map_or(question, |e| &e.question)),
+            reasoning: None,
+            attachments: vec![],
+            status: "done".into(),
+            error: None,
+            provider_name: None,
+            model: None,
+            metrics: None,
+            created_at: now,
+            finished_at: None,
+            tool_calls: vec![],
+            agent: None,
+        },
+        attachments: vec![],
+        reasoning: None,
+        undone: vec![],
+    });
+    let with_tools = requests.offer.with_tools;
+    let mut req = requests.build(history).await?;
+    for (n, e) in earlier.iter().enumerate() {
+        req.messages.push(ChatMessage::Assistant {
+            content: e.answer.clone(),
+            tool_calls: vec![],
+            reasoning: (with_tools && llm::is_deepseek(&ep.base_url)).then(String::new),
+            reasoning_details: vec![],
+        });
+        let next = asked(earlier.get(n + 1).map_or(question, |e| &e.question));
+        req.messages.push(ChatMessage::User(UserContent { text: next, images: vec![] }));
+    }
+    Ok(req)
+}
+
+/// `earlier`: the questions before this one, kept by the interface.
+#[allow(clippy::too_many_arguments)]
+pub async fn ask(
+    st: &Storage,
+    client: &HttpClient,
+    ep: &Endpoint,
+    params: &ModelParams,
+    project: &Project,
+    session: &Session,
+    question: &str,
+    earlier: &[Exchange],
+    servers: &Servers,
+    slots: &Slots,
+    cancel: &CancellationToken,
+    emit: &(dyn Fn(SideEvent) + Send + Sync),
+) -> Result<SideAnswer> {
+    let db = &st.data;
+    if question.trim().is_empty() {
+        return Err(CoreError::InvalidInput("Empty message.".into()));
+    }
+    let version = slots.version(session.provider_id);
+    let own = session.agent.as_ref().map_or("the assistant of Kryn".to_owned(), |a| a.name.clone());
+    let root = folder(db, project.id, Some(session.id))?;
+    let instr = instructions(project).ok();
+    let plan = plans::made_by(db, session.id)?;
+    let offer = offer(st, client, ep, params, session, &root, plan, servers, cancel).await?.map_err(CoreError::InvalidInput)?;
+    let mut requests = Requests::new(db, client, ep, params, project, instr.as_ref(), session, &own, None, &offer, cancel)?;
+
+    let mut waited = false;
+    let slot = slots
+        .acquire(session.provider_id, version, cancel, || {
+            waited = true;
+            emit(SideEvent::Queued { queued: true });
+        })
+        .await;
+    if waited {
+        emit(SideEvent::Queued { queued: false });
+    }
+    let _slot = match slot {
+        Ok(slot) => slot,
+        Err(Refused::Cancelled) => return Ok(SideAnswer::stopped(ep)),
+        Err(Refused::ProviderChanged) => {
+            return Err(CoreError::InvalidInput(format!(
+                "The provider “{}” was changed, turned off or deleted before this answer: nothing was sent to it. Send a message to go on.",
+                session.provider_name
+            )));
+        }
+    };
+    let start = Instant::now();
+    let (mut text, mut thinking) = (String::new(), false);
+    let mut retried = false;
+    let out = loop {
+        let req = request(&mut requests, question, earlier).await?;
+        let (mut sent, mut last) = (0, Instant::now());
+        let out = chat_stream(client, ep, &req, cancel, &mut |d| match d {
+            Delta::Text(t) => {
+                text.push_str(&t);
+                if last.elapsed() >= DELTA_BATCH {
+                    emit(SideEvent::Text { text: text[sent..].to_owned() });
+                    (sent, last) = (text.len(), Instant::now());
+                }
+            }
+            Delta::Reasoning(_) if !thinking => {
+                thinking = true;
+                emit(SideEvent::Thinking);
+            }
+            Delta::Reasoning(_) => {}
+        })
+        .await;
+        match out {
+            // As in a turn: asked once again without the images.
+            Err(e) if !retried && gives_images(&req.messages) && refused_request(&e.to_string()) => {
+                (requests.blind, retried) = (Some(true), true);
+            }
+            out => break out?,
+        }
+    };
+    let (stopped, cut) = match &out.finish {
+        Finish::Cancelled => (true, false),
+        Finish::Completed(r) => (false, r.as_deref() == Some("length")),
+    };
+    Ok(SideAnswer {
+        text,
+        destination: ep.base_url.clone(),
+        wanted_tools: !out.tool_calls.is_empty(),
+        stopped,
+        cut,
+        prompt_tokens: out.usage.prompt_tokens,
+        cached_tokens: out.usage.cached_tokens,
+        completion_tokens: out.usage.completion_tokens,
+        total_ms: start.elapsed().as_millis() as u64,
+    })
+}

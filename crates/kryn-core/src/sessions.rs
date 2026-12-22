@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 pub use tokio_util::sync::CancellationToken;
 
-use crate::delegation::{self, ASK_AGENT};
+use crate::delegation::{self, Helper, ASK_AGENT};
 use crate::error::{CoreError, Result};
 use crate::history;
 use crate::llm::chat::{chat_stream, ChatMessage, ChatRequest, Delta, Finish, Image, ToolCall, UserContent};
@@ -41,9 +41,11 @@ use crate::slots::{Refused, Slots};
 use crate::storage::{events, settings, Db, Storage};
 use crate::agents::{self, Agent, SessionAgent};
 use crate::mcp;
-use crate::mcp::client::Servers;
+use crate::mcp::client::{Offered, Servers};
 use crate::tool_calls::{self, Confirmations, Runner, ToolCallRecord};
 use crate::tools::{self, ToolInfo, ToolSpec};
+
+pub mod side;
 
 pub const DEFAULT_TITLE: &str = "New session";
 pub const DELTA_BATCH: Duration = Duration::from_millis(30);
@@ -1560,7 +1562,6 @@ async fn turn(
     let own = session.agent.as_ref().map_or("the assistant of Kryn".to_owned(), |a| a.name.clone());
     // Room made for a smaller model must not take anything away from that of the session.
     let passing = by.is_some_and(|b| (b.provider_id, &b.model) != (session.provider_id, &session.model));
-    let mut left_out: HashMap<i64, String> = HashMap::new();
     if let Some(by) = by {
         // For this turn only. Its tools and its model, never more rights than the session.
         session.agent = Some(by.agent.clone());
@@ -1598,41 +1599,13 @@ async fn turn(
     };
 
     // 2. Answers and tools.
-    let level = session.permission_level;
     // The tasks of a plan are proposed by its own agent.
     let plan = if by.is_none() { plans::made_by(db, session_id)? } else { None };
-    let specs: Vec<_> = offered(&session, &root, plan).collect();
-    let with_tools = match params.tools {
-        // Nothing to offer: no need to ask the server.
-        _ if specs.is_empty() && !external_tools(&session).iter().any(|t| mcp::is_external(t)) => false,
-        Some(t) => t,
-        None => tokio::select! {
-            _ = cancel.cancelled() => false,
-            t = llm::supports_tools(client, ep, &session.model) => match t {
-                Ok(t) => t == Some(true),
-                // Going on without tools would silently change what the agent can do.
-                Err(e) => return refused(e.to_string()),
-            },
-        },
-    };
-    let external = match external_tools(&session) {
-        e if with_tools && e.iter().any(|t| mcp::is_external(t)) => tokio::select! {
-            _ = cancel.cancelled() => vec![],
-            t = servers.ready(e) => match t {
-                Ok(t) => t,
-                Err(e) => return refused(e.to_string()),
-            },
-        },
-        _ => vec![],
+    let offer = match offer(st, client, ep, params, &session, &root, plan, servers, cancel).await? {
+        Ok(o) => o,
+        Err(e) => return refused(e),
     };
     let output = |call_id: i64, text: String| emit(SessionEvent::Output { session_id, call_id, text });
-    let team = if with_tools && specs.iter().any(|s| s.name == ASK_AGENT.name) { delegation::team(st, &session)? } else { vec![] };
-    let mut declarations: Vec<_> = specs
-        .iter()
-        .filter(|s| with_tools && (s.name != ASK_AGENT.name || !team.is_empty()))
-        .map(|s| if s.name == ASK_AGENT.name { delegation::declaration(&team) } else { s.declaration() })
-        .collect();
-    declarations.extend(external.iter().map(|o| o.tool.declaration()));
     let runner = Runner {
         db,
         session_id,
@@ -1640,14 +1613,14 @@ async fn turn(
         root: &root,
         allowed: session.allowed_tools(),
         servers,
-        external: &external,
+        external: &offer.external,
         files: &std::sync::Mutex::default(),
         plan,
         project_id: project.id,
         confirmations,
         cancel,
         output: &output,
-        team: &team,
+        team: &offer.team,
         st,
         client,
         ep,
@@ -1662,18 +1635,10 @@ async fn turn(
         emit(SessionEvent::Message { session_id, message: Box::new(message(db, id)?) });
         Ok(())
     };
-    // Images of the conversation (none is added during the turn). For a model that says it
-    // does not read them (chosen afterwards): told as text, which the server would refuse.
-    let images = images(db, session_id)?;
-    // Those of MCP servers come during the turn.
-    let mut call_images = HashMap::new();
-    // Asked once there are images.
-    let mut blind: Option<bool> = None;
+    let mut requests = Requests::new(db, client, ep, params, project, instr.as_ref(), &session, &own, by.as_ref(), &offer, cancel)?;
     // A server that did not say whether the model reads images may refuse them: asked again
     // once without them, the refusal staying visible.
     let mut retried = false;
-    // Context of the model, once known, and how many times it was asked.
-    let (mut size, mut asked) = (None, 0);
     let mut status = "error";
     for round in 1..=max_rounds {
         // Held for this answer only, not while its tools run or wait for the user.
@@ -1701,60 +1666,18 @@ async fn turn(
                 return refused(error.to_string());
             }
         };
-        let mut history = stored(db, session_id)?;
-        leave_out(&mut history, &left_out);
-        let (model, destination) = (session.model.as_str(), ep.base_url.as_str());
-        if history::may_make_room(&history, model, destination) {
-            let size = if history::context_changed(&history, model, params.num_ctx) {
-                // The model will be loaded again with it, or with its maximum: known after this answer.
-                params.num_ctx
-            } else {
-                // Asked again once: the model may have been loaded meanwhile.
-                if size.is_none() && asked < 2 {
-                    asked += 1;
-                    size = tokio::select! {
-                        _ = cancel.cancelled() => None,
-                        s = llm::context_size(client, ep, model, params.num_ctx) => s,
-                    };
-                }
-                size
-            };
-            let old = size.map_or_else(Vec::new, |s| history::to_remove(&history, model, destination, s));
-            if !old.is_empty() && passing {
-                let now: String = db.conn()?.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", [], |r| r.get(0))?;
-                left_out.extend(old.into_iter().map(|id| (id, now.clone())));
-                leave_out(&mut history, &left_out);
-            } else if !old.is_empty() {
-                history::remove(db, &old)?;
-                for s in history.iter().filter(|s| s.msg.tool_calls.iter().any(|c| old.contains(&c.id))) {
-                    show(s.msg.id)?;
-                }
-                history = stored(db, session_id)?;
+        let mut history = requests.history()?;
+        let old = requests.excess(&history).await;
+        if !old.is_empty() && passing {
+            requests.leave_out(&old, &mut history)?;
+        } else if !old.is_empty() {
+            history::remove(db, &old)?;
+            for s in history.iter().filter(|s| s.msg.tool_calls.iter().any(|c| old.contains(&c.id))) {
+                show(s.msg.id)?;
             }
+            history = stored(db, session_id)?;
         }
-        load_call_images(db, session_id, &mut call_images)?;
-        let with_images = !images.is_empty() || !call_images.is_empty();
-        if with_images && blind.is_none() {
-            blind = Some(
-                refuses_images(ep, &session.model)
-                    || tokio::select! {
-                        _ = cancel.cancelled() => false,
-                        s = llm::sees_images(client, ep, &session.model) => s == Some(false),
-                    },
-            );
-        }
-        if blind == Some(false) {
-            put_images(&mut history, &images);
-            put_call_images(&mut history, &call_images);
-        }
-        withhold_answers(db, &mut history, destination, by.is_some())?;
-        tell_who_answers(&mut history, &own, by.as_ref());
-        let req = ChatRequest {
-            model: session.model.clone(),
-            messages: build_context(project, instr.as_ref(), &session, &history, with_tools.then_some(level), ep, &session.model),
-            params: params.clone(),
-            tools: declarations.clone(),
-        };
+        let req = requests.build(history).await?;
         let (asst_id, answer_status) = stream_answer(db, client, ep, &session, by.as_ref(), &req, cancel, emit).await?;
         drop(slot);
         status = answer_status;
@@ -1763,7 +1686,7 @@ async fn turn(
             && round < max_rounds
             && message(db, asst_id)?.error.as_deref().is_some_and(refused_request)
         {
-            (blind, retried) = (Some(true), true);
+            (requests.blind, retried) = (Some(true), true);
             continue;
         }
         if retried && answer_status != "error" {
@@ -1796,7 +1719,7 @@ async fn turn(
         let mut left = &calls[..calls.len().min(MAX_CALLS)];
         while !left.is_empty() && !cancel.is_cancelled() {
             let read_only = session.permission_level == PermissionLevel::ReadOnly;
-            let (now, then) = left.split_at(delegation::together(&team, read_only, left));
+            let (now, then) = left.split_at(delegation::together(&offer.team, read_only, left));
             left = then;
             let changed = |waiting_changed: bool| {
                 show(asst_id)?;
@@ -1837,6 +1760,177 @@ async fn turn(
     set_status(db, session_id, status)?;
     emit(SessionEvent::Status { session_id, status: status.into() });
     Ok(())
+}
+
+/// What a session offers its model.
+struct Offer {
+    with_tools: bool,
+    external: Vec<Offered>,
+    team: Vec<Helper>,
+    declarations: Vec<serde_json::Value>,
+}
+
+/// The inner error: a server that did not answer, or that failed, to be told as such.
+#[allow(clippy::too_many_arguments)]
+async fn offer(
+    st: &Storage,
+    client: &HttpClient,
+    ep: &Endpoint,
+    params: &ModelParams,
+    session: &Session,
+    root: &Path,
+    plan: Option<i64>,
+    servers: &Servers,
+    cancel: &CancellationToken,
+) -> Result<std::result::Result<Offer, String>> {
+    let specs: Vec<_> = offered(session, root, plan).collect();
+    let with_tools = match params.tools {
+        // Nothing to offer: no need to ask the server.
+        _ if specs.is_empty() && !external_tools(session).iter().any(|t| mcp::is_external(t)) => false,
+        Some(t) => t,
+        None => tokio::select! {
+            _ = cancel.cancelled() => false,
+            t = llm::supports_tools(client, ep, &session.model) => match t {
+                Ok(t) => t == Some(true),
+                // Going on without tools would silently change what the agent can do.
+                Err(e) => return Ok(Err(e.to_string())),
+            },
+        },
+    };
+    let external = match external_tools(session) {
+        e if with_tools && e.iter().any(|t| mcp::is_external(t)) => tokio::select! {
+            _ = cancel.cancelled() => vec![],
+            t = servers.ready(e) => match t {
+                Ok(t) => t,
+                Err(e) => return Ok(Err(e.to_string())),
+            },
+        },
+        _ => vec![],
+    };
+    let team = if with_tools && specs.iter().any(|s| s.name == ASK_AGENT.name) { delegation::team(st, session)? } else { vec![] };
+    let mut declarations: Vec<_> = specs
+        .iter()
+        .filter(|s| with_tools && (s.name != ASK_AGENT.name || !team.is_empty()))
+        .map(|s| if s.name == ASK_AGENT.name { delegation::declaration(&team) } else { s.declaration() })
+        .collect();
+    declarations.extend(external.iter().map(|o| o.tool.declaration()));
+    Ok(Ok(Offer { with_tools, external, team, declarations }))
+}
+
+/// Builds the requests of a session from what is stored. The same for its turns and for the
+/// questions asked beside it (`side`): the cache of the provider serves both.
+struct Requests<'a> {
+    db: &'a Db,
+    client: &'a HttpClient,
+    ep: &'a Endpoint,
+    params: &'a ModelParams,
+    project: &'a Project,
+    instr: Option<&'a ProjectInstructions>,
+    session: &'a Session,
+    /// Name of the agent of the session.
+    own: &'a str,
+    /// The one that answers, if it is another one.
+    by: Option<&'a MessageAgent>,
+    offer: &'a Offer,
+    cancel: &'a CancellationToken,
+    /// Results left out of these requests only: id of the call, since when.
+    left_out: HashMap<i64, String>,
+    /// Images of the conversation (none is added meanwhile). For a model that says it does
+    /// not read them (chosen afterwards): told as text, which the server would refuse.
+    images: Images,
+    /// Those of MCP servers come during the turn.
+    call_images: HashMap<i64, Vec<Image>>,
+    /// Asked once there are images.
+    blind: Option<bool>,
+    /// Context of the model, once known, and how many times it was asked.
+    size: Option<u64>,
+    asked: u8,
+}
+
+impl<'a> Requests<'a> {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        db: &'a Db,
+        client: &'a HttpClient,
+        ep: &'a Endpoint,
+        params: &'a ModelParams,
+        project: &'a Project,
+        instr: Option<&'a ProjectInstructions>,
+        session: &'a Session,
+        own: &'a str,
+        by: Option<&'a MessageAgent>,
+        offer: &'a Offer,
+        cancel: &'a CancellationToken,
+    ) -> Result<Self> {
+        let images = images(db, session.id)?;
+        let (left_out, call_images) = (HashMap::new(), HashMap::new());
+        Ok(Self { db, client, ep, params, project, instr, session, own, by, offer, cancel, left_out, images, call_images, blind: None, size: None, asked: 0 })
+    }
+
+    fn history(&self) -> Result<Vec<Stored>> {
+        let mut history = stored(self.db, self.session.id)?;
+        leave_out(&mut history, &self.left_out);
+        Ok(history)
+    }
+
+    /// Calls whose result no longer fits in the context of the model.
+    async fn excess(&mut self, history: &[Stored]) -> Vec<i64> {
+        let (model, destination) = (self.session.model.as_str(), self.ep.base_url.as_str());
+        if !history::may_make_room(history, model, destination) {
+            return vec![];
+        }
+        let size = if history::context_changed(history, model, self.params.num_ctx) {
+            // The model will be loaded again with it, or with its maximum: known after this answer.
+            self.params.num_ctx
+        } else {
+            // Asked again once: the model may have been loaded meanwhile.
+            if self.size.is_none() && self.asked < 2 {
+                self.asked += 1;
+                self.size = tokio::select! {
+                    _ = self.cancel.cancelled() => None,
+                    s = llm::context_size(self.client, self.ep, model, self.params.num_ctx) => s,
+                };
+            }
+            self.size
+        };
+        size.map_or_else(Vec::new, |s| history::to_remove(history, model, destination, s))
+    }
+
+    /// Leaves these results out of these requests, the session keeps them.
+    fn leave_out(&mut self, old: &[i64], history: &mut [Stored]) -> Result<()> {
+        let now: String = self.db.conn()?.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", [], |r| r.get(0))?;
+        self.left_out.extend(old.iter().map(|id| (*id, now.clone())));
+        leave_out(history, &self.left_out);
+        Ok(())
+    }
+
+    async fn build(&mut self, mut history: Vec<Stored>) -> Result<ChatRequest> {
+        let (db, ep, session) = (self.db, self.ep, self.session);
+        load_call_images(db, session.id, &mut self.call_images)?;
+        let with_images = !self.images.is_empty() || !self.call_images.is_empty();
+        if with_images && self.blind.is_none() {
+            self.blind = Some(
+                refuses_images(ep, &session.model)
+                    || tokio::select! {
+                        _ = self.cancel.cancelled() => false,
+                        s = llm::sees_images(self.client, ep, &session.model) => s == Some(false),
+                    },
+            );
+        }
+        if self.blind == Some(false) {
+            put_images(&mut history, &self.images);
+            put_call_images(&mut history, &self.call_images);
+        }
+        withhold_answers(db, &mut history, &ep.base_url, self.by.is_some())?;
+        tell_who_answers(&mut history, self.own, self.by);
+        let level = self.offer.with_tools.then_some(session.permission_level);
+        Ok(ChatRequest {
+            model: session.model.clone(),
+            messages: build_context(self.project, self.instr, session, &history, level, ep, &session.model),
+            params: self.params.clone(),
+            tools: self.offer.declarations.clone(),
+        })
+    }
 }
 
 /// Streams one answer into a new assistant message and stores it with its tool calls
@@ -3296,6 +3390,157 @@ mod tests {
         let calls = &messages(&e.st.data, id).unwrap()[1].tool_calls;
         assert_eq!(calls.iter().filter(|c| c.status == "done").count(), MAX_CALLS);
         assert_eq!(calls.iter().filter(|c| c.status == "error").count(), 5);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn ask_side(e: &Env, server: &MockServer, id: i64, question: &str, earlier: &[side::Exchange], slots: &Slots, cancel: &CancellationToken, emit: &(dyn Fn(side::SideEvent) + Send + Sync)) -> Result<side::SideAnswer> {
+        let session = get(&e.st.data, id)?;
+        side::ask(&e.st, &http_client(), &ollama_ep(server), &ModelParams::default(), &e.project, &session, question, earlier, &Servers::default(), slots, cancel, emit).await
+    }
+
+    /// The cache of the provider serves both; the session keeps no trace of the question.
+    #[tokio::test]
+    async fn a_side_question_starts_like_the_next_request_of_the_session() {
+        let e = env();
+        let db = &e.st.data;
+        let list = || call_stream("list_dir", json!({"path": "."}));
+        let (server, seen) = tool_server(json!(["tools"]), vec![list(), STREAM.into(), STREAM.into(), list(), STREAM.into()]).await;
+        let id = turn(&e, &server, &CancellationToken::new(), &|_| {}).await;
+        let before = serde_json::to_value((messages(db, id).unwrap(), get(db, id).unwrap())).unwrap();
+
+        let text = Mutex::new(String::new());
+        let emit = |ev| if let side::SideEvent::Text { text: t } = ev { text.lock().unwrap().push_str(&t) };
+        let first = ask_side(&e, &server, id, "why?", &[], &Slots::default(), &CancellationToken::new(), &emit).await.unwrap();
+        assert_eq!((first.text.as_str(), first.wanted_tools, first.stopped), ("Hello!", false, false));
+        assert!(first.prompt_tokens.is_some());
+        assert!("Hello!".starts_with(text.lock().unwrap().as_str()));
+        // It calls a tool all the same: told, not run.
+        let exchange = |answer: &str, destination: &str| side::Exchange { question: "why?".into(), answer: answer.into(), destination: destination.into() };
+        // What another server answered stays with it; so many characters at most.
+        let earlier = [exchange(&"x".repeat(13_000), &first.destination), exchange("secret", "http://other"), exchange(&first.text, &first.destination)];
+        let second = ask_side(&e, &server, id, "and then?", &earlier, &Slots::default(), &CancellationToken::new(), &|_| {}).await.unwrap();
+        assert!(second.wanted_tools && second.text.is_empty());
+        assert_eq!(serde_json::to_value((messages(db, id).unwrap(), get(db, id).unwrap())).unwrap(), before);
+
+        run_turn(&e.st, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, id, "next", vec![], None, &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {}).await.unwrap();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 5);
+        let sent = |n: usize| seen[n]["messages"].as_array().unwrap().clone();
+        let (one, two, next) = (sent(2), sent(3), sent(4));
+        let common = one.len() - 1;
+        assert_eq!((common, next.len()), (5, 6));
+        for side in [&one, &two] {
+            assert_eq!(side[..common], next[..common]);
+        }
+        for n in 2..4 {
+            for part in ["tools", "options", "model"] {
+                assert_eq!(seen[n][part], seen[4][part]);
+            }
+        }
+        let content = |m: &serde_json::Value| m["content"].as_str().unwrap().to_owned();
+        assert!(content(&one[common]).ends_with("]\n\nwhy?"));
+        assert_eq!((two.len(), &two[common], content(&two[common + 1])), (common + 3, &one[common], "Hello!".into()));
+        assert!(content(&two[common + 2]).ends_with("]\n\nand then?"));
+    }
+
+    /// Another agent answered last: the model is told that its own agent answers from there.
+    #[tokio::test]
+    async fn a_side_question_after_the_answer_of_another_agent() {
+        let e = env();
+        let db = &e.st.data;
+        let id = plain(&e).id;
+        for (role, content, agent) in [("user", "u", None), ("assistant", "a", None), ("user", "@B u", None), ("assistant", "b", Some(r#"{"id":7,"name":"B"}"#))] {
+            db.conn().unwrap().execute("INSERT INTO messages (session_id, role, content, status, agent) VALUES (?1, ?2, ?3, 'done', ?4)", (id, role, content, agent)).unwrap();
+        }
+        let (server, seen) = tool_server(json!(["tools"]), vec![STREAM.into()]).await;
+        ask_side(&e, &server, id, "q", &[], &Slots::default(), &CancellationToken::new(), &|_| {}).await.unwrap();
+        run_turn(&e.st, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, id, "next", vec![], None, &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {}).await.unwrap();
+        let seen = seen.lock().unwrap();
+        let sent = |n: usize| seen[n]["messages"].as_array().unwrap().clone();
+        let (side, next) = (sent(0), sent(1));
+        assert_eq!((side.len(), &side[..5]), (6, &next[..5]));
+        let note = |m: &serde_json::Value| m["content"].as_str().unwrap().split("\n\n").next().unwrap().to_owned();
+        assert!(note(&side[5]).contains("are those of “B”"), "{side:?}");
+        assert_eq!(note(&side[5]), note(&next[5]));
+    }
+
+    /// A server that refuses the images: asked again without them.
+    #[tokio::test]
+    async fn a_side_question_does_without_refused_images() {
+        let e = env();
+        let id = plain(&e).id;
+        let img = Attachment { name: "a.png".into(), path: "a.png".into(), size: 3, mime: Some("image/png".into()), data: vec![1, 2, 3].into(), ..Default::default() };
+        add_user_message(&e.st.data, id, "look", &[img]).unwrap();
+        let server = MockServer::start().await;
+        Mock::given(method("POST")).and(path("/api/show")).respond_with(ResponseTemplate::new(200).set_body_json(json!({}))).mount(&server).await;
+        Mock::given(method("POST")).and(path("/api/chat"))
+            .respond_with(|r: &Request| {
+                if String::from_utf8_lossy(&r.body).contains("\"images\"") {
+                    return ResponseTemplate::new(400).set_body_json(json!({"error": "this model does not support images"}));
+                }
+                ResponseTemplate::new(200).set_body_raw(STREAM, "application/x-ndjson")
+            })
+            .mount(&server).await;
+        let answer = ask_side(&e, &server, id, "q", &[], &Slots::default(), &CancellationToken::new(), &|_| {}).await.unwrap();
+        assert_eq!(answer.text, "Hello!");
+        let chats = server.received_requests().await.unwrap().iter().filter(|r| r.url.path() == "/api/chat").count();
+        assert_eq!(chats, 2);
+    }
+
+    /// Asked while the agent works: what is under way is not told as stopped.
+    #[tokio::test]
+    async fn a_side_question_sees_a_call_in_progress() {
+        let e = env();
+        let (id, calls) = read_files(&e, &[10], 100);
+        let set = |status: &str| {
+            e.st.data.conn().unwrap().execute("UPDATE tool_calls SET status = ?1, result = NULL WHERE id = ?2", (status, calls[0])).unwrap();
+        };
+        let (server, seen) = tool_server(json!(["tools"]), vec![STREAM.into()]).await;
+        for status in ["pending", "awaiting", "running"] {
+            set(status);
+            ask_side(&e, &server, id, "q", &[], &Slots::default(), &CancellationToken::new(), &|_| {}).await.unwrap();
+            assert_eq!(seen.lock().unwrap().last().unwrap()["messages"][3]["content"], "In progress: not finished yet.");
+        }
+    }
+
+    /// Near the limit of the context: results are left out of this request, the session keeps them.
+    #[tokio::test]
+    async fn a_side_question_removes_nothing_from_the_session() {
+        let e = env();
+        let (id, _) = read_files(&e, &[8000, 8000, 8000, 8000, 8000, 300], 9000);
+        let (server, seen) = tool_server(json!(["tools"]), vec![STREAM.into()]).await;
+        let session = get(&e.st.data, id).unwrap();
+        // Not the context of the last answer: that of the parameters counts.
+        let params = ModelParams { num_ctx: Some(10_000), ..Default::default() };
+        side::ask(&e.st, &http_client(), &ollama_ep(&server), &params, &e.project, &session, "q", &[], &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {}).await.unwrap();
+        assert!(seen.lock().unwrap()[0].to_string().contains("[Result removed by Kryn to make room"));
+        assert!(removed(&e, id).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_side_question_waits_its_turn_and_can_be_stopped() {
+        let e = env();
+        let id = plain(&e).id;
+        let (server, seen) = tool_server(json!(["tools"]), vec![STREAM.into()]).await;
+        let (slots, cancel) = (Slots::default(), CancellationToken::new());
+        let held = slots.acquire(1, slots.version(1), &CancellationToken::new(), || {}).await.unwrap();
+        let events = Mutex::new(vec![]);
+        let emit = |ev: side::SideEvent| {
+            if ev == (side::SideEvent::Queued { queued: true }) {
+                cancel.cancel();
+            }
+            events.lock().unwrap().push(ev);
+        };
+        let answer = ask_side(&e, &server, id, "q", &[], &slots, &cancel, &emit).await.unwrap();
+        assert!(answer.stopped && answer.text.is_empty());
+        assert_eq!(*events.lock().unwrap(), [side::SideEvent::Queued { queued: true }, side::SideEvent::Queued { queued: false }]);
+        assert!(seen.lock().unwrap().is_empty());
+        drop(held);
+        // The place is given back after each question.
+        for _ in 0..2 {
+            assert!(!ask_side(&e, &server, id, "q", &[], &slots, &CancellationToken::new(), &|_| {}).await.unwrap().stopped);
+        }
+        assert!(ask_side(&e, &server, id, "  ", &[], &slots, &CancellationToken::new(), &|_| {}).await.is_err());
     }
 
     /// One turn where the model makes these calls, one per answer. `decide` is called each

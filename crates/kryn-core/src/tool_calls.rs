@@ -558,6 +558,8 @@ impl ToolCallRecord {
             "error" if self.is_withheld(destination) => "Error: the call failed.".into(),
             "error" => format!("Error: {r}"),
             "denied" => format!("Denied, the tool was not executed: {r}"),
+            // Only for a question asked beside the session (`sessions::side`).
+            "pending" | "awaiting" | "running" => "In progress: not finished yet.".into(),
             _ if self.command_stopped() && self.is_external() => {
                 format!("The call was stopped before its end, it may have had effects. {r}")
             }

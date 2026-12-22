@@ -7,6 +7,7 @@ import { KEYS, settings } from "@/lib/settings";
 import { useAgents } from "./agents";
 import { applyDelta, upsertMessage } from "./session-messages";
 import { closePanel, openPanel } from "./session-panels";
+import { useSide } from "./side";
 
 export interface LastModel {
   providerId: number;
@@ -246,6 +247,7 @@ export const useSessions = create<SessionsState>((set, get) => {
     async remove(id, loseChanges) {
       try {
         await ipc.sessionsDelete(id, loseChanges);
+        useSide.getState().forget(id);
         set((s) => {
           const { [id]: _gone, ...messages } = s.messages;
           return { sessions: s.sessions.filter((x) => x.id !== id), messages, panels: s.panels.filter((x) => x !== id) };
@@ -366,6 +368,8 @@ export const useSessions = create<SessionsState>((set, get) => {
       let m: Message;
       try {
         m = await ipc.sessionsRestart(id, messageId);
+        // They were about what is hidden now.
+        useSide.getState().clear(id);
       } catch (e) {
         fail(e, id);
         return null;

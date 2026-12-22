@@ -43,6 +43,8 @@ pub struct AppState {
     runs: Mutex<HashMap<i64, CancellationToken>>,
     /// Checks of the project running, by session id.
     checks: Mutex<HashMap<i64, CancellationToken>>,
+    /// Questions asked beside a session being answered, by session id.
+    sides: Mutex<HashMap<i64, CancellationToken>>,
     /// Last known state of the remote providers, by id (see `runtime_status`).
     remote_runtime: Mutex<RemoteRuntime>,
     /// Tool calls waiting for the user's decision.
@@ -77,6 +79,7 @@ impl AppState {
             http: llm::http_client(),
             runs: Mutex::new(HashMap::new()),
             checks: Mutex::default(),
+            sides: Mutex::default(),
             remote_runtime: Mutex::default(),
             confirmations: Arc::default(),
             slots: Arc::default(),
@@ -101,6 +104,10 @@ impl AppState {
 
     pub fn checks(&self) -> Result<MutexGuard<'_, HashMap<i64, CancellationToken>>> {
         self.checks.lock().map_err(|_| CoreError::Internal("checks lock poisoned".into()))
+    }
+
+    pub fn sides(&self) -> Result<MutexGuard<'_, HashMap<i64, CancellationToken>>> {
+        self.sides.lock().map_err(|_| CoreError::Internal("sides lock poisoned".into()))
     }
 
     pub fn remote_runtime(&self) -> Result<MutexGuard<'_, RemoteRuntime>> {

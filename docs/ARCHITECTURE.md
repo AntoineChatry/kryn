@@ -398,6 +398,17 @@ Native dialogs and Explorer go through `tauri-plugin-dialog` and `tauri-plugin-o
 - `messages.agent` keeps who answered (id and name), `NULL` for the agent of the session. When the one that answers changes, a note before the message of the user tells the model whose answers are above (`tell_who_answers`): it would take them for its own. The notes depend on stored messages only, so what was already sent stays the same for the prompt cache, but the instructions and the tools of another agent are not in this cache.
 - **While an answer is under way**, a message that names an agent other than the one answering waits for its end, then is sent; each named agent gets its own message. If the answer is stopped or fails, they come back in the box. In the session of a task of a plan, such a message comes after the task is done: the tasks that start from it do not have what it changes.
 
+### Side questions
+
+`sessions/side.rs`, `commands/side.rs`, `stores/side.ts`, `features/sessions/SideChat.tsx`: a panel beside the messages (under them when there is no room) where the model of the session answers a question from the conversation.
+
+- **Nothing is stored**: neither the question nor the answer is in `data.db`, and the agent never sees them. The interface keeps them until Kryn closes, and gives the earlier ones back with each new question: the last ones (12,000 characters at most), and only those answered by the same server, as an answer may quote a secret file allowed for it. "Start again from here" erases them. "Add to the message" puts an answer in the message box; the user sends it, or not.
+- **Same beginning as the requests of the session**: `offer` and `Requests` (`sessions.rs`) build both, the question comes at the end, as the next message of the user would. The prompt cache of the server then serves the question and the next request of the agent (measured with Ollama and LM Studio). This is why the tools are declared and `tool_choice` is left alone; the question asks for an answer without tools, and a call made all the same is not run: the panel says to ask in the session.
+- **While the agent works**: the question takes a slot of its provider (`slots`), as any answer. With one answer at a time (the default), it waits for the answer under way, then the agent waits for it. A call not finished yet is told as in progress.
+- **Near the limit of the context**, old results are left out of this request only; the session keeps them.
+- One question at a time per session, with a Stop button. Deleting the session or its project stops it. A question goes to the agent of the session, never to one named with `@`; no attachment.
+- The panel shows the tokens the server counted. They are not in the statistics nor in the costs, which come from the stored messages.
+
 ### Slash commands
 
 `/` at the start of the message being written lists the commands (`features/sessions/Slash.tsx`, `lib/slash.ts`); Enter or Tab chooses one, Escape closes the list.

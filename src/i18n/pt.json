@@ -829,6 +829,26 @@
       "interrupted": "interrompida"
     }
   },
+  "side": {
+    "button": "Pergunta à parte",
+    "title": "Pergunta à parte",
+    "hint": "Faça uma pergunta sobre esta conversa sem incomodar o agente: ele não a vê, e nada é salvo",
+    "answering": "Uma pergunta à parte está sendo respondida: abra para vê-la ou interrompê-la",
+    "empty": "O modelo responde a partir desta conversa, sem nenhuma ferramenta. O agente não vê a pergunta, e nada é salvo: tudo some ao fechar o Kryn. Enquanto o agente trabalha, a pergunta pode esperar a vez; depois, o agente espera o fim da resposta.",
+    "placeholder": "Perguntar sem incomodar o agente",
+    "ask": "Perguntar",
+    "clear": "Apagar estas perguntas",
+    "queued": "Esperando a vez: o modelo está respondendo em outro lugar…",
+    "thinking": "Pensando…",
+    "wantedTools": "Esta pergunta precisa de ferramentas, que não são executadas aqui: faça-a na sessão.",
+    "stopped": "Interrompida.",
+    "use": "Adicionar à mensagem",
+    "useHint": "Coloca esta resposta na caixa de mensagem da sessão. Nada é enviado.",
+    "read": "{{read}} tokens lidos",
+    "readCached": "{{read}} tokens lidos, {{cached}} deles do cache",
+    "written": "{{written}} escritos",
+    "usageHint": "Toda a conversa é lida de novo a cada pergunta. Esses tokens não são contados nas estatísticas nem nos custos do Kryn."
+  },
   "check": {
     "button": "Verificar",
     "hint": "Roda o comando que verifica este projeto (seus testes, sua compilação…) na pasta desta sessão.",

@@ -37,6 +37,7 @@ Kryn works with models that run on your computer: Ollama, LM Studio, or any Open
 
 - Chat sessions per project, with streaming answers, a Stop button and history. Sessions can be pinned, archived, or put to sleep until a time: they come back with a notification.
 - Write to the agent while it works: it reads your message after its current step. Start a conversation again from any of your messages.
+- Side questions: ask about the conversation in a panel beside it, without disturbing the agent. The model answers from what it already knows, without tools; the agent does not see it and nothing is saved.
 - Slash commands: `/` lists message templates (`/review`, `/explain`, `/tests`, and your own in `.kryn/commands/<name>.md`) and actions such as `/check`. A template goes in the box, where you read and complete it before sending.
 - Mermaid flowcharts (with subgraphs), sequence and class diagrams drawn in the answers, by Kryn itself; the other types stay as code.
 - Markdown answers, attached text files and images, and export to Markdown or JSON, with the system prompt the agent got.

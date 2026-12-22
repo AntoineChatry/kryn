@@ -829,6 +829,26 @@
       "interrupted": "interrumpida"
     }
   },
+  "side": {
+    "button": "Pregunta aparte",
+    "title": "Pregunta aparte",
+    "hint": "Haga una pregunta sobre esta conversación sin molestar al agente: no la ve y no se guarda nada",
+    "answering": "Se está respondiendo a una pregunta aparte: abra para verla o detenerla",
+    "empty": "El modelo responde a partir de esta conversación, sin ninguna herramienta. El agente no ve la pregunta y no se guarda nada: todo desaparece al cerrar Kryn. Mientras el agente trabaja, la pregunta puede esperar su turno; después, el agente espera el final de la respuesta.",
+    "placeholder": "Preguntar sin molestar al agente",
+    "ask": "Preguntar",
+    "clear": "Borrar estas preguntas",
+    "queued": "Espera su turno: el modelo está respondiendo en otro sitio…",
+    "thinking": "Pensando…",
+    "wantedTools": "Esta pregunta necesita herramientas, que no se ejecutan aquí: hágala en la sesión.",
+    "stopped": "Detenida.",
+    "use": "Añadir al mensaje",
+    "useHint": "Pone esta respuesta en el cuadro de mensaje de la sesión. No se envía nada.",
+    "read": "{{read}} tokens leídos",
+    "readCached": "{{read}} tokens leídos, {{cached}} de ellos desde la caché",
+    "written": "{{written}} escritos",
+    "usageHint": "Toda la conversación se vuelve a leer en cada pregunta. Estos tokens no se cuentan en las estadísticas ni en los costes de Kryn."
+  },
   "check": {
     "button": "Verificar",
     "hint": "Ejecuta el comando que verifica este proyecto (sus pruebas, su compilación…) en la carpeta de esta sesión.",

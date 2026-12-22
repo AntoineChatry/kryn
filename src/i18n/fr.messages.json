@@ -244,6 +244,7 @@
   "Time limit from 1 to {MAX_TIMEOUT} seconds.": "Limite de temps de 1 à {MAX_TIMEOUT} secondes.",
   "No check command for this project.": "Aucune commande de vérification pour ce projet.",
   "A check is already running in this session.": "Une vérification est déjà en cours dans cette session.",
+  "A side question is already being answered in this session.": "Une question à part est déjà en cours de réponse dans cette session.",
   "Wait for the end of the answer, or stop it, before starting again.": "Attendez la fin de la réponse, ou arrêtez-la, avant de repartir.",
   "This session belongs to a plan: its conversation cannot start again.": "Cette session fait partie d'un plan : sa conversation ne peut pas repartir.",
   "This message is no longer in the conversation.": "Ce message n'est plus dans la conversation.",

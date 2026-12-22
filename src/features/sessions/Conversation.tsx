@@ -34,6 +34,7 @@ import { useSlashCommands } from "./Slash";
 import { ModelPicker } from "./ModelPicker";
 import { RestartFrom } from "./RestartFrom";
 import { CheckButton, CheckPanel, startCheck } from "./ProjectCheck";
+import { SideButton, SideChat } from "./SideChat";
 import { ToolCallView } from "./ToolCallView";
 import { useSupportsTools } from "./useChatModels";
 
@@ -286,6 +287,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
         )}
         <textarea
           ref={ref}
+          data-composer
           value={text}
           rows={compact ? 1 : 3}
           placeholder={t(running ? "chat.placeholderRunning" : compact ? "chat.placeholderShort" : "chat.placeholder")}
@@ -321,6 +323,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
           </Button>
           <McpOffers onText={add} onAttach={(f) => join([f])} onClosed={() => ref.current?.focus()} />
           <CheckButton session={session} onEdit={() => setEditingCheck(true)} />
+          <SideButton session={session} />
           <span
             className="flex items-center gap-1.5 text-[11px] text-muted-foreground"
             title={
@@ -541,22 +544,27 @@ export function Conversation({ session, panel }: { session: Session; panel?: { o
           </button>
         </div>
       )}
-      <div
-        ref={scroller}
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-        }}
-        className="min-h-0 flex-1 overflow-y-auto"
-      >
-        <div className="mx-auto flex max-w-[900px] flex-col gap-3 px-4 py-4">
-          {messages === undefined && <p className="text-muted-foreground">{t("common.loading")}</p>}
-          {messages?.length === 0 && (
-            <p className="text-muted-foreground">
-              {t("chat.empty")}
-            </p>
-          )}
-          {messages?.map((m) => <MessageView key={m.id} m={m} session={session} onRestarted={restarted} />)}
+      <div className="@container min-h-0 flex-1">
+        <div className="flex h-full flex-col @3xl:flex-row">
+          <div
+            ref={scroller}
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+            }}
+            className="min-h-0 min-w-0 flex-1 overflow-y-auto"
+          >
+            <div className="mx-auto flex max-w-[900px] flex-col gap-3 px-4 py-4">
+              {messages === undefined && <p className="text-muted-foreground">{t("common.loading")}</p>}
+              {messages?.length === 0 && (
+                <p className="text-muted-foreground">
+                  {t("chat.empty")}
+                </p>
+              )}
+              {messages?.map((m) => <MessageView key={m.id} m={m} session={session} onRestarted={restarted} />)}
+            </div>
+          </div>
+          <SideChat session={session} />
         </div>
       </div>
       {error && (

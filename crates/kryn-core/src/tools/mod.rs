@@ -14,6 +14,7 @@ mod git;
 pub(crate) mod outside;
 pub(crate) mod relocate;
 mod search;
+pub use search::{list_files, ProjectFiles};
 mod text_edit;
 pub(crate) mod write;
 

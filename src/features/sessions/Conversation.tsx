@@ -31,7 +31,7 @@ import { useCommands } from "./AgentTerminal";
 import { ContextGauge } from "./ContextGauge";
 import { GiveProject } from "./GiveProject";
 import { McpOffers } from "./McpOffers";
-import { Answerer, useAgentNames } from "./Mention";
+import { Answerer, useMentions } from "./Mention";
 import { useSlashCommands } from "./Slash";
 import { ModelPicker } from "./ModelPicker";
 import { RestartFrom } from "./RestartFrom";
@@ -197,7 +197,10 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
 
   const agents = useAgents((s) => s.agents);
   const own = session.agent?.id ?? null;
-  const names = useAgentNames(ref, text, setText, own);
+  // Attachments wait for the end of an answer: the agent at work only gets the path.
+  const names = useMentions(ref, text, setText, session, (path) => {
+    if (!running) void attach(() => ipc.attachmentsDropped([path]));
+  });
   const checking = useChecks((s) => s.bySession[session.id]?.running ?? false);
   /** An action of Kryn chosen with `/`. */
   const act = (command: SlashCommand) => {
@@ -303,8 +306,8 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
           data-composer
           value={text}
           rows={compact ? 1 : 3}
-          placeholder={t(running ? "chat.placeholderRunning" : compact ? "chat.placeholderShort" : "chat.placeholder")}
-          title={compact ? t("chat.placeholder") : undefined}
+          placeholder={t(running ? "chat.placeholderRunning" : compact ? "chat.placeholderShort" : alone ? "chat.placeholderAlone" : "chat.placeholder")}
+          title={compact ? t(alone ? "chat.placeholderAlone" : "chat.placeholder") : undefined}
           {...names.input}
           {...slash.aria}
           onBlur={() => {

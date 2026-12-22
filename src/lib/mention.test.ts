@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mentioned, suggestions } from "./mention";
+import { filesNamed, mentioned, suggestions, typedFile } from "./mention";
 
 const agents = [
   { id: 1, name: "Code" },
@@ -34,5 +34,26 @@ describe("agent named in a message", () => {
     expect(names("@code")).toEqual([1, 2]);
     for (const text of ["@Code Reviewer", "@Code Reviewer look", "me@co", "@x", "hi"]) expect(names(text)).toBeUndefined();
     expect(suggestions("a @co b", 5, agents, null)?.start).toBe(2);
+  });
+});
+
+describe("file named in a message", () => {
+  const part = (text: string) => typedFile(text, text.length, agents)?.name;
+
+  it("is looked for while a part of its path is written", () => {
+    expect(part("see @")).toBe("");
+    expect(part("see @Src\\Lib")).toBe("src/lib");
+    expect(part("(@men")).toBe("men");
+    for (const text of ["me@co", "@men tion", "see", "@code", "@Équipe"]) expect(part(text)).toBeUndefined();
+    expect(typedFile("a @me b", 5, agents)).toEqual({ start: 2, name: "me" });
+  });
+
+  it("is proposed by its name first, then by its folders", () => {
+    const files = ["docs/mention/notes.md", "src/a/Mention.tsx", "src/mention.ts", "src/old-mention.ts", "README.md"];
+    expect(filesNamed(files, "mention")).toEqual(["src/mention.ts", "src/a/Mention.tsx", "src/old-mention.ts", "docs/mention/notes.md"]);
+    expect(filesNamed(files, "a/men")).toEqual(["src/a/Mention.tsx"]);
+    expect(filesNamed(files, "")[0]).toBe("README.md");
+    expect(filesNamed(files, "", 2)).toHaveLength(2);
+    expect(filesNamed(files, "absent")).toEqual([]);
   });
 });

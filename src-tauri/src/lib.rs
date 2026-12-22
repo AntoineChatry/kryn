@@ -152,6 +152,7 @@ pub fn run() {
             commands::sessions::tool_calls_diff,
             commands::sessions::tool_calls_undo,
             commands::sessions::sessions_tools,
+            commands::sessions::sessions_files,
             commands::sessions::sessions_set_permission_level,
             commands::sessions::sessions_give_project,
             commands::attachments::attachments_pick,

@@ -1,38 +1,69 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { FileText } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { agentDescription, AgentTile } from "@/features/agents/identity";
 import { t } from "@/i18n";
 import { agentModel } from "@/lib/agent-model";
-import type { Agent, Session } from "@/lib/ipc";
-import { suggestions } from "@/lib/mention";
+import { ipc, type Agent, type ProjectFiles, type Session } from "@/lib/ipc";
+import { filesNamed, suggestions, typedFile } from "@/lib/mention";
 import { cn } from "@/lib/utils";
 import { useAgents } from "@/stores/agents";
 import { useProviders } from "@/stores/providers";
 
-/** The agents proposed while `@name` is being written in a box. `own`: that of the session. */
-export function useAgentNames(box: RefObject<HTMLTextAreaElement | null>, text: string, setText: (text: string) => void, own: number | null) {
+/**
+ * The agents and the files proposed while `@name` is being written in a box. `onFile`: a file
+ * was chosen, and its path from the root of the project written in the message. The files are
+ * read again each time the list opens.
+ */
+export function useMentions(
+  box: RefObject<HTMLTextAreaElement | null>,
+  text: string,
+  setText: (text: string) => void,
+  session: Session,
+  onFile: (path: string) => void,
+) {
+  const own = session.agent?.id ?? null;
   const agents = useAgents((s) => s.agents);
   const [caret, setCaret] = useState<number | null>(null);
   const [index, setIndex] = useState(0);
   const id = useId();
   const chosen = useRef<HTMLLIElement>(null);
-  const found = caret === null ? null : suggestions(text, caret, agents, own);
-  const current = found ? Math.min(index, found.agents.length - 1) : 0;
+  const [files, setFiles] = useState<ProjectFiles | null>(null);
+  const reading = useRef(false);
+  const named = caret === null ? null : suggestions(text, caret, agents, own);
+  const part = caret === null || session.projectId === null ? null : typedFile(text, caret, agents);
+  const looking = part !== null;
+  const written = part?.name;
+  const matching = useMemo(() => (written !== undefined && files ? filesNamed(files.files, written) : []), [files, written]);
+  const items = [...(named?.agents ?? []), ...matching];
+  const start = named?.start ?? part?.start ?? 0;
+  const current = Math.min(index, Math.max(items.length - 1, 0));
+  useEffect(() => {
+    // One at a time: the first one of a large project may take several seconds.
+    if (!looking || reading.current) return;
+    reading.current = true;
+    void ipc
+      .sessionsFiles(session.id)
+      .then(setFiles, () => {})
+      .finally(() => (reading.current = false));
+  }, [looking, session.id]);
   // Not returned: WebView2 gives a Promise, which React would take for a clean-up.
   useEffect(() => {
     chosen.current?.scrollIntoView({ block: "nearest" });
   }, [current]);
 
   const close = () => setCaret(null);
-  const choose = (agent: Agent) => {
+  const choose = (item: Agent | string) => {
     const el = box.current;
-    if (!found || !el || caret === null) return;
+    if (!el || caret === null) return;
     const after = text.slice(caret);
-    const start = `${text.slice(0, found.start)}@${agent.name}${/^\s/.test(after) ? "" : " "}`;
-    setText(start + after);
+    // A file without `@`: it is then the path that the tools of the agent take.
+    const before = `${text.slice(0, start)}${typeof item === "string" ? item : `@${item.name}`}${/^\s/.test(after) ? "" : " "}`;
+    setText(before + after);
     close();
     el.focus();
     // Once the new text is in the box.
-    requestAnimationFrame(() => el.setSelectionRange(start.length, start.length));
+    requestAnimationFrame(() => el.setSelectionRange(before.length, before.length));
+    if (typeof item === "string" && files) onFile(`${files.folder}\\${item.replaceAll("/", "\\")}`);
   };
 
   return {
@@ -43,11 +74,11 @@ export function useAgentNames(box: RefObject<HTMLTextAreaElement | null>, text: 
     },
     /** Whether the key was for the list. */
     key(e: KeyboardEvent<HTMLTextAreaElement>): boolean {
-      if (!found || e.nativeEvent.isComposing) return false;
-      const n = found.agents.length;
+      const n = items.length;
+      if (n === 0 || e.nativeEvent.isComposing) return false;
       if (e.key === "ArrowDown") setIndex((current + 1) % n);
       else if (e.key === "ArrowUp") setIndex((current + n - 1) % n);
-      else if ((e.key === "Enter" && !e.shiftKey) || (e.key === "Tab" && !e.shiftKey)) choose(found.agents[current]);
+      else if ((e.key === "Enter" && !e.shiftKey) || (e.key === "Tab" && !e.shiftKey)) choose(items[current]);
       else if (e.key === "Escape") close();
       else {
         if (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "Home" || e.key === "End") close();
@@ -61,36 +92,59 @@ export function useAgentNames(box: RefObject<HTMLTextAreaElement | null>, text: 
       onBlur: close,
       onClick: close,
       "aria-autocomplete": "list" as const,
-      "aria-controls": found ? id : undefined,
-      "aria-activedescendant": found ? `${id}-${found.agents[current].id}` : undefined,
+      "aria-controls": items.length > 0 ? id : undefined,
+      "aria-activedescendant": items.length > 0 ? `${id}-${current}` : undefined,
     },
-    list: found && (
-      <ul
-        id={id}
-        role="listbox"
-        aria-label={t("chat.agents")}
-        className="absolute bottom-full left-0 z-20 mb-1 max-h-60 w-80 max-w-full overflow-auto rounded-md border border-border bg-popover p-1 text-xs shadow-md"
-      >
-        {found.agents.map((a, i) => (
-          <li
-            key={a.id}
-            id={`${id}-${a.id}`}
-            ref={i === current ? chosen : undefined}
-            role="option"
-            aria-selected={i === current}
-            // The box keeps the focus.
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => choose(a)}
-            className={cn("flex cursor-default items-center gap-2 rounded px-2 py-1 hover:bg-accent", i === current && "bg-accent")}
-          >
-            <AgentTile role={a.role} look={a} className="size-5" />
-            <span className="shrink-0 font-medium">{a.name}</span>
-            <span className="min-w-0 truncate text-muted-foreground">{agentDescription(a)}</span>
-          </li>
-        ))}
-      </ul>
+    list: (items.length > 0 || (looking && !files)) && (
+      <div className="absolute bottom-full left-0 z-20 mb-1 w-96 max-w-full rounded-md border border-border bg-popover p-1 text-xs shadow-md">
+        <ul id={id} role="listbox" aria-label={t(session.projectId === null ? "chat.agents" : "chat.agentsAndFiles")} className="max-h-60 overflow-auto">
+          {items.map((item, i) => (
+            <li
+              key={typeof item === "string" ? item : item.id}
+              id={`${id}-${i}`}
+              ref={i === current ? chosen : undefined}
+              role="option"
+              aria-selected={i === current}
+              title={typeof item === "string" ? item : undefined}
+              // The box keeps the focus.
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => choose(item)}
+              className={cn("flex cursor-default items-center gap-2 rounded px-2 py-1 hover:bg-accent", i === current && "bg-accent")}
+            >
+              {typeof item === "string" ? <FileRow path={item} /> : <AgentRow agent={item} />}
+            </li>
+          ))}
+        </ul>
+        {looking && (
+          <p className={cn("px-2 pt-1 pb-0.5 text-[10px] text-muted-foreground", items.length > 0 && "border-t border-border")}>
+            {t(!files ? "chat.filesReading" : session.status === "running" ? "chat.filesRunning" : "chat.filesHint")}
+            {files?.cut && <span className="text-warn"> {t("chat.filesCut", { n: files.files.length })}</span>}
+          </p>
+        )}
+      </div>
     ),
   };
+}
+
+function AgentRow({ agent }: { agent: Agent }) {
+  return (
+    <>
+      <AgentTile role={agent.role} look={agent} className="size-5" />
+      <span className="shrink-0 font-medium">{agent.name}</span>
+      <span className="min-w-0 truncate text-muted-foreground">{agentDescription(agent)}</span>
+    </>
+  );
+}
+
+function FileRow({ path }: { path: string }) {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  return (
+    <>
+      <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+      <span className="max-w-[70%] shrink-0 truncate font-mono font-medium">{name}</span>
+      <span className="min-w-0 truncate font-mono text-[10px] text-muted-foreground">{path.slice(0, -name.length - 1)}</span>
+    </>
+  );
 }
 
 /** Who answers the message being written, when it names another agent, and with which model. */

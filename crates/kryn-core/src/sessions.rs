@@ -45,7 +45,7 @@ use crate::mcp;
 use crate::mcp::client::{Offered, Servers};
 use crate::web_preview::WEB_PREVIEW;
 use crate::tool_calls::{self, Confirmations, Runner, ToolCallRecord};
-use crate::tools::{self, ToolInfo, ToolSpec};
+use crate::tools::{self, ProjectFiles, ToolInfo, ToolSpec};
 
 pub mod side;
 
@@ -504,6 +504,11 @@ pub fn folder(db: &Db, project_id: i64, session: Option<i64>) -> Result<PathBuf>
 /// Where this session works, `None` without a project.
 pub fn place(db: &Db, s: &Session) -> Result<Option<PathBuf>> {
     s.project_id.map(|p| folder(db, p, Some(s.id))).transpose()
+}
+
+/// The files of the folder where a session works; none without a project.
+pub fn files(db: &Db, id: i64) -> Result<ProjectFiles> {
+    Ok(place(db, &get(db, id)?)?.map(|root| tools::list_files(&root)).unwrap_or_default())
 }
 
 /// State of the copy of a session, `None` if it has none.
@@ -3438,6 +3443,7 @@ mod tests {
             (call, first)
         };
         assert_eq!(ask().await.0.status, "denied");
+        assert_eq!(files(db, id).unwrap(), Default::default());
         let set = |sql: &str| db.conn().unwrap().execute(sql, []).unwrap();
         let scopes = || -> i64 { db.conn().unwrap().query_row("SELECT count(*) FROM tool_calls WHERE scope = 'session'", [], |r| r.get(0)).unwrap() };
         set("UPDATE tool_calls SET scope = 'session'");
@@ -3456,6 +3462,7 @@ mod tests {
         assert_eq!((s.project_id, s.permission_level, scopes()), (Some(e.project.id), PermissionLevel::Confirm, 0));
         assert_eq!((list(db, None).unwrap().len(), list(db, e.project.id).unwrap().len()), (0, 1));
         assert_eq!(place(db, &s).unwrap(), Some(PathBuf::from(&e.project.path)));
+        assert!(files(db, id).unwrap().files.contains(&"a.txt".to_owned()));
         // The same conversation goes on, now with the files.
         let (call, sent) = ask().await;
         assert!(call.status == "done" && call.result.unwrap().contains("text of the project"));

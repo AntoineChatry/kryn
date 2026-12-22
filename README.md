@@ -45,6 +45,7 @@ Kryn works with models that run on your computer: Ollama, LM Studio, or any Open
 - Side questions: ask about the conversation in a panel beside it, without disturbing the agent. The model answers from what it already knows, without tools; the agent does not see it and only the number of tokens used is saved.
 - Slash commands: `/` lists message templates (`/review`, `/explain`, `/tests`, and your own in `.kryn/commands/<name>.md`) and actions such as `/check`. A template goes in the box, where you read and complete it before sending.
 - Diagrams written in Mermaid syntax are drawn in the answers, by Kryn itself, without the Mermaid library: flowcharts, sequence, class, state and entity diagrams, pies, mindmaps, timelines and Gantt charts; the other types, and what Kryn does not read, stay as code.
+- Write `@` and a few letters of a file name in a message to attach this file of the project.
 - Markdown answers, attached text files and images (chosen, dropped on the conversation, or pasted, a screenshot for example), and export to Markdown or JSON, with the system prompt the agent got.
 - Project instructions in `.kryn/INSTRUCTIONS.md`, given to the agent.
 - A gauge next to your message shows how full the context of the model is. Near the limit, old tool results are left out to make room.

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use ignore::WalkBuilder;
 use regex::{Regex, RegexBuilder};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
@@ -173,6 +173,36 @@ fn excerpt(line: &str, match_start: usize) -> String {
     format!("…{part}…")
 }
 
+const MAX_LISTED: usize = 50_000;
+
+/// The files of a folder that a message can name.
+#[derive(Debug, Default, PartialEq, Serialize)]
+pub struct ProjectFiles {
+    pub folder: String,
+    /// From this folder, with `/`.
+    pub files: Vec<String>,
+    /// There are more.
+    pub cut: bool,
+}
+
+/// Lists what `search_code` would read, whatever the size and the content of the files: not
+/// those that Git ignores, the packages, nor the files that may hold secrets.
+pub fn list_files(root: &Path) -> ProjectFiles {
+    let mut out = ProjectFiles { folder: root.display().to_string(), ..Default::default() };
+    let began = Instant::now();
+    for entry in walk(root, root.to_owned()).flatten() {
+        if out.files.len() == MAX_LISTED || began.elapsed() > MAX_TIME {
+            out.cut = true;
+            break;
+        }
+        let rel = entry.path().strip_prefix(root).unwrap_or(entry.path());
+        if entry.file_type().is_some_and(|t| t.is_file()) && !is_sensitive(rel) {
+            out.files.push(display_rel(rel));
+        }
+    }
+    out
+}
+
 /// Files of the project under `start`, without those that Git ignores nor the packages.
 pub(super) fn walk(root: &Path, start: PathBuf) -> ignore::Walk {
     WalkBuilder::new(root)
@@ -231,6 +261,12 @@ mod tests {
             ".github/ci.yml:1: needle: 1\nsrc/a.rs:2: let Needle = 1;\nsrc/b.rs:1: // needle (x)\n\
              (1 file(s) that may hold secrets not searched)\n(1 file(s) larger than 2 MB not searched)"
         );
+        assert_eq!(super::list_files(&root), super::ProjectFiles {
+            folder: root.display().to_string(),
+            files: [".github/ci.yml", ".gitignore", "big.txt", "image.bin", "src/a.rs", "src/b.rs"].map(String::from).into(),
+            cut: false,
+        });
+        assert_eq!(super::list_files(&tmp.path().join("absent")).files.len(), 0);
         // Uppercase: exact case. Special characters are literal unless regex is asked.
         assert_eq!(run(&root, json!({"pattern": "Needle", "path": "src"})), "src/a.rs:2: let Needle = 1;");
         assert_eq!(run(&root, json!({"pattern": "(x)", "path": "src/b.rs"})), "src/b.rs:1: // needle (x)");

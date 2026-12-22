@@ -1031,6 +1031,15 @@ export interface SearchResults {
   more: boolean;
 }
 
+/** The files of the folder where a session works, except those Git ignores and those that may hold secrets. */
+export interface ProjectFiles {
+  folder: string;
+  /** From this folder, with `/`. */
+  files: string[];
+  /** There are more. */
+  cut: boolean;
+}
+
 export interface PickedAttachments {
   files: AttachmentMeta[];
   errors: string[];
@@ -1209,6 +1218,7 @@ export const ipc = {
   /** Returns once the turn has started; the answer arrives as `kryn://session` events. */
   sessionsSend: (id: number, text: string, attachments: string[], agentId: number | null) =>
     invoke<void>("sessions_send", { id, text, attachments, agentId }),
+  sessionsFiles: (id: number) => invoke<ProjectFiles>("sessions_files", { id }),
   sessionsSetPermissionLevel: (id: number, level: PermissionLevel) =>
     invoke<Session>("sessions_set_permission_level", { id, level }),
   /** Only for a conversation without a project, and for good. */

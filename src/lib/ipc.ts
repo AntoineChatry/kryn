@@ -800,6 +800,15 @@ export interface PreviewState {
   loading: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
+  /** Errors of its console since it was loaded. */
+  errors: number;
+}
+
+/** Written by the page. `place`: address, line and column. */
+export interface PageErrors {
+  errors: { text: string; place: string; times: number }[];
+  /** Others, not kept. */
+  more: number;
 }
 
 /** While a question asked beside a session is being answered. */
@@ -1110,6 +1119,9 @@ export const ipc = {
   previewPick: (on: boolean) => invoke<void>("preview_pick", { on }),
   /** Written by the page: see `readElement`. */
   previewPicked: () => invoke<unknown>("preview_picked"),
+  previewErrors: () => invoke<PageErrors>("preview_errors"),
+  /** What is seen of the page, as an image to attach. */
+  previewCapture: () => invoke<AttachmentMeta>("preview_capture"),
   openExternal: (url: string) => invoke<void>("open_external", { url }),
   /** `dark`: `null` follows Windows. */
   notify: (title: string, body: string) => invoke<void>("notify", { title, body }),

@@ -14,6 +14,12 @@ export interface LastModel {
   model: string;
 }
 
+/** A message not sent yet. */
+export interface Draft {
+  text: string;
+  attachments: AttachmentMeta[];
+}
+
 interface SessionsState {
   /** Project whose sessions are listed. */
   projectId: number | null;
@@ -34,7 +40,7 @@ interface SessionsState {
   /** Messages written while a session works, by session: not yet given to the model. */
   waiting: Record<number, string[]>;
   /** Messages the turn did not take, to put back in the box of their session. */
-  givenBack: Record<number, string>;
+  givenBack: Record<number, Draft>;
 
   loadProject(projectId: number | null): Promise<void>;
   select(id: number | null): Promise<void>;
@@ -65,9 +71,9 @@ interface SessionsState {
   tell(id: number, text: string): Promise<boolean>;
   /** Whether a message written during an answer names an agent that is not the one answering. */
   waitsForEnd(id: number, text: string): boolean;
-  takeGivenBack(id: number): string | null;
-  /** Puts this text in the message box of the session, before what is being written. */
-  giveBack(id: number, text: string): void;
+  takeGivenBack(id: number): Draft | null;
+  /** Puts this in the message box of the session, before what is being written. */
+  giveBack(id: number, text: string, attachments?: AttachmentMeta[]): void;
   /** Starts the conversation again from this message of the user, which is returned. */
   restart(id: number, messageId: number): Promise<Message | null>;
   apply(ev: SessionEvent): void;
@@ -92,8 +98,12 @@ export const useSessions = create<SessionsState>((set, get) => {
     if (get().projectId === pid) set({ sessions });
   };
 
-  const giveBack = (id: number, text: string) =>
-    set((s) => ({ givenBack: { ...s.givenBack, [id]: s.givenBack[id] ? `${s.givenBack[id]}\n\n${text}` : text } }));
+  const giveBack = (id: number, text: string, attachments: AttachmentMeta[] = []) =>
+    set((s) => {
+      const before = s.givenBack[id];
+      const all = before ? { text: `${before.text}\n\n${text}`, attachments: [...before.attachments, ...attachments] } : { text, attachments };
+      return { givenBack: { ...s.givenBack, [id]: all } };
+    });
 
   const ownAgent = (id: number) => get().sessions.find((x) => x.id === id)?.agent?.id ?? null;
   const namedAgent = (text: string) => named(text, useAgents.getState().agents)?.id ?? null;
@@ -355,13 +365,13 @@ export const useSessions = create<SessionsState>((set, get) => {
     giveBack,
 
     takeGivenBack(id) {
-      const text = get().givenBack[id];
-      if (text === undefined) return null;
+      const back = get().givenBack[id];
+      if (back === undefined) return null;
       set((s) => {
         const { [id]: _taken, ...givenBack } = s.givenBack;
         return { givenBack };
       });
-      return text;
+      return back;
     },
 
     async restart(id, messageId) {

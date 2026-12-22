@@ -92,6 +92,7 @@ Each session has a level:
 - See the page of your development server beside any screen: type its address or just its port. You start the server yourself, in a terminal of Kryn for example.
 - Back, forward, reload, and tablet or phone width.
 - Choose an element with the mouse: its selector, HTML and main styles go to the message box of the session, with its source file or its components when the development build gives them. You read the message before sending it.
+- Give the session a capture of the page as it is shown (for a model that reads images), or the errors of its console, with their place in your source files when the server gives source maps. Nothing leaves without your click, then your sending of the message.
 - The page has no access to Kryn, and downloads are refused.
 
 ### Monitoring and logs
@@ -166,7 +167,7 @@ With a paid API, what the agent reads and writes is sent to that provider. With 
 - **No prebuilt release, and the installer is not signed.** Windows SmartScreen warns before running it.
 - **Most paid APIs not tested with real keys.** Only Refuseless was used with a real key (tools and MCP tools included); the others were only tried against simulated servers.
 - **GitHub not tested with a real account.** Pull requests and issues were only tried against a simulated `gh`.
-- **The web preview is for you, not for the agents**: they do not see the page. Cookies and sign-ins are lost when it closes. It was only tried on a test page, not on a real React, Vue or Svelte project.
+- **The web preview is for you, not for the agents**: they only see what you give them (an element, a capture, the console errors). Cookies and sign-ins are lost when it closes. It was only tried on small React, Vue and Svelte projects made with Vite.
 - **External agents are paused.** Kryn does not run other agent programs for now.
 - **No subscriptions.** Only API keys work.
 - **No sandbox.** Approvals let you stop an action before it runs. They do not isolate the agent: a command you allow runs with your rights.

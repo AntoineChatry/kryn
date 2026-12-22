@@ -10,6 +10,7 @@ pub mod github;
 pub mod mcp;
 pub mod plans;
 pub mod preview;
+mod preview_watch;
 pub mod projects;
 pub mod providers;
 pub mod sessions;

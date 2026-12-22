@@ -34,6 +34,7 @@ pub fn run() {
                 window.show()?;
             }
             commands::mcp::init(app.handle());
+            commands::preview::init(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -169,6 +170,8 @@ pub fn run() {
             commands::preview::preview_close,
             commands::preview::preview_pick,
             commands::preview::preview_picked,
+            commands::preview::preview_errors,
+            commands::preview::preview_capture,
             commands::github::github_repositories,
             commands::github::github_pulls,
             commands::github::github_pull,

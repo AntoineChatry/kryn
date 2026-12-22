@@ -66,14 +66,14 @@ test("nothing is lost when the answer stops, fails or cannot start", async () =>
   };
   await queue();
   ends(id, "cancelled");
-  expect(store().takeGivenBack(id)).toBe("@Reviewer a\n\n@Reviewer b");
+  expect(store().takeGivenBack(id)?.text).toBe("@Reviewer a\n\n@Reviewer b");
   await queue();
   store().apply({ type: "failed", sessionId: id, error: "x" });
-  expect(store().takeGivenBack(id)).toBe("@Reviewer a\n\n@Reviewer b");
+  expect(store().takeGivenBack(id)?.text).toBe("@Reviewer a\n\n@Reviewer b");
   await queue();
   send.mockRejectedValue("refused");
   ends(id, "idle");
   await settled();
-  expect(store().takeGivenBack(id)).toBe("@Reviewer a\n\n@Reviewer b");
+  expect(store().takeGivenBack(id)?.text).toBe("@Reviewer a\n\n@Reviewer b");
   expect(store().waiting[id]).toBeUndefined();
 });

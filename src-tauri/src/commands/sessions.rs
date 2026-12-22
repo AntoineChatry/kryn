@@ -199,7 +199,7 @@ pub async fn sessions_restart_preview(state: State<'_, AppState>, id: i64, messa
 
 /// Hides this message and the following ones; returns it, to be written again.
 #[tauri::command]
-pub async fn sessions_restart(state: State<'_, AppState>, id: i64, message_id: i64) -> Result<Message> {
+pub async fn sessions_restart(app: AppHandle, state: State<'_, AppState>, id: i64, message_id: i64) -> Result<Message> {
     // Holds the place of a turn meanwhile: a message sent now waits for the end, rather than
     // being stored between the check and the hiding, and hidden with the others.
     {
@@ -209,7 +209,15 @@ pub async fn sessions_restart(state: State<'_, AppState>, id: i64, message_id: i
         }
         runs.insert(id, CancellationToken::new());
     }
-    let res = with_storage(&state, move |s| sessions::restart_from(&s.data, id, message_id)).await;
+    let res = with_storage(&state, move |s| {
+        // Before it is hidden, which forgets its images.
+        let images = sessions::message_images(&s.data, message_id)?;
+        let message = sessions::restart_from(&s.data, id, message_id)?;
+        // Without its file, the capture is refused when the message is sent.
+        let _ = super::preview::restore(&app, images);
+        Ok(message)
+    })
+    .await;
     state.runs()?.remove(&id);
     res
 }

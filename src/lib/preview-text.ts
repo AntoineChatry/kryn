@@ -1,4 +1,5 @@
 import { t } from "@/i18n";
+import type { PageErrors } from "@/lib/ipc";
 import { quoted } from "@/lib/quoted";
 import { visibleLines, visibleText } from "@/lib/tool-calls";
 
@@ -71,4 +72,19 @@ export function elementMessage(e: PickedElement): string {
     visibleLines(e.html),
   ].join("\n");
   return `${t("preview.elementIntro")}\n\n${quoted(content)}`;
+}
+
+/** The errors of the console, as the text of a message: the page wrote them. */
+export function errorsMessage(url: string, { errors, more }: PageErrors): string {
+  const list = errors.map(({ text, place, times }) => {
+    const lines = visibleLines(text) + (place ? `\n    at ${visibleText(place)}` : "");
+    return `- ${times > 1 ? `(${times} times) ` : ""}${lines}`;
+  });
+  const content = [`Page: ${visibleText(url)}`, ...list, ...(more > 0 ? [`- ${more} more`] : [])].join("\n");
+  return `${t("preview.errorsIntro")}\n\n${quoted(content)}`;
+}
+
+/** Goes with the capture. `width`: of the page, in pixels. */
+export function captureMessage(url: string, width: number): string {
+  return `${t("preview.captureIntro")}\n\n${quoted(`Page: ${visibleText(url)}\nWidth: ${width} px`)}`;
 }

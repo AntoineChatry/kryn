@@ -1,10 +1,10 @@
-import { ArrowLeft, ArrowRight, ExternalLink, LoaderCircle, Monitor, MousePointerClick, RotateCw, Smartphone, Tablet, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Camera, CircleAlert, ExternalLink, LoaderCircle, Monitor, MousePointerClick, RotateCw, Smartphone, Tablet, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { openSession } from "@/features/sessions/ActiveSessions";
 import { t } from "@/i18n";
 import { sessionTitle } from "@/lib/format";
-import { errorMessage, ipc, type PreviewPlace, type PreviewState } from "@/lib/ipc";
-import { elementMessage, readElement, webAddress } from "@/lib/preview-text";
+import { errorMessage, ipc, type AttachmentMeta, type PreviewPlace, type PreviewState } from "@/lib/ipc";
+import { captureMessage, elementMessage, errorsMessage, readElement, webAddress } from "@/lib/preview-text";
 import { cn } from "@/lib/utils";
 import { PREVIEW_WIDTHS, usePreview } from "@/stores/preview";
 import { useCurrentProject } from "@/stores/projects";
@@ -32,6 +32,14 @@ export function PreviewPanel() {
   return project ? <Preview key={project.id} project={project.id} /> : <p className="p-3 text-muted-foreground">{t("preview.noProject")}</p>;
 }
 
+/** Puts this in the message box of a session, if it still exists. */
+function give(sessionId: number, text: string, attachments?: AttachmentMeta[]) {
+  const session = useSessions.getState().sessions.find((s) => s.id === sessionId);
+  if (!session) return;
+  useSessions.getState().giveBack(session.id, text, attachments);
+  void openSession(session);
+}
+
 function Preview({ project }: { project: number }) {
   const url = usePreview((s) => s.urls[project]);
   const { width, setWidth, setUrl, setOpen } = usePreview();
@@ -44,6 +52,7 @@ function Preview({ project }: { project: number }) {
   const [error, setError] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const [room, setRoom] = useState(0);
+  const [capturing, setCapturing] = useState(false);
   const target = useSessions((s) => s.sessions.find((x) => x.id === s.selectedId && x.projectId === project) ?? null);
 
   const run = useCallback((call: () => Promise<unknown>) => {
@@ -121,10 +130,7 @@ function Preview({ project }: { project: number }) {
           if (left || (typeof answer === "object" && answer !== null && "state" in answer && answer.state === "waiting")) return;
           const element = readElement((answer as { element?: unknown } | null)?.element);
           setPicking(false);
-          const session = useSessions.getState().sessions.find((s) => s.id === targetId);
-          if (!element || !session) return;
-          useSessions.getState().giveBack(session.id, elementMessage(element));
-          void openSession(session);
+          if (element && targetId !== null) give(targetId, elementMessage(element));
         }, () => {}),
       PICK_EVERY_MS,
     );
@@ -140,6 +146,33 @@ function Preview({ project }: { project: number }) {
     setOpened((n) => n + 1);
   };
   const shown = state?.url ?? url ?? "";
+  const errors = state?.errors ?? 0;
+  const title = target ? sessionTitle(target.title) : "";
+  // A message written during an answer leaves without its images.
+  const busy = target?.status === "running";
+  const capture = async () => {
+    if (targetId === null) return;
+    setPicking(false);
+    setCapturing(true);
+    setError(null);
+    try {
+      // The frame of the choice of an element must not be in it.
+      await inOrder(() => ipc.previewPick(false));
+      const image = await inOrder(ipc.previewCapture);
+      give(targetId, captureMessage(shown, room), [image]);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setCapturing(false);
+    }
+  };
+  const giveErrors = () => {
+    if (targetId === null) return;
+    run(async () => {
+      const list = await ipc.previewErrors();
+      if (list.errors.length > 0) give(targetId, errorsMessage(shown, list));
+    });
+  };
   const move = (to: "back" | "forward" | "reload") => () => {
     setPicking(false);
     run(() => ipc.previewMove(to));
@@ -182,11 +215,32 @@ function Preview({ project }: { project: number }) {
           className={cn(button, picking && "bg-primary/15 text-primary")}
           aria-pressed={picking}
           disabled={!state || !target}
-          title={target ? t("preview.pickHint", { title: sessionTitle(target.title) }) : t("preview.noSession")}
+          title={target ? t("preview.pickHint", { title }) : t("preview.noSession")}
           aria-label={t("preview.pick")}
           onClick={() => setPicking(!picking)}
         >
           <MousePointerClick className="size-3.5" />
+        </button>
+        <button
+          type="button"
+          className={button}
+          disabled={!state || !target || busy || capturing}
+          title={!target ? t("preview.noSession") : busy ? t("preview.captureBusy") : t("preview.captureHint", { title })}
+          aria-label={t("preview.capture")}
+          onClick={() => void capture()}
+        >
+          {capturing ? <LoaderCircle className="size-3.5 animate-spin" /> : <Camera className="size-3.5" />}
+        </button>
+        <button
+          type="button"
+          className={cn(button, "flex items-center gap-1", errors > 0 && "text-destructive hover:text-destructive")}
+          disabled={errors === 0 || !target}
+          title={errors === 0 ? t("preview.noError") : target ? t("preview.errorsHint", { n: errors, title }) : t("preview.noSession")}
+          aria-label={t("preview.errors", { n: errors })}
+          onClick={giveErrors}
+        >
+          <CircleAlert className="size-3.5" />
+          {errors > 0 && <span className="text-[11px] leading-none tabular-nums">{errors > 99 ? "99+" : errors}</span>}
         </button>
         {PREVIEW_WIDTHS.map((w) => {
           const Icon = WIDTH_ICONS[w ?? "fit"];

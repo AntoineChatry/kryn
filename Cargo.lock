@@ -2169,6 +2169,7 @@ dependencies = [
 name = "kryn"
 version = "0.2.0"
 dependencies = [
+ "base64 0.22.1",
  "kryn-core",
  "notify-rust",
  "serde",
@@ -2179,6 +2180,8 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-window-state",
  "tokio",
+ "webview2-com",
+ "windows-core",
  "winreg",
  "wry",
 ]

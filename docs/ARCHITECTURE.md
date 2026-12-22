@@ -76,6 +76,7 @@ Top bar: current project and branch (or "No project open"), title of the view, r
 | Current project | `config.db` → `ui.currentProject` (id; ignored at startup if the project is gone) |
 | Last open width of the sidebar | `config.db` → `ui.sidebar.width` (px): the library only remembers the size before collapsing in memory |
 | Bottom panel | `config.db` → `ui.terminal.open`, `ui.terminal.height` (px), `ui.terminal.tabs` (project of each terminal, tab on screen) |
+| Captures of the web preview | `%LOCALAPPDATA%\dev.kryn.app\captures\`, removed after a day, at startup or at the next capture |
 | Web preview | `config.db` → `ui.preview.width` (px), `ui.preview.urls` (`{ [project id]: last address }`); closed at startup |
 | Size, position, maximised state of the window | `.window-state.json` in the data folder (official plugin `tauri-plugin-window-state`, saved on close) |
 
@@ -192,10 +193,12 @@ If the storage cannot be opened, the application still starts: `app_status.stora
 | `preview_open` | `url, place {x, y, width, height}` | shows this address (http or https), in the page already open if there is one |
 | `preview_place` | `place?` | moves the page; `null` hides it |
 | `preview_move` | `to` (`back`, `forward`, `reload`) | nothing |
-| `preview_state` | none | `{ url, title, loading, canGoBack, canGoForward }`, or `null` if no page is open |
+| `preview_state` | none | `{ url, title, loading, canGoBack, canGoForward, errors }` (`errors`: how many in the console), or `null` if no page is open |
 | `preview_close` | none | nothing |
 | `preview_pick` | `on` | starts or stops the choice of an element |
 | `preview_picked` | none | what the page answers: `{ state, element }`, or `null` |
+| `preview_errors` | none | `{ errors: [{ text, place, times }], more }`: errors of the console since the page was loaded or its code replaced, with the places in the source files when they are known |
+| `preview_capture` | none | `AttachmentMeta` of an image of what is seen of the page |
 | `git_create_branch`, `git_switch_branch` | `project, name` | — |
 | `git_work` | `project, session` | `{ from, to, files: [{ …change, added, removed }], total }` |
 | `git_merge_preview` | `project, sessions` | `{ branch, head, work, result, files, total, conflicts, inTheWay, done }` |
@@ -640,6 +643,12 @@ RUST_LOG = "debug"
 - It shares the WebView2 environment of the window, with a private profile. Only http and https are opened, links included; a new window opens in the same place; downloads are refused.
 - **The page is always drawn above the interface.** The panel measures its place and sends it when it changes, and hides the page while a dialog is open (an element with a height, child of `body`). The calls are sent one at a time, in order.
 - **Choosing an element**: `preview_pick.js` runs in the page, frames what is under the mouse, and keeps the click from the page. Kryn asks for the answer every 200 ms. The answer comes from the page and can be anything: 64 KB at most, then `readElement` keeps short texts only, and `elementMessage` puts them in a block that they cannot close, said to be information and not instructions. It goes to the message box, and the user sends it.
+- **Capture and console errors** (`commands/preview_watch.rs`) come from the developer tools protocol of WebView2 (`Page.captureScreenshot`, `Runtime` and `Log` events): nothing is added to the page until the user asks for the errors. `webview2-com` is the version used by `wry`.
+  - Errors: `console.error`, failed `console.assert`, uncaught exceptions and rejections, and what the browser says itself (file not found, request refused). Warnings are left out, and a missing `favicon.ico` too. The first 20 different ones are kept, 1500 characters each. They are forgotten when another page is loaded, and when Vite, webpack or Next.js say in the console that the code was replaced (those of the last 2 seconds stay: they may come from the new code).
+  - Frames of another site have their own process: `Target.setAutoAttach` gives a session for each, asked for the same events.
+  - Source files: `preview_sources.js` runs in the page (or the frame) when the user gives the errors. It reads the source maps with the rights of the page, from its own site only, and leaves the places it cannot translate.
+  - Capture: PNG of the visible part, or JPEG above the 5 MB of an attachment. It is a file, because an attachment is read again when the message is sent. `data.db` keeps it from then on, and the file is written again if its message is started again.
+  - Both go to the message box like the element, in the same kind of block. The capture waits for the end of an answer: a message written during one leaves without its attachments.
 - With the preview open, the inspector of the sessions leaves when the three columns no longer fit.
 
 ## Monitoring and logs
@@ -706,7 +715,7 @@ Each step is also checked **in the running application**, driven with real keybo
 - Partial clones (`--filter`): old changes whose content was not downloaded are not shown, since reading never contacts a server.
 - Git: no staging area in the interface; blocks are chosen in modified text files only (not in a new, renamed or binary file), and a block is taken whole. The merges Kryn starts are those of the copies and that of the server branch; a rebase, a cherry-pick or a revert in conflict is resolved in a terminal, as a conflict on a submodule. A file that really holds a line starting with `<<<<<<<` cannot be marked resolved (take a side, or the terminal). Hooks that set aside what is not staged (pre-commit, lint-staged) also set aside the blocks left out of a partial commit: not tested with them. A fetch between the question and the merge may bring more commits than counted. No force push, no choice of remote or of branch on the server. Terminals open in the project folder, not in the copy of a session. `git clean -ffdx` in the project deletes the copies. A file changed on the disk between the display of its diff and your own commit is committed as it is then (the commits of the agent check it). Stopping Kryn during a commit may leave `.git/index.lock`.
 - GitHub: only tried against a program that stands for `gh`, never with a real account or repository. Only github.com (no GitHub Enterprise), and remotes whose address names it (not an alias of `~/.ssh/config`). Only open pull requests and issues, the 50 most recent, without search. The parent of a fork is only offered if it is a remote of the project. `gh` does not create a pull request from a branch sent to an organization other than that of the target. A branch that already has an open pull request cannot get a second one here, even to another target. What is sent and not sent is as of the last exchange of git with the server.
-- Web preview: only for the user, the agents do not see the page. Sign-ins are lost when it closes. The page loses its place when another project is chosen. The shortcuts of Kryn do not work while the keyboard is in the page. No choice inside an `iframe`. Source files are given by Vue and Svelte development builds, component names by React; these three were not tried on real projects.
+- Web preview: only for the user, the agents only see what the user gives them. A capture holds the visible part only. Without a source map of the same site (a script of a CDN, `eval` of webpack), a place is that of the code served. With another tool than Vite, webpack or Next.js, old errors stay until the page is loaded again. Sign-ins are lost when it closes. The page loses its place when another project is chosen. The shortcuts of Kryn do not work while the keyboard is in the page. No choice inside an `iframe`. Source files are given by Vue and Svelte development builds, component names by React; tried on small Vite projects (React 19, Vue 3.5, Svelte 5), not on a large one.
 - The git state is computed on demand (opening of the page, of the project, refresh button): the disk is not watched. On a very large repository, `git status` may exceed 10 s: the state is then `unavailable`.
 - Project instructions are edited in the default editor, not in Kryn. `.kryn/project.toml` only holds the environment of the commands (no preferred model, no rules).
 - Parameters are set per model, not per session nor per project. Only temperature, top_p, max output tokens, `num_ctx` (Ollama), idle timeout and reasoning level are offered (no seed, top_k, penalties, stop sequences).

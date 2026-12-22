@@ -26,7 +26,12 @@ notify-rust = "4.19"
 tokio = { version = "1", features = ["time"] }
 # The one of Tauri, used directly for the web preview (`commands::preview`).
 wry = { version = "0.58", default-features = false, features = ["os-webview"] }
+# Its captures arrive in base64.
+base64 = "0.22"
 
 [target.'cfg(windows)'.dependencies]
 # Name and icon of the notifications (`commands::app::notify`).
 winreg = "0.56"
+# The one of `wry`: captures and console errors of the web preview.
+webview2-com = "0.39"
+windows-core = "0.62"

@@ -24,7 +24,7 @@ import { useAgents } from "@/stores/agents";
 import { useCosts } from "@/stores/costs";
 import { useProviders } from "@/stores/providers";
 import { useCurrentProject } from "@/stores/projects";
-import { useSessions } from "@/stores/sessions";
+import { type Draft, useSessions } from "@/stores/sessions";
 import { AGENT_TAB, useTerminals } from "@/stores/terminals";
 import { useCommands } from "./AgentTerminal";
 import { ContextGauge } from "./ContextGauge";
@@ -158,7 +158,7 @@ export function MessageView({ m, session, onRestarted }: { m: Message; session: 
 }
 
 /** Messages not sent yet, by session: kept while another view is shown. */
-const drafts = new Map<number, { text: string; attachments: AttachmentMeta[] }>();
+const drafts = new Map<number, Draft>();
 
 function Composer({ session, compact }: { session: Session; compact: boolean }) {
   const project = useCurrentProject();
@@ -207,7 +207,9 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
   useEffect(() => {
     if (givenBack === undefined) return;
     const back = takeGivenBack(session.id);
-    if (back) setText((cur) => (cur.trim() ? `${back}\n\n${cur}` : back));
+    if (!back) return;
+    setText((cur) => (cur.trim() ? `${back.text}\n\n${cur}` : back.text));
+    setAttachments((cur) => [...back.attachments, ...cur]);
   }, [givenBack, session.id, takeGivenBack]);
 
   const submit = async () => {

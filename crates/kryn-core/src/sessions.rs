@@ -943,6 +943,15 @@ pub fn restart_preview(db: &Db, session_id: i64, message_id: i64) -> Result<Left
     })
 }
 
+/// Images attached to a message, with the path each one had.
+pub fn message_images(db: &Db, message_id: i64) -> Result<Vec<(PathBuf, Vec<u8>)>> {
+    let attachments = message(db, message_id)?.attachments;
+    let conn = db.conn()?;
+    let mut st = conn.prepare("SELECT position, data FROM message_images WHERE message_id = ?1 ORDER BY position")?;
+    let rows = st.query_map([message_id], |r| Ok((r.get::<_, i64>(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows.into_iter().filter_map(|(n, data)| Some((PathBuf::from(&attachments.get(n as usize)?.path), data))).collect())
+}
+
 /// Hides this message of the user and everything after it, and gives it back to be
 /// written again. Logs and the use of the models keep them; the agreements given for the
 /// session after it no longer count.
@@ -2453,8 +2462,10 @@ mod tests {
         assert_eq!(count(), 2);
         // Starting again before a message: its images go, those before it stay.
         let other = messages(db, s.id).unwrap().into_iter().rfind(|m| m.content == "other").unwrap();
+        assert_eq!(message_images(db, other.id).unwrap(), [(PathBuf::from("C:\\x\\a.png"), vec![1, 2, 3])]);
         restart_from(db, s.id, other.id).unwrap();
         assert_eq!(count(), 1);
+        assert!(message_images(db, other.id).unwrap().is_empty());
         // Deleted with their message.
         delete(db, s.id, true).unwrap();
         assert_eq!(count(), 0);

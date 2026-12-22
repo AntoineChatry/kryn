@@ -1,6 +1,6 @@
 import path from "node:path";
 import process from "node:process";
-import { defineConfig } from "vite";
+import { configDefaults, defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
@@ -22,4 +22,6 @@ export default defineConfig({
     hmr: host ? { protocol: "ws", host, port: 1421 } : undefined,
     watch: { ignored: ["**/src-tauri/**", "**/crates/**", "**/target/**"] },
   },
+  // The copies of the project made for the sessions have their own tests.
+  test: { exclude: [...configDefaults.exclude, "**/.kryn-wt/**"] },
 });

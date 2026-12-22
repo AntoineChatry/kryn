@@ -1,10 +1,12 @@
 import { Check, Copy } from "lucide-react";
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { Diagram, measureText } from "@/components/Diagram";
 import { t } from "@/i18n";
 import { highlight } from "@/lib/highlight";
 import { ipc } from "@/lib/ipc";
+import { draw } from "@/lib/mermaid";
 
 // Model output is untrusted (DESIGN §4.3): raw HTML is not rendered (react-markdown
 // ignores it without rehype-raw), images are not loaded (alt text only), links open in
@@ -25,6 +27,9 @@ function textOf(n: HastNode): string {
 function CodeBlock({ code, lang, live }: { code: string; lang: string; live: boolean }) {
   const [html, setHtml] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [asCode, setAsCode] = useState(false);
+  const mermaid = lang === "mermaid" && !live;
+  const drawing = useMemo(() => (mermaid ? draw(code, measureText) : null), [code, mermaid]);
 
   useEffect(() => {
     // While the answer is streaming the block changes on every delta: highlight at the end.
@@ -45,7 +50,15 @@ function CodeBlock({ code, lang, live }: { code: string; lang: string; live: boo
   return (
     <div className="group/code relative my-2 overflow-hidden rounded-md border border-border bg-(--code)">
       <div className="flex items-center justify-between border-b border-border px-3 py-1 text-[11px] text-muted-foreground">
-        <span className="font-mono">{lang || t("markdown.plainText")}</span>
+        <span className="font-mono">
+          {lang || t("markdown.plainText")}
+          {mermaid && !drawing && ` · ${t("markdown.notDrawn")}`}
+        </span>
+        {drawing && (
+          <button type="button" className="mr-3 ml-auto hover:text-foreground" onClick={() => setAsCode(!asCode)}>
+            {asCode ? t("markdown.seeDiagram") : t("markdown.seeCode")}
+          </button>
+        )}
         <button
           type="button"
           className="flex items-center gap-1 hover:text-foreground"
@@ -60,7 +73,9 @@ function CodeBlock({ code, lang, live }: { code: string; lang: string; live: boo
           {copied ? t("markdown.copied") : t("markdown.copy")}
         </button>
       </div>
-      {html ? (
+      {drawing && !asCode ? (
+        <Diagram drawing={drawing} label={t("markdown.diagram")} />
+      ) : html ? (
         <div className="shiki-block overflow-x-auto px-3 py-2 font-mono text-xs select-text" dangerouslySetInnerHTML={{ __html: html }} />
       ) : (
         <pre className="overflow-x-auto px-3 py-2 font-mono text-xs select-text">

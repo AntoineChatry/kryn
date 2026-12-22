@@ -128,7 +128,11 @@
     "plainText": "texto",
     "copy": "Copiar",
     "copied": "Copiado",
-    "image": "[imagem: {{name}}]"
+    "image": "[imagem: {{name}}]",
+    "seeCode": "Ver o código",
+    "seeDiagram": "Ver o diagrama",
+    "diagram": "Diagrama",
+    "notDrawn": "diagrama não desenhado pelo Kryn"
   },
   "format": {
     "now": "agora mesmo",

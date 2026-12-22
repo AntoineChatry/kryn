@@ -601,6 +601,82 @@ describe("gantt", () => {
     expect(dates("dateFormat DD/MM/YYYY HH:mm\nA : 05/02/2024 08:00, 30m")).toEqual([[null, "2024-02-05T08:00", "2024-02-05T08:30", ""]]);
   });
 
+  const long = (code: string) => parseGantt(`gantt\n${code}`).tasks.map((t) => [day(t.start), day(t.end), day(t.shown)]);
+
+  it("leaves out the excluded days, as the tests of Mermaid say", () => {
+    // "should ignore weekends" of ganttDb.spec.ts: the same tasks and the same dates.
+    expect(long(`dateFormat YYYY-MM-DD
+      excludes weekends 2019-02-06,friday
+      section weekends skip test
+      test1 : id1,2019-02-01,1d
+      test2 : id2,after id1,2d
+      test3 : id3,after id2,7d
+      test4 : id4,2019-02-01,2019-02-20
+      test5 : id5,after id4,1d
+      section full ending task on last day
+      test6 : id6,2019-02-13,2d
+      test7 : id7,after id6,1d`)).toEqual([
+      ["2019-02-01", "2019-02-04", "2019-02-02"], ["2019-02-04", "2019-02-07", "2019-02-06"], ["2019-02-07", "2019-02-20", "2019-02-20"],
+      ["2019-02-01", "2019-02-20", "2019-02-20"], ["2019-02-20", "2019-02-21", "2019-02-21"], ["2019-02-13", "2019-02-18", "2019-02-15"],
+      ["2019-02-18", "2019-02-19", "2019-02-19"],
+    ]);
+    // "should ignore weekends starting on friday".
+    expect(long("excludes weekends\nweekend friday\ntest1 : id1,2024-02-28, 3d")[0]!.slice(0, 2)).toEqual(["2024-02-28", "2024-03-04"]);
+  });
+
+  it("follows the other rules of Mermaid on excluded days", () => {
+    // 2024-01-05 is a Friday. The Saturday is given back, not the Sunday: one day more, and the bar stops before it.
+    expect(long("excludes weekends\nincludes 2024-01-06\nA : 2024-01-05, 2d")).toEqual([["2024-01-05", "2024-01-08", "2024-01-07"]]);
+    // The last line is the one that counts. The Tuesday 2 moves the end from the 8 to the 9, a Tuesday too: the 10.
+    expect(long("excludes weekends\nexcludes tuesday\nA : 2024-01-01, 7d")).toEqual([["2024-01-01", "2024-01-10", "2024-01-09"]]);
+    // A milestone does not move, and what follows it starts there, even on a Saturday.
+    expect(long("excludes weekends\nM : milestone, m, 2024-01-06, 0d\nB : after m, 1d")).toEqual([
+      ["2024-01-06", "2024-01-06", "2024-01-06"], ["2024-01-06", "2024-01-08", "2024-01-07"],
+    ]);
+    // An end in another format than YYYY-MM-DD, or an "until", is lengthened too.
+    expect(long("dateFormat DD/MM/YYYY\nexcludes 08/01/2024\nA : 05/01/2024, 10/01/2024")).toEqual([["2024-01-05", "2024-01-11", "2024-01-11"]]);
+    expect(long("excludes weekends\nA : 2024-01-04, until b\nB : b, 2024-01-09, 1d")[0]).toEqual(["2024-01-04", "2024-01-11", "2024-01-11"]);
+  });
+
+  it("counts the last day with inclusiveEndDates", () => {
+    // "should automatically add one day to all end dates": a length does not change.
+    const code = "dateFormat YYYY-MM-DD\ninclusiveEndDates\ntest1 : id1,2019-02-01,1d\ntest2 : id2,2019-02-01,2019-02-03";
+    expect(long(code)).toEqual([["2019-02-01", "2019-02-02", "2019-02-02"], ["2019-02-01", "2019-02-04", "2019-02-04"]]);
+    expect(layoutGantt(parseGantt(`gantt\n${code}`), measure).rows.map((r) => r.hint)).toEqual(["test1: 2019-02-01", "test2: 2019-02-01 → 2019-02-03"]);
+  });
+
+  it("shows the excluded days, the upright lines and the empty sections", () => {
+    const l = layoutGantt(parseGantt(`gantt
+      excludes weekends
+      section None
+      section Some
+      A : 2024-01-01, 10d
+      Freeze : vert, 2024-01-08, 0d
+      Freeze again : vert, 2024-01-08, 0d
+      section Last`), measure);
+    // Ten days from Monday 1: to the 11, to the 13 after one weekend, to the 15 after the one that starts there.
+    const dayWide = l.plot.w / 14;
+    expect(l.excluded.map((e) => [Math.round((e.x - l.plot.x) / dayWide), Math.round(e.w / dayWide)])).toEqual([[5, 2], [12, 2]]);
+    expect(l.bands.map((b) => b.text)).toEqual(["None", "Some", "Last"]);
+    l.bands.slice(1).forEach((b, i) => expect(b.y).toBeGreaterThanOrEqual(l.bands[i]!.y + l.bands[i]!.h));
+    expect(l.rows).toHaveLength(1);
+    expect(l.verticals.map((v) => Math.round((v.x - l.plot.x) / dayWide))).toEqual([7, 7]);
+    const [a, b] = l.verticals.map((v) => centered({ ...v.text, h: 18 }));
+    expect(overlap(a!, b!)).toBe(false);
+    expect(within(b!, { x: 0, y: 0, w: l.width, h: l.height })).toBe(true);
+    // Too many days for one of them to be seen.
+    expect(layoutGantt(parseGantt("gantt\nexcludes weekends\nA : 2024-01-01, 400d"), measure).excluded).toEqual([]);
+  });
+
+  it("writes the axis as asked, if it can", () => {
+    const axis = (format: string) => layoutGantt(parseGantt(`gantt\naxisFormat ${format}\nA : 2024-01-01, 3d`), measure).ticks.map((k) => k.text);
+    expect(axis("%d/%m")).toEqual(["01/01", "02/01", "03/01", "04/01"]);
+    expect(axis("%a %-d %b %y %H:%M")[0]).toBe("Mon 1 Jan 24 00:00");
+    expect(axis("week %V")[0]).toBe("2024-01-01");
+    const l = layoutGantt(parseGantt("gantt\naxisFormat %A %d %B %Y %H:%M\nA : 2024-01-01, 30d"), measure);
+    l.ticks.slice(1).forEach((k, i) => expect(k.x - l.ticks[i]!.x).toBeGreaterThan(measure(k.text)));
+  });
+
   it("puts the bars at their dates, one task on each line", () => {
     const l = layoutGantt(parseGantt("gantt\nsection S\nA :a, 2024-01-01, 10d\nB :crit, 10d\nM :milestone, 2024-01-11, 0d"), measure);
     const [a, b, m] = l.rows;
@@ -620,8 +696,10 @@ describe("gantt", () => {
   it("gives up on what it does not read", () => {
     for (const s of [
       "", "A : 3d", "A : a1, 3d", "A : 2024-02-30, 3d", "A : 2024-01-01, x", "A : 2024-01-01, after b", "A : after b, 3d", "A : 2024-01-05, 2024-01-01",
-      "excludes weekends\nA : 2024-01-01, 3d", "dateFormat YYYY-Q\nA : 2024-1, 3d", "A : a, until b\nB : b, until a", "A : vert, 2024-01-01, 1d", "A",
-      "A : 2024-01-01, 3d, 4d, 5d", "dateFormat YYYY-MM-DD\ninclusiveEndDates\nA : 2024-01-01, 2024-01-03",
+      "excludes weekdays\nA : 2024-01-01, 3d", "excludes 2024-1-1\nA : 2024-01-01, 3d", "excludes monday\nincludes weekends\nA : 2024-01-01, 3d",
+      "excludes weekends monday tuesday wednesday thursday friday\nA : 2024-01-01, 3d", "excludes weekends\nA : 2024-01-01, 900y",
+      "dateFormat YYYY-Q\nA : 2024-1, 3d", "A : a, until b\nB : b, until a", "A : vert, soon, 1d", "A",
+      "A : 2024-01-01, 3d, 4d, 5d",
     ]) expect(draw(`gantt\n${s}`, measure), s).toBeNull();
   });
 });

@@ -344,7 +344,7 @@ function PieDrawing({ layout: { title, slices, columns } }: { layout: PieLayout 
 const PLANNED = "color-mix(in srgb, var(--primary) 38%, var(--code))";
 
 function GanttDrawing({ layout }: { layout: GanttLayout }) {
-  const { title, bands, ticks, rows, plot, width } = layout;
+  const { title, bands, ticks, rows, plot, width, excluded, verticals } = layout;
   return (
     <>
       {title && <Lines {...title} bold />}
@@ -354,10 +354,20 @@ function GanttDrawing({ layout }: { layout: GanttLayout }) {
           {b.text && <Lines x={8} y={b.y + 14} lines={[b.text]} fill={LINK} bold anchor="start" />}
         </g>
       ))}
+      {excluded.map((e, i) => (
+        <rect key={i} x={e.x} y={plot.y} width={e.w} height={plot.h} fill="var(--muted-foreground)" fillOpacity={0.11} />
+      ))}
       {ticks.map((k, i) => (
         <g key={i}>
           <path d={`M${k.x} ${plot.y}V${plot.y + plot.h}`} stroke={FRAME} strokeDasharray="2 4" />
           <Lines x={k.x} y={plot.y - 10} lines={[k.text]} fill={LINK} />
+        </g>
+      ))}
+      {verticals.map((v, i) => (
+        <g key={i}>
+          <title>{v.hint}</title>
+          <path d={`M${v.x} ${plot.y}V${v.text.y - (v.text.lines.length * LINE) / 2}`} stroke="var(--warn)" strokeWidth={2} />
+          <Lines {...v.text} />
         </g>
       ))}
       {rows.map((r, i) => {

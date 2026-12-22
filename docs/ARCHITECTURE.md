@@ -419,7 +419,7 @@ Native dialogs and Explorer go through `tauri-plugin-dialog` and `tauri-plugin-o
 - A turn (`sessions::run_turn`):
   1. stores the user message (the automatic title comes from its first line, 60 characters), sets the session to `running`;
   2. asks the server whether the model can call tools, creates the `streaming` assistant message and sends the context;
-  3. groups the deltas every 30 ms for the interface and saves the partial answer every 2 s;
+  3. groups the deltas every 30 ms for the interface and saves the partial answer every 2 s, also while the model is silent (`stream_with_ticks`);
   4. ends the message as `done`, `cancelled` or `error` with its metrics;
   5. if the answer has tool calls, runs them and goes back to 2 (see "Tools and permissions").
 - Context sent:
@@ -813,7 +813,7 @@ Frontend tests (vitest, 206): context used (loaded, unloaded or remote model, no
 
 Tests of the shell (`src-tauri`, 10): errors of the web preview and their places in the source files, addresses the preview accepts, files attached.
 
-Core tests (386, and two to run by hand: the load of the computer next to the Task Manager, `cargo test -p kryn-core watch -- --ignored --nocapture`, and the speed of the search):
+Core tests (387, and two to run by hand: the load of the computer next to the Task Manager, `cargo test -p kryn-core watch -- --ignored --nocapture`, and the speed of the search):
 - use of the models (missing figures, speed, period) and log (order, pages, filters, failed commands); load of the computer, busiest engine of each graphics card;
 - limit of answers at the same time: order, change of the limit while waiting, stop in the queue, a session that waits for the user lets the others answer;
 - migrations: empty database, idempotence and increment, rollback of a failure, refusal of a future version;
@@ -832,7 +832,7 @@ Core tests (386, and two to run by hand: the load of the computer next to the Ta
 - HTTP clients against a simulated server (`wiremock`) with real answers: Ollama, OpenAI-compatible, LM Studio, OpenRouter, DeepInfra, key sent, 401 explained, answer that is not JSON, unreachable server;
 - OpenAI, Anthropic and Google against a simulated server, with answers written from their documentation: models, request body, streams, calls, reasoning given back to the same model only, refusals, errors, key not sent to another server after a redirection;
 - streaming chat: real recorded streams (Ollama NDJSON, LM Studio SSE) cut byte by byte, CRLF, reasoning, errors in the stream, cut stream, HTTP error, stop in less than 3 s, request body;
-- sessions: creation, list, renaming, deletion and cascade; attachments; instructions; context; titles; recovery of interrupted answers; complete turn, provider error, stop;
+- sessions: creation, list, renaming, deletion and cascade; attachments; instructions; context; titles; recovery of interrupted answers; complete turn, provider error, stop, last piece of text before a silence shown and saved;
 - agents: presets added once and kept when changed, validation, unique name, provider deleted; sessions keeping their copy, tools refused to the agent, level, system prompt, agent without tools;
 - model parameters: ranges, `num_ctx` refused outside Ollama, cascade, names in each API, nothing sent when nothing is set, idle timeout;
 - export: Markdown, complete JSON, tool calls, safe file names on Windows;

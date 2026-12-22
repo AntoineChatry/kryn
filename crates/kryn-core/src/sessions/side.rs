@@ -209,19 +209,19 @@ pub async fn ask<'p>(
     let out = loop {
         let req = request(&mut requests, question, earlier).await?;
         let (mut sent, mut last) = (0, Instant::now());
-        let out = chat_stream(client, ep, &req, cancel, &mut |d| match d {
-            Delta::Text(t) => {
-                text.push_str(&t);
-                if last.elapsed() >= DELTA_BATCH {
-                    emit(SideEvent::Text { text: text[sent..].to_owned() });
-                    (sent, last) = (text.len(), Instant::now());
+        let out = stream_with_ticks(client, ep, &req, cancel, &mut |d| {
+            match d {
+                Some(Delta::Text(t)) => text.push_str(&t),
+                Some(Delta::Reasoning(_)) if !thinking => {
+                    thinking = true;
+                    emit(SideEvent::Thinking);
                 }
+                _ => {}
             }
-            Delta::Reasoning(_) if !thinking => {
-                thinking = true;
-                emit(SideEvent::Thinking);
+            if text.len() > sent && last.elapsed() >= DELTA_BATCH {
+                emit(SideEvent::Text { text: text[sent..].to_owned() });
+                (sent, last) = (text.len(), Instant::now());
             }
-            Delta::Reasoning(_) => {}
         })
         .await;
         match out {

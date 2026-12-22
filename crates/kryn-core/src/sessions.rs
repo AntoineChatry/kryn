@@ -28,7 +28,7 @@ pub use tokio_util::sync::CancellationToken;
 use crate::delegation::{self, Helper, ASK_AGENT};
 use crate::error::{CoreError, Result};
 use crate::history;
-use crate::llm::chat::{chat_stream, ChatMessage, ChatRequest, Delta, Finish, Image, ToolCall, Usage, UserContent};
+use crate::llm::chat::{chat_stream, ChatMessage, ChatOutcome, ChatRequest, Delta, Finish, Image, ToolCall, Usage, UserContent};
 use crate::llm::{self, Endpoint, HttpClient};
 use crate::model_params::ModelParams;
 use crate::git::worktree::{self, Worktree, WorktreeState};
@@ -2088,6 +2088,30 @@ impl<'a> Requests<'a> {
     }
 }
 
+/// `chat_stream`, which also calls `on` with nothing every `DELTA_BATCH`: the pieces are grouped,
+/// and the last one before a silence of the model must not wait for the next.
+async fn stream_with_ticks(
+    client: &HttpClient,
+    ep: &Endpoint,
+    req: &ChatRequest,
+    cancel: &CancellationToken,
+    on: &mut (dyn FnMut(Option<Delta>) + Send),
+) -> Result<ChatOutcome> {
+    // Never waited for: both are called by this task.
+    let on = Mutex::new(on);
+    let call = |d| (on.lock().unwrap_or_else(|e| e.into_inner()))(d);
+    let mut on_delta = |d| call(Some(d));
+    let mut answer = std::pin::pin!(chat_stream(client, ep, req, cancel, &mut on_delta));
+    let mut tick = tokio::time::interval(DELTA_BATCH);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            out = &mut answer => return out,
+            _ = tick.tick() => call(None),
+        }
+    }
+}
+
 /// Streams one answer into a new assistant message and stores it with its tool calls
 /// (not run yet). Returns the message id and the status the session would end with.
 #[allow(clippy::too_many_arguments)]
@@ -2118,7 +2142,7 @@ async fn stream_answer(
     let (mut sent_text, mut sent_reasoning) = (0usize, 0usize); // byte positions already sent
     let (mut text_u16, mut reasoning_u16) = (0usize, 0usize); // UTF-16 offsets already sent
     let mut last_flush = Instant::now();
-    let mut last_save = Instant::now();
+    let (mut last_save, mut saved) = (Instant::now(), 0);
     let mut save_error: Option<CoreError> = None;
 
     let mut flush = |text_all: &str, reasoning_all: &str, force: bool| {
@@ -2146,14 +2170,16 @@ async fn stream_answer(
     };
 
     let result = {
-        let mut on_delta = |d: Delta| {
+        let mut on_delta = |d: Option<Delta>| {
             match d {
-                Delta::Text(t) => text_all.push_str(&t),
-                Delta::Reasoning(t) => reasoning_all.push_str(&t),
+                Some(Delta::Text(t)) => text_all.push_str(&t),
+                Some(Delta::Reasoning(t)) => reasoning_all.push_str(&t),
+                None => {}
             }
             flush(&text_all, &reasoning_all, false);
-            if last_save.elapsed() >= PARTIAL_SAVE {
-                last_save = Instant::now();
+            let written = text_all.len() + reasoning_all.len();
+            if written > saved && last_save.elapsed() >= PARTIAL_SAVE {
+                (last_save, saved) = (Instant::now(), written);
                 let r = db.conn().and_then(|c| {
                     c.execute(
                         "UPDATE messages SET content = ?1, reasoning = NULLIF(?2, '') WHERE id = ?3",
@@ -2166,7 +2192,7 @@ async fn stream_answer(
                 }
             }
         };
-        chat_stream(client, ep, req, cancel, &mut on_delta).await
+        stream_with_ticks(client, ep, req, cancel, &mut on_delta).await
     };
     flush(&text_all, &reasoning_all, true);
     if let Some(e) = save_error {
@@ -3424,6 +3450,52 @@ mod tests {
         assert_eq!((ids(None), active(db).unwrap().len(), recover_interrupted(db).unwrap()), (vec![id], 0, 0));
         delete(db, id, false).unwrap();
         assert!(ids(None).is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_last_piece_before_a_silence_is_shown() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let e = env();
+        let db = &e.st.data;
+        let id = create(db, None, 1, "Ollama", "m", None).unwrap().id;
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ep = Endpoint { kind: ProviderKind::Ollama, base_url: format!("http://{}", server.local_addr().unwrap()), api_key: None };
+        let shown = std::sync::Arc::new(tokio::sync::Notify::new());
+        let seen = shown.clone();
+        // Sends the end of the answer only once its beginning was shown, and saved.
+        let serve = async {
+            loop {
+                let (mut s, _) = server.accept().await.unwrap();
+                let mut asked = vec![];
+                while !asked.windows(4).any(|w| w == b"\r\n\r\n") {
+                    s.read_buf(&mut asked).await.unwrap();
+                }
+                if !asked.starts_with(b"POST /api/chat") {
+                    s.write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await.unwrap();
+                    continue;
+                }
+                s.write_all(b"HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n{\"message\":{\"content\":\"Begin\"},\"done\":false}\n").await.unwrap();
+                shown.notified().await;
+                tokio::time::sleep(PARTIAL_SAVE + Duration::from_millis(300)).await;
+                let kept: String = db.conn().unwrap().query_row("SELECT content FROM messages WHERE role = 'assistant'", [], |r| r.get(0)).unwrap();
+                s.write_all(b"{\"message\":{\"content\":\" end\"},\"done\":true,\"done_reason\":\"stop\"}\n").await.unwrap();
+                // A connection closed before the whole request is read is reset, and its end lost.
+                s.shutdown().await.unwrap();
+                while s.read_buf(&mut asked).await.is_ok_and(|n| n > 0) {}
+                return kept;
+            }
+        };
+        let emit = move |ev: SessionEvent| {
+            if matches!(&ev, SessionEvent::Delta { text, .. } if text == "Begin") {
+                seen.notify_one();
+            }
+        };
+        let (http, params, confirmations, servers, slots, cancel) =
+            (http_client(), ModelParams::default(), Confirmations::default(), Servers::default(), Slots::default(), CancellationToken::new());
+        let turn = run_turn(&e.st, &http, &ep, &params, None, id, "x", vec![], None, &confirmations, &servers, &slots, &cancel, &emit);
+        let (kept, done) = tokio::time::timeout(Duration::from_secs(15), async { tokio::join!(serve, turn) }).await.expect("the beginning was not shown");
+        done.unwrap();
+        assert_eq!((kept.as_str(), messages(db, id).unwrap().last().unwrap().content.as_str()), ("Begin", "Begin end"));
     }
 
     #[tokio::test]

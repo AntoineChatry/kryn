@@ -4,7 +4,7 @@ use kryn_core::git::worktree::WorktreeState;
 use kryn_core::llm::Endpoint;
 use kryn_core::mcp::offers;
 use kryn_core::sessions::{
-    self, AttachmentMeta, CancellationToken, LeftBehind, Message, ProjectInstructions, Session, SessionEvent,
+    self, CancellationToken, LeftBehind, Message, ProjectInstructions, Session, SessionEvent,
 };
 use kryn_core::model_params::{self, ModelParams};
 use kryn_core::session_export::{self, ExportFormat};
@@ -13,7 +13,6 @@ use kryn_core::permissions::PermissionLevel;
 use kryn_core::tool_calls::{self, Answer};
 use kryn_core::tools::ToolInfo;
 use kryn_core::{agents, projects, providers, CoreError, Result};
-use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
@@ -214,7 +213,7 @@ pub async fn sessions_restart(app: AppHandle, state: State<'_, AppState>, id: i6
         let images = sessions::message_images(&s.data, message_id)?;
         let message = sessions::restart_from(&s.data, id, message_id)?;
         // Without its file, the capture is refused when the message is sent.
-        let _ = super::preview::restore(&app, images);
+        let _ = super::attachments::restore(&app, images);
         Ok(message)
     })
     .await;
@@ -397,44 +396,6 @@ pub async fn send(app: &AppHandle, id: i64, text: String, attachments: Vec<Strin
         }
     });
     Ok(())
-}
-
-#[derive(Serialize)]
-pub struct PickedAttachments {
-    files: Vec<AttachmentMeta>,
-    /// Files refused (too large, binary…), with the reason.
-    errors: Vec<String>,
-}
-
-/// Native file picker for attachments (texts, images). Files are checked now and read again
-/// when the message is sent.
-#[tauri::command]
-pub async fn sessions_pick_attachments(
-    app: AppHandle,
-    start_dir: Option<String>,
-    title: String,
-) -> Result<PickedAttachments> {
-    let picked = tauri::async_runtime::spawn_blocking(move || {
-        let mut d = app.dialog().file().set_title(title);
-        if let Some(dir) = start_dir {
-            d = d.set_directory(dir);
-        }
-        d.blocking_pick_files()
-    })
-    .await
-    .map_err(|e| CoreError::Internal(format!("dialog task failed: {e}")))?;
-
-    let mut out = PickedAttachments { files: vec![], errors: vec![] };
-    for fp in picked.unwrap_or_default() {
-        match fp.into_path() {
-            Ok(p) => match sessions::read_attachment(&p) {
-                Ok(a) => out.files.push(AttachmentMeta { name: a.name, path: a.path, size: a.size, mime: a.mime }),
-                Err(e) => out.errors.push(e.to_string()),
-            },
-            Err(e) => out.errors.push(format!("Unsupported path: {e}")),
-        }
-    }
-    Ok(out)
 }
 
 #[tauri::command]

@@ -14,7 +14,7 @@ import { answerCost, formatCost, priceOf, providerOf } from "@/lib/cost";
 import { formatNumber, formatTime, t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
 import { formatBytes, sessionTitle } from "@/lib/format";
-import { errorMessage, ipc, type AttachmentMeta, type ExportFormat, type Message, type Session, type PermissionLevel } from "@/lib/ipc";
+import { errorMessage, ipc, type AttachmentMeta, type ExportFormat, type PickedAttachments, type Message, type Session, type PermissionLevel } from "@/lib/ipc";
 import { mentioned, named } from "@/lib/mention";
 import { expand, written, type SlashCommand } from "@/lib/slash";
 import { useChecks } from "@/stores/checks";
@@ -34,6 +34,7 @@ import { useSlashCommands } from "./Slash";
 import { ModelPicker } from "./ModelPicker";
 import { RestartFrom } from "./RestartFrom";
 import { CheckButton, CheckPanel, startCheck } from "./ProjectCheck";
+import { pasted, useFileDrop } from "@/features/sessions/incoming";
 import { SideButton, SideChat } from "./SideChat";
 import { ToolCallView } from "./ToolCallView";
 import { useSupportsTools } from "./useChatModels";
@@ -250,15 +251,16 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
   };
   const join = (files: AttachmentMeta[]) => setAttachments((cur) => [...cur, ...files.filter((f) => !cur.some((c) => c.path === f.path))]);
 
-  const attach = async () => {
+  const attach = async (pick: () => Promise<PickedAttachments>) => {
     try {
-      const r = await ipc.sessionsPickAttachments(session.worktree?.path ?? project?.path ?? null);
+      const r = await pick();
       join(r.files);
       setNotice(r.errors.length ? r.errors.map((e) => translateMessage(e)).join("\n") : null);
     } catch (e) {
       setNotice(errorMessage(e));
     }
   };
+  const dropping = useFileDrop(ref, (paths) => void attach(() => ipc.attachmentsDropped(paths)));
 
   return (
     <div className={cn("border-t border-border", compact ? "p-2" : "p-3")}>
@@ -279,7 +281,8 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
           ))}
         </div>
       )}
-      <div className="relative rounded-lg border border-input bg-input/20 focus-within:border-ring">
+      <div className={cn("relative rounded-lg border border-input bg-input/20 focus-within:border-ring", dropping && "border-dashed border-primary bg-primary/10")}>
+        {dropping && <p className="px-3 pt-2 text-xs text-primary">{t("chat.drop")}</p>}
         {names.list}
         {slash.list}
         {attachments.length > 0 && (
@@ -309,6 +312,12 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
             names.moved(e.target);
             slash.moved(e.target);
           }}
+          onPaste={(e) => {
+            const read = pasted(e.clipboardData);
+            if (!read) return;
+            e.preventDefault();
+            void attach(read);
+          }}
           onKeyDown={(e) => {
             if (slash.key(e) || names.key(e)) return;
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -320,7 +329,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
         />
         <Answerer agent={!running ? mentioned(text, agents, own) : waitsForEnd(session.id, text) ? named(text, agents) : null} session={session} />
         <div className="flex flex-wrap items-center gap-2 px-2 pb-2">
-          <Button type="button" size="sm" variant="ghost" onClick={attach} title={t("chat.attachHint")}>
+          <Button type="button" size="sm" variant="ghost" onClick={() => void attach(() => ipc.attachmentsPick(session.worktree?.path ?? project?.path ?? null))} title={t("chat.attachHint")}>
             <Paperclip /> {t("chat.attach")}
           </Button>
           <McpOffers onText={add} onAttach={(f) => join([f])} onClosed={() => ref.current?.focus()} />

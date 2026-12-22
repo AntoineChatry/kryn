@@ -38,7 +38,7 @@ pub fn run() {
                 helper_window::protect(window.hwnd()?.0);
             }
             commands::mcp::init(app.handle());
-            commands::preview::init(app.handle());
+            commands::attachments::init(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -135,7 +135,10 @@ pub fn run() {
             commands::sessions::tool_calls_undo,
             commands::sessions::sessions_tools,
             commands::sessions::sessions_set_permission_level,
-            commands::sessions::sessions_pick_attachments,
+            commands::attachments::attachments_pick,
+            commands::attachments::attachments_dropped,
+            commands::attachments::attachments_clipboard,
+            commands::attachments::attachments_image,
             commands::sessions::project_instructions,
             commands::sessions::project_instructions_edit,
             commands::plans::plans_list,

@@ -5,10 +5,9 @@
 //! private profile that is lost when it closes. What it answers is only data.
 
 use std::cell::RefCell;
-use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use base64::Engine;
 use kryn_core::sessions::{self, AttachmentMeta};
@@ -19,6 +18,7 @@ use tauri::{AppHandle, Manager, Url};
 use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::{NewWindowResponse, PageLoadEvent, Rect, WebView, WebViewBuilder};
 
+use super::attachments;
 use super::preview_watch::{self, PageErrors, Watched};
 
 const PICK: &str = include_str!("preview_pick.js");
@@ -28,8 +28,6 @@ const ANSWER_WAIT: Duration = Duration::from_secs(2);
 const CAPTURE_WAIT: Duration = Duration::from_secs(10);
 /// The page asks its server for the source maps.
 const SOURCES_WAIT: Duration = Duration::from_secs(5);
-/// A capture is read again when its message is sent, and `data.db` has it from then on.
-const CAPTURE_KEPT: Duration = Duration::from_secs(24 * 3600);
 
 struct Page {
     view: WebView,
@@ -328,60 +326,15 @@ async fn captured(app: &AppHandle, params: &'static str) -> Result<Vec<u8>> {
     base64::engine::general_purpose::STANDARD.decode(json["data"].as_str().unwrap_or_default()).map_err(failed)
 }
 
-fn captures(app: &AppHandle) -> Result<PathBuf> {
-    Ok(app.path().app_local_data_dir().map_err(failed)?.join("captures"))
-}
-
-/// Removes the captures of the days before.
-fn tidy(dir: &Path) {
-    let now = SystemTime::now();
-    for file in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let age = file.metadata().and_then(|m| m.modified()).ok().and_then(|t| now.duration_since(t).ok());
-        if age.is_some_and(|a| a > CAPTURE_KEPT) {
-            let _ = std::fs::remove_file(file.path());
-        }
-    }
-}
-
-/// At startup.
-pub fn init(app: &AppHandle) {
-    if let Ok(dir) = captures(app) {
-        tauri::async_runtime::spawn_blocking(move || tidy(&dir));
-    }
-}
-
-/// Writes again the captures of a message that is started again, whose files are gone.
-pub fn restore(app: &AppHandle, images: Vec<(PathBuf, Vec<u8>)>) -> Result<()> {
-    let dir = captures(app)?;
-    // Nowhere else: the other files are those of the user.
-    for (path, data) in images.into_iter().filter(|(p, _)| p.parent() == Some(&dir) && !p.exists()) {
-        std::fs::create_dir_all(&dir)?;
-        std::fs::write(path, data)?;
-    }
-    Ok(())
-}
-
-/// Writes the capture in this folder.
-fn keep(dir: &Path, image: &[u8], extension: &str) -> Result<AttachmentMeta> {
-    std::fs::create_dir_all(dir)?;
-    tidy(dir);
-    let id = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
-    let path = dir.join(format!("page-{id}.{extension}"));
-    std::fs::write(&path, image)?;
-    let a = sessions::read_attachment(&path)?;
-    Ok(AttachmentMeta { name: a.name, path: a.path, size: a.size, mime: a.mime })
-}
-
 /// What is seen of the page, as an image to attach to a message.
 #[tauri::command]
 pub async fn preview_capture(app: AppHandle) -> Result<AttachmentMeta> {
-    let dir = captures(&app)?;
-    let mut image = (captured(&app, "{\"format\":\"png\"}").await?, "png");
+    let mut image = captured(&app, "{\"format\":\"png\"}").await?;
     // Photos on a large screen: too heavy for a message.
-    if image.0.len() as u64 > sessions::MAX_IMAGE_BYTES {
-        image = (captured(&app, "{\"format\":\"jpeg\",\"quality\":80}").await?, "jpg");
+    if image.len() as u64 > sessions::MAX_IMAGE_BYTES {
+        image = captured(&app, "{\"format\":\"jpeg\",\"quality\":80}").await?;
     }
-    tauri::async_runtime::spawn_blocking(move || keep(&dir, &image.0, image.1)).await.map_err(failed)?
+    attachments::keep(&app, "page", image).await
 }
 
 #[cfg(test)]
@@ -396,27 +349,5 @@ mod tests {
         for no in ["", "localhost:5173", "file:///C:/a.txt", "javascript:alert(1)", "data:text/html,a", "vscode://file/a", "about:blank", "http://"] {
             assert!(web_address(no).is_err(), "{no}");
         }
-    }
-
-    #[test]
-    fn captures_are_kept_for_a_day() {
-        let dir = std::env::temp_dir().join(format!("kryn-captures-{}", std::process::id()));
-        let png = [0x89, b'P', b'N', b'G', 1, 2];
-        let first = keep(&dir, &png, "png").unwrap();
-        assert_eq!((first.mime.as_deref(), first.size), (Some("image/png"), 6));
-        let age = |hours: u64| {
-            let file = std::fs::File::options().write(true).open(&first.path).unwrap();
-            file.set_modified(SystemTime::now() - Duration::from_secs(hours * 3600)).unwrap();
-        };
-        age(23);
-        std::thread::sleep(Duration::from_millis(5));
-        let second = keep(&dir, &png, "png").unwrap();
-        assert!(Path::new(&first.path).exists() && first.path != second.path);
-        age(25);
-        std::thread::sleep(Duration::from_millis(5));
-        keep(&dir, &png, "png").unwrap();
-        assert!(!Path::new(&first.path).exists() && Path::new(&second.path).exists());
-        assert!(keep(&dir, b"", "png").is_err());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

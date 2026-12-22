@@ -1054,8 +1054,12 @@ export const ipc = {
   /** Returns the message of the call. */
   toolCallsUndo: (id: number) => invoke<Message>("tool_calls_undo", { id }),
   sessionsTools: (id: number) => invoke<(ToolInfo | ExternalToolInfo)[]>("sessions_tools", { id }),
-  sessionsPickAttachments: (startDir: string | null) =>
-    invoke<PickedAttachments>("sessions_pick_attachments", { startDir, title: t("dialogs.attachFiles") }),
+  attachmentsPick: (startDir: string | null) => invoke<PickedAttachments>("attachments_pick", { startDir, title: t("dialogs.attachFiles") }),
+  attachmentsDropped: (paths: string[]) => invoke<PickedAttachments>("attachments_dropped", { paths }),
+  /** Files copied in the Explorer; nothing if the clipboard holds something else. */
+  attachmentsClipboard: () => invoke<PickedAttachments>("attachments_clipboard"),
+  /** An image that is not a file, in base64. */
+  attachmentsImage: (data: string) => invoke<AttachmentMeta>("attachments_image", { data }),
   plansList: (projectId: number) => invoke<Plan[]>("plans_list", { projectId }),
   /** Approved plans not finished, all projects. */
   plansUnderWay: () => invoke<Plan[]>("plans_under_way"),

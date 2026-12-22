@@ -98,6 +98,8 @@
   "The session is working: stop it before archiving it.": "A sessão está trabalhando: pare-a antes de arquivá-la.",
   "not a #rrggbb colour: {background}": "não é uma cor #rrggbb: {background}",
   "Unsupported path: {e}": "Caminho não compatível: {e}",
+  "This image cannot be read: {e}": "Não foi possível ler esta imagem: {e}",
+  "The clipboard is used by another program: try again.": "A área de transferência está em uso por outro programa: tente novamente.",
   "The provider “{}” no longer exists: choose another model for this session.": "O provedor “{}” não existe mais: escolha outro modelo para esta sessão.",
   "An answer is already in progress in this session.": "Já há uma resposta em andamento nesta sessão.",
   "{url} answered HTTP {code}: it redirects to another server, which Kryn does not follow. Enter the final address.": "{url} respondeu HTTP {code}: ele redireciona para outro servidor, o que o Kryn não segue. Digite o endereço final.",

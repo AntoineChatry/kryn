@@ -701,6 +701,9 @@ export interface SideExchange {
   destination: string;
 }
 
+/** What a side question used, kept without its text; no `metrics`: it failed. */
+export type SideUse = Pick<Message, "providerName" | "model" | "metrics">;
+
 export interface SideAnswer {
   text: string;
   destination: string;
@@ -948,6 +951,7 @@ export const ipc = {
   sideAsk: (session: number, question: string, earlier: SideExchange[], onEvent: (ev: SideEvent) => void) =>
     invoke<SideAnswer>("side_ask", { session, question, earlier, channel: new Channel(onEvent) }),
   sideStop: (session: number) => invoke<void>("side_stop", { session }),
+  sideUses: (session: number) => invoke<SideUse[]>("side_uses", { session }),
 
   projectInstructions: (projectId: number) =>
     invoke<ProjectInstructions>("project_instructions", { projectId }),

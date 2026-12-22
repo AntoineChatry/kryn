@@ -317,7 +317,7 @@
     "periods": { "day": "24 horas", "week": "7 dias", "month": "30 dias", "all": "Tudo" },
     "noUse": "Nenhuma resposta neste período.",
     "requests": "Solicitações",
-    "requestsHint": "Uma mensagem pode precisar de várias: cada ferramenta usada gera uma nova solicitação.",
+    "requestsHint": "Uma mensagem pode precisar de várias: cada ferramenta usada gera uma nova solicitação. As perguntas à parte também contam.",
     "errors": "Erros",
     "input": "Tokens de entrada",
     "output": "Tokens de saída",
@@ -834,7 +834,7 @@
     "title": "Pergunta à parte",
     "hint": "Faça uma pergunta sobre esta conversa sem incomodar o agente: ele não a vê, e nada é salvo",
     "answering": "Uma pergunta à parte está sendo respondida: abra para vê-la ou interrompê-la",
-    "empty": "O modelo responde a partir desta conversa, sem nenhuma ferramenta. O agente não vê a pergunta, e nada é salvo: tudo some ao fechar o Kryn. Enquanto o agente trabalha, a pergunta pode esperar a vez; depois, o agente espera o fim da resposta.",
+    "empty": "O modelo responde a partir desta conversa, sem nenhuma ferramenta. O agente não vê a pergunta, e o texto não é salvo: tudo some ao fechar o Kryn, exceto a contagem de tokens. Enquanto o agente trabalha, a pergunta pode esperar a vez; depois, o agente espera o fim da resposta.",
     "placeholder": "Perguntar sem incomodar o agente",
     "ask": "Perguntar",
     "clear": "Apagar estas perguntas",
@@ -847,7 +847,7 @@
     "read": "{{read}} tokens lidos",
     "readCached": "{{read}} tokens lidos, {{cached}} deles do cache",
     "written": "{{written}} escritos",
-    "usageHint": "Toda a conversa é lida de novo a cada pergunta. Esses tokens não são contados nas estatísticas nem nos custos do Kryn."
+    "usageHint": "Toda a conversa é lida de novo a cada pergunta. Esses tokens são contados nas estatísticas e nos custos do Kryn."
   },
   "check": {
     "button": "Verificar",
@@ -1144,6 +1144,8 @@
     "created": "Criada",
     "totalTokens": "Tokens (total)",
     "inOut": "{{input}} entrada · {{output}} saída",
+    "sideTokens": "Pergunta à parte",
+    "sideTokensHint": "Incluídas no total da sessão.",
     "lastAnswer": "Última resposta",
     "noAnswer": "Ainda não há nenhuma resposta concluída.",
     "duration": "Duração",

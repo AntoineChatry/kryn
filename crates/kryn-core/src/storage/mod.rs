@@ -61,6 +61,7 @@ pub const DATA_MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/data/0025_pinned_archived.sql"),
     include_str!("../../migrations/data/0026_snoozed.sql"),
     include_str!("../../migrations/data/0027_setup_command.sql"),
+    include_str!("../../migrations/data/0028_side_answers.sql"),
 ];
 
 pub const CONFIG_FILE: &str = "config.db";

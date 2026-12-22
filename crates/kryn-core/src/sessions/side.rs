@@ -1,5 +1,6 @@
 //! A question asked beside a session: answered with its whole conversation, by its model,
-//! without a tool. Nothing is stored: the session does not know about it.
+//! without a tool. Neither is stored, the session does not know about them: only what the
+//! answer used is, for the statistics and the costs.
 //!
 //! The request starts exactly like the next one of the session (same instructions, tools and
 //! messages), the question comes at the end: the cache of the provider serves both. This is
@@ -51,6 +52,34 @@ impl SideAnswer {
     fn stopped(ep: &Endpoint) -> Self {
         Self { text: String::new(), destination: ep.base_url.clone(), wanted_tools: false, stopped: true, cut: false, prompt_tokens: None, cached_tokens: None, completion_tokens: None, total_ms: 0 }
     }
+}
+
+/// What an answer used, with the names of `Message`. No `metrics`: it failed.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SideUse {
+    pub provider_name: String,
+    pub model: String,
+    pub metrics: Option<Metrics>,
+}
+
+fn record(db: &Db, session: &Session, status: &str, metrics: Option<&Metrics>) -> Result<()> {
+    db.conn()?.execute(
+        "INSERT INTO side_answers (session_id, provider_name, model, status, metrics) VALUES (?1, ?2, ?3, ?4, ?5)",
+        (session.id, &session.provider_name, &session.model, status, metrics.map(serde_json::to_string).transpose()?),
+    )?;
+    Ok(())
+}
+
+/// Of all the side questions of a session, also those the interface no longer shows.
+pub fn uses(db: &Db, session: i64) -> Result<Vec<SideUse>> {
+    let conn = db.conn()?;
+    let mut st = conn.prepare("SELECT provider_name, model, metrics FROM side_answers WHERE session_id = ?1 ORDER BY id")?;
+    let rows = st.query_map([session], |r| {
+        let metrics: Option<String> = r.get(2)?;
+        Ok(SideUse { provider_name: r.get(0)?, model: r.get(1)?, metrics: metrics.and_then(|m| serde_json::from_str(&m).ok()) })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// Of the earlier questions and answers, the last ones are sent up to this many characters: they
@@ -199,9 +228,20 @@ pub async fn ask(
             Err(e) if !retried && gives_images(&req.messages) && refused_request(&e.to_string()) => {
                 (requests.blind, retried) = (Some(true), true);
             }
-            out => break out?,
+            out => break out,
         }
     };
+    let total_ms = start.elapsed().as_millis() as u64;
+    let (status, metrics) = match &out {
+        Ok(o) => {
+            let status = if matches!(o.finish, Finish::Cancelled) { "cancelled" } else { "done" };
+            (status, Some(Metrics::of(&o.usage, o.first_token_ms, total_ms, &o.finish, params)))
+        }
+        Err(_) => ("error", None),
+    };
+    // The answer is worth more than its count, and the session may just have been deleted.
+    let _ = record(db, session, status, metrics.as_ref());
+    let out = out?;
     let (stopped, cut) = match &out.finish {
         Finish::Cancelled => (true, false),
         Finish::Completed(r) => (false, r.as_deref() == Some("length")),
@@ -215,6 +255,6 @@ pub async fn ask(
         prompt_tokens: out.usage.prompt_tokens,
         cached_tokens: out.usage.cached_tokens,
         completion_tokens: out.usage.completion_tokens,
-        total_ms: start.elapsed().as_millis() as u64,
+        total_ms,
     })
 }

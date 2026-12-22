@@ -7,13 +7,14 @@ import { agentName } from "@/features/agents/identity";
 import { formatNumber, t } from "@/i18n";
 import { answerCost, formatCost, priceOf, providerOf, totalCost } from "@/lib/cost";
 import { formatBytes, formatContext, formatShare, relativeTime, sessionTitle } from "@/lib/format";
-import { errorMessage, ipc, type ModelParams, type ProjectInstructions, type Session, type Worktree } from "@/lib/ipc";
+import { errorMessage, ipc, type Message, type ModelParams, type ProjectInstructions, type Session, type SideUse, type Worktree } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
 import { useCosts } from "@/stores/costs";
 import { useCurrentProject } from "@/stores/projects";
 import { useProviders } from "@/stores/providers";
 import { useUi } from "@/stores/ui";
 import { useSessions } from "@/stores/sessions";
+import { useSide } from "@/stores/side";
 import { formatMs, useSessionStatus } from "./Conversation";
 import { NA, Row, Section } from "./inspector-parts";
 import { ChangesTab, FilesTab, ToolsTab } from "./WorkTabs";
@@ -170,6 +171,23 @@ function CopySection({ session, worktree }: { session: Session; worktree: Worktr
   );
 }
 
+/** What the side questions of the session used, read again when one ends. */
+function useSideUses(session: number): SideUse[] {
+  const ended = useSide((s) => s.bySession[session]?.questions.filter((q) => q.state === "ended").length ?? 0);
+  const [read, setRead] = useState<{ session: number; uses: SideUse[] } | null>(null);
+  useEffect(() => {
+    let old = false;
+    ipc.sideUses(session).then(
+      (uses) => !old && setRead({ session, uses }),
+      () => {},
+    );
+    return () => {
+      old = true;
+    };
+  }, [session, ended]);
+  return read?.session === session ? read.uses : [];
+}
+
 function DetailsTab({ session }: { session: Session }) {
   const messages = useSessions((s) => s.messages[session.id]) ?? [];
   const provider = useProviders((s) => s.providers.find((p) => p.id === session.providerId));
@@ -177,15 +195,17 @@ function DetailsTab({ session }: { session: Session }) {
   const last = [...messages].reverse().find((m) => m.role === "assistant" && m.metrics);
   const x = last?.metrics;
   const loaded = runtime?.loaded?.find((m) => m.id === session.model);
-  const sum = (k: "promptTokens" | "completionTokens" | "cachedTokens") => {
-    const vals = messages.map((m) => m.metrics?.[k]).filter((v): v is number => typeof v === "number");
+  const asides = useSideUses(session.id);
+  const answers = [...messages, ...asides];
+  const sum = (k: "promptTokens" | "completionTokens" | "cachedTokens", of: Pick<Message, "metrics">[] = answers) => {
+    const vals = of.map((m) => m.metrics?.[k]).filter((v): v is number => typeof v === "number");
     return vals.length ? vals.reduce((a, b) => a + b, 0) : null;
   };
   const cached = sum("cachedTokens");
   const status = useSessionStatus(session);
   const costs = useCosts((s) => s.costs);
   const providers = useProviders((s) => s.providers);
-  const spent = costs.enabled ? totalCost(messages, costs.prices, providers) : null;
+  const spent = costs.enabled ? totalCost(answers, costs.prices, providers) : null;
   const lastCost =
     costs.enabled && x ? answerCost(x, priceOf(costs.prices, last?.model ?? null, providerOf(providers, last?.providerName ?? null))) : null;
   const money = (n: number) => `~${formatCost(n, costs.currency, formatNumber)}`;
@@ -202,6 +222,11 @@ function DetailsTab({ session }: { session: Session }) {
           <Row label={t("inspector.totalTokens")}>
             {t("inspector.inOut", { input: sum("promptTokens") ?? "—", output: sum("completionTokens") ?? "—" })}
           </Row>
+          {asides.length > 0 && (
+            <Row label={t("inspector.sideTokens")} title={t("inspector.sideTokensHint")}>
+              {t("inspector.inOut", { input: sum("promptTokens", asides) ?? "—", output: sum("completionTokens", asides) ?? "—" })}
+            </Row>
+          )}
           <Row label={t("inspector.cachedTokens")} title={t("inspector.cachedHint")}>
             {cached === null ? NA(t("inspector.notReturned")) : formatShare(cached, sum("promptTokens"))}
           </Row>

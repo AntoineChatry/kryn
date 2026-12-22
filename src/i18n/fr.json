@@ -317,7 +317,7 @@
     "periods": { "day": "24 heures", "week": "7 jours", "month": "30 jours", "all": "Tout" },
     "noUse": "Aucune réponse sur cette période.",
     "requests": "Requêtes",
-    "requestsHint": "Un message peut en demander plusieurs : chaque outil utilisé entraîne une nouvelle requête.",
+    "requestsHint": "Un message peut en demander plusieurs : chaque outil utilisé entraîne une nouvelle requête. Les questions à part comptent aussi.",
     "errors": "Erreurs",
     "input": "Tokens entrants",
     "output": "Tokens sortants",
@@ -834,7 +834,7 @@
     "title": "Question à part",
     "hint": "Posez une question sur cette conversation sans déranger l'agent : il ne la voit pas, et rien n'est enregistré",
     "answering": "Une question à part est en cours de réponse : ouvrez pour la voir ou l'arrêter",
-    "empty": "Le modèle répond à partir de cette conversation, sans aucun outil. L'agent ne voit pas la question, et rien n'est enregistré : tout disparaît à la fermeture de Kryn. Pendant que l'agent travaille, la question peut attendre son tour, puis l'agent attend la fin de la réponse.",
+    "empty": "Le modèle répond à partir de cette conversation, sans aucun outil. L'agent ne voit pas la question, et son texte n'est pas enregistré : tout disparaît à la fermeture de Kryn, sauf le compte des tokens. Pendant que l'agent travaille, la question peut attendre son tour, puis l'agent attend la fin de la réponse.",
     "placeholder": "Demander sans déranger l'agent",
     "ask": "Demander",
     "clear": "Effacer ces questions",
@@ -847,7 +847,7 @@
     "read": "{{read}} tokens lus",
     "readCached": "{{read}} tokens lus, dont {{cached}} depuis le cache",
     "written": "{{written}} écrits",
-    "usageHint": "Toute la conversation est relue à chaque question. Ces tokens ne sont pas comptés dans les statistiques et les coûts de Kryn."
+    "usageHint": "Toute la conversation est relue à chaque question. Ces tokens sont comptés dans les statistiques et les coûts de Kryn."
   },
   "check": {
     "button": "Vérifier",
@@ -1144,6 +1144,8 @@
     "created": "Créée",
     "totalTokens": "Tokens (total)",
     "inOut": "{{input}} entrée · {{output}} sortie",
+    "sideTokens": "Questions à part",
+    "sideTokensHint": "Comprises dans le total de la session.",
     "lastAnswer": "Dernière réponse",
     "noAnswer": "Pas encore de réponse terminée.",
     "duration": "Durée",

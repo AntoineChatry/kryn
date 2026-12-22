@@ -1,7 +1,7 @@
-//! Questions asked beside a session (`kryn_core::sessions::side`). Nothing is stored.
+//! Questions asked beside a session (`kryn_core::sessions::side`).
 
 use kryn_core::llm::Endpoint;
-use kryn_core::sessions::side::{self, Exchange, SideAnswer, SideEvent};
+use kryn_core::sessions::side::{self, Exchange, SideAnswer, SideEvent, SideUse};
 use kryn_core::sessions::{self, CancellationToken};
 use kryn_core::{model_params, projects, providers, CoreError, Result};
 use tauri::ipc::Channel;
@@ -78,6 +78,12 @@ async fn answer(
         let _ = channel.send(ev);
     })
     .await
+}
+
+/// What the side questions of a session used.
+#[tauri::command]
+pub async fn side_uses(state: State<'_, AppState>, session: i64) -> Result<Vec<SideUse>> {
+    with_storage(&state, move |s| side::uses(&s.data, session)).await
 }
 
 #[tauri::command]

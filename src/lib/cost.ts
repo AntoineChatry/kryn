@@ -47,11 +47,11 @@ export function answerCost(m: Pick<Metrics, "promptTokens" | "completionTokens" 
 }
 
 /** Sum of the answers; `missing`: answers whose cost is unknown, left out of the sum. */
-export function totalCost(messages: Message[], prices: Price[], providers: { id: number; name: string }[]): { total: number; missing: number } {
+export function totalCost(answers: Pick<Message, "providerName" | "model" | "metrics">[], prices: Price[], providers: { id: number; name: string }[]): { total: number; missing: number } {
   let total = 0;
   let missing = 0;
-  for (const m of messages) {
-    if (m.role !== "assistant" || !m.metrics) continue;
+  for (const m of answers) {
+    if (!m.metrics) continue;
     const c = answerCost(m.metrics, priceOf(prices, m.model, providerOf(providers, m.providerName)));
     if (c === null) missing++;
     else total += c;

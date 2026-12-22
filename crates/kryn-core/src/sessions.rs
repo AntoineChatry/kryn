@@ -28,7 +28,7 @@ pub use tokio_util::sync::CancellationToken;
 use crate::delegation::{self, Helper, ASK_AGENT};
 use crate::error::{CoreError, Result};
 use crate::history;
-use crate::llm::chat::{chat_stream, ChatMessage, ChatRequest, Delta, Finish, Image, ToolCall, UserContent};
+use crate::llm::chat::{chat_stream, ChatMessage, ChatRequest, Delta, Finish, Image, ToolCall, Usage, UserContent};
 use crate::llm::{self, Endpoint, HttpClient};
 use crate::model_params::ModelParams;
 use crate::git::worktree::{self, Worktree, WorktreeState};
@@ -158,6 +158,35 @@ pub struct Metrics {
     /// Generation parameters sent for this answer (absent: none set, server defaults).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub params: Option<ModelParams>,
+}
+
+impl Metrics {
+    fn of(u: &Usage, first_token_ms: Option<u64>, total_ms: u64, finish: &Finish, params: &ModelParams) -> Self {
+        let (tps, source) = match (u.completion_tokens, u.eval_ms, first_token_ms) {
+            (Some(n), Some(ms), _) if ms > 0 => (Some(n as f64 * 1000.0 / ms as f64), Some("server")),
+            (Some(n), None, Some(first)) if total_ms > first && n > 1 => {
+                (Some(n as f64 * 1000.0 / (total_ms - first) as f64), Some("measured"))
+            }
+            _ => (None, None),
+        };
+        let (finish_reason, cancelled) = match finish {
+            Finish::Completed(r) => (r.clone(), false),
+            Finish::Cancelled => (None, true),
+        };
+        Self {
+            prompt_tokens: u.prompt_tokens,
+            completion_tokens: u.completion_tokens,
+            cached_tokens: u.cached_tokens,
+            cache_write_tokens: u.cache_write_tokens,
+            first_token_ms,
+            total_ms,
+            load_ms: u.load_ms,
+            tokens_per_second: if cancelled { None } else { tps },
+            throughput_source: if cancelled { None } else { source.map(str::to_owned) },
+            finish_reason,
+            params: (!params.is_empty()).then(|| params.clone()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -2033,32 +2062,8 @@ async fn stream_answer(
                 let r = ReasoningDetails { destination: ep.base_url.clone(), items, kind: Some(ep.kind) };
                 reasoning_details = Some(serde_json::to_string(&r)?);
             }
-            let u = out.usage;
-            let (tps, source) = match (u.completion_tokens, u.eval_ms, out.first_token_ms) {
-                (Some(n), Some(ms), _) if ms > 0 => (Some(n as f64 * 1000.0 / ms as f64), Some("server")),
-                (Some(n), None, Some(first)) if total_ms > first && n > 1 => {
-                    (Some(n as f64 * 1000.0 / (total_ms - first) as f64), Some("measured"))
-                }
-                _ => (None, None),
-            };
-            let (finish_reason, cancelled) = match out.finish {
-                Finish::Completed(r) => (r, false),
-                Finish::Cancelled => (None, true),
-            };
-            let m = Metrics {
-                prompt_tokens: u.prompt_tokens,
-                completion_tokens: u.completion_tokens,
-                cached_tokens: u.cached_tokens,
-                cache_write_tokens: u.cache_write_tokens,
-                first_token_ms: out.first_token_ms,
-                total_ms,
-                load_ms: u.load_ms,
-                tokens_per_second: if cancelled { None } else { tps },
-                throughput_source: if cancelled { None } else { source.map(str::to_owned) },
-                finish_reason,
-                params: (!params.is_empty()).then(|| params.clone()),
-            };
-            if cancelled {
+            let m = Metrics::of(&out.usage, out.first_token_ms, total_ms, &out.finish, params);
+            if matches!(out.finish, Finish::Cancelled) {
                 ("cancelled", "cancelled", None, Some(m))
             } else {
                 ("done", "idle", None, Some(m))
@@ -3420,6 +3425,12 @@ mod tests {
         let earlier = [exchange(&"x".repeat(13_000), &first.destination), exchange("secret", "http://other"), exchange(&first.text, &first.destination)];
         let second = ask_side(&e, &server, id, "and then?", &earlier, &Slots::default(), &CancellationToken::new(), &|_| {}).await.unwrap();
         assert!(second.wanted_tools && second.text.is_empty());
+        let uses = side::uses(db, id).unwrap();
+        assert_eq!(uses.len(), 2);
+        let m = uses[0].metrics.as_ref().unwrap();
+        assert_eq!((m.prompt_tokens, m.completion_tokens, uses[0].model.as_str()), (first.prompt_tokens, first.completion_tokens, get(db, id).unwrap().model.as_str()));
+        let counted: i64 = crate::activity::usage(db, None).unwrap().iter().map(|u| u.requests).sum();
+        assert_eq!(counted as usize, 2 + messages(db, id).unwrap().iter().filter(|m| m.role == "assistant").count());
         assert_eq!(serde_json::to_value((messages(db, id).unwrap(), get(db, id).unwrap())).unwrap(), before);
 
         run_turn(&e.st, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, id, "next", vec![], None, &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {}).await.unwrap();
@@ -3535,12 +3546,21 @@ mod tests {
         assert!(answer.stopped && answer.text.is_empty());
         assert_eq!(*events.lock().unwrap(), [side::SideEvent::Queued { queued: true }, side::SideEvent::Queued { queued: false }]);
         assert!(seen.lock().unwrap().is_empty());
+        // Nothing was sent: nothing to count.
+        assert!(side::uses(&e.st.data, id).unwrap().is_empty());
         drop(held);
         // The place is given back after each question.
         for _ in 0..2 {
             assert!(!ask_side(&e, &server, id, "q", &[], &slots, &CancellationToken::new(), &|_| {}).await.unwrap().stopped);
         }
         assert!(ask_side(&e, &server, id, "  ", &[], &slots, &CancellationToken::new(), &|_| {}).await.is_err());
+        // A failure counts as one, without figures; all goes with the session.
+        server.reset().await;
+        assert!(ask_side(&e, &server, id, "q", &[], &slots, &CancellationToken::new(), &|_| {}).await.is_err());
+        assert_eq!(side::uses(&e.st.data, id).unwrap().iter().map(|u| u.metrics.is_some()).collect::<Vec<_>>(), [true, true, false]);
+        assert_eq!(crate::activity::usage(&e.st.data, None).unwrap()[0].errors, 1);
+        delete(&e.st.data, id, false).unwrap();
+        assert!(side::uses(&e.st.data, id).unwrap().is_empty());
     }
 
     /// One turn where the model makes these calls, one per answer. `decide` is called each

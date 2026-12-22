@@ -317,7 +317,7 @@
     "periods": { "day": "24 horas", "week": "7 días", "month": "30 días", "all": "Todo" },
     "noUse": "Ninguna respuesta en este período.",
     "requests": "Solicitudes",
-    "requestsHint": "Un mensaje puede necesitar varias: cada herramienta usada provoca una nueva solicitud.",
+    "requestsHint": "Un mensaje puede necesitar varias: cada herramienta usada provoca una nueva solicitud. Las preguntas aparte también cuentan.",
     "errors": "Errores",
     "input": "Tokens de entrada",
     "output": "Tokens de salida",
@@ -834,7 +834,7 @@
     "title": "Pregunta aparte",
     "hint": "Haga una pregunta sobre esta conversación sin molestar al agente: no la ve y no se guarda nada",
     "answering": "Se está respondiendo a una pregunta aparte: abra para verla o detenerla",
-    "empty": "El modelo responde a partir de esta conversación, sin ninguna herramienta. El agente no ve la pregunta y no se guarda nada: todo desaparece al cerrar Kryn. Mientras el agente trabaja, la pregunta puede esperar su turno; después, el agente espera el final de la respuesta.",
+    "empty": "El modelo responde a partir de esta conversación, sin ninguna herramienta. El agente no ve la pregunta y su texto no se guarda: todo desaparece al cerrar Kryn, salvo la cuenta de tokens. Mientras el agente trabaja, la pregunta puede esperar su turno; después, el agente espera el final de la respuesta.",
     "placeholder": "Preguntar sin molestar al agente",
     "ask": "Preguntar",
     "clear": "Borrar estas preguntas",
@@ -847,7 +847,7 @@
     "read": "{{read}} tokens leídos",
     "readCached": "{{read}} tokens leídos, {{cached}} de ellos desde la caché",
     "written": "{{written}} escritos",
-    "usageHint": "Toda la conversación se vuelve a leer en cada pregunta. Estos tokens no se cuentan en las estadísticas ni en los costes de Kryn."
+    "usageHint": "Toda la conversación se vuelve a leer en cada pregunta. Estos tokens se cuentan en las estadísticas y los costes de Kryn."
   },
   "check": {
     "button": "Verificar",
@@ -1144,6 +1144,8 @@
     "created": "Creada",
     "totalTokens": "Tokens (total)",
     "inOut": "{{input}} entrada · {{output}} salida",
+    "sideTokens": "Pregunta aparte",
+    "sideTokensHint": "Incluidas en el total de la sesión.",
     "lastAnswer": "Última respuesta",
     "noAnswer": "Aún no hay ninguna respuesta terminada.",
     "duration": "Duración",

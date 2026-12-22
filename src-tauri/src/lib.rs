@@ -124,6 +124,7 @@ pub fn run() {
             commands::sessions::sessions_send,
             commands::side::side_ask,
             commands::side::side_stop,
+            commands::side::side_uses,
             commands::sessions::tool_calls_answer,
             commands::sessions::tool_calls_diff,
             commands::sessions::tool_calls_undo,

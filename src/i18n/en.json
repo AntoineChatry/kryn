@@ -317,7 +317,7 @@
     "periods": { "day": "24 hours", "week": "7 days", "month": "30 days", "all": "Everything" },
     "noUse": "No answer over this period.",
     "requests": "Requests",
-    "requestsHint": "One message may need several: each tool used leads to a new request.",
+    "requestsHint": "One message may need several: each tool used leads to a new request. Side questions count too.",
     "errors": "Errors",
     "input": "Tokens in",
     "output": "Tokens out",
@@ -833,7 +833,7 @@
     "title": "Side question",
     "hint": "Ask a question about this conversation without disturbing the agent: it does not see it, and nothing is saved",
     "answering": "A side question is being answered: open to see it or stop it",
-    "empty": "The model answers from this conversation, without any tool. The agent does not see the question, and nothing is saved: it all goes when Kryn closes. While the agent works, the question may wait its turn, then the agent waits for the end of its answer.",
+    "empty": "The model answers from this conversation, without any tool. The agent does not see the question, and its text is not saved: it all goes when Kryn closes, except the count of tokens. While the agent works, the question may wait its turn, then the agent waits for the end of its answer.",
     "placeholder": "Ask without disturbing the agent",
     "ask": "Ask",
     "clear": "Erase these questions",
@@ -846,7 +846,7 @@
     "read": "{{read}} tokens read",
     "readCached": "{{read}} tokens read, {{cached}} of them from the cache",
     "written": "{{written}} written",
-    "usageHint": "The whole conversation is read again for each question. These tokens are not counted in the statistics and costs of Kryn."
+    "usageHint": "The whole conversation is read again for each question. These tokens are counted in the statistics and costs of Kryn."
   },
   "check": {
     "button": "Check",
@@ -1143,6 +1143,8 @@
     "created": "Created",
     "totalTokens": "Tokens (total)",
     "inOut": "{{input}} in · {{output}} out",
+    "sideTokens": "Side questions",
+    "sideTokensHint": "Included in the total of the session.",
     "lastAnswer": "Last answer",
     "noAnswer": "No finished answer yet.",
     "duration": "Duration",

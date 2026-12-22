@@ -1,5 +1,5 @@
 //! What the models and their tools did (step 4.5): use of each model, and the log.
-//! Read from the sessions and the journal of `data.db`: nothing is stored twice, and what a
+//! Read from the sessions (side questions included, in the use only) and the journal of `data.db`: nothing is stored twice, and what a
 //! deleted session did is no longer counted.
 
 use rusqlite::{params, Row};
@@ -38,9 +38,11 @@ pub fn usage(db: &Db, hours: Option<u32>) -> Result<Vec<ModelUse>> {
              SELECT id, provider_name, model, status, created_at,
                     metrics ->> 'promptTokens' AS input, metrics ->> 'cachedTokens' AS cached,
                     metrics ->> 'completionTokens' AS output, metrics ->> 'tokensPerSecond' AS speed
-             FROM messages
-             WHERE role = 'assistant' AND status <> 'streaming'
-               AND (?1 IS NULL OR created_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-' || ?1 || ' hours'))
+             FROM (SELECT id, provider_name, model, status, created_at, metrics FROM messages
+                   WHERE role = 'assistant' AND status <> 'streaming'
+                   UNION ALL
+                   SELECT NULL, provider_name, model, status, created_at, metrics FROM side_answers)
+             WHERE ?1 IS NULL OR created_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-' || ?1 || ' hours')
          )
          SELECT COALESCE(provider_name, ''), COALESCE(model, ''), count(*), sum(status = 'error'),
                 sum(input), sum(cached), sum(output),
@@ -262,6 +264,21 @@ mod tests {
 
         let today = usage(&st.data, Some(24)).unwrap();
         assert_eq!(today, all[..1]);
+
+        // Side questions count with the answers.
+        st.data
+            .conn()
+            .unwrap()
+            .execute_batch(
+                r#"INSERT INTO side_answers (session_id, provider_name, model, status, metrics, created_at) VALUES
+                 (1, 'O', 'a', 'done', '{"promptTokens":10,"cachedTokens":5,"completionTokens":100,"tokensPerSecond":10.0,"totalMs":1}', '2026-01-02T00:00:00.000Z'),
+                 (1, 'O', 'a', 'error', NULL, '2026-01-02T00:00:01.000Z');"#,
+            )
+            .unwrap();
+        let a = &usage(&st.data, None).unwrap()[1];
+        assert_eq!((a.requests, a.errors, a.tool_calls, a.uncounted), (6, 2, 2, 1));
+        assert_eq!((a.input, a.cached, a.output), (Some(160), Some(45), Some(500)));
+        assert_eq!(usage(&st.data, Some(24)).unwrap(), today);
     }
 
     #[test]

@@ -1,4 +1,7 @@
 {
+  "The command of preparation holds on one line.": "O comando de preparação cabe em uma linha.",
+  "The command of preparation is too long (maximum {MAX_SETUP} characters).": "O comando de preparação é longo demais (máximo {MAX_SETUP} caracteres).",
+  "This session has no copy of the project.": "Esta sessão não tem cópia do projeto.",
   "The session is working: stop it before putting it to sleep.": "A sessão está trabalhando: pare-a antes de adiá-la.",
   "Not a time to come: {u}": "Não é um horário futuro: {u}",
   "This copy is not a copy without a session any more: {top}": "Esta cópia não é mais uma cópia sem sessão: {top}",

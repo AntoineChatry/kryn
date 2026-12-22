@@ -58,6 +58,11 @@ pub async fn projects_remove(state: State<'_, AppState>, id: i64) -> Result<()> 
 }
 
 #[tauri::command]
+pub async fn projects_set_setup(state: State<'_, AppState>, id: i64, command: Option<String>) -> Result<Project> {
+    with_storage(&state, move |s| projects::set_setup(&s.data, id, command.as_deref())).await
+}
+
+#[tauri::command]
 pub async fn projects_mark_opened(state: State<'_, AppState>, id: i64) -> Result<Project> {
     with_storage(&state, move |s| projects::mark_opened(&s.data, id)).await
 }

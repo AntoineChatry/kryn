@@ -337,6 +337,9 @@
     "allowedCommands": "Commands run without asking at the Autonomous level",
     "forgetCommand": "Ask again",
     "fileTitle": "Environment of the commands (.kryn/project.toml)",
+    "setupTitle": "Preparation of the copies",
+    "setupRemove": "Remove",
+    "setupHint": "Typed in a terminal opened in each new copy of the project that you create (npm install…). The agent may start before it has ended. Not for the copies of the tasks of a plan.",
     "fileApproved": "Approved",
     "fileWaiting": "Waiting for your approval",
     "fileReload": "Read the file again",
@@ -763,6 +766,7 @@
   "sessions": {
     "ownCopy": "Work in its own copy of the project",
     "ownCopyHint": "A Git worktree on its own branch: your files do not change. Needed for the Autonomous level.",
+    "setupWillRun": "Prepared in a terminal with:",
     "copying": "Copying…",
     "notInCopy_one": "The copy starts from the last commit: {{count}} file not committed will not be in it.",
     "notInCopy_other": "The copy starts from the last commit: {{count}} files not committed will not be in it.",
@@ -1124,6 +1128,7 @@
     "copyBring": "Merge into the project…"
   },
   "terminals": {
+    "copy": "copy of session {{id}}",
     "name": "Terminal {{number}}",
     "new": "New terminal",
     "close": "Close the terminal and its programs",

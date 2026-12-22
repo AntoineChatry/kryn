@@ -9,6 +9,8 @@ export interface TerminalTab {
   projectId: number | null;
   /** Project whose folder it was opened in. */
   project: string | null;
+  /** Session in whose copy it prepares the project. */
+  session: number | null;
   terminal: Terminal;
   ended: boolean;
 }
@@ -24,6 +26,8 @@ interface TerminalsState {
   open: boolean;
 
   add(): void;
+  /** Opens a terminal in the copy of `session` and types the command of preparation of `project` in it. */
+  prepare(project: Project, session: number, command: string): void;
   /** Opens the tabs of the last time again. To call once the settings and the projects are loaded. */
   restore(): void;
   close(key: number): void;
@@ -42,14 +46,19 @@ interface SavedTabs {
 let lastKey = 0;
 
 export const useTerminals = create<TerminalsState>((set, get) => {
-  const newTab = (project: Project | null): TerminalTab => {
+  const newTab = (project: Project | null, copy: { session: number; command: string } | null = null): TerminalTab => {
     const key = ++lastKey;
-    const terminal = new Terminal(project?.id ?? null, (code) => {
-      // Left with "exit": nothing to read. Otherwise the last messages stay.
-      if (code === 0) get().close(key);
-      else set((s) => ({ tabs: s.tabs.map((x) => (x.key === key ? { ...x, ended: true } : x)) }));
-    });
-    return { key, projectId: project?.id ?? null, project: project?.name ?? null, terminal, ended: false };
+    const terminal = new Terminal(
+      project?.id ?? null,
+      (code) => {
+        // Left with "exit": nothing to read. Otherwise the last messages stay.
+        if (code === 0) get().close(key);
+        else set((s) => ({ tabs: s.tabs.map((x) => (x.key === key ? { ...x, ended: true } : x)) }));
+      },
+      copy,
+    );
+    const session = copy?.session ?? null;
+    return { key, projectId: project?.id ?? null, project: project?.name ?? null, session, terminal, ended: false };
   };
 
   return {
@@ -61,6 +70,12 @@ export const useTerminals = create<TerminalsState>((set, get) => {
       const { currentId, projects } = useProjects.getState();
       const project = projects.find((p) => p.id === currentId) ?? null;
       const tab = newTab(project);
+      set((s) => ({ tabs: [...s.tabs, tab], active: tab.key }));
+      get().setOpen(true);
+    },
+
+    prepare(project, session, command) {
+      const tab = newTab(project, { session, command });
       set((s) => ({ tabs: [...s.tabs, tab], active: tab.key }));
       get().setOpen(true);
     },
@@ -103,7 +118,9 @@ export const useTerminals = create<TerminalsState>((set, get) => {
 
 useTerminals.subscribe(({ tabs, active }, before) => {
   if (tabs === before.tabs && active === before.active) return;
-  const i = tabs.findIndex((x) => x.key === active);
-  const saved: SavedTabs = { projects: tabs.map((x) => x.projectId), active: i < 0 ? null : i };
+  // A copy may be gone the next time: its terminals are not opened again.
+  const kept = tabs.filter((x) => x.session === null);
+  const i = kept.findIndex((x) => x.key === active);
+  const saved: SavedTabs = { projects: kept.map((x) => x.projectId), active: i < 0 ? null : i };
   settings.set(KEYS.terminalTabs, saved);
 });

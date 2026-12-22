@@ -25,6 +25,7 @@ import { cn } from "@/lib/utils";
 import { useCurrentProject, useProjects } from "@/stores/projects";
 import { type LastModel, useSessions } from "@/stores/sessions";
 import { useAgents } from "@/stores/agents";
+import { useTerminals } from "@/stores/terminals";
 import { useUi } from "@/stores/ui";
 import { Conversation } from "./Conversation";
 import { Inspector } from "./Inspector";
@@ -54,14 +55,18 @@ function NewSession({ onCancel }: { onCancel?: () => void }) {
   const git = useProjects((s) => (s.currentId === null ? undefined : s.git[s.currentId]));
   const repo = git && !git.loading && "status" in git && git.status.state === "repo" && git.status.head !== null ? git.status : null;
   const [ownCopy, setOwnCopy] = useState(false);
+  const project = useCurrentProject();
   const [busy, setBusy] = useState(false);
   const error = useSessions((s) => (s.error?.sessionId === null ? s.error.text : null));
   const notCommitted = repo ? repo.changed + repo.conflicted + repo.untracked : 0;
   const submit = async () => {
     if (!choice) return;
     setBusy(true);
-    await create(choice.providerId, choice.model, agent?.id ?? null, ownCopy && repo !== null);
+    const made = await create(choice.providerId, choice.model, agent?.id ?? null, ownCopy && repo !== null);
     setBusy(false);
+    // Prepared in a terminal of the user, who sees it and can stop it.
+    if (made?.worktree && project?.id === made.projectId && project.setupCommand)
+      useTerminals.getState().prepare(project, made.id, project.setupCommand);
   };
   return (
     <div className="flex h-full flex-col gap-3 p-6">
@@ -99,6 +104,11 @@ function NewSession({ onCancel }: { onCancel?: () => void }) {
           <span>
             {t("sessions.ownCopy")}
             <span className="block text-xs text-muted-foreground">{t("sessions.ownCopyHint")}</span>
+            {ownCopy && project?.setupCommand && (
+              <span className="block text-xs text-muted-foreground">
+                {t("sessions.setupWillRun")} <code className="font-mono">{project.setupCommand}</code>
+              </span>
+            )}
             {ownCopy && notCommitted > 0 && (
               <span className="block text-xs text-warn">{t("sessions.notInCopy", { count: notCommitted })}</span>
             )}

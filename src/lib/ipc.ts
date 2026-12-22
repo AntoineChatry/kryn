@@ -138,6 +138,8 @@ export interface Project {
   path: string;
   createdAt: string;
   lastOpenedAt: string | null;
+  /** Typed in a terminal opened in each new copy of the project. */
+  setupCommand: string | null;
 }
 
 export interface RepoStatus {
@@ -752,6 +754,7 @@ export const ipc = {
   projectsAdd: (path: string) => invoke<Project>("projects_add", { path }),
   projectsRemove: (id: number) => invoke<void>("projects_remove", { id }),
   projectsMarkOpened: (id: number) => invoke<Project>("projects_mark_opened", { id }),
+  projectsSetSetup: (id: number, command: string | null) => invoke<Project>("projects_set_setup", { id, command }),
   projectsOpenFolder: (id: number) => invoke<void>("projects_open_folder", { id }),
   projectsGitStatus: (id: number) => invoke<GitStatus>("projects_git_status", { id }),
   gitChanges: (place: GitPlace) => invoke<GitChanges>("git_changes", { ...place }),
@@ -907,8 +910,19 @@ export const ipc = {
   projectInstructionsEdit: (projectId: number) =>
     invoke<ProjectInstructions>("project_instructions_edit", { projectId }),
   /** Opens a terminal in the folder of a project (`null`: folder of the user). */
-  terminalOpen: (projectId: number | null, size: TerminalSize, onMessage: (m: TerminalMessage) => void) =>
-    invoke<{ id: number; windowsBuild: number }>("terminal_open", { projectId, size, channel: new Channel(onMessage) }),
+  /** `sessionId`: opens it in the copy of this session. */
+  terminalOpen: (
+    projectId: number | null,
+    sessionId: number | null,
+    size: TerminalSize,
+    onMessage: (m: TerminalMessage) => void,
+  ) =>
+    invoke<{ id: number; windowsBuild: number }>("terminal_open", {
+      projectId,
+      sessionId,
+      size,
+      channel: new Channel(onMessage),
+    }),
   terminalWrite: (id: number, text: string) => invoke<void>("terminal_write", { id, text }),
   terminalResize: (id: number, size: TerminalSize) => invoke<void>("terminal_resize", { id, size }),
   /** This much output was displayed: the backend waits for it before sending more. */

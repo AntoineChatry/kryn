@@ -1,5 +1,5 @@
 use kryn_core::terminal::{Event, Opened, Size, Terminals};
-use kryn_core::{projects, CoreError, Result};
+use kryn_core::{projects, sessions, CoreError, Result};
 use serde_json::json;
 use std::sync::Arc;
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -18,19 +18,27 @@ async fn off_thread<T: Send + 'static>(
         .map_err(|e| CoreError::Internal(format!("terminal task failed: {e}")))?
 }
 
-/// Opens a terminal in the folder of a project, or in the one of the user. The output
-/// arrives on `channel` as bytes, then `{ exitCode }` once it has ended.
+/// Opens a terminal in the folder of a project, in the copy of a session, or in the folder of
+/// the user. The output arrives on `channel` as bytes, then `{ exitCode }` once it has ended.
 #[tauri::command]
 pub async fn terminal_open(
     app: AppHandle,
     state: State<'_, AppState>,
     project_id: Option<i64>,
+    // Opens it in the copy of this session instead of the folder of the project.
+    session_id: Option<i64>,
     size: Size,
     channel: Channel<InvokeResponseBody>,
 ) -> Result<Opened> {
-    let cwd = match project_id {
-        Some(id) => with_storage(&state, move |s| projects::get(&s.data, id)).await?.path.into(),
-        None => app.path().home_dir().map_err(|e| CoreError::Internal(format!("no home folder: {e}")))?,
+    let cwd: std::path::PathBuf = match (project_id, session_id) {
+        (_, Some(id)) => with_storage(&state, move |s| sessions::get(&s.data, id))
+            .await?
+            .worktree
+            .ok_or_else(|| CoreError::InvalidInput("This session has no copy of the project.".into()))?
+            .path
+            .into(),
+        (Some(id), None) => with_storage(&state, move |s| projects::get(&s.data, id)).await?.path.into(),
+        (None, None) => app.path().home_dir().map_err(|e| CoreError::Internal(format!("no home folder: {e}")))?,
     };
     off_thread(&state, move |t| {
         t.open(&cwd, size, move |e| {

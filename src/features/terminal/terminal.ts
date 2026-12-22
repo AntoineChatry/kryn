@@ -93,9 +93,11 @@ export class Terminal {
   private id: number | null = null;
   private state: "new" | "started" | "ended" | "closed" = "new";
 
+  /** `copy`: opens it in the copy of a session and types `command` in it. */
   constructor(
     private readonly projectId: number | null,
     private readonly onExit: (code: number) => void,
+    private readonly copy: { session: number; command: string } | null = null,
   ) {
     this.element.className = "h-full w-full";
     this.xterm = new Xterm({
@@ -172,14 +174,14 @@ export class Terminal {
       async (text) => this.id !== null && ipc.terminalWrite(this.id, text),
     );
     // What is typed while the shell starts is kept for it.
-    let typed = "";
+    let typed = this.copy ? `${this.copy.command}\r` : "";
     this.xterm.onData((text) => {
       if (this.id === null) typed += text;
       else type(text);
     });
     const size = { cols: this.xterm.cols, rows: this.xterm.rows };
     try {
-      const opened = await ipc.terminalOpen(this.projectId, size, (m) => {
+      const opened = await ipc.terminalOpen(this.projectId, this.copy?.session ?? null, size, (m) => {
         if (this.isClosed()) return;
         if (m instanceof ArrayBuffer) {
           this.xterm.write(new Uint8Array(m), () => {

@@ -20,7 +20,8 @@ vi.mock("@/lib/settings", () => ({
   },
 }));
 
-const project = (id: number) => ({ id, name: `p${id}`, path: "", createdAt: "", lastOpenedAt: null }) as never;
+const project = (id: number) =>
+  ({ id, name: `p${id}`, path: "", createdAt: "", lastOpenedAt: null, setupCommand: null }) as never;
 const terminals = () => useTerminals.getState();
 
 /** Kryn starts again with what is stored. */
@@ -86,4 +87,15 @@ it("comes back to the tab of the agent, and to nothing when all were closed", ()
   terminals().close(terminals().tabs[0].key);
   restart();
   expect(terminals().tabs).toEqual([]);
+});
+
+it("opens a terminal in a copy, which is not opened again after a restart", () => {
+  terminals().add();
+  terminals().prepare(project(2), 12, "npm install");
+  expect(terminals().tabs.map((x) => [x.projectId, x.session])).toEqual([[1, null], [2, 12]]);
+  expect(terminals().active).toBe(terminals().tabs[1].key);
+
+  restart();
+  expect(terminals().tabs.map((x) => [x.projectId, x.session])).toEqual([[1, null]]);
+  expect(terminals().active).toBe(AGENT_TAB);
 });

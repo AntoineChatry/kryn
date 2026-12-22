@@ -106,6 +106,9 @@ export function BottomPanel() {
               <span className={cn("max-w-40 truncate", x.ended && "line-through")}>
                 {t("terminals.name", { number: x.key })}
                 {x.project && <span className="text-muted-foreground"> · {x.project}</span>}
+                {x.session !== null && (
+                  <span className="text-muted-foreground"> · {t("terminals.copy", { id: x.session })}</span>
+                )}
               </span>
             </Tab>
           ))}

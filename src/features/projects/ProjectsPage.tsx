@@ -136,9 +136,53 @@ function ProjectDetail({ project, onRemove }: { project: Project; onRemove(): vo
         <dt className="text-muted-foreground">{t("projects.lastOpened")}</dt>
         <dd>{relativeTime(project.lastOpenedAt)}</dd>
       </dl>
+      <SetupCommand key={`setup-${project.id}`} project={project} />
       <AllowedCommands key={project.id} project={project.id} />
       <ProjectFile key={`file-${project.id}`} project={project.id} />
     </SectionCard>
+  );
+}
+
+/** Command typed in a terminal opened in each new copy of the project (its dependencies…). */
+function SetupCommand({ project }: { project: Project }) {
+  const saved = project.setupCommand ?? "";
+  const [command, setCommand] = useState(saved);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const save = async () => {
+    setBusy(true);
+    try {
+      const changed = await ipc.projectsSetSetup(project.id, command.trim() || null);
+      useProjects.setState((s) => ({ projects: s.projects.map((p) => (p.id === changed.id ? changed : p)) }));
+      setCommand(changed.setupCommand ?? "");
+      setFailure(null);
+    } catch (e) {
+      setFailure(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="space-y-1.5 border-t border-border px-3 py-3">
+      <label className="block text-muted-foreground" htmlFor={`setup-${project.id}`}>
+        {t("projects.setupTitle")}
+      </label>
+      <div className="flex gap-2">
+        <input
+          id={`setup-${project.id}`}
+          value={command}
+          placeholder="npm install"
+          onChange={(e) => setCommand(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && command.trim() !== saved && void save()}
+          className="h-7 w-full rounded-md border border-input bg-input/30 px-2 font-mono text-xs outline-none select-text focus:border-ring"
+        />
+        <Button size="sm" variant="outline" disabled={busy || command.trim() === saved} onClick={() => void save()}>
+          {command.trim() ? t("common.save") : t("projects.setupRemove")}
+        </Button>
+      </div>
+      <p className="text-xs text-muted-foreground">{t("projects.setupHint")}</p>
+      {failure && <p className="text-xs text-destructive select-text">{translateMessage(failure)}</p>}
+    </div>
   );
 }
 

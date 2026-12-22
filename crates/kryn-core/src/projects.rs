@@ -18,6 +18,8 @@ pub struct Project {
     pub path: String,
     pub created_at: String,
     pub last_opened_at: Option<String>,
+    /// Typed in a terminal opened in each new copy of the project, chosen by the user.
+    pub setup_command: Option<String>,
 }
 
 fn from_row(r: &Row<'_>) -> rusqlite::Result<Project> {
@@ -27,10 +29,13 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<Project> {
         path: r.get(2)?,
         created_at: r.get(3)?,
         last_opened_at: r.get(4)?,
+        setup_command: r.get(5)?,
     })
 }
 
-const COLUMNS: &str = "id, name, path, created_at, last_opened_at";
+const COLUMNS: &str = "id, name, path, created_at, last_opened_at, setup_command";
+/// More than any command typed by hand.
+const MAX_SETUP: usize = 2000;
 
 /// Canonical, user-readable form of a folder path.
 ///
@@ -138,6 +143,23 @@ pub fn remove(db: &Db, id: i64) -> Result<()> {
 }
 
 /// Marks the project as opened now.
+/// Command typed in the terminal opened in each new copy of the project; `None` or empty: none.
+pub fn set_setup(db: &Db, id: i64, command: Option<&str>) -> Result<Project> {
+    let command = command.map(str::trim).filter(|c| !c.is_empty());
+    if let Some(c) = command {
+        if c.contains(['\n', '\r']) {
+            return Err(CoreError::InvalidInput("The command of preparation holds on one line.".into()));
+        }
+        if c.chars().count() > MAX_SETUP {
+            return Err(CoreError::InvalidInput(format!("The command of preparation is too long (maximum {MAX_SETUP} characters).")));
+        }
+    }
+    db.conn()?
+        .query_row(&format!("UPDATE projects SET setup_command = ?1 WHERE id = ?2 RETURNING {COLUMNS}"), (command, id), from_row)
+        .optional()?
+        .ok_or_else(|| CoreError::NotFound(format!("Project {id} not found.")))
+}
+
 pub fn mark_opened(db: &Db, id: i64) -> Result<Project> {
     let project = {
         let conn = db.conn()?;
@@ -167,6 +189,19 @@ mod tests {
         let proj = tmp.path().join("My Project");
         std::fs::create_dir(&proj).unwrap();
         (tmp, st, proj)
+    }
+
+    #[test]
+    fn command_of_preparation() {
+        let (_t, st, proj) = setup();
+        let p = add(&st.data, &proj).unwrap();
+        assert_eq!(p.setup_command, None);
+        assert_eq!(set_setup(&st.data, p.id, Some("  npm install ")).unwrap().setup_command.as_deref(), Some("npm install"));
+        assert_eq!(get(&st.data, p.id).unwrap().setup_command.as_deref(), Some("npm install"));
+        assert!(set_setup(&st.data, p.id, Some("npm install\nnpm test")).is_err());
+        assert!(set_setup(&st.data, p.id, Some(&"x".repeat(2001))).is_err());
+        assert_eq!(set_setup(&st.data, p.id, Some("  ")).unwrap().setup_command, None);
+        assert!(set_setup(&st.data, p.id + 1, None).is_err());
     }
 
     #[test]

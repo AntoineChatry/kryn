@@ -112,15 +112,15 @@
     "loaded_other": "{{count}} loaded",
     "currentProject": "Current project",
     "currentProjectNamed": "Current project: {{name}}",
-    "collapse": "Collapse the sidebar (Ctrl+B)",
-    "show": "Show the sidebar (Ctrl+B)",
-    "hide": "Hide the sidebar (Ctrl+B)",
+    "collapse": "Collapse the sidebar",
+    "show": "Show the sidebar",
+    "hide": "Hide the sidebar",
     "toggle": "Show / hide the sidebar"
   },
   "topbar": {
     "noProject": "No open project",
     "ready": "Ready",
-    "settings": "Settings (Ctrl+,)",
+    "settings": "Settings",
     "storageError": "Storage unavailable: {{error}}",
     "persistError": "A setting could not be saved: {{error}}"
   },
@@ -363,6 +363,18 @@
     "added": "Added",
     "removeTitle": "Remove “{{name}}” from the list?",
     "removeText": "The project and its chat sessions disappear from Kryn. The folder [[path]] and its files are not deleted."
+  },
+  "shortcuts": {
+    "change": "Change",
+    "press": "Press the keys…",
+    "none": "None",
+    "remove": "Remove",
+    "reset": "Default",
+    "resetAll": "Restore the defaults",
+    "needsModifier": "Use Ctrl or Alt, or a key F1 to F12.",
+    "reserved": "{{keys}} is kept for editing text.",
+    "taken": "Already taken by “{{action}}”.",
+    "hint": "Escape cancels. In a terminal, only the shortcut of the terminals works: the other keys go to the shell."
   },
   "smallModel": {
     "title": "Small model",

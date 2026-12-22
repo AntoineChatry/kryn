@@ -41,7 +41,7 @@ This document describes **what is implemented**. The target and the reasons are 
 | `src/features/settings/VaultSection.tsx` | Vault: where its key is and moving it, what each secret is for (never its value), deleting one that nothing uses, new vault when the key is lost |
 | `src/lib/settings-cache.ts` | Settings cache: synchronous reads, writes grouped by key (300 ms), errors reported |
 | `src/lib/settings.ts` | The cache connected to the IPC; `KEYS`; pending writes sent when the window closes |
-| `src/lib/shortcuts.ts` | Single list of shortcuts (handler and display in Settings) |
+| `src/lib/shortcuts.ts` | Single list of shortcuts with their defaults, changes of the user (`useShortcutKeys`), matching and recording of keys |
 | `src/stores/ui.ts` | UI state (zustand): view, density, language, sidebar, errors |
 | `src/components/ui/` | shadcn/ui components (Radix, `radix-nova` style), theme in `globals.css`; `status-pill.tsx` (DESIGN §5.0), `switch.tsx` |
 | `src/components/layout/SectionCard.tsx` | Bordered panel with an icon + title header (DESIGN §5.0) |
@@ -67,6 +67,7 @@ Top bar: current project and branch (or "No project open"), title of the view, r
 | Estimated cost | `config.db` → `ui.costs` (`{ enabled, currency, prices: [{ model, providerId, input, output, cacheRead, cacheWrite }] }`, per million tokens) |
 | Notifications | `config.db` → `ui.notifications` (`false` when turned off; absent: on) |
 | Small model | `config.db` → `models.small` (`{ providerId, model, titles, commits }`; absent: none) |
+| Shortcuts | `config.db` → `ui.shortcuts` (`{ [action]: { ctrl, alt, shift, key, code } | null }`, only the changed ones; `null`: none) |
 | Language | `config.db` → `ui.language` (absent: that of the system) |
 | Panel proportions | `config.db` → `ui.layout.main` (`{ panelId: % }`, `requestedLayout` of the library) |
 | Current project | `config.db` → `ui.currentProject` (id; ignored at startup if the project is gone) |
@@ -102,6 +103,8 @@ At startup, nothing waits for the settings: the window is created hidden (`tauri
 ### Shortcuts
 
 `Ctrl+\`` (the key left of `1`, `Ctrl+²` on a French keyboard): show or hide the bottom panel · `Ctrl+B`: show or hide the sidebar · `Ctrl+1`: Dashboard · `Ctrl+2`: Projects · `Ctrl+3`: Sessions · `Ctrl+4`: Git · `Ctrl+5`: Agents · `Ctrl+6`: Providers · `Ctrl+7`: Plans · `Ctrl+8`: MCP servers · `Ctrl+9`: Monitoring · `Ctrl+0`: Logs · `Ctrl+,`: Settings. While typing in a terminal, only the first one is for Kryn.
+
+These are the defaults: each one can be changed (by pressing the new keys), removed or put back in Settings. Only the changes are saved (`ui.shortcuts`, by id of action). A letter is found by what the keyboard writes, another key also by its place (the digits on a French keyboard, the keypad). Refused: a shortcut without Ctrl or Alt (except F1 to F12), Ctrl+C/V/X/A/Z/Y (editing of text), and one taken by another action. The titles of the buttons show the current shortcut.
 
 ## Crates
 
@@ -621,7 +624,6 @@ Each step is also checked **in the running application**, driven with real keybo
 - The output of a command in progress is not stored: it is lost if Kryn stops suddenly. Programs that write neither UTF-8 nor the OEM code page show wrong accents.
 - MCP servers: those of this computer have the rights of the user, network included, and are not isolated. They do not know the project nor the copy of a session. Kryn only shows and puts back the files of the folder of the session: not what they change elsewhere, nor what a remote server does. A file that someone else changes during a call is listed with the others. A server still working after its answer is not seen. Signing in was only tried with a simulated server, and the renewal of a token by the SDK was not; a server that uses the older SSE transport does not work. Resources and prompts are not used; images they answer are not given to the model.
 - Secret variables are recognised by usual names and forms only. A tool that needs one of them fails.
-- Dark theme only. Shortcuts cannot be configured yet.
 - Interface in English, French, Spanish and Brazilian Portuguese (the last two not read by a native speaker yet). Tool results and exports are in English; errors stored by earlier versions stay in French. An error already displayed keeps its language until the next refresh.
 - Partial clones (`--filter`): old changes whose content was not downloaded are not shown, since reading never contacts a server.
 - Git: no staging area in the interface; blocks are chosen in modified text files only (not in a new, renamed or binary file), and a block is taken whole. The merges Kryn starts are those of the copies and that of the server branch; a rebase, a cherry-pick or a revert in conflict is resolved in a terminal, as a conflict on a submodule. A file that really holds a line starting with `<<<<<<<` cannot be marked resolved (take a side, or the terminal). Hooks that set aside what is not staged (pre-commit, lint-staged) also set aside the blocks left out of a partial commit: not tested with them. A fetch between the question and the merge may bring more commits than counted. No force push, no choice of remote or of branch on the server. Terminals open in the project folder, not in the copy of a session. `git clean -ffdx` in the project deletes the copies. A file changed on the disk between the display of its diff and your own commit is committed as it is then (the commits of the agent check it). Stopping Kryn during a commit may leave `.git/index.lock`.

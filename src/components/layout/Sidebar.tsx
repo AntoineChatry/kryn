@@ -18,6 +18,7 @@ import {
 import { t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
 import { formatBytes } from "@/lib/format";
+import { useShortcutHint } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { useCurrentProject, useProjects } from "@/stores/projects";
 import { useProviders } from "@/stores/providers";
@@ -131,6 +132,7 @@ const SECONDARY: NavItem[] = [{ view: "settings", icon: Settings }];
 
 export function Sidebar({ onToggle }: { onToggle(): void }) {
   const { view, setView, sidebarCollapsed: collapsed, status } = useUi();
+  const sidebarHint = useShortcutHint("toggleSidebar");
 
   const item = (it: NavItem) => {
     const active = view === it.view;
@@ -170,7 +172,7 @@ export function Sidebar({ onToggle }: { onToggle(): void }) {
             <button
               type="button"
               onClick={onToggle}
-              title={t("sidebar.collapse")}
+              title={t("sidebar.collapse") + sidebarHint}
               className="rounded-md p-1 text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
             >
               <PanelLeftClose className="size-4" strokeWidth={1.75} />

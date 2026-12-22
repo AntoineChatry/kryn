@@ -21,6 +21,8 @@ export const KEYS = {
   costs: "ui.costs",
   /** Notifications of Windows when Kryn is not in front. Absent: yes. */
   notifications: "ui.notifications",
+  /** Shortcuts changed by the user (src/lib/shortcuts.ts). Absent: the defaults. */
+  shortcuts: "ui.shortcuts",
   /** Absent: language of the system. */
   language: "ui.language",
   mainLayout: "ui.layout.main",
@@ -49,5 +51,5 @@ export const KEYS = {
   assistantAsks: "agents.assistantAsks",
 } as const;
 
-// Do not lose a pending write when the window closes.
-window.addEventListener("beforeunload", () => void settings.flush());
+// Do not lose a pending write when the window closes. No window in the unit tests.
+if (typeof window !== "undefined") window.addEventListener("beforeunload", () => void settings.flush());

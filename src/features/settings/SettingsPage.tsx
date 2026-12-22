@@ -1,16 +1,16 @@
-import { Bot, Database, Keyboard, MonitorCog, type LucideIcon } from "lucide-react";
+import { Bot, Database, MonitorCog, type LucideIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { SectionCard } from "@/components/layout/SectionCard";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { LANGUAGES, isLanguage, setLanguage, systemLanguage, t } from "@/i18n";
 import { KEYS, settings } from "@/lib/settings";
-import { describeShortcut, SHORTCUTS } from "@/lib/shortcuts";
 import { THEMES, type ThemeChoice } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { useTerminals } from "@/stores/terminals";
 import { useUi, type Density } from "@/stores/ui";
 import { CostSection } from "./CostSection";
+import { ShortcutsSection } from "./ShortcutsSection";
 import { SmallModelSection } from "./SmallModelSection";
 import { VaultSection } from "./VaultSection";
 
@@ -183,22 +183,7 @@ export function SettingsPage() {
 
       <VaultSection />
 
-      <Section icon={Keyboard} title={t("settings.shortcuts")}>
-        <table className="w-full text-left">
-          <tbody>
-            {SHORTCUTS.map((s) => (
-              <tr key={s.keys}>
-                <td className="w-[200px] py-0.5">
-                  <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[11px]">
-                    {s.keys}
-                  </kbd>
-                </td>
-                <td className="py-0.5 text-muted-foreground">{describeShortcut(s.action)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </Section>
+      <ShortcutsSection />
 
       <Section icon={Database} title={t("settings.data")}>
         <Row label={t("settings.dataFolder")}>

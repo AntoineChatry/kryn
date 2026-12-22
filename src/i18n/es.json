@@ -112,15 +112,15 @@
     "loaded_other": "{{count}} cargados",
     "currentProject": "Proyecto actual",
     "currentProjectNamed": "Proyecto actual: {{name}}",
-    "collapse": "Contraer la barra lateral (Ctrl+B)",
-    "show": "Mostrar la barra lateral (Ctrl+B)",
-    "hide": "Ocultar la barra lateral (Ctrl+B)",
+    "collapse": "Contraer la barra lateral",
+    "show": "Mostrar la barra lateral",
+    "hide": "Ocultar la barra lateral",
     "toggle": "Mostrar / ocultar la barra lateral"
   },
   "topbar": {
     "noProject": "Ningún proyecto abierto",
     "ready": "Listo",
-    "settings": "Ajustes (Ctrl+,)",
+    "settings": "Ajustes",
     "storageError": "Almacenamiento no disponible: {{error}}",
     "persistError": "No se pudo guardar un ajuste: {{error}}"
   },
@@ -364,6 +364,18 @@
     "added": "Añadido",
     "removeTitle": "¿Quitar “{{name}}” de la lista?",
     "removeText": "El proyecto y sus sesiones de chat desaparecen de Kryn. La carpeta [[path]] y sus archivos no se eliminan."
+  },
+  "shortcuts": {
+    "change": "Cambiar",
+    "press": "Pulse las teclas…",
+    "none": "Ninguno",
+    "remove": "Quitar",
+    "reset": "Por defecto",
+    "resetAll": "Restablecer los atajos",
+    "needsModifier": "Use Ctrl o Alt, o una tecla de F1 a F12.",
+    "reserved": "{{keys}} se reserva para editar texto.",
+    "taken": "Ya lo usa «{{action}}».",
+    "hint": "Escape cancela. En un terminal, solo funciona el atajo de los terminales: las demás teclas van al shell."
   },
   "smallModel": {
     "title": "Modelo pequeño",

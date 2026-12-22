@@ -112,15 +112,15 @@
     "loaded_other": "{{count}} carregados",
     "currentProject": "Projeto atual",
     "currentProjectNamed": "Projeto atual: {{name}}",
-    "collapse": "Recolher a barra lateral (Ctrl+B)",
-    "show": "Mostrar a barra lateral (Ctrl+B)",
-    "hide": "Ocultar a barra lateral (Ctrl+B)",
+    "collapse": "Recolher a barra lateral",
+    "show": "Mostrar a barra lateral",
+    "hide": "Ocultar a barra lateral",
     "toggle": "Mostrar / ocultar a barra lateral"
   },
   "topbar": {
     "noProject": "Nenhum projeto aberto",
     "ready": "Pronto",
-    "settings": "Configurações (Ctrl+,)",
+    "settings": "Configurações",
     "storageError": "Armazenamento indisponível: {{error}}",
     "persistError": "Não foi possível salvar uma configuração: {{error}}"
   },
@@ -364,6 +364,18 @@
     "added": "Adicionado",
     "removeTitle": "Remover “{{name}}” da lista?",
     "removeText": "O projeto e suas sessões de chat desaparecem do Kryn. A pasta [[path]] e seus arquivos não são excluídos."
+  },
+  "shortcuts": {
+    "change": "Alterar",
+    "press": "Pressione as teclas…",
+    "none": "Nenhum",
+    "remove": "Remover",
+    "reset": "Padrão",
+    "resetAll": "Restaurar os atalhos padrão",
+    "needsModifier": "Use Ctrl ou Alt, ou uma tecla de F1 a F12.",
+    "reserved": "{{keys}} é reservado para editar texto.",
+    "taken": "Já usado por “{{action}}”.",
+    "hint": "Esc cancela. Em um terminal, só o atalho dos terminais funciona: as outras teclas vão para o shell."
   },
   "smallModel": {
     "title": "Modelo pequeno",

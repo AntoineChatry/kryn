@@ -3,7 +3,7 @@ import { lines } from "@/features/monitoring/History";
 import { setLanguage } from "@/i18n";
 import type { LogEntry } from "./ipc";
 import { describeEntry, entryError, entryStatus, refreshed } from "./log";
-import { SHORTCUTS } from "./shortcuts";
+import { findShortcut } from "./shortcuts";
 
 afterEach(() => setLanguage("en"));
 
@@ -42,10 +42,10 @@ it("keeps the older entries when the first page is read again", () => {
 
 it("finds the digits on a French keyboard", () => {
   const press = (key: string, code: string) =>
-    SHORTCUTS.find((s) => s.match({ key, code, ctrlKey: true, altKey: false, shiftKey: false, metaKey: false } as KeyboardEvent))?.keys;
-  expect(press("&", "Digit1")).toBe("Ctrl+1");
-  expect(press("à", "Digit0")).toBe("Ctrl+0");
-  expect(press("9", "Numpad9")).toBe("Ctrl+9");
+    findShortcut({ key, code, ctrlKey: true, altKey: false, shiftKey: false, metaKey: false } as KeyboardEvent, {})?.id;
+  expect(press("&", "Digit1")).toBe("go.dashboard");
+  expect(press("à", "Digit0")).toBe("go.logs");
+  expect(press("9", "Numpad9")).toBe("go.monitoring");
 });
 
 it("translates the errors and the states", () => {

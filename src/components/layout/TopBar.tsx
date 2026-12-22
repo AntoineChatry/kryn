@@ -1,7 +1,7 @@
 import { GitBranch, PanelBottom, PanelLeft, Settings } from "lucide-react";
 import { StatusPill } from "@/components/ui/status-pill";
 import { t } from "@/i18n";
-import { TOGGLE_TERMINAL } from "@/lib/shortcuts";
+import { useShortcutHint } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { useCurrentProject, useProjects } from "@/stores/projects";
 import { useUi } from "@/stores/ui";
@@ -16,6 +16,9 @@ export function TopBar({ onToggleSidebar, panelShown, onTogglePanel }: {
 }) {
   const { view, setView, status, persistError, sidebarCollapsed } = useUi();
   const project = useCurrentProject();
+  const terminalHint = useShortcutHint("toggleTerminal");
+  const sidebarHint = useShortcutHint("toggleSidebar");
+  const settingsHint = useShortcutHint("go.settings");
   const git = useProjects((s) => (project ? s.git[project.id] : undefined));
   const branch =
     git && !git.loading && "status" in git && git.status.state === "repo"
@@ -62,7 +65,7 @@ export function TopBar({ onToggleSidebar, panelShown, onTogglePanel }: {
         <button
           type="button"
           onClick={onToggleSidebar}
-          title={sidebarCollapsed ? t("sidebar.show") : t("sidebar.hide")}
+          title={(sidebarCollapsed ? t("sidebar.show") : t("sidebar.hide")) + sidebarHint}
           className={cn(iconButton, !sidebarCollapsed && "text-foreground")}
         >
           <PanelLeft className="size-4" strokeWidth={1.75} />
@@ -71,7 +74,7 @@ export function TopBar({ onToggleSidebar, panelShown, onTogglePanel }: {
           type="button"
           onClick={onTogglePanel}
           aria-pressed={panelShown}
-          title={`${panelShown ? t("terminals.hide") : t("terminals.show")} (${TOGGLE_TERMINAL.keys})`}
+          title={`${panelShown ? t("terminals.hide") : t("terminals.show")}${terminalHint}`}
           className={cn(iconButton, panelShown && "text-foreground")}
         >
           <PanelBottom className="size-4" strokeWidth={1.75} />
@@ -80,7 +83,7 @@ export function TopBar({ onToggleSidebar, panelShown, onTogglePanel }: {
         <button
           type="button"
           onClick={() => setView("settings")}
-          title={t("topbar.settings")}
+          title={t("topbar.settings") + settingsHint}
           className={iconButton}
         >
           <Settings className="size-4" strokeWidth={1.75} />

@@ -112,15 +112,15 @@
     "loaded_other": "{{count}} chargés",
     "currentProject": "Projet courant",
     "currentProjectNamed": "Projet courant : {{name}}",
-    "collapse": "Réduire la barre latérale (Ctrl+B)",
-    "show": "Afficher la barre latérale (Ctrl+B)",
-    "hide": "Masquer la barre latérale (Ctrl+B)",
+    "collapse": "Réduire la barre latérale",
+    "show": "Afficher la barre latérale",
+    "hide": "Masquer la barre latérale",
     "toggle": "Afficher / masquer la barre latérale"
   },
   "topbar": {
     "noProject": "Aucun projet ouvert",
     "ready": "Prêt",
-    "settings": "Paramètres (Ctrl+,)",
+    "settings": "Paramètres",
     "storageError": "Stockage indisponible : {{error}}",
     "persistError": "Échec d'enregistrement d'un réglage : {{error}}"
   },
@@ -364,6 +364,18 @@
     "added": "Ajouté",
     "removeTitle": "Retirer « {{name}} » de la liste ?",
     "removeText": "Le projet et ses sessions de chat disparaissent de Kryn. Le dossier [[path]] et ses fichiers ne sont pas supprimés."
+  },
+  "shortcuts": {
+    "change": "Changer",
+    "press": "Appuyez sur les touches…",
+    "none": "Aucun",
+    "remove": "Retirer",
+    "reset": "Par défaut",
+    "resetAll": "Rétablir les raccourcis par défaut",
+    "needsModifier": "Utilisez Ctrl ou Alt, ou une touche F1 à F12.",
+    "reserved": "{{keys}} sert à éditer le texte.",
+    "taken": "Déjà pris par « {{action}} ».",
+    "hint": "Échap annule. Dans un terminal, seul le raccourci des terminaux fonctionne : les autres touches vont au shell."
   },
   "smallModel": {
     "title": "Petit modèle",

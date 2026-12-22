@@ -4,7 +4,7 @@ import "@xterm/xterm/css/xterm.css";
 import { t } from "@/i18n";
 import { batch } from "@/lib/batch";
 import { errorMessage, ipc } from "@/lib/ipc";
-import { TOGGLE_TERMINAL } from "@/lib/shortcuts";
+import { isToggleTerminal } from "@/lib/shortcuts";
 import { currentTheme, onTheme, type Theme } from "@/lib/theme";
 
 const FONT = '"JetBrains Mono Variable", monospace';
@@ -224,7 +224,7 @@ export class Terminal {
 
   /** Copy and paste are left to the browser, the rest goes to the shell. */
   private isForShell(e: KeyboardEvent) {
-    if (TOGGLE_TERMINAL.match(e)) return false;
+    if (isToggleTerminal(e)) return false;
     if (e.ctrlKey && !e.altKey && !e.shiftKey) {
       const key = e.key.toLowerCase();
       if (key === "v") return false;

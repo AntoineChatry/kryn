@@ -25,6 +25,7 @@ pub fn run() {
         // granted to the WebView for these plugins.
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             // %APPDATA%\<identifier>\ on Windows.
             let dir = app.path().app_data_dir()?;
@@ -41,6 +42,7 @@ pub fn run() {
             commands::attachments::init(app.handle());
             commands::preview::init(app.handle());
             commands::schedules::init(app.handle());
+            commands::updates::init(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -48,6 +50,9 @@ pub fn run() {
             commands::app::open_external,
             commands::app::window_set_theme,
             commands::app::notify,
+            commands::updates::update_supported,
+            commands::updates::update_check,
+            commands::updates::update_install,
             commands::assist::assist_title,
             commands::assist::assist_commit_message,
             commands::vault::vault_status,

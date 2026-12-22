@@ -30,6 +30,7 @@ Kryn works with models that run on your computer: Ollama, LM Studio, or any Open
 - **Several agents at once.** A session can work in its own copy of the project (a Git worktree, on its own branch). You compare the results and merge only what you want.
 - **Plans.** An agent splits a big request into tasks. You edit and approve the tasks, then agents do them in order.
 - **Scheduled tasks.** A message sent to an agent at the time you choose, once or on days of the week, while Kryn is open. A time missed is offered to you, never started late.
+- **Updates.** Kryn tells you when a new version is published on GitHub and installs it when you ask, after checking its signature. The check can be turned off in the settings.
 - **Your keys stay on your computer.** API keys are kept in an encrypted vault. Each key is only sent to the server it was saved for, and never to the model.
 
 ## Features
@@ -167,7 +168,7 @@ With a paid API, what the agent reads and writes is sent to that provider. With 
 ## Known limitations
 
 - **Windows only.** Commands, terminals and key storage are only written for Windows. Kryn was never built on macOS or Linux.
-- **No prebuilt release, and the installer is not signed.** Windows SmartScreen warns before running it.
+- **No prebuilt release yet, and the installer has no Windows certificate.** Windows SmartScreen warns before running it. Updates were only tried against a local server.
 - **Most paid APIs not tested with real keys.** Only Refuseless was used with a real key (tools and MCP tools included); the others were only tried against simulated servers.
 - **GitHub not tested with a real account.** Pull requests and issues were only tried against a simulated `gh`.
 - **In the web preview, agents only look**: they do not click or type, and get no image while the window of Kryn is minimized. The agents you made or that came with Kryn need the tool `web_preview` ticked; the assistant has it. Cookies and sign-ins are lost when it closes. It was only tried on small React, Vue and Svelte projects made with Vite.

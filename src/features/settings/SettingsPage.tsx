@@ -12,6 +12,7 @@ import { useUi, type Density } from "@/stores/ui";
 import { CostSection } from "./CostSection";
 import { ShortcutsSection } from "./ShortcutsSection";
 import { SmallModelSection } from "./SmallModelSection";
+import { UpdatesSection } from "./UpdatesSection";
 import { VaultSection } from "./VaultSection";
 
 const DENSITIES: Density[] = ["compact", "comfortable"];
@@ -185,12 +186,11 @@ export function SettingsPage() {
 
       <ShortcutsSection />
 
+      <UpdatesSection />
+
       <Section icon={Database} title={t("settings.data")}>
         <Row label={t("settings.dataFolder")}>
           <code className="font-mono text-xs select-text">{status?.dataDir}</code>
-        </Row>
-        <Row label={t("settings.version")}>
-          <code className="font-mono text-xs">{status?.version}</code>
         </Row>
       </Section>
     </div>

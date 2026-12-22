@@ -875,6 +875,18 @@ export interface Schedule extends ScheduleInput {
   runs: ScheduleRun[];
 }
 
+/** A version of Kryn newer than this one. */
+export interface NewVersion {
+  version: string;
+  /** Markdown, may be empty. */
+  notes: string;
+}
+
+export interface UpdateProgress {
+  received: number;
+  total: number | null;
+}
+
 /** `kryn://schedule`: a scheduled task started, could not, or was missed. */
 export interface ScheduleEvent {
   name: string;
@@ -1150,6 +1162,16 @@ export const ipc = {
   plansResume: (id: number) => invoke<void>("plans_resume", { id }),
   plansRetry: (id: number, number: number) => invoke<void>("plans_retry", { id, number }),
   plansMarkDone: (id: number, number: number) => invoke<void>("plans_mark_done", { id, number }),
+  /** Whether this build knows the key its updates are signed with. */
+  updateSupported: () => invoke<boolean>("update_supported"),
+  /** `null`: this version is the last one. */
+  updateCheck: () => invoke<NewVersion | null>("update_check"),
+  /** Kryn closes and opens again: only ends on an error. */
+  updateInstall: (onProgress: (p: UpdateProgress) => void) => {
+    const channel = new Channel<UpdateProgress>();
+    channel.onmessage = onProgress;
+    return invoke<void>("update_install", { channel });
+  },
   schedulesList: () => invoke<Schedule[]>("schedules_list"),
   schedulesSave: (input: ScheduleInput) => invoke<Schedule>("schedules_save", { input }),
   schedulesSetPaused: (id: number, paused: boolean) => invoke<void>("schedules_set_paused", { id, paused }),

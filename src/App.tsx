@@ -18,6 +18,7 @@ import { RUNTIME_REFRESH_MS, useProviders } from "@/stores/providers";
 import { useSchedules } from "@/stores/schedules";
 import { useSessions } from "@/stores/sessions";
 import { useTerminals } from "@/stores/terminals";
+import { watchUpdates } from "@/stores/updates";
 import { useUi, type Density } from "@/stores/ui";
 
 /** How often the sessions put to sleep are checked. */
@@ -102,6 +103,8 @@ export default function App() {
     const t = window.setInterval(() => void useProviders.getState().refreshRuntime(), RUNTIME_REFRESH_MS);
     return () => window.clearInterval(t);
   }, [ready]);
+
+  useEffect(() => (ready ? watchUpdates() : undefined), [ready]);
 
   // Sessions put to sleep come back at their time, or at startup if it passed meanwhile.
   useEffect(() => {

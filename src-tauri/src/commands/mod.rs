@@ -19,4 +19,5 @@ pub mod sessions;
 pub mod side;
 pub mod settings;
 pub mod terminals;
+pub mod updates;
 pub mod vault;

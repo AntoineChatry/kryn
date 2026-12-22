@@ -21,6 +21,8 @@ export const KEYS = {
   costs: "ui.costs",
   /** Notifications of Windows when Kryn is not in front. Absent: yes. */
   notifications: "ui.notifications",
+  /** Look for a new version at startup and once a day. Absent: yes. */
+  updates: "ui.updates",
   /** Shortcuts changed by the user (src/lib/shortcuts.ts). Absent: the defaults. */
   shortcuts: "ui.shortcuts",
   /** Absent: language of the system. */

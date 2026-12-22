@@ -145,6 +145,21 @@
       "autonomous": "O agente altera arquivos e executa comandos na sua ausência."
     }
   },
+  "updates": {
+    "section": "Atualizações",
+    "check": "Procurar atualizações",
+    "checking": "Procurando…",
+    "latest": "Esta versão é a mais recente.",
+    "see": "Ver a versão {{version}}",
+    "auto": "Procurar automaticamente",
+    "autoHint": "Ao iniciar e uma vez por dia, o Kryn pede ao GitHub o número da última versão. Nada sobre você ou seus projetos é enviado. Nada é instalado sem você.",
+    "unsupported": "Esta compilação do Kryn não procura atualizações.",
+    "title": "O Kryn {{version}} está disponível",
+    "text": "Você tem a versão {{version}}. O Kryn vai fechar, instalar a nova e abrir de novo. Seus terminais serão fechados; suas sessões e configurações permanecem.",
+    "install": "Instalar e reiniciar",
+    "later": "Mais tarde",
+    "downloading": "Baixando…"
+  },
   "search": {
     "title": "Pesquisar nas conversas",
     "placeholder": "Pesquisar em todas as conversas…",

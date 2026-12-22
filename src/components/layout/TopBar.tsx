@@ -6,6 +6,7 @@ import { useShortcutHint } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { usePreview } from "@/stores/preview";
 import { useCurrentProject, useProjects } from "@/stores/projects";
+import { useUpdates } from "@/stores/updates";
 import { useUi } from "@/stores/ui";
 
 const iconButton =
@@ -19,6 +20,7 @@ export function TopBar({ onToggleSidebar, panelShown, onTogglePanel }: {
   const { view, setView, status, persistError, sidebarCollapsed } = useUi();
   const project = useCurrentProject();
   const preview = usePreview();
+  const update = useUpdates((s) => s.found);
   const terminalHint = useShortcutHint("toggleTerminal");
   const sidebarHint = useShortcutHint("toggleSidebar");
   const searchHint = useShortcutHint("search");
@@ -66,6 +68,15 @@ export function TopBar({ onToggleSidebar, panelShown, onTogglePanel }: {
 
       {/* Layout controls (concept): one button per panel that exists. */}
       <div className="ml-auto flex items-center gap-1">
+        {update && (
+          <button
+            type="button"
+            onClick={() => useUpdates.getState().setOpen(true)}
+            className="mr-1 rounded-full bg-primary/15 px-2.5 py-0.5 text-xs text-foreground hover:bg-primary/25"
+          >
+            {t("updates.see", { version: update.version })}
+          </button>
+        )}
         <button
           type="button"
           onClick={() => useSearch.getState().setOpen(true)}

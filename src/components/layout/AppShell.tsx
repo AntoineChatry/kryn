@@ -14,6 +14,7 @@ import { SchedulesPage } from "@/features/schedules/SchedulesPage";
 import { SearchDialog, useSearch } from "@/features/sessions/SearchDialog";
 import { SessionsPage } from "@/features/sessions/SessionsPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
+import { UpdateDialog } from "@/features/updates/UpdateDialog";
 import { BottomPanel, useAgentSession, usePanelShown } from "@/features/terminal/BottomPanel";
 import { KEYS, settings } from "@/lib/settings";
 import { useShortcuts, type ShortcutAction } from "@/lib/shortcuts";
@@ -95,6 +96,7 @@ export function AppShell() {
       <Panel id="content" minSize={480}>
         <div className="flex h-full flex-col">
           <SearchDialog />
+          <UpdateDialog />
           <TopBar onToggleSidebar={toggleSidebar} panelShown={panelShown} onTogglePanel={togglePanel} />
           <Group id="content-rows" orientation="vertical" className="min-h-0 flex-1">
             <Panel id="page" minSize={240}>

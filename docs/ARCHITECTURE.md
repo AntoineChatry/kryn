@@ -18,6 +18,7 @@ This document describes **what is implemented**. The target and the reasons are 
 | `src/features/projects/ProjectsPage.tsx` | Project list (name, path, git state, last opening), details and actions, confirmation before removal |
 | `src/features/plans/PlansPage.tsx`, `src/stores/plans.ts`, `src/lib/plans.ts` | Plans of the current project: request, draft to change and approve, progress of the tasks; refreshed by `kryn://plan` events |
 | `src/features/schedules/SchedulesPage.tsx`, `src/stores/schedules.ts`, `src/lib/schedules.ts` | Scheduled tasks of every project: form, next time, missed one to launch or ignore, last 5 runs with their tokens and cost; refreshed by `kryn://schedule` events |
+| `src/features/updates/UpdateDialog.tsx`, `src/features/settings/UpdatesSection.tsx`, `src/stores/updates.ts` | New versions of Kryn: button of the top bar, window with the notes, progress of the download; check at startup and once a day, unless turned off (`ui.updates`) |
 | `src/stores/projects.ts` | Project state (zustand): list, current project, git state per project, last error |
 | `src/features/git/GitPage.tsx`, `files.tsx` | Git screen of the current project: changes and commit, history, branches; file name and diff, also used by the question before a commit of the agent |
 | `src/features/git/Github.tsx`, `GithubDetail.tsx`, `GithubNew.tsx`, `src/lib/github-text.ts` | GitHub tab of the Git screen: lists, an issue or a pull request, creation of a pull request; the text given to a session |
@@ -151,6 +152,9 @@ If the storage cannot be opened, the application still starts: `app_status.stora
 | Command | Input | Output |
 |---|---|---|
 | `app_status` | — | `{ version, dataDir, storageError }` |
+| `update_supported` | — | `bool`: this build has the public key of the updates |
+| `update_check` | — | `{ version, notes } \| null` (this version is the last one) |
+| `update_install` | `channel` (`{ received, total }`) | — (Kryn closes; only returns on an error) |
 | `settings_get` | `key` | `JSON \| null` |
 | `settings_set` | `key, value` | — |
 | `settings_delete` | `key` | `bool` (the key existed) |
@@ -658,6 +662,33 @@ RUST_LOG = "debug"
 - **Same permissions as any session**: those of the agent when the task starts. An action to confirm waits for the user, with a notification. If the agent was deleted, the task fails: the assistant does not take its place, with other rights.
 - What prevents a start is kept with the task and notified; the empty session is deleted.
 
+## Updates
+
+`src-tauri/src/commands/updates.rs`, with the official updater plugin of Tauri, used from Rust only: the WebView has no permission on it.
+
+- Kryn reads `latest.json` in the last GitHub release: at startup, once a day, and on a click in **Settings**. The request holds no information on the user or the projects, not even the version of Kryn. A failure of the automatic check is not shown.
+- Nothing is downloaded or installed without a click. The installer is refused while a session or a check of the project works, before and after the download.
+- The installer is checked with the public key of `tauri.conf.json` (`plugins.updater.pubkey`). The signature also holds the version (`requireSignedVersion`): an old installer cannot be passed off as a new one. Release builds only accept `https`.
+- Without a public key, the build says that it does not look for updates.
+
+### Releases
+
+The private key is made once, by the owner of the repository, in their own terminal. It never goes in the repository:
+
+```powershell
+npx tauri signer generate -w "$HOME\.tauri\kryn.key"
+```
+
+The content of `kryn.key.pub` goes in `plugins.updater.pubkey`. If the private key or its password is lost, the installed copies refuse every later version: they must be installed again by hand.
+
+For each release: change the version in `Cargo.toml`, `package.json` and `src-tauri/tauri.conf.json`, close Kryn, then:
+
+```powershell
+node scripts/release.mjs --notes notes.md
+```
+
+It asks for the password, builds, signs, and writes `latest.json` next to the installer. It publishes nothing: both files are uploaded by hand in a GitHub release named `v<version>`, not marked as a pre-release.
+
 ## Search in the conversations
 
 `search.rs` (core), `SearchDialog.tsx` and `found.ts` (`src/features/sessions`). `Ctrl+K`, or the magnifying glass of the top bar.
@@ -742,6 +773,7 @@ Each step is also checked **in the running application**, driven with real keybo
 
 ## Known limitations
 
+- Updates: only tried against a local server with a small program in place of the installer. No release was published yet, and the real installer was never started by Kryn.
 - Scheduled tasks: only while Kryn is open and the computer awake; always in the project folder, never in a copy; no attached file.
 - Check of the project: two sessions without a copy of the same project can run it at the same time in the same folder. A program ignored by Git (a `.venv`) is missing in a copy: give its full path. A program not found gives a message written for the model, in English.
 - Nothing can be typed in the commands of the agent: a program that asks a question gets no answer. Run it in a terminal instead.

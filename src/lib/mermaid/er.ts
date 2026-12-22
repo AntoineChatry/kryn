@@ -3,12 +3,13 @@ import { mixStyles, parseDirection, parseStyle } from "./flow";
 import { type Graph, type GraphNode, labelText, NotDrawn, sourceLines, type Style, type Tip } from "./graph";
 
 const ENTITY = '"[^"]+"|[\\p{L}\\p{N}_*-]+';
-const CLASS = "(?::::([\\w,-]+))?";
-const DECLARED = new RegExp(`^(${ENTITY})\\s*(?:\\[\\s*(${ENTITY})\\s*\\])?\\s*${CLASS}\\s*(\\{.*)?$`, "u");
+// Its spaces are inside: two `\\s*` in a row take a time that explodes with the number of spaces.
+const CLASS = "(?:\\s*:::([\\w,-]+))?";
+const DECLARED = new RegExp(`^(${ENTITY})(?:\\s*\\[\\s*(${ENTITY})\\s*\\])?${CLASS}\\s*(\\{.*)?$`, "u");
 const WORDS = "only one|one or zero|one or more|one or many|one|zero or one|zero or more|zero or many|many\\([01]\\)|many|[01]\\+|1";
 const RELATION = new RegExp(
-  `^(${ENTITY})\\s*${CLASS}(?:\\s*(\\|o|\\|\\||\\}o|\\}\\|)|\\s+(${WORDS}))(?:\\s*(--|\\.\\.|\\.-|-\\.)\\s*|\\s+(to|optionally to)\\s+)` +
-    `(?:(o\\||\\|\\||o\\{|\\|\\{)\\s*|(${WORDS})\\s+)(${ENTITY})\\s*${CLASS}\\s*(?::\\s*(.*))?$`,
+  `^(${ENTITY})${CLASS}(?:\\s*(\\|o|\\|\\||\\}o|\\}\\|)|\\s+(${WORDS}))(?:\\s*(--|\\.\\.|\\.-|-\\.)\\s*|\\s+(to|optionally to)\\s+)` +
+    `(?:(o\\||\\|\\||o\\{|\\|\\{)\\s*|(${WORDS})\\s+)(${ENTITY})${CLASS}\\s*(?::\\s*(.*))?$`,
   "iu",
 );
 const WORD = '(?!(?:PK|FK|UK)(?![\\p{L}\\p{N}_-]))[\\p{L}_*][^\\s{}"]*';

@@ -632,10 +632,10 @@ Goal (2026-12-15): work with Claude Code, Codex, Antigravity and API providers w
 
 Sources: [Claude Code](https://code.claude.com/docs/en/legal-and-compliance), [Codex app-server](https://learn.chatgpt.com/docs/app-server), [Antigravity, clause 6](https://antigravity.google/terms), [FAQ](https://antigravity.google/docs/faq), [`agy acp`](https://antigravity.google/docs/cli/acp/), [Gemini CLI](https://github.com/google-gemini/gemini-cli/blob/main/docs/resources/tos-privacy.md).
 
-**OpenAI-compatible providers** (done, never tried with a real key). Tools are offered if the server declares them, or if the user decides so for the model.
+**OpenAI-compatible providers** (done; only Refuseless tried with a real key). Tools are offered if the server declares them, or if the user decides so for the model.
 - OpenRouter (`https://openrouter.ai/api/v1`): `/models` gives `supported_parameters` (including `tools`) and `context_length` (checked).
 - DeepInfra (`https://api.deepinfra.com/v1/openai`): `/models` gives the context but not the tools (checked): to be set per model.
-- Refuseless (`https://api.refuseless.com/v1`): tools announced in their documentation. `/models` without a key returns a Cloudflare check: to be tried with a key.
+- Refuseless (`https://api.refuseless.com/v1`): tools announced in their documentation. `/models` without a key returns a Cloudflare check; used with a real key, it worked, tools and a few MCP calls included.
 
 **External agents: paused** (decided on 2026-12-15). Driving these agents from another application is allowed under conditions that can change, and the account at risk is that of the user: the benefit is not worth it for now. A connector that cannot be tried with a real account would not be finished either. Instead, the integrated terminal (2.5) lets the user start `claude`, `codex` or another agent themselves, as in any terminal; Kryn sends it nothing and sees nothing of what it does. What follows is kept for a possible return.
 

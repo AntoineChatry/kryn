@@ -105,7 +105,7 @@ Each session has a level:
 
 Turn each provider on or off. Kryn tests the connection and lists the models. Only the providers you turn on are contacted.
 
-Paid APIs were only tried against simulated servers, never with a real key. Chat subscriptions cannot be used: only API keys work.
+Refuseless was used with a real key, tools and MCP tools included. The other paid APIs were only tried against simulated servers. Chat subscriptions cannot be used: only API keys work.
 
 ## Install
 
@@ -151,7 +151,7 @@ With a paid API, what the agent reads and writes is sent to that provider. With 
 
 - **Windows only.** Commands, terminals and key storage are only written for Windows. Kryn was never built on macOS or Linux.
 - **No prebuilt release, and the installer is not signed.** Windows SmartScreen warns before running it.
-- **Paid APIs not tested with real keys.** They were only tried against simulated servers.
+- **Most paid APIs not tested with real keys.** Only Refuseless was used with a real key (tools and MCP tools included); the others were only tried against simulated servers.
 - **External agents are paused.** Kryn does not run other agent programs for now.
 - **No subscriptions.** Only API keys work.
 - **No sandbox.** Approvals let you stop an action before it runs. They do not isolate the agent: a command you allow runs with your rights.

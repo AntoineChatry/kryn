@@ -656,7 +656,7 @@ Each step is also checked **in the running application**, driven with real keybo
 - Undoing a change only works while the file is as the change left it, the last change first. Changes of secret files (not kept) and those made by commands cannot be undone, and an undone change cannot be put back. The folders created for a file stay. Only the session of the change is told of the undo, not the others of the project.
 - Replacing a file loses its own permissions (those of the folder apply), its NTFS streams and its hard links. A race of a few milliseconds remains between the last comparison and the rename.
 - What the model writes in a secret file stays in the arguments of the call, so in `data.db` and the exports.
-- OpenRouter, DeepInfra and Refuseless were never tried with a real key: only the public model lists of OpenRouter and DeepInfra were read, conversations were tried on simulated servers. Without a key, `/models` of Refuseless answers with a Cloudflare check.
+- Refuseless was used with a real key, and it worked, the tools of Kryn and a few calls to MCP tools included. OpenRouter and DeepInfra were never tried with a real key: only their public model lists were read, conversations were tried on simulated servers.
 - OpenAI, Anthropic and Google were never tried with a real key: the requests follow their documentation and were tried on simulated servers. Only the refusal of a request without a key was seen on the real ones.
 - OpenAI: the reasoning is not visible. A model with an unknown name gets no tool until the user sets it for the model.
 - Anthropic: the models without adaptive thinking (Haiku 4.5 and older) are used without thinking nor level. Most recent ones refuse the reasoning level `none`: the error of the server is shown.

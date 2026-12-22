@@ -839,6 +839,49 @@ export interface SideAnswer {
 }
 
 /** A request cut into tasks by an agent, done by others once approved. */
+export interface ScheduleInput {
+  /** `null`: a new one. */
+  id: number | null;
+  projectId: number;
+  name: string;
+  prompt: string;
+  /** `null`: the general assistant. */
+  agentId: number | null;
+  providerId: number;
+  model: string;
+  /** Bit 0 Sunday … bit 6 Saturday; 0: once, on `date`. */
+  days: number;
+  /** Local, `HH:MM`. */
+  time: string;
+  /** Local, `YYYY-MM-DD`. */
+  date: string | null;
+}
+
+export interface ScheduleRun {
+  session: Session;
+  /** What its answers used, those of the agents it asked too. */
+  uses: SideUse[];
+}
+
+export interface Schedule extends ScheduleInput {
+  id: number;
+  paused: boolean;
+  /** `null`: none to come. */
+  nextAt: string | null;
+  /** The last one not done in time, until it is launched or left. */
+  missedAt: string | null;
+  lastError: string | null;
+  /** The last ones first. */
+  runs: ScheduleRun[];
+}
+
+/** `kryn://schedule`: a scheduled task started, could not, or was missed. */
+export interface ScheduleEvent {
+  name: string;
+  missed: boolean;
+  error: string | null;
+}
+
 export interface Plan {
   id: number;
   projectId: number;
@@ -1107,6 +1150,13 @@ export const ipc = {
   plansResume: (id: number) => invoke<void>("plans_resume", { id }),
   plansRetry: (id: number, number: number) => invoke<void>("plans_retry", { id, number }),
   plansMarkDone: (id: number, number: number) => invoke<void>("plans_mark_done", { id, number }),
+  schedulesList: () => invoke<Schedule[]>("schedules_list"),
+  schedulesSave: (input: ScheduleInput) => invoke<Schedule>("schedules_save", { input }),
+  schedulesSetPaused: (id: number, paused: boolean) => invoke<void>("schedules_set_paused", { id, paused }),
+  /** Now. Gives the session. */
+  schedulesRun: (id: number) => invoke<number>("schedules_run", { id }),
+  schedulesDismiss: (id: number) => invoke<void>("schedules_dismiss", { id }),
+  schedulesDelete: (id: number) => invoke<void>("schedules_delete", { id }),
   plansDelete: (id: number) => invoke<void>("plans_delete", { id }),
 
   checksGet: (project: number) => invoke<ProjectCheck>("checks_get", { project }),

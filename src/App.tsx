@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { isLanguage, setLanguage, systemLanguage, t } from "@/i18n";
 import { errorMessage, ipc } from "@/lib/ipc";
-import { notifyFor, notifyWoken } from "@/lib/notify";
+import { notifyFor, notifySchedule, notifyWoken } from "@/lib/notify";
 import { KEYS, settings } from "@/lib/settings";
 import { applyTheme, isThemeChoice } from "@/lib/theme";
 import { useAgents } from "@/stores/agents";
@@ -13,8 +13,9 @@ import { usePlans } from "@/stores/plans";
 import { usePreview } from "@/stores/preview";
 import { useProjects } from "@/stores/projects";
 import { listen } from "@tauri-apps/api/event";
-import type { SessionEvent } from "@/lib/ipc";
+import type { ScheduleEvent, SessionEvent } from "@/lib/ipc";
 import { RUNTIME_REFRESH_MS, useProviders } from "@/stores/providers";
+import { useSchedules } from "@/stores/schedules";
 import { useSessions } from "@/stores/sessions";
 import { useTerminals } from "@/stores/terminals";
 import { useUi, type Density } from "@/stores/ui";
@@ -60,6 +61,7 @@ export default function App() {
         await useProviders.getState().load();
         await useAgents.getState().load();
         await useMcp.getState().load();
+        await useSchedules.getState().refresh();
       }
       // Without storage, or a failure before the theme was read.
       if (useUi.getState().theme === null) useUi.getState().setTheme("system");
@@ -82,11 +84,16 @@ export default function App() {
       if (e.payload.type === "status") void usePlans.getState().refresh();
     });
     const offPlans = listen("kryn://plan", () => void usePlans.getState().refresh());
+    const offSchedules = listen<ScheduleEvent>("kryn://schedule", (e) => {
+      notifySchedule(e.payload);
+      void useSchedules.getState().refresh();
+    });
     const offMcp = listen("kryn://mcp", () => void useMcp.getState().load());
     return () => {
       void off.then((f) => f());
       void offPlans.then((f) => f());
       void offMcp.then((f) => f());
+      void offSchedules.then((f) => f());
     };
   }, []);
 

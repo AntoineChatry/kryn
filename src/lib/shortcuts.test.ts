@@ -20,7 +20,7 @@ it("uses the changes of the user", () => {
   expect(found(key("s", "KeyS", { altKey: true }), o)).toBe("toggleSidebar");
   expect(found(key("4", "Digit4"), o)).toBeUndefined();
   expect(bindingLabel(o.toggleSidebar!)).toBe("Alt+S");
-  expect(bindingLabel(SHORTCUTS[0].default)).toBe("Ctrl+` (²)");
+  expect(bindingLabel(SHORTCUTS[0].default!)).toBe("Ctrl+` (²)");
 });
 
 it("records only shortcuts that do not get in the way", () => {

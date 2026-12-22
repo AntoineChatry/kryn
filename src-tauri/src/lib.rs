@@ -40,6 +40,7 @@ pub fn run() {
             commands::mcp::init(app.handle());
             commands::attachments::init(app.handle());
             commands::preview::init(app.handle());
+            commands::schedules::init(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -143,6 +144,12 @@ pub fn run() {
             commands::attachments::attachments_image,
             commands::sessions::project_instructions,
             commands::sessions::project_instructions_edit,
+            commands::schedules::schedules_list,
+            commands::schedules::schedules_save,
+            commands::schedules::schedules_set_paused,
+            commands::schedules::schedules_run,
+            commands::schedules::schedules_dismiss,
+            commands::schedules::schedules_delete,
             commands::plans::plans_list,
             commands::plans::plans_under_way,
             commands::plans::plans_create,

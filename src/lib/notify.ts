@@ -1,8 +1,9 @@
 // Notifications of Windows: a turn ended or failed, a decision is awaited. Only when Kryn is
 // not in front, and only for the sessions of the user (not those of the agents they asked).
 import { t } from "@/i18n";
+import { translateMessage } from "@/i18n/messages";
 import { sessionTitle } from "@/lib/format";
-import { ipc, type SessionEvent } from "@/lib/ipc";
+import { ipc, type ScheduleEvent, type SessionEvent } from "@/lib/ipc";
 import { KEYS, settings } from "@/lib/settings";
 
 /** Sessions of the user at work, all projects, with their title. */
@@ -29,6 +30,12 @@ async function remember() {
 export function notifyWoken(sessions: { title: string }[]) {
   if (!enabled()) return;
   for (const s of sessions) void ipc.notify(sessionTitle(s.title), t("notify.woken")).catch(() => {});
+}
+
+/** A scheduled task that did not start: the user may count on it, so told even when Kryn is in front. */
+export function notifySchedule(ev: ScheduleEvent) {
+  if (!enabled() || (!ev.missed && ev.error === null)) return;
+  void ipc.notify(ev.name, ev.missed ? t("notify.missed") : translateMessage(ev.error ?? "")).catch(() => {});
 }
 
 export function notifyFor(ev: SessionEvent) {

@@ -12,6 +12,7 @@ use kryn_core::search;
 use kryn_core::session_export::{self, ExportFormat};
 use kryn_core::diff::FileDiff;
 use kryn_core::permissions::PermissionLevel;
+use kryn_core::storage::Storage;
 use kryn_core::tool_calls::{self, Answer};
 use kryn_core::tools::ToolInfo;
 use kryn_core::{agents, projects, providers, CoreError, Result};
@@ -40,16 +41,21 @@ pub async fn sessions_create(
     own_copy: bool,
 ) -> Result<Session> {
     with_storage(&state, move |s| {
-        projects::get(&s.data, project_id)?;
-        let p = providers::get(&s.config, provider_id)?;
-        let agent = agent_id.map(|id| agents::get(&s.config, id)).transpose()?;
-        // Read first: a failure must not leave an empty session.
-        let assistant = agents::assistant_tools(&s.config)?;
-        let session = sessions::create(&s.data, project_id, provider_id, &p.name, &model, agent.as_ref())?;
-        let session = sessions::give_assistant_tools(&s.data, session, &assistant)?;
+        let session = new_session(s, project_id, provider_id, &model, agent_id)?;
         if own_copy { sessions::give_copy(&s.data, &session, None) } else { Ok(session) }
     })
     .await
+}
+
+/// In the project folder. Also used for the scheduled tasks.
+pub fn new_session(s: &Storage, project_id: i64, provider_id: i64, model: &str, agent_id: Option<i64>) -> Result<Session> {
+    projects::get(&s.data, project_id)?;
+    let p = providers::get(&s.config, provider_id)?;
+    let agent = agent_id.map(|id| agents::get(&s.config, id)).transpose()?;
+    // Read first: a failure must not leave an empty session.
+    let assistant = agents::assistant_tools(&s.config)?;
+    let session = sessions::create(&s.data, project_id, provider_id, &p.name, model, agent.as_ref())?;
+    sessions::give_assistant_tools(&s.data, session, &assistant)
 }
 
 /// Searches the conversations of every project. A new search ends the one before, which then

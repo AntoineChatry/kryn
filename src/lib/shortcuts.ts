@@ -23,7 +23,8 @@ export interface ShortcutDef {
   /** Saved in `ui.shortcuts`. */
   id: string;
   action: ShortcutAction;
-  default: Binding;
+  /** `null`: none until the user gives one. */
+  default: Binding | null;
 }
 
 const ctrl = (key: string, code: string, label?: string): Binding => ({ ctrl: true, alt: false, shift: false, key, code, label });
@@ -49,6 +50,8 @@ export const SHORTCUTS: ShortcutDef[] = [
   go("mcp", "8"),
   go("monitoring", "9"),
   go("logs", "0"),
+  // The digits are taken.
+  { id: "go.schedules", action: { type: "go", view: "schedules" }, default: null },
   { id: "go.settings", action: { type: "go", view: "settings" }, default: ctrl(",", "Comma") },
 ];
 

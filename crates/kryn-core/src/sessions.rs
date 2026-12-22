@@ -518,6 +518,14 @@ pub fn list(db: &Db, project_id: i64) -> Result<Vec<Session>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// The last runs of a scheduled task, the last one first.
+pub(crate) fn of_schedule(db: &Db, schedule: i64, limit: i64) -> Result<Vec<Session>> {
+    let conn = db.conn()?;
+    let mut st = conn.prepare_cached(&format!("SELECT {SESSION_COLUMNS} FROM sessions WHERE schedule_id = ?1 ORDER BY id DESC LIMIT ?2"))?;
+    let rows = st.query_map((schedule, limit), session_from_row)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// Sessions generating an answer, all projects, oldest turn first. While running,
 /// `updated_at` is the time the turn started.
 pub fn active(db: &Db) -> Result<Vec<Session>> {

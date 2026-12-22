@@ -14,6 +14,7 @@ pub mod preview;
 mod preview_watch;
 pub mod projects;
 pub mod providers;
+pub mod schedules;
 pub mod sessions;
 pub mod side;
 pub mod settings;

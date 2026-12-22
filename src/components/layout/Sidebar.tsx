@@ -2,6 +2,7 @@ import {
   Activity,
   Blocks,
   Bot,
+  CalendarClock,
   FolderGit2,
   GitBranch,
   GitCommitHorizontal,
@@ -22,6 +23,7 @@ import { useShortcutHint } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { useCurrentProject, useProjects } from "@/stores/projects";
 import { useProviders } from "@/stores/providers";
+import { useSchedules } from "@/stores/schedules";
 import { useUi, type View } from "@/stores/ui";
 
 interface NavItem {
@@ -36,6 +38,7 @@ const PRIMARY: NavItem[] = [
   { view: "projects", icon: FolderGit2 },
   { view: "sessions", icon: MessagesSquare },
   { view: "plans", icon: ListTodo },
+  { view: "schedules", icon: CalendarClock },
   { view: "git", icon: GitCommitHorizontal },
   { view: "agents", icon: UsersRound },
   { view: "providers", icon: Server },
@@ -133,6 +136,7 @@ const SECONDARY: NavItem[] = [{ view: "settings", icon: Settings }];
 export function Sidebar({ onToggle }: { onToggle(): void }) {
   const { view, setView, sidebarCollapsed: collapsed, status } = useUi();
   const sidebarHint = useShortcutHint("toggleSidebar");
+  const missed = useSchedules((s) => s.schedules?.some((x) => x.missedAt !== null) ?? false);
 
   const item = (it: NavItem) => {
     const active = view === it.view;
@@ -156,6 +160,9 @@ export function Sidebar({ onToggle }: { onToggle(): void }) {
           strokeWidth={1.75}
         />
         {!collapsed && <span className="truncate">{t(`nav.${it.view}`)}</span>}
+        {it.view === "schedules" && missed && (
+          <span className={cn("size-2 shrink-0 rounded-full bg-warn", !collapsed && "ml-auto")} role="img" aria-label={t("schedules.oneMissed")} title={t("schedules.oneMissed")} />
+        )}
       </button>
     );
   };

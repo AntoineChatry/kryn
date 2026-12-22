@@ -4,7 +4,7 @@ import type { AppStatus } from "@/lib/ipc";
 import type { ThemeChoice } from "@/lib/theme";
 
 /** Screens that actually exist. Add an entry only when its page is implemented. */
-export type View = "dashboard" | "projects" | "sessions" | "plans" | "git" | "agents" | "providers" | "mcp" | "monitoring" | "logs" | "settings";
+export type View = "dashboard" | "projects" | "sessions" | "plans" | "schedules" | "git" | "agents" | "providers" | "mcp" | "monitoring" | "logs" | "settings";
 export type Density = "compact" | "comfortable";
 
 interface UiState {

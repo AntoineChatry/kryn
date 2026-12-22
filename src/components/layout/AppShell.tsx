@@ -10,6 +10,7 @@ import { McpPage } from "@/features/mcp/McpPage";
 import { MonitoringPage } from "@/features/monitoring/MonitoringPage";
 import { PlansPage } from "@/features/plans/PlansPage";
 import { ProvidersPage } from "@/features/providers/ProvidersPage";
+import { SchedulesPage } from "@/features/schedules/SchedulesPage";
 import { SearchDialog, useSearch } from "@/features/sessions/SearchDialog";
 import { SessionsPage } from "@/features/sessions/SessionsPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
@@ -104,6 +105,7 @@ export function AppShell() {
                     {view === "projects" && <ProjectsPage />}
                     {view === "sessions" && <SessionsPage />}
                     {view === "plans" && <PlansPage />}
+                    {view === "schedules" && <SchedulesPage />}
                     {view === "git" && <GitPage />}
                     {view === "agents" && <AgentsPage />}
                     {view === "providers" && <ProvidersPage />}

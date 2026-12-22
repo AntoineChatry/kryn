@@ -1,12 +1,15 @@
-// What the flowcharts and the class diagrams have in common: boxes, links and frames.
+// What the diagrams made of boxes have in common: boxes, links and frames.
 
 export type Direction = "TB" | "BT" | "LR" | "RL";
 
 export type Shape =
   | "rect" | "round" | "stadium" | "subroutine" | "cylinder" | "circle" | "doublecircle" | "diamond" | "hexagon"
-  | "leanRight" | "leanLeft" | "trapezoid" | "trapezoidAlt" | "flag" | "note" | "class";
+  | "leanRight" | "leanLeft" | "trapezoid" | "trapezoidAlt" | "flag" | "note" | "class" | "entity" | "startcircle"
+  | "endcircle" | "bar" | "frame";
 
-export type Tip = "none" | "arrow" | "open" | "cross" | "circle" | "ring" | "triangle" | "diamond" | "diamondHollow";
+export type Tip =
+  | "none" | "arrow" | "open" | "cross" | "circle" | "ring" | "triangle" | "diamond" | "diamondHollow"
+  | "one" | "zeroOne" | "oneMany" | "zeroMany";
 
 export interface Style {
   fill?: string;
@@ -23,6 +26,10 @@ export interface GraphNode {
   /** Class diagrams: what is above the name, then the attributes and the methods. */
   stereotype?: string;
   sections?: string[][];
+  /** Entities: type, name, keys and comment of each attribute. */
+  rows?: string[][];
+  /** A frame laid out on its own is one box for the diagram around it. */
+  size?: { w: number; h: number };
 }
 
 export interface GraphEdge {
@@ -36,12 +43,15 @@ export interface GraphEdge {
   length: number;
   startLabel?: string;
   endLabel?: string;
+  color?: string;
 }
 
 export interface GraphGroup {
   id: string;
   title: string;
   parent: string | null;
+  direction?: Direction;
+  dashed?: boolean;
 }
 
 export interface Graph {

@@ -1,6 +1,7 @@
 import { type Direction, type Graph, type GraphEdge, type GraphNode, labelText, NotDrawn, type Shape, sourceLines, type Style, type Tip } from "./graph";
 
-const ID = /^[\p{L}\p{N}_]+(?:[-.][\p{L}\p{N}_]+)*/u;
+export const NAME = "[\\p{L}\\p{N}_]+(?:[-.][\\p{L}\\p{N}_]+)*";
+const ID = new RegExp(`^${NAME}`, "u");
 
 // The longest opening first: "[(" before "[".
 const SHAPES: [open: string, close: string, shape: Shape][] = [
@@ -59,6 +60,12 @@ export function parseStyle(raw: string): Style {
   // A colour chosen for another theme must stay readable in this one.
   if (style.fill && !style.color) style.color = luminance(style.fill) > 0.5 ? "#111111" : "#ffffff";
   return style;
+}
+
+/** Style of a box: that of its classes, then its own. */
+export function mixStyles(classes: Map<string, Style>, names: string[] = [], own?: Style): Style | undefined {
+  const style = Object.assign({}, ...["default", ...names].map((c) => classes.get(c)), own) as Style;
+  return Object.keys(style).length ? style : undefined;
 }
 
 /** Cuts at the ends of lines and at ";", but not inside quotes or brackets. */
@@ -167,6 +174,8 @@ export function parseFlow(code: string): Graph {
   const classOf = new Map<string, string[]>();
   const styleOf = new Map<string, Style>();
   const open: string[] = [];
+  /** Colour of a link by its number, the default one at -1. */
+  const linkColors = new Map<number, string>();
 
   const node = (id: string) => {
     let n = nodes.get(id);
@@ -239,8 +248,8 @@ export function parseFlow(code: string): Graph {
     } else if (s === "end") {
       if (!open.pop()) throw new NotDrawn(s);
     } else if (/^direction\s+(?:TB|TD|BT|LR|RL)$/.test(s)) {
-      // The direction of a subgraph is not followed: all of the diagram has one.
-      if (open.length === 0) graph.direction = parseDirection(s.split(/\s+/)[1]);
+      const direction = parseDirection(s.split(/\s+/)[1]);
+      (graph.groups.find((g) => g.id === open.at(-1)) ?? graph).direction = direction;
     } else if (/^classDef\s/.test(s)) {
       const m = /^classDef\s+(\S+)\s+(.*)$/.exec(s);
       if (!m) throw new NotDrawn(s);
@@ -253,11 +262,21 @@ export function parseFlow(code: string): Graph {
       const m = /^style\s+(\S+)\s+(.*)$/.exec(s);
       if (!m) throw new NotDrawn(s);
       styleOf.set(m[1]!, parseStyle(m[2]!));
-    } else if (!/^(?:linkStyle|click|accTitle|accDescr)[\s:]/.test(s)) {
+    } else if (/^linkStyle\s/.test(s)) {
+      const m = /^linkStyle\s+(default|\d+(?:\s*,\s*\d+)*)\s+(.*)$/.exec(s);
+      if (!m) throw new NotDrawn(s);
+      const { stroke } = parseStyle(m[2]!);
+      for (const n of m[1]!.split(",")) if (stroke) linkColors.set(n === "default" ? -1 : Number(n), stroke);
+    } else if (!/^(?:click|accTitle|accDescr)[\s:]/.test(s)) {
       chain(s);
     }
   }
   if (open.length) throw new NotDrawn("subgraph without end");
+  graph.edges.forEach((e, i) => {
+    const color = linkColors.get(i) ?? linkColors.get(-1);
+    // Chosen for another theme: mixed with the colour of the text, a line can be seen in all of them.
+    if (color) e.color = `color-mix(in srgb, ${color} 55%, var(--foreground))`;
+  });
 
   // A subgraph used as the end of a link is not a node; an empty one is drawn as a node.
   for (const g of [...graph.groups]) {
@@ -275,9 +294,8 @@ export function parseFlow(code: string): Graph {
     }
   }
   for (const { described: _, ...n } of nodes.values()) {
-    const names = ["default", ...(classOf.get(n.id) ?? [])];
-    const style = Object.assign({}, ...names.map((c) => classes.get(c)), styleOf.get(n.id)) as Style;
-    graph.nodes.push(Object.keys(style).length ? { ...n, style } : n);
+    const style = mixStyles(classes, classOf.get(n.id), styleOf.get(n.id));
+    graph.nodes.push(style ? { ...n, style } : n);
   }
   return graph;
 }

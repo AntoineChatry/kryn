@@ -1,12 +1,13 @@
-import { parseDirection } from "./flow";
-import { type Graph, type GraphNode, labelText, NotDrawn, sourceLines, type Tip } from "./graph";
+import { mixStyles, parseDirection, parseStyle } from "./flow";
+import { type Graph, type GraphNode, labelText, NotDrawn, sourceLines, type Style, type Tip } from "./graph";
 
 const NAME = "`[^`]+`|[\\p{L}\\p{N}_][\\p{L}\\p{N}_.-]*(?:~[^\\s\"]+~)?";
 const RELATION = new RegExp(
   `^(${NAME})\\s*("[^"]*")?\\s*(<\\||\\*|o|<|\\(\\))?(--|\\.\\.)(\\|>|\\*|o|>|\\(\\))?\\s*("[^"]*")?\\s*(${NAME})\\s*(?::\\s*(.*))?$`,
   "u",
 );
-const DECLARED = new RegExp(`^class\\s+(${NAME})\\s*(?:\\["?([^\\]"]*)"?\\])?\\s*(?::::[\\w-]+)?\\s*(\\{\\s*(\\})?)?$`, "u");
+const DECLARED = new RegExp(`^class\\s+(${NAME})\\s*(?:\\["?([^\\]"]*)"?\\])?\\s*(?::::([\\w-]+))?\\s*(\\{\\s*(\\})?)?$`, "u");
+const SHORT = new RegExp(`^(${NAME}):::([\\w-]+)$`, "u");
 const MEMBER = new RegExp(`^(${NAME})\\s*:\\s*(.+)$`, "u");
 
 const TIPS: Record<string, Tip> = {
@@ -32,6 +33,10 @@ export function parseClasses(code: string): Graph {
 
   const graph: Graph = { direction: "TB", nodes: [], edges: [], groups: [] };
   const classes = new Map<string, GraphNode>();
+  const styles = new Map<string, Style>();
+  const classOf = new Map<string, string[]>();
+  const styleOf = new Map<string, Style>();
+  const addStyle = (id: string, name: string) => classOf.set(id, [...(classOf.get(id) ?? []), name]);
   let namespace: string | null = null;
   let body: GraphNode | null = null;
   let notes = 0;
@@ -76,7 +81,8 @@ export function parseClasses(code: string): Graph {
       const n = get(m[1]!);
       n.group ??= namespace;
       if (m[2]) n.label = labelText(m[2]);
-      if (m[3] && !m[4]) body = n;
+      if (m[3]) addStyle(n.id, m[3]);
+      if (m[4] && !m[5]) body = n;
     } else if ((m = /^class\s+([^\s{]+)\s*\{(.+)\}$/.exec(s))) {
       const n = get(m[1]!);
       m[2]!.split(";").map((x) => x.trim()).filter(Boolean).forEach((x) => member(n, x));
@@ -96,11 +102,19 @@ export function parseClasses(code: string): Graph {
         startLabel: labelText(m[2] ?? ""),
         endLabel: labelText(m[6] ?? ""),
       });
-    } else if (/^(?:classDef|cssClass|style|click|link|callback|accTitle|accDescr)[\s:]/.test(s)) continue;
+    } else if ((m = /^classDef\s+([\w,-]+)\s+(.*)$/.exec(s))) for (const name of m[1]!.split(",")) styles.set(name, parseStyle(m[2]!));
+    else if ((m = /^cssClass\s+"([^"]+)"\s+([\w-]+)$/.exec(s))) for (const id of m[1]!.split(",")) addStyle(id.trim(), m[2]!);
+    else if ((m = /^style\s+(\S+)\s+(.*)$/.exec(s))) styleOf.set(m[1]!, parseStyle(m[2]!));
+    else if ((m = SHORT.exec(s))) addStyle(get(m[1]!).id, m[2]!);
+    else if (/^(?:click|link|callback|accTitle|accDescr)[\s:]/.test(s)) continue;
     else if ((m = MEMBER.exec(s))) member(get(m[1]!), m[2]!);
     else throw new NotDrawn(s);
   }
   if (body || namespace) throw new NotDrawn("not closed");
+  for (const n of graph.nodes) {
+    const style = n.shape === "class" ? mixStyles(styles, classOf.get(n.id), styleOf.get(n.id)) : undefined;
+    if (style) n.style = style;
+  }
   graph.groups = graph.groups.filter((g) => graph.nodes.some((n) => n.group === g.id));
   return graph;
 }

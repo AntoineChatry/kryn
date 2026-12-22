@@ -1,4 +1,4 @@
-import { type Graph, type GraphEdge, type GraphGroup, type GraphNode, NotDrawn } from "./graph";
+import { type Graph, type GraphEdge, type GraphGroup, type GraphNode, NotDrawn, type Tip } from "./graph";
 
 // Layered layout, in the manner of Sugiyama: ranks, order in each rank, then positions.
 // It is computed along two axes, "rank" (the direction of the links) and "cross" (across them),
@@ -21,7 +21,7 @@ export interface End {
   angle: number;
 }
 /** x and y of a node are its center. */
-export type PlacedNode = Box & { node: GraphNode; lines: string[] };
+export type PlacedNode = Box & { node: GraphNode; lines: string[]; table?: Table };
 export type PlacedGroup = Box & { group: GraphGroup };
 export interface PlacedText {
   x: number;
@@ -44,11 +44,14 @@ export interface Layout {
   nodes: PlacedNode[];
   groups: PlacedGroup[];
   edges: PlacedEdge[];
+  title?: PlacedText;
 }
 
 const PAD = 14;
 const MARGIN = 8;
 const LOOP = 30;
+/** Length of the marks that say how many, at the ends of the links between entities. */
+const CROW = 20;
 const MAX_NODES = 150;
 const MAX_EDGES = 300;
 const MAX_ITEMS = 3000;
@@ -71,17 +74,45 @@ export function wrap(text: string, measure: Measure, max: number): string[] {
 
 const widest = (lines: string[], measure: Measure, bold = false) => Math.max(0, ...lines.map((l) => measure(l, bold)));
 
-function sizeOf(node: GraphNode, lines: string[], measure: Measure): { w: number; h: number } {
+const isCrow = (tip: Tip) => tip === "one" || tip === "zeroOne" || tip === "oneMany" || tip === "zeroMany";
+const loopReach = (e: GraphEdge) => (isCrow(e.start) || isCrow(e.end) ? LOOP + CROW + 6 : LOOP);
+
+export interface Table {
+  columns: number[];
+  rows: { cells: string[][]; h: number }[];
+}
+
+function tableOf(node: GraphNode, measure: Measure): Table {
+  const cells = node.rows!.map((row) => row.map((c) => (c ? wrap(c, measure, 200) : [])));
+  const columns = [0, 1, 2, 3].map((c) => Math.max(0, ...cells.map((row) => (row[c]!.length ? widest(row[c]!, measure) + 16 : 0))));
+  return { columns, rows: cells.map((row) => ({ cells: row, h: Math.max(...row.map((c) => c.length)) * LINE + 4 })) };
+}
+
+export function sizeOf(node: GraphNode, lines: string[], measure: Measure, flat = false): { w: number; h: number } {
   const w = widest(lines, measure);
   const h = lines.length * LINE;
   switch (node.shape) {
+    case "frame":
+      return node.size!;
+    case "startcircle":
+      return { w: 16, h: 16 };
+    case "endcircle":
+      return { w: 20, h: 20 };
+    case "bar":
+      return flat ? { w: 7, h: 90 } : { w: 90, h: 7 };
     case "class": {
       const rows = node.sections!.flat();
       const name = Math.max(widest(lines, measure, true), node.stereotype ? measure(`«${node.stereotype}»`) : 0);
       const parts = node.sections!.reduce((sum, s) => sum + Math.max(1, s.length) * LINE + 8, 0);
       return { w: Math.max(90, name + 24, widest(rows, measure) + 20), h: h + (node.stereotype ? LINE : 0) + 10 + parts };
     }
+    case "entity": {
+      const { columns, rows } = tableOf(node, measure);
+      const wide = columns.reduce((a, b) => a + b, 0);
+      return { w: Math.max(90, widest(lines, measure, true) + 28, wide), h: Math.max(44, h + 12 + rows.reduce((sum, r) => sum + r.h, 0)) };
+    }
     case "diamond":
+      if (!node.label) return { w: 30, h: 30 };
       return { w: w * 1.5 + 24, h: Math.max(48, h * 2.8 + 6) };
     case "circle":
     case "doublecircle": {
@@ -164,6 +195,8 @@ function joinLoops(edges: GraphEdge[]): GraphEdge[] {
     if (e.from !== e.to) return [e];
     const first = loops.get(e.from);
     if (first) {
+      // One line cannot have two kinds of ends.
+      if (e.start !== first.start || e.end !== first.end || e.line !== first.line) throw new NotDrawn("different loops");
       first.label = [first.label, e.label].filter(Boolean).join("\n");
       return [];
     }
@@ -173,11 +206,102 @@ function joinLoops(edges: GraphEdge[]): GraphEdge[] {
   });
 }
 
+const tenth = (n: number) => Math.round(n * 10) / 10;
+const movePath = (d: string, dx: number, dy: number) =>
+  d.replace(/(-?[\d.]+) (-?[\d.]+)/g, (_, px: string, py: string) => `${tenth(+px + dx)} ${tenth(+py + dy)}`);
+
+function moveEdge(e: PlacedEdge, dx: number, dy: number): PlacedEdge {
+  const move = <T extends { x: number; y: number }>(o: T): T => ({ ...o, x: o.x + dx, y: o.y + dy });
+  return {
+    ...e,
+    path: movePath(e.path, dx, dy),
+    start: move(e.start),
+    end: move(e.end),
+    label: e.label && move(e.label),
+    startLabel: e.startLabel && move(e.startLabel),
+    endLabel: e.endLabel && move(e.endLabel),
+  };
+}
+
+/** Moves everything so that it starts at the corner, and gives the size of the whole. */
+export function fromCorner(l: Layout): Layout {
+  const boxes = [...l.nodes.map((n) => ({ ...n, x: n.x - n.w / 2, y: n.y - n.h / 2 })), ...l.groups];
+  const [dx, dy] = [MARGIN - Math.min(...boxes.map((b) => b.x)), MARGIN - Math.min(...boxes.map((b) => b.y))];
+  const move = <T extends { x: number; y: number }>(o: T): T => ({ ...o, x: o.x + dx, y: o.y + dy });
+  return {
+    width: Math.ceil(Math.max(...boxes.map((b) => b.x + b.w)) + dx + MARGIN),
+    height: Math.ceil(Math.max(...boxes.map((b) => b.y + b.h)) + dy + MARGIN),
+    nodes: l.nodes.map(move),
+    groups: l.groups.map(move),
+    edges: l.edges.map((e) => moveEdge(e, dx, dy)),
+  };
+}
+
+/**
+ * A frame with a direction of its own, or a link to itself, is laid out alone, then put in the diagram as one box. Like
+ * Mermaid: only if no link goes from the outside to something in it, otherwise its direction is not followed.
+ */
 export function layoutGraph(source: Graph, measure: Measure): Layout {
+  if (source.nodes.length > MAX_NODES || source.edges.length > MAX_EDGES || source.groups.length > MAX_NODES) throw new NotDrawn("too large");
+  const holders = new Map<string, string | null>(source.groups.map((g) => [g.id, g.parent]));
+  for (const n of source.nodes) holders.set(n.id, n.group);
+  const inside = (id: string, g: string): boolean => {
+    const h = holders.get(id) ?? null;
+    return h !== null && (h === g || inside(h, g));
+  };
+  const own = source.groups.find(
+    ({ id, direction }) =>
+      ((direction && direction !== source.direction) || source.edges.some((e) => e.from === id && e.to === id)) &&
+      source.edges.every((e) => inside(e.from, id) === inside(e.to, id)),
+  );
+  if (!own) return layoutRanks(source, measure);
+
+  const part = <T extends { id: string }>(list: T[], within: boolean) => list.filter((x) => inside(x.id, own.id) === within);
+  const up = (h: string | null) => (h === own.id ? null : h);
+  const inner = layoutGraph(
+    {
+      direction: own.direction ?? source.direction,
+      nodes: part(source.nodes, true).map((n) => ({ ...n, group: up(n.group) })),
+      groups: part(source.groups, true).map((g) => ({ ...g, parent: up(g.parent) })),
+      edges: source.edges.filter((e) => inside(e.from, own.id)),
+    },
+    measure,
+  );
+  const head = own.title ? LINE + 6 : 0;
+  const size = {
+    w: Math.max(inner.width + 2 * (PAD - MARGIN), own.title ? measure(own.title, true) + 2 * PAD : 0),
+    h: inner.height + 2 * (PAD - MARGIN) + head,
+  };
+  const outer = layoutGraph(
+    {
+      direction: source.direction,
+      nodes: [...part(source.nodes, false), { id: own.id, label: "", shape: "frame", group: own.parent, size }],
+      groups: part(source.groups, false).filter((g) => g !== own),
+      edges: source.edges.filter((e) => !inside(e.from, own.id)),
+    },
+    measure,
+  );
+  const at = outer.nodes.find((n) => n.node.id === own.id)!;
+  const dx = at.x - inner.width / 2;
+  const dy = at.y + (head - inner.height) / 2;
+  const nodeOf = new Map(source.nodes.map((n) => [n.id, n]));
+  const groupOf = new Map(source.groups.map((g) => [g.id, g]));
+  return {
+    ...outer,
+    nodes: [...outer.nodes.filter((n) => n !== at), ...inner.nodes.map((n) => ({ ...n, node: nodeOf.get(n.node.id)!, x: n.x + dx, y: n.y + dy }))],
+    groups: [
+      ...outer.groups,
+      { group: own, x: at.x - at.w / 2, y: at.y - at.h / 2, w: at.w, h: at.h },
+      ...inner.groups.map((g) => ({ ...g, group: groupOf.get(g.group.id)!, x: g.x + dx, y: g.y + dy })),
+    ],
+    edges: [...outer.edges, ...inner.edges.map((e) => moveEdge(e, dx, dy))],
+  };
+}
+
+function layoutRanks(source: Graph, measure: Measure): Layout {
   const graph = { ...source, edges: joinLoops(source.edges) };
   const { nodes, groups } = graph;
   if (nodes.length === 0) throw new NotDrawn("empty");
-  if (nodes.length > MAX_NODES || graph.edges.length > MAX_EDGES || groups.length > MAX_NODES) throw new NotDrawn("too large");
   const flat = graph.direction === "LR" || graph.direction === "RL";
   const back = graph.direction === "BT" || graph.direction === "RL";
 
@@ -192,7 +316,15 @@ export function layoutGraph(source: Graph, measure: Measure): Layout {
   const membersOf = groups.map((_, g) => nodes.flatMap((_, i) => (around(nodeGroup[i]!).includes(g) ? [i] : [])));
 
   const lines = nodes.map((n) => wrap(n.label, measure, 220));
-  const sizes = nodes.map((n, i) => sizeOf(n, lines[i]!, measure));
+  const sizes = nodes.map((n, i) => sizeOf(n, lines[i]!, measure, flat));
+
+  // The marks of an entity must not be on one another: a side is long enough for all of its links.
+  nodes.forEach((n, i) => {
+    if (n.shape !== "entity") return;
+    const links = graph.edges.filter((e) => e.from !== e.to && (e.from === n.id || e.to === n.id)).length;
+    const side = flat ? "h" : "w";
+    sizes[i]![side] = Math.max(sizes[i]![side], links * CROW + 12);
+  });
 
   // --- Ranks
   const ends = graph.edges.map((e) => {
@@ -234,7 +366,7 @@ export function layoutGraph(source: Graph, measure: Measure): Layout {
     if (!ends[i]!.loop) return;
     const n = nodeAt.get(e.from)!;
     const l = wrap(e.label, measure, 160);
-    const size = LOOP + (e.label ? (flat ? l.length * LINE : widest(l, measure)) + 8 : 0);
+    const size = loopReach(e) + (e.label ? (flat ? l.length * LINE : widest(l, measure)) + 8 : 0);
     loopText[n] = Math.max(loopText[n]!, size);
   });
   const nodeItems = nodes.map((_, i) => {
@@ -451,6 +583,7 @@ export function layoutGraph(source: Graph, measure: Measure): Layout {
     const { shape } = nodes[it.node]!;
     const cross = flat ? sizes[it.node]!.h : sizes[it.node]!.w;
     if (flat && /^(?:lean|trap|flag)/.test(shape)) return 0;
+    if (shape === "entity") return cross / 2 - 10;
     if (shape === "diamond" || (flat && shape === "hexagon")) {
       // One point for all of the links, unless some come and others go.
       const turned = new Set(routes.filter((r) => (down ? r.low : r.high) === it).map((r) => r.turned));
@@ -500,7 +633,7 @@ export function layoutGraph(source: Graph, measure: Measure): Layout {
   }
   const top: number[] = [];
   // Room for the texts at the ends of the links, as "0..*".
-  const between = (spread ? 24 : 46) + (graph.edges.some((e) => e.startLabel || e.endLabel) ? 10 : 0);
+  const between = (spread ? 24 : 46) + (graph.edges.some((e) => e.startLabel || e.endLabel) ? 10 : 0) + (graph.edges.some((e) => isCrow(e.start) || isCrow(e.end)) ? CROW : 0);
   let v = 0;
   for (let r = 0; r <= last; r++) {
     const begins = Math.max(0, ...groups.map((_, g) => (span[g]![0] === r ? padIn[g]! : 0)));
@@ -524,6 +657,7 @@ export function layoutGraph(source: Graph, measure: Measure): Layout {
     lines: lines[i]!,
     ...point(it.u, middle(it.rank)),
     ...sizes[i]!,
+    ...(nodes[i]!.rows && { table: tableOf(nodes[i]!, measure) }),
   }));
 
   const sides = groups.map(() => [0, 0] as [number, number]);
@@ -559,7 +693,7 @@ export function layoutGraph(source: Graph, measure: Measure): Layout {
     return [off, half];
   };
 
-  const f = (n: number) => Math.round(n * 10) / 10;
+  const f = tenth;
   const angleOf = (du: number, dv: number) => {
     const p = point(du, dv);
     return (Math.atan2(p.y, p.x) * 180) / Math.PI;
@@ -576,20 +710,40 @@ export function layoutGraph(source: Graph, measure: Measure): Layout {
   };
   const placedEdges: PlacedEdge[] = [];
   const TIP = 6;
+  const directOf = (r: Route) => (r.via.length ? null : straight(r, (r.low.u + r.high.u) / 2));
+  const lowPort = (r: Route) => port(r.low, directOf(r) ?? (r.via[0] ?? r.high).u, true);
+  const highPort = (r: Route) => port(r.high, directOf(r) ?? (r.via.at(-1) ?? r.low).u, false);
+  // The links of an entity, on each side, far enough from one another for their marks.
+  const apartOf = new Map<Route, { low?: number; high?: number }>(routes.map((r) => [r, {}]));
+  for (const it of nodeItems) {
+    if (nodes[it.node]!.shape !== "entity") continue;
+    for (const side of ["low", "high"] as const) {
+      const toward = (r: Route) => (side === "low" ? (r.via[0] ?? r.high) : (r.via.at(-1) ?? r.low)).u;
+      const own = routes.filter((r) => r[side] === it).sort((a, b) => toward(a) - toward(b));
+      const off = own.map((r) => (side === "low" ? lowPort(r) : highPort(r))[0]);
+      const most = room(it, side === "low");
+      for (let i = 1; i < off.length; i++) off[i] = Math.max(off[i]!, off[i - 1]! + CROW);
+      for (let i = off.length - 1; i >= 0; i--) off[i] = Math.min(off[i]!, i === off.length - 1 ? most : off[i + 1]! - CROW);
+      own.forEach((r, i) => (apartOf.get(r)![side] = off[i]));
+    }
+  }
   for (const r of routes) {
     const edge = graph.edges[r.edge]!;
     const [lowTip, highTip] = r.turned ? [edge.end, edge.start] : [edge.start, edge.end];
-    const chain = [r.low, ...r.via, r.high];
-    const direct = r.via.length ? null : straight(r, (r.low.u + r.high.u) / 2);
-    const [lowOff, lowHalf] = port(r.low, direct ?? chain[1]!.u, true);
-    const [highOff, highHalf] = port(r.high, direct ?? chain.at(-2)!.u, false);
+    const [lowAt, lowHalf] = lowPort(r);
+    const [highAt, highHalf] = highPort(r);
+    const { low: lowOff = lowAt, high: highOff = highAt } = apartOf.get(r)!;
     const a: [number, number] = [r.low.u + lowOff, r.lowGroup < 0 ? middle(r.low.rank) + lowHalf : groupOut(r.lowGroup)];
     const b: [number, number] = [r.high.u + highOff, r.highGroup < 0 ? middle(r.high.rank) - highHalf : groupIn(r.highGroup)];
-    const points: [number, number][] = [[a[0], a[1] + (lowTip === "none" ? 0 : TIP)]];
-    if (r.lowGroup < 0 && bottom(r.low.rank) > a[1] + TIP) points.push([a[0], bottom(r.low.rank)]);
+    // These marks are on the line itself, straight in front of the box.
+    const [lowCrow, highCrow] = [isCrow(lowTip), isCrow(highTip)];
+    const points: [number, number][] = [[a[0], a[1] + (lowTip === "none" || lowCrow ? 0 : TIP)]];
+    if (lowCrow) points.push([a[0], Math.max(a[1] + CROW, bottom(r.low.rank))]);
+    else if (r.lowGroup < 0 && bottom(r.low.rank) > a[1] + TIP) points.push([a[0], bottom(r.low.rank)]);
     for (const it of r.via) points.push([it.u, top[it.rank]!], [it.u, bottom(it.rank)]);
-    if (r.highGroup < 0 && top[r.high.rank]! < b[1] - TIP) points.push([b[0], top[r.high.rank]!]);
-    points.push([b[0], b[1] - (highTip === "none" ? 0 : TIP)]);
+    if (highCrow) points.push([b[0], Math.min(b[1] - CROW, top[r.high.rank]!)]);
+    else if (r.highGroup < 0 && top[r.high.rank]! < b[1] - TIP) points.push([b[0], top[r.high.rank]!]);
+    points.push([b[0], b[1] - (highTip === "none" || highCrow ? 0 : TIP)]);
     if (r.turned) points.reverse();
     const xy = (u: number, w: number) => {
       const p = point(u, w);
@@ -612,18 +766,23 @@ export function layoutGraph(source: Graph, measure: Measure): Layout {
     const n = nodeAt.get(edge.from)!;
     const it = nodeItems[n]!;
     const half = (flat ? sizes[n]!.h : sizes[n]!.w) / 2;
-    const off = it.deep / 6;
+    const crow = isCrow(edge.start) || isCrow(edge.end);
+    const off = crow ? 12 : it.deep / 6;
+    const reach = loopReach(edge);
     const { shape } = nodes[n]!;
     const edgeAt = it.u + (shape === "diamond" ? half * (2 / 3) : shape.endsWith("circle") ? half * 0.94 : half);
-    const [out, m] = [it.u + half + LOOP - 6, middle(it.rank)];
+    const [out, m] = [it.u + half + reach - 6, middle(it.rank)];
     const at = (u: number, w: number) => {
       const p = point(u, w);
       return `${f(p.x)} ${f(p.y)}`;
     };
-    const path = `M${at(edgeAt, m - off)}C${at(out, m - off * 2)} ${at(out, m + off * 2)} ${at(edgeAt + TIP, m + off)}`;
+    const lead = (w: number) => (crow ? `L${at(edgeAt + CROW, w)}` : "");
+    const path = crow
+      ? `M${at(edgeAt, m - off)}${lead(m - off)}C${at(out + 8, m - off)} ${at(out + 8, m + off)} ${at(edgeAt + CROW, m + off)}L${at(edgeAt, m + off)}`
+      : `M${at(edgeAt, m - off)}C${at(out, m - off * 2)} ${at(out, m + off * 2)} ${at(edgeAt + TIP, m + off)}`;
     const text = edge.label ? wrap(edge.label, measure, 160) : null;
     const w = text ? widest(text, measure) : 0;
-    const beside = it.u + half + LOOP + (text ? (flat ? text.length * LINE : w) / 2 : 0);
+    const beside = it.u + half + reach + (text ? (flat ? text.length * LINE : w) / 2 : 0);
     placedEdges.push({
       edge,
       path,
@@ -645,26 +804,17 @@ export function layoutGraph(source: Graph, measure: Measure): Layout {
     ...graph.edges.flatMap((e, i) => {
       if (!ends[i]!.loop) return [];
       const it = nodeItems[nodeAt.get(e.from)!]!;
-      return [{ ...point(it.u + it.cross / 2 - loopText[it.node]! + LOOP, middle(it.rank)), w: 0, h: 0 }];
+      return [{ ...point(it.u + it.cross / 2 - loopText[it.node]! + loopReach(e), middle(it.rank)), w: 0, h: 0 }];
     }),
   ];
   const dx = MARGIN - Math.min(...boxes.map((b) => b.x));
   const dy = MARGIN - Math.min(...boxes.map((b) => b.y));
   const shift = <T extends { x: number; y: number }>(o: T): T => ({ ...o, x: o.x + dx, y: o.y + dy });
-  const shiftPath = (d: string) => d.replace(/(-?[\d.]+) (-?[\d.]+)/g, (_, px: string, py: string) => `${f(+px + dx)} ${f(+py + dy)}`);
   return {
     width: Math.ceil(Math.max(...boxes.map((b) => b.x + b.w)) + dx + MARGIN),
     height: Math.ceil(Math.max(...boxes.map((b) => b.y + b.h)) + dy + MARGIN),
     nodes: placedNodes.map(shift),
     groups: placedGroups.map(shift),
-    edges: placedEdges.map((e) => ({
-      ...e,
-      path: shiftPath(e.path),
-      start: shift(e.start),
-      end: shift(e.end),
-      label: e.label && shift(e.label),
-      startLabel: e.startLabel && shift(e.startLabel),
-      endLabel: e.endLabel && shift(e.endLabel),
-    })),
+    edges: placedEdges.map((e) => moveEdge(e, dx, dy)),
   };
 }

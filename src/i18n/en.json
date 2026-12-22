@@ -413,7 +413,8 @@
   "notify": {
     "done": "The agent has finished.",
     "failed": "The agent stopped on an error.",
-    "awaiting": "An action awaits your decision."
+    "awaiting": "An action awaits your decision.",
+    "woken": "Back from sleep."
   },
   "settings": {
     "interface": "Interface",
@@ -789,6 +790,17 @@
     "archiveRunning": "Stop it before archiving it",
     "unarchive": "Take back",
     "archived": "Archived ({{count}})",
+    "snooze": "Put to sleep until…",
+    "snoozeRunning": "Stop it before putting it to sleep",
+    "wake": "Wake now",
+    "snoozed": "Asleep ({{count}})",
+    "snoozedUntil": "asleep until {{time}}",
+    "snoozeChoices": {
+      "hour": "In 1 hour",
+      "threeHours": "In 3 hours",
+      "tomorrow": "Tomorrow 9:00",
+      "monday": "Monday 9:00"
+    },
     "needProject": "Sessions belong to a project: open one first.",
     "goToProjects": "Go to projects",
     "noneSelected": "No session selected.",

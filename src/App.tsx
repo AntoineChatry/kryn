@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { isLanguage, setLanguage, systemLanguage, t } from "@/i18n";
 import { errorMessage, ipc } from "@/lib/ipc";
-import { notifyFor } from "@/lib/notify";
+import { notifyFor, notifyWoken } from "@/lib/notify";
 import { KEYS, settings } from "@/lib/settings";
 import { applyTheme, isThemeChoice } from "@/lib/theme";
 import { useAgents } from "@/stores/agents";
@@ -17,6 +17,9 @@ import { RUNTIME_REFRESH_MS, useProviders } from "@/stores/providers";
 import { useSessions } from "@/stores/sessions";
 import { useTerminals } from "@/stores/terminals";
 import { useUi, type Density } from "@/stores/ui";
+
+/** How often the sessions put to sleep are checked. */
+const WAKE_CHECK_MS = 30_000;
 
 /** Loads backend status and persisted UI settings before rendering the shell. */
 export default function App() {
@@ -87,6 +90,15 @@ export default function App() {
   useEffect(() => {
     if (!ready) return;
     const t = window.setInterval(() => void useProviders.getState().refreshRuntime(), RUNTIME_REFRESH_MS);
+    return () => window.clearInterval(t);
+  }, [ready]);
+
+  // Sessions put to sleep come back at their time, or at startup if it passed meanwhile.
+  useEffect(() => {
+    if (!ready) return;
+    const wake = () => void useSessions.getState().wakeDue().then(notifyWoken, () => {});
+    wake();
+    const t = window.setInterval(wake, WAKE_CHECK_MS);
     return () => window.clearInterval(t);
   }, [ready]);
 

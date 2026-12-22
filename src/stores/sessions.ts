@@ -50,6 +50,10 @@ interface SessionsState {
   rename(id: number, title: string): Promise<void>;
   setPinned(id: number, pinned: boolean): Promise<void>;
   setArchived(id: number, archived: boolean): Promise<void>;
+  /** `null`: wakes it now. */
+  setSnoozed(id: number, until: string | null): Promise<void>;
+  /** Wakes the sessions whose time has come, all projects, and gives them. */
+  wakeDue(): Promise<Session[]>;
   setModel(id: number, providerId: number, model: string): Promise<void>;
   /** Whether the level was changed. */
   setPermissionLevel(id: number, level: PermissionLevel): Promise<boolean>;
@@ -267,6 +271,21 @@ export const useSessions = create<SessionsState>((set, get) => {
       } catch (e) {
         fail(e, id);
       }
+    },
+
+    async setSnoozed(id, until) {
+      try {
+        await ipc.sessionsSetSnoozed(id, until);
+        await reloadList();
+      } catch (e) {
+        fail(e, id);
+      }
+    },
+
+    async wakeDue() {
+      const woken = await ipc.sessionsWakeDue();
+      if (woken.length > 0) await reloadList();
+      return woken;
     },
 
     async setArchived(id, archived) {

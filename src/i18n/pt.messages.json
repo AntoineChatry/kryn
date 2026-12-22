@@ -1,4 +1,6 @@
 {
+  "The session is working: stop it before putting it to sleep.": "A sessão está trabalhando: pare-a antes de adiá-la.",
+  "Not a time to come: {u}": "Não é um horário futuro: {u}",
   "This copy is not a copy without a session any more: {top}": "Esta cópia não é mais uma cópia sem sessão: {top}",
   "The provider of the small model no longer exists: choose another one in Settings.": "O provedor do modelo pequeno não existe mais: escolha outro nas Configurações.",
   "Choose a small model for the commit messages in Settings.": "Escolha um modelo pequeno para as mensagens de commit nas Configurações.",

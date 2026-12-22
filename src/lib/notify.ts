@@ -25,6 +25,12 @@ async function remember() {
   }
 }
 
+/** Sessions whose sleep has ended: asked by the user, so told even when Kryn is in front. */
+export function notifyWoken(sessions: { title: string }[]) {
+  if (!enabled()) return;
+  for (const s of sessions) void ipc.notify(sessionTitle(s.title), t("notify.woken")).catch(() => {});
+}
+
 export function notifyFor(ev: SessionEvent) {
   if (ev.type === "status" && ev.status === "running") {
     void remember();

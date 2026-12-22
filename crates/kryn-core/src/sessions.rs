@@ -94,6 +94,9 @@ pub struct Session {
     pub pinned: bool,
     /// Hidden under the list, until taken back.
     pub archived: bool,
+    /// Asleep until this time (UTC, ISO 8601): hidden under the list, then back with a
+    /// notification (`wake_due`).
+    pub snoozed_until: Option<String>,
 }
 
 impl Session {
@@ -244,7 +247,7 @@ const SESSION_COLUMNS: &str =
              (SELECT c.id FROM sessions c WHERE c.id = sessions.id OR c.root_id = sessions.id)), \
      CASE WHEN root_id IS NULL OR permission_level = 'readonly' THEN permission_level \
           ELSE (SELECT p.permission_level FROM sessions p WHERE p.id = sessions.root_id) END, \
-     agent, COALESCE(worktree, (SELECT p.worktree FROM sessions p WHERE p.id = sessions.root_id)), mcp_tools, root_id, pinned, archived";
+     agent, COALESCE(worktree, (SELECT p.worktree FROM sessions p WHERE p.id = sessions.root_id)), mcp_tools, root_id, pinned, archived, snoozed_until";
 const MESSAGE_COLUMNS: &str = "id, session_id, role, content, reasoning, attachments, status, error, \
      provider_name, model, metrics, created_at, finished_at, reasoning_details, agent";
 
@@ -267,6 +270,7 @@ fn session_from_row(r: &Row<'_>) -> rusqlite::Result<Session> {
         root_id: r.get(14)?,
         pinned: r.get(15)?,
         archived: r.get(16)?,
+        snoozed_until: r.get(17)?,
     })
 }
 
@@ -564,7 +568,8 @@ pub fn set_archived(db: &Db, id: i64, archived: bool) -> Result<Session> {
     db.conn()?
         .query_row(
             &format!(
-                "UPDATE sessions SET archived = ?1, pinned = CASE WHEN ?1 THEN 0 ELSE pinned END WHERE id = ?2 \
+                "UPDATE sessions SET archived = ?1, pinned = CASE WHEN ?1 THEN 0 ELSE pinned END, \
+                 snoozed_until = CASE WHEN ?1 THEN NULL ELSE snoozed_until END WHERE id = ?2 \
                  RETURNING {SESSION_COLUMNS}"
             ),
             (archived, id),
@@ -572,6 +577,43 @@ pub fn set_archived(db: &Db, id: i64, archived: bool) -> Result<Session> {
         )
         .optional()?
         .ok_or_else(|| not_found(id))
+}
+
+/// Puts a session to sleep until `until` (UTC, ISO 8601, in the future), or wakes it (`None`).
+pub fn set_snoozed(db: &Db, id: i64, until: Option<&str>) -> Result<Session> {
+    if let Some(u) = until {
+        let s = get(db, id)?;
+        if s.status == "running" {
+            return Err(CoreError::InvalidInput("The session is working: stop it before putting it to sleep.".into()));
+        }
+        let future: bool = db.conn()?.query_row(
+            "SELECT julianday(?1) IS NOT NULL AND julianday(?1) > julianday('now')",
+            [u],
+            |r| r.get(0),
+        )?;
+        if !future {
+            return Err(CoreError::InvalidInput(format!("Not a time to come: {u}")));
+        }
+    }
+    db.conn()?
+        .query_row(
+            &format!("UPDATE sessions SET snoozed_until = ?1 WHERE id = ?2 RETURNING {SESSION_COLUMNS}"),
+            (until, id),
+            session_from_row,
+        )
+        .optional()?
+        .ok_or_else(|| not_found(id))
+}
+
+/// Wakes the sessions whose time has come, all projects, and gives them.
+pub fn wake_due(db: &Db) -> Result<Vec<Session>> {
+    let conn = db.conn()?;
+    let mut st = conn.prepare(&format!(
+        "UPDATE sessions SET snoozed_until = NULL \
+         WHERE snoozed_until IS NOT NULL AND julianday(snoozed_until) <= julianday('now') RETURNING {SESSION_COLUMNS}"
+    ))?;
+    let rows = st.query_map([], session_from_row)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// Changes the model used for the next turns. Past messages keep theirs.
@@ -2013,6 +2055,26 @@ mod tests {
         let ids = |l: Vec<Session>| l.iter().map(|s| s.id).collect::<Vec<_>>();
         assert_eq!(ids(active(db).unwrap()), [root.id]);
         assert_eq!(ids(active_asked(db).unwrap()), [asked.id]);
+    }
+
+    #[test]
+    fn sleeping_sessions_wake_up() {
+        let e = env();
+        let db = &e.st.data;
+        let s = create(db, e.project.id, 1, "Ollama", "m", None).unwrap();
+        assert_eq!(set_snoozed(db, s.id, Some("2000-01-01T00:00:00.000Z")).unwrap_err().code(), "invalid_input");
+        assert_eq!(set_snoozed(db, s.id, Some("soon")).unwrap_err().code(), "invalid_input");
+        let later = set_snoozed(db, s.id, Some("2999-01-01T09:00:00.000Z")).unwrap();
+        assert_eq!(later.snoozed_until.as_deref(), Some("2999-01-01T09:00:00.000Z"));
+        assert!(wake_due(db).unwrap().is_empty());
+        // Its time has come.
+        db.conn().unwrap().execute("UPDATE sessions SET snoozed_until = '2001-01-01T00:00:00.000Z' WHERE id = ?1", [s.id]).unwrap();
+        let woken = wake_due(db).unwrap();
+        assert_eq!((woken.len(), woken[0].snoozed_until.clone()), (1, None));
+        assert!(wake_due(db).unwrap().is_empty());
+        assert_eq!(set_snoozed(db, s.id, None).unwrap().snoozed_until, None);
+        set_status(db, s.id, "running").unwrap();
+        assert_eq!(set_snoozed(db, s.id, Some("2999-01-01T09:00:00.000Z")).unwrap_err().code(), "invalid_input");
     }
 
     #[test]

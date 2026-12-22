@@ -58,6 +58,17 @@ pub async fn sessions_active(state: State<'_, AppState>) -> Result<Vec<Session>>
 }
 
 #[tauri::command]
+pub async fn sessions_set_snoozed(state: State<'_, AppState>, id: i64, until: Option<String>) -> Result<Session> {
+    with_storage(&state, move |s| sessions::set_snoozed(&s.data, id, until.as_deref())).await
+}
+
+/// The sessions woken now, all projects.
+#[tauri::command]
+pub async fn sessions_wake_due(state: State<'_, AppState>) -> Result<Vec<Session>> {
+    with_storage(&state, |s| sessions::wake_due(&s.data)).await
+}
+
+#[tauri::command]
 pub async fn worktrees_leftover(state: State<'_, AppState>) -> Result<Vec<sessions::Leftover>> {
     with_storage(&state, |s| sessions::leftovers(&s.data)).await
 }

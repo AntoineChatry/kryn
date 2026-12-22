@@ -1,4 +1,4 @@
-import { Archive, ArchiveRestore, ChevronRight, Columns2, GitBranch, MessageSquarePlus, Pin, PinOff, Square, Trash2 } from "lucide-react";
+import { AlarmClock, AlarmClockOff, Archive, ArchiveRestore, ChevronRight, Columns2, GitBranch, MessageSquarePlus, Pin, PinOff, Square, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Group, Panel, Separator, type Layout } from "react-resizable-panels";
 import {
@@ -12,13 +12,15 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { agentColor, agentDescription, agentName, AgentTile } from "@/features/agents/identity";
-import { t } from "@/i18n";
+import { formatDateTime, t } from "@/i18n";
 import { agentModel } from "@/lib/agent-model";
 import { relativeTime, sessionTitle } from "@/lib/format";
 import { useRequest } from "@/features/git/files";
 import { ipc, type Agent, type Session, type Worktree, type WorktreeState } from "@/lib/ipc";
 import { KEYS, settings } from "@/lib/settings";
+import { SNOOZE_CHOICES, snoozeTime } from "@/lib/snooze";
 import { cn } from "@/lib/utils";
 import { useCurrentProject, useProjects } from "@/stores/projects";
 import { type LastModel, useSessions } from "@/stores/sessions";
@@ -165,10 +167,27 @@ function Counts() {
 }
 
 function SessionList({ view, onView, onNew }: { view: View; onView(v: View): void; onNew(): void }) {
-  const { sessions, selectedId, panels, queued, select, remove, setPinned, setArchived } = useSessions();
+  const { sessions, selectedId, panels, queued, select, remove, setPinned, setArchived, setSnoozed } = useSessions();
   const [confirm, setConfirm] = useState<Session | null>(null);
   const [showArchived, setShowArchived] = useState(false);
+  const [showSnoozed, setShowSnoozed] = useState(false);
+  /** Session whose menu of times is open: its buttons stay shown. */
+  const [snoozing, setSnoozing] = useState<number | null>(null);
   const archived = sessions.filter((s) => s.archived);
+  const snoozed = sessions.filter((s) => !s.archived && s.snoozedUntil !== null);
+  const folded = (label: string, open: boolean, toggle: () => void) => (
+    <li>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={toggle}
+        className="flex w-full items-center gap-1 px-3 pt-2 pb-1 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+      >
+        <ChevronRight className={cn("size-3.5 transition-transform", open && "rotate-90")} />
+        {label}
+      </button>
+    </li>
+  );
   const action = "rounded p-0.5 text-muted-foreground hover:text-foreground disabled:opacity-40";
 
   const row = (s: Session) => (
@@ -197,6 +216,8 @@ function SessionList({ view, onView, onNew }: { view: View; onView(v: View): voi
             <span className="text-warn">{t("sessions.awaiting")}</span>
           ) : queued.has(s.id) ? (
             t("sessions.queued")
+          ) : s.snoozedUntil ? (
+            t("sessions.snoozedUntil", { time: formatDateTime(s.snoozedUntil) })
           ) : (
             [s.agent?.name, s.model].filter(Boolean).join(" · ")
           )}{" "}
@@ -204,8 +225,43 @@ function SessionList({ view, onView, onNew }: { view: View; onView(v: View): voi
           {relativeTime(s.updatedAt)}
         </span>
       </button>
-      <div className="absolute top-1 right-1.5 hidden items-center gap-0.5 rounded-md bg-popover px-0.5 shadow-sm group-hover:flex">
-        {!s.archived && (
+      <div
+        className={cn(
+          "absolute top-1 right-1.5 hidden items-center gap-0.5 rounded-md bg-popover px-0.5 shadow-sm group-hover:flex",
+          snoozing === s.id && "flex",
+        )}
+      >
+        {!s.archived &&
+          (s.snoozedUntil ? (
+            <button type="button" title={t("sessions.wake")} onClick={() => void setSnoozed(s.id, null)} className={action}>
+              <AlarmClockOff className="size-3.5" />
+            </button>
+          ) : (
+            <DropdownMenu open={snoozing === s.id} onOpenChange={(o) => setSnoozing(o ? s.id : null)}>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  title={t(s.status === "running" ? "sessions.snoozeRunning" : "sessions.snooze")}
+                  disabled={s.status === "running"}
+                  className={action}
+                >
+                  <AlarmClock className="size-3.5" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-auto">
+                {SNOOZE_CHOICES.map((c) => {
+                  const at = snoozeTime(c, new Date());
+                  return (
+                    <DropdownMenuItem key={c} onSelect={() => void setSnoozed(s.id, at.toISOString())}>
+                      <span className="flex-1">{t(`sessions.snoozeChoices.${c}`)}</span>
+                      <span className="ml-4 text-xs text-muted-foreground">{at.toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" })}</span>
+                    </DropdownMenuItem>
+                  );
+                })}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ))}
+        {!s.archived && !s.snoozedUntil && (
           <button type="button" title={t(s.pinned ? "sessions.unpin" : "sessions.pin")} onClick={() => void setPinned(s.id, !s.pinned)} className={action}>
             {s.pinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
           </button>
@@ -251,20 +307,10 @@ function SessionList({ view, onView, onNew }: { view: View; onView(v: View): voi
       </div>
       <Counts />
       <ul className="min-h-0 flex-1 overflow-y-auto py-1">
-        {sessions.filter((s) => !s.archived).map(row)}
-        {archived.length > 0 && (
-          <li>
-            <button
-              type="button"
-              aria-expanded={showArchived}
-              onClick={() => setShowArchived((x) => !x)}
-              className="flex w-full items-center gap-1 px-3 pt-2 pb-1 text-[11px] font-medium text-muted-foreground hover:text-foreground"
-            >
-              <ChevronRight className={cn("size-3.5 transition-transform", showArchived && "rotate-90")} />
-              {t("sessions.archived", { count: archived.length })}
-            </button>
-          </li>
-        )}
+        {sessions.filter((s) => !s.archived && s.snoozedUntil === null).map(row)}
+        {snoozed.length > 0 && folded(t("sessions.snoozed", { count: snoozed.length }), showSnoozed, () => setShowSnoozed((x) => !x))}
+        {showSnoozed && snoozed.map(row)}
+        {archived.length > 0 && folded(t("sessions.archived", { count: archived.length }), showArchived, () => setShowArchived((x) => !x))}
         {showArchived && archived.map(row)}
       </ul>
       <AlertDialog open={confirm !== null} onOpenChange={(o) => !o && setConfirm(null)}>

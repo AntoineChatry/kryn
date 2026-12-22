@@ -414,7 +414,8 @@
   "notify": {
     "done": "El agente ha terminado.",
     "failed": "El agente se detuvo por un error.",
-    "awaiting": "Una acción espera su decisión."
+    "awaiting": "Una acción espera su decisión.",
+    "woken": "Fin de la espera."
   },
   "settings": {
     "interface": "Interfaz",
@@ -790,6 +791,17 @@
     "archiveRunning": "Deténgala antes de archivarla",
     "unarchive": "Desarchivar",
     "archived": "Archivadas ({{count}})",
+    "snooze": "Poner en espera hasta…",
+    "snoozeRunning": "Deténgala antes de ponerla en espera",
+    "wake": "Reactivar ahora",
+    "snoozed": "En espera ({{count}})",
+    "snoozedUntil": "en espera hasta {{time}}",
+    "snoozeChoices": {
+      "hour": "Dentro de 1 hora",
+      "threeHours": "Dentro de 3 horas",
+      "tomorrow": "Mañana 9:00",
+      "monday": "Lunes 9:00"
+    },
     "needProject": "Las sesiones pertenecen a un proyecto: abre uno primero.",
     "goToProjects": "Ir a los proyectos",
     "noneSelected": "Ninguna sesión seleccionada.",

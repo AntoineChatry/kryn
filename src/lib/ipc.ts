@@ -255,6 +255,8 @@ export interface Session {
   pinned: boolean;
   /** Hidden under the list, until taken back. */
   archived: boolean;
+  /** Asleep until this time (UTC, ISO 8601), then back with a notification. */
+  snoozedUntil: string | null;
 }
 
 export type AgentRole = "planner" | "coder" | "reviewer" | "debugger" | "researcher" | "tester" | "custom";
@@ -841,6 +843,10 @@ export const ipc = {
   sessionsRename: (id: number, title: string) => invoke<Session>("sessions_rename", { id, title }),
   sessionsSetPinned: (id: number, pinned: boolean) => invoke<Session>("sessions_set_pinned", { id, pinned }),
   sessionsSetArchived: (id: number, archived: boolean) => invoke<Session>("sessions_set_archived", { id, archived }),
+  /** `null`: awake now. */
+  sessionsSetSnoozed: (id: number, until: string | null) => invoke<Session>("sessions_set_snoozed", { id, until }),
+  /** Wakes the sessions whose time has come, all projects. */
+  sessionsWakeDue: () => invoke<Session[]>("sessions_wake_due"),
   sessionsSetModel: (id: number, providerId: number, model: string) =>
     invoke<Session>("sessions_set_model", { id, providerId, model }),
   sessionsDelete: (id: number, loseChanges: boolean) => invoke<void>("sessions_delete", { id, loseChanges }),

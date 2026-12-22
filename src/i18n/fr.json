@@ -414,7 +414,8 @@
   "notify": {
     "done": "L'agent a terminé.",
     "failed": "L'agent s'est arrêté sur une erreur.",
-    "awaiting": "Une action attend votre décision."
+    "awaiting": "Une action attend votre décision.",
+    "woken": "Sortie de veille."
   },
   "settings": {
     "interface": "Interface",
@@ -790,6 +791,17 @@
     "archiveRunning": "Arrêtez-la avant de l'archiver",
     "unarchive": "Désarchiver",
     "archived": "Archivées ({{count}})",
+    "snooze": "Mettre en veille jusqu'à…",
+    "snoozeRunning": "Arrêtez-la avant de la mettre en veille",
+    "wake": "Réveiller maintenant",
+    "snoozed": "En veille ({{count}})",
+    "snoozedUntil": "en veille jusqu'au {{time}}",
+    "snoozeChoices": {
+      "hour": "Dans 1 heure",
+      "threeHours": "Dans 3 heures",
+      "tomorrow": "Demain 9 h",
+      "monday": "Lundi 9 h"
+    },
     "needProject": "Les sessions appartiennent à un projet : ouvrez-en un d'abord.",
     "goToProjects": "Aller aux projets",
     "noneSelected": "Aucune session sélectionnée.",

@@ -420,7 +420,7 @@ Native dialogs and Explorer go through `tauri-plugin-dialog` and `tauri-plugin-o
 
 ## Tools and permissions
 
-Eight tools. The two Git ones are only declared if the project is in a repository: what is declared is sent with every request.
+Ten tools of Kryn work on the project (`ask_agent` is apart). The two Git ones are only declared if the project is in a repository: what is declared is sent with every request.
 
 | Tool | Effect | Limits (always told to the model) |
 |---|---|---|
@@ -429,6 +429,8 @@ Eight tools. The two Git ones are only declared if the project is in a repositor
 | `search_code(pattern, path?, regex?)` | matching lines (`path:line: text`); case ignored unless the pattern has an uppercase letter | 100 results, 200 characters per line, 2 MB files, 20 s; the project `.gitignore` is respected; `.git`, installed packages (`node_modules`, `.venv`, `__pycache__`, unless asked), binary files, links and secret files skipped; first 20 KB of each line |
 | `edit_file(path, old_text, new_text)` | replaces a unique excerpt of an existing file | 256 KB before and after; UTF-8 |
 | `write_file(path, content)` | creates a file (and its folders) or replaces its whole content | same; refused on an existing secret file |
+| `move_file(from, to)` | moves or renames a file, and creates the missing folders | 1 MB; not a folder, not a secret file, never replaces a file; a change of case only is refused |
+| `delete_file(path)` | deletes a file | 1 MB; not a folder, not a secret file |
 | `git_diff(path?, commits?)` | changed files since the last commit, or between two commits (`a..b`), or the changes of one of them | 200 files; 24 KB |
 | `git_commit(message, paths)` | commits whole changed files | 4000 characters of message |
 | `run_command(program, args?, cwd?, timeout_s?)` | runs a program and gives its exit code and output | 120 s by default, 1800 at most; 8000 characters of arguments; output: first 6 KB and last 14 KB |
@@ -471,6 +473,14 @@ OpenRouter asks to give back the `reasoning_details` blocks with the tool call t
 - **Stop**: a write that has started is finished and recorded as `done`. After a crash at that moment, the model is told that the file may have changed.
 - **Critical**: `.git`, `.kryn`, any `HEAD` file, and the files of a repository without a `.git` folder.
 - **Kept**: both versions in `file_changes`, deleted with the session. Nothing for a secret file: its diff only exists in memory during the question, and the content written by the model is not sent to another server. Nor are the arguments of a call that failed before its path was known.
+
+### Moved and deleted files
+
+- `tools/relocate.rs`. What is refused is what Kryn could not put back: more than 1 MB, or a file that may hold secrets, of which it keeps no copy, or a name that it does not create (invisible characters). A link is refused too: the file it leads to would go. A secret file is not moved either: under another name, its content would no longer be asked about.
+- **Decide**: a deletion is *Critical*, so asked at every level, with the content that goes. A move is a *Write*, like a change of content; it is critical if one of its two places is protected.
+- **Do**: the paths are resolved again and the content compared, then one operation of Windows (`MoveFileExW` without replacing). A file created at the new path meanwhile stays, and the move fails.
+- **Kept** in `call_files`, like the files changed by an MCP server: written just before the operation, and forced to the disk (`Db::synced`), so that neither a crash nor a power cut loses the content; removed if it fails. The undo is the same, all or nothing.
+- Limits: the undo creates the file again (its dates, attributes and own permissions are lost); deleting the session deletes the content kept; the folders left empty stay, also after an undo; the files that mention the moved one are not changed. The agents created before these tools do not have them until they are ticked in Agents (or the original settings of a preset are taken back), nor do the sessions these agents already have.
 
 ### Commands
 

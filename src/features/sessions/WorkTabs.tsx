@@ -5,7 +5,7 @@ import { useRequest } from "@/features/git/files";
 import { formatTime, t } from "@/i18n";
 import { formatBytes } from "@/lib/format";
 import { ipc, type Session, type ToolCall } from "@/lib/ipc";
-import { commandLine, isChange, parseCommand, parseExternal, sessionFiles, visibleLines, visibleText } from "@/lib/tool-calls";
+import { changedPaths, commandLine, hasDiff, isChange, parseCommand, parseExternal, sessionFiles, visibleLines, visibleText } from "@/lib/tool-calls";
 import { DiffView } from "./DiffView";
 import { Empty, Section } from "./inspector-parts";
 import { TOOL_TONE } from "./ToolCallView";
@@ -64,8 +64,8 @@ function ChangeItem({ call, at, session }: { call: ToolCall; at: string; session
     <details className="rounded-md border border-border text-xs" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary className="flex cursor-default flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1.5">
         <FilePen className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 basis-32 truncate font-mono" title={call.target ?? undefined}>
-          {visibleText(call.target ?? "")}
+        <span className="min-w-0 flex-1 basis-32 truncate font-mono" title={changedPaths(call).join(" → ")}>
+          {visibleText(changedPaths(call).join(" → "))}
         </span>
         <span className="ml-auto flex shrink-0 items-center gap-2 text-[11px] text-muted-foreground">
           {formatTime(at)}
@@ -78,7 +78,7 @@ function ChangeItem({ call, at, session }: { call: ToolCall; at: string; session
       </summary>
       {open && (
         <div className="flex flex-col gap-2 border-t border-border px-2 py-2">
-          <DiffView callId={call.id} />
+          {hasDiff(call) && <DiffView callId={call.id} />}
           <UndoChange call={call} session={session} />
         </div>
       )}

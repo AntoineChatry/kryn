@@ -89,7 +89,7 @@ export function FileDiffView({ diff, className, blocks, comments }: {
         </p>
       )}
       {diff.lines.length === 0 ? (
-        <p className="px-2 py-1 text-[11px] text-muted-foreground">{t("diff.empty")}</p>
+        <p className="px-2 py-1 text-[11px] text-muted-foreground">{t(diff.binary ? "git.binary" : "diff.empty")}</p>
       ) : (
         <div
           className={cn("overflow-auto font-mono text-[11px]", className)}

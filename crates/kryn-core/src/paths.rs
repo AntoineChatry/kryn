@@ -127,6 +127,19 @@ pub(crate) fn is_invisible(c: char) -> bool {
         | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
 }
 
+/// Whether `resolve_for_write` would accept this path if nothing was there any more: some
+/// existing files have names that Kryn does not create.
+pub(crate) fn can_be_created(rel: &Path) -> bool {
+    rel.components().all(|c| {
+        c.as_os_str().to_str().is_some_and(|n| check_name(n, n).is_ok() && !n.chars().any(is_invisible))
+    })
+}
+
+/// Whether the path as given is itself a link, and not a file or folder reached through one.
+pub(crate) fn is_link(root: &Path, input: &str) -> bool {
+    std::fs::symlink_metadata(root_join(root, Path::new(input))).is_ok_and(|m| m.is_symlink())
+}
+
 /// Same as `resolve_existing`, for a target that may not exist yet, nor its folders. The
 /// closest existing parent is resolved by the OS and must be a folder of the project.
 pub fn resolve_for_write(root: &Path, input: &str) -> Result<ProjectPath> {

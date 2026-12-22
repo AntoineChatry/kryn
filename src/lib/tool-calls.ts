@@ -19,12 +19,26 @@ export interface Command {
   timeout: number;
 }
 
-export const isChange = (call: { tool: string }) => call.tool === "edit_file" || call.tool === "write_file";
+export const isChange = (call: { tool: string }) => ["edit_file", "write_file", "move_file", "delete_file"].includes(call.tool);
+
+/** `null`: another tool, or the call was invalid. */
+export function parseMove(call: { tool: string; target: string | null }): { from: string; to: string } | null {
+  return call.tool === "move_file" && call.target !== null ? (JSON.parse(call.target) as { from: string; to: string }) : null;
+}
+
+/** Whether there is a content to show: not for a move, nor for a deletion that was not done. */
+export const hasDiff = (call: Pick<ToolCall, "tool" | "files">) => call.tool !== "move_file" && (call.tool !== "delete_file" || call.files.length > 0);
+
+/** Files that a change is about: both paths of a move. */
+export function changedPaths(call: { tool: string; target: string | null }): string[] {
+  const move = parseMove(call);
+  return move ? [move.from, move.to] : call.target === null ? [] : [call.target];
+}
 
 /** Files that the agent has read, and those it has changed and that were not all undone. */
 export function sessionFiles(calls: Pick<ToolCall, "tool" | "status" | "target" | "undoneAt" | "undoable">[]) {
   const paths = (keep: (c: (typeof calls)[number]) => boolean) =>
-    [...new Set(calls.filter(keep).flatMap((c) => c.target ?? []))].sort();
+    [...new Set(calls.filter(keep).flatMap(changedPaths))].sort();
   return {
     read: paths((c) => c.tool === "read_file" && c.status === "done"),
     // Interrupted while writing (`undoable`): it may have been changed.

@@ -167,9 +167,9 @@ impl From<&Agent> for SessionAgent {
 pub fn presets() -> Vec<AgentSpec> {
     const READ: &[&str] = &["list_dir", "read_file", "search_code", "git_diff"];
     const ALL: &[&str] =
-        &["list_dir", "read_file", "search_code", "edit_file", "write_file", "run_command", "git_diff", "git_commit"];
+        &["list_dir", "read_file", "search_code", "edit_file", "write_file", "move_file", "delete_file", "run_command", "git_diff", "git_commit"];
     const NO_COMMIT: &[&str] =
-        &["list_dir", "read_file", "search_code", "edit_file", "write_file", "run_command", "git_diff"];
+        &["list_dir", "read_file", "search_code", "edit_file", "write_file", "move_file", "delete_file", "run_command", "git_diff"];
     use PermissionLevel::{Confirm, ReadOnly};
     [
         (

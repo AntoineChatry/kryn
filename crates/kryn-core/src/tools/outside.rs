@@ -16,7 +16,7 @@ use crate::sensitive::is_sensitive;
 use crate::tools::search;
 
 /// Content of larger files is not kept.
-const MAX_FILE: u64 = 1024 * 1024;
+pub(super) const MAX_FILE: u64 = 1024 * 1024;
 /// Memory used by a copy. Beyond, the changes are seen but cannot be undone.
 const MAX_TOTAL: u64 = 200 * 1024 * 1024;
 /// Beyond, no copy is made.

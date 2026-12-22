@@ -190,17 +190,8 @@ impl Change {
         Self::new(root, args.path, file, Some(before), edited.text, edited.approximate)
     }
 
-    /// Files of git itself can make it run commands, also in a repository without `.git`
-    /// folder (bare), recognised by its content.
     pub fn risk(&self) -> Risk {
-        let is_repository = |d: &Path| d.join("HEAD").exists() && d.join("objects").is_dir() && d.join("refs").is_dir();
-        let head = self.file.rel.file_name().is_some_and(|n| n.eq_ignore_ascii_case("HEAD"));
-        let depth = self.file.rel.components().count();
-        if head || self.file.abs.ancestors().skip(1).take(depth).any(is_repository) {
-            Risk::Critical
-        } else {
-            Risk::Write
-        }
+        risk_of(&self.file)
     }
 
     pub fn diff(&self) -> FileDiff {
@@ -223,6 +214,19 @@ impl Change {
             done.push_str(" old_text did not match exactly: spaces at the end of lines were ignored.");
         }
         Ok(done)
+    }
+}
+
+/// Files of git itself can make it run commands, also in a repository without `.git`
+/// folder (bare), recognised by its content.
+pub(super) fn risk_of(file: &ProjectPath) -> Risk {
+    let is_repository = |d: &Path| d.join("HEAD").exists() && d.join("objects").is_dir() && d.join("refs").is_dir();
+    let head = file.rel.file_name().is_some_and(|n| n.eq_ignore_ascii_case("HEAD"));
+    let depth = file.rel.components().count();
+    if head || file.abs.ancestors().skip(1).take(depth).any(is_repository) {
+        Risk::Critical
+    } else {
+        Risk::Write
     }
 }
 
@@ -255,12 +259,12 @@ pub(crate) fn can_undo(root: &Path, path: &str, before: Option<&[u8]>, after: Op
     Ok(current.as_deref() == before || current.as_deref() == after)
 }
 
-fn changed(name: &str) -> CoreError {
+pub(super) fn changed(name: &str) -> CoreError {
     invalid(format!("“{name}” has changed since the proposal: nothing was written. Read the file again."))
 }
 
 /// Content of the file, `None` if it does not exist.
-fn read_current(file: &ProjectPath) -> Result<Option<Vec<u8>>> {
+pub(super) fn read_current(file: &ProjectPath) -> Result<Option<Vec<u8>>> {
     match std::fs::read(&file.abs) {
         Ok(b) => Ok(Some(b)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),

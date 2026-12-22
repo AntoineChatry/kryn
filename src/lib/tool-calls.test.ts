@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { commandLine, exitCode, parseCommand, parseExternal, summarizeArgs, visibleText, sessionFiles } from "./tool-calls";
+import { commandLine, exitCode, hasDiff, parseCommand, parseExternal, summarizeArgs, visibleText, sessionFiles } from "./tool-calls";
 
 describe("parseExternal", () => {
   it("only reads the calls to MCP servers", () => {
@@ -48,6 +48,16 @@ describe("visibleText", () => {
   });
 });
 
+describe("hasDiff", () => {
+  it("is false for a move and a deletion that was not done", () => {
+    const gone = [{ path: "a", kind: "deleted" as const, kept: true }];
+    expect(hasDiff({ tool: "delete_file", files: gone })).toBe(true);
+    expect(hasDiff({ tool: "delete_file", files: [] })).toBe(false);
+    expect(hasDiff({ tool: "move_file", files: gone })).toBe(false);
+    expect(hasDiff({ tool: "write_file", files: [] })).toBe(true);
+  });
+});
+
 describe("sessionFiles", () => {
   const call = (tool: string, target: string | null, status: "done" | "denied" | "interrupted" = "done", undoneAt: string | null = null, undoable = false) => ({ tool, target, status, undoneAt, undoable });
   it("lists each file once, without refused nor undone changes", () => {
@@ -61,8 +71,11 @@ describe("sessionFiles", () => {
       call("write_file", "new.ts", "done", "2026-12-16"),
       call("write_file", "no.ts", "denied"),
       call("write_file", "maybe.ts", "interrupted", null, true),
+      call("delete_file", "gone.ts"),
+      call("move_file", '{"from":"old.ts","to":"src/new.ts"}'),
+      call("move_file", null, "denied"),
       call("search_code", "."),
     ]);
-    expect(files).toEqual({ read: ["b.ts"], changed: ["a.ts", "b.ts", "maybe.ts"] });
+    expect(files).toEqual({ read: ["b.ts"], changed: ["a.ts", "b.ts", "gone.ts", "maybe.ts", "old.ts", "src/new.ts"] });
   });
 });

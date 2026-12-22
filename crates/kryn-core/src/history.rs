@@ -72,7 +72,7 @@ fn removable(history: &[Stored], recent: usize, destination: &str) -> Vec<(i64, 
     old.iter()
         .flat_map(|s| &s.msg.tool_calls)
         .filter(|c| c.removed_at.is_none() && c.status == "done")
-        .filter(|c| !matches!(c.tool.as_str(), "edit_file" | "write_file" | "git_commit" | "propose_plan" | "ask_agent"))
+        .filter(|c| !matches!(c.tool.as_str(), "edit_file" | "write_file" | "move_file" | "delete_file" | "git_commit" | "propose_plan" | "ask_agent"))
         .map(|c| (c.id, c.full_result(destination).len() + c.images * IMAGE_CHARS))
         .filter(|(_, len)| *len >= MIN_CHARS)
         .collect()

@@ -58,8 +58,8 @@ struct Pending {
     rememberable: bool,
     /// Ordinary commands of an Autonomous session.
     for_project: bool,
-    /// Change of a secret file, only kept here.
-    secret_diff: Option<FileDiff>,
+    /// Change of a secret file, or file to delete: only kept here.
+    diff: Option<FileDiff>,
 }
 
 /// What the user tells the turns under way: answers to the calls waiting for them, by id,
@@ -139,15 +139,24 @@ impl Confirmations {
         Ok(self.waiting()?.remove(&session_id).unwrap_or_default())
     }
 
-    fn secret_diff(&self, call_id: i64) -> Result<Option<FileDiff>> {
-        Ok(self.lock()?.get(&call_id).and_then(|p| p.secret_diff.clone()))
+    fn diff(&self, call_id: i64) -> Result<Option<FileDiff>> {
+        Ok(self.lock()?.get(&call_id).and_then(|p| p.diff.clone()))
     }
 }
 
 /// The change proposed by a call.
 pub fn diff(db: &Db, confirmations: &Confirmations, call_id: i64) -> Result<FileDiff> {
-    if let Some(d) = confirmations.secret_diff(call_id)? {
+    if let Some(d) = confirmations.diff(call_id)? {
         return Ok(d);
+    }
+    let deleted = db.conn()?.query_row(
+        "SELECT f.path, f.before_content FROM call_files f JOIN tool_calls c ON c.id = f.tool_call_id
+         WHERE c.id = ?1 AND c.tool = 'delete_file'",
+        [call_id],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)),
+    ).optional()?;
+    if let Some((path, content)) = deleted {
+        return Ok(tools::relocate::deletion_diff(&path, &content));
     }
     let (path, before, after) = kept_change(db, call_id)?;
     Ok(file_diff(&path, before.as_deref(), &after))
@@ -220,8 +229,10 @@ pub fn undo(db: &Db, call_id: i64, removed: &Path) -> Result<Message> {
     if let Some(path) = later {
         return Err(changed_since(&path));
     }
-    if call.is_external() {
-        undo_files(db, call_id, &root, &removed.join(call_id.to_string()))?;
+    if !call.files.is_empty() {
+        // The content of a file that was moved goes back to its first place.
+        let removed = call.is_external().then(|| removed.join(call_id.to_string()));
+        undo_files(db, call_id, &root, removed.as_deref())?;
         return message(db, call.message_id);
     }
     let (path, before, after) = kept_change(db, call_id)?;
@@ -240,12 +251,12 @@ fn changed_since(path: &str) -> CoreError {
     ))
 }
 
-/// All the files that a call changed, or none. Those it created go to `removed`: they may
-/// have been moved from a place that Kryn does not see.
-fn undo_files(db: &Db, call_id: i64, root: &Path, removed: &Path) -> Result<()> {
+/// All the files that a call changed, or none. Those it created go to `removed`, if given: they
+/// may have been moved from a place that Kryn does not see.
+fn undo_files(db: &Db, call_id: i64, root: &Path, removed: Option<&Path>) -> Result<()> {
     let files: Vec<StoredFile> = db
         .conn()?
-        .prepare("SELECT path, before_content, after_content FROM call_files WHERE tool_call_id = ?1 AND kept = 1")?
+        .prepare("SELECT path, before_content, after_content FROM call_files WHERE tool_call_id = ?1 AND kept = 1 ORDER BY kind = 'created'")?
         .query_map([call_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
     for (path, before, after) in &files {
@@ -254,7 +265,7 @@ fn undo_files(db: &Db, call_id: i64, root: &Path, removed: &Path) -> Result<()> 
         }
     }
     for (path, before, after) in &files {
-        if let (None, Some(content)) = (before, after) {
+        if let (None, Some(content), Some(removed)) = (before, after, removed) {
             let aside = removed.join(path);
             std::fs::create_dir_all(aside.parent().unwrap_or(removed))?;
             std::fs::write(aside, content)?;
@@ -268,7 +279,8 @@ fn undo_files(db: &Db, call_id: i64, root: &Path, removed: &Path) -> Result<()> 
     Ok(())
 }
 
-/// A file of the project that changed during a call to an MCP server.
+/// A file of the project that changed during a call to an MCP server, or that Kryn moved or
+/// deleted.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CallFile {
     pub path: String,
@@ -444,6 +456,8 @@ impl ToolCallRecord {
             _ if self.is_external() || self.is_ask() => false,
             // A commit only holds a message and names, unless a hook refused it: its output.
             "git_commit" => self.status != "error",
+            // A secret file is refused: its paths are ordinary.
+            "move_file" => self.target.is_some(),
             _ => self.target.as_deref().is_some_and(|t| !is_sensitive(Path::new(t))),
         };
         self.destination.as_deref() != Some(destination) && !reads && !ordinary
@@ -739,11 +753,12 @@ pub(crate) async fn run(
                 let p = tools::prepare(&name, &args, &root, &env)?;
                 let secret = matches!(p.action.target(), Target::Secret(_));
                 let diff = p.action.change().filter(|_| secret).map(|c| c.diff());
+                let diff = diff.or_else(|| p.action.relocation().and_then(|r| r.diff()));
                 Ok((p, diff))
             }) => r,
         }
     };
-    let (prepared, secret_diff) = match prepared {
+    let (prepared, shown_diff) = match prepared {
         Ok(p) => p,
         Err(e) => return finish(db, call.id, "error", &e.to_string()),
     };
@@ -770,7 +785,7 @@ pub(crate) async fn run(
         "UPDATE tool_calls SET risk = ?1, target = ?2 WHERE id = ?3",
         (risk.as_str(), &target_name, call.id),
     )?;
-    if let Some(c) = action.change().filter(|_| secret_diff.is_none()) {
+    if let Some(c) = action.change().filter(|_| shown_diff.is_none()) {
         db.conn()?.execute(
             "INSERT INTO file_changes (tool_call_id, path, before_text, after_text) VALUES (?1, ?2, ?3, ?4)",
             (call.id, &target_name, &c.before, &c.after),
@@ -800,7 +815,7 @@ pub(crate) async fn run(
                     maskable: action.maskable(),
                     rememberable,
                     for_project: level == PermissionLevel::Autonomous && rememberable && action.command().is_some_and(|c| c.at_root()),
-                    secret_diff,
+                    diff: shown_diff,
                 };
                 cx.confirmations.lock()?.insert(call.id, pending);
                 changed(true)?;
@@ -874,6 +889,11 @@ pub(crate) async fn run(
     if watched {
         db.conn()?.execute("UPDATE tool_calls SET copied = ?1 WHERE id = ?2", (before.is_some(), call.id))?;
     }
+    let relocated = action.relocation().map(|r| r.files());
+    if let Some(files) = &relocated {
+        // Before, and on the disk for good: neither a crash nor a power cut may lose the content.
+        db.synced(|conn| keep_files(conn, call.id, files))?;
+    }
     let (live, mut output) = mpsc::unbounded_channel();
     let execution = blocking(move || match &action {
         // With the images it may give. Its values cannot be hidden.
@@ -892,6 +912,10 @@ pub(crate) async fn run(
             _ = cx.cancel.cancelled(), if !must_end => return Ok(()),
         }
     };
+    if relocated.is_some() && outcome.is_err() {
+        // Nothing was done: there is nothing to put back.
+        db.conn()?.execute("DELETE FROM call_files WHERE tool_call_id = ?1", [call.id])?;
+    }
     match outcome {
         Ok((text, images)) => finish_with_images(db, call.id, &text, &images),
         Err(e) if command && cx.cancel.is_cancelled() => finish(db, call.id, "cancelled", &e.to_string()),
@@ -913,7 +937,7 @@ async fn follow_files(cx: &Runner<'_>, call_id: i64, before: Arc<outside::Copy>)
     let after = after.ok_or_else(|| CoreError::Internal("too many files".into()))?;
     let root = cx.root.to_owned();
     let files = blocking(move || Ok(outside::changes(&root, &before, &after))).await?;
-    keep_files(cx.db, call_id, &files)
+    keep_files(&mut *cx.db.conn()?, call_id, &files)
 }
 
 /// `None`: too many files, or `stop`.
@@ -925,8 +949,7 @@ async fn copy_files(cx: &Runner<'_>, stop: CancellationToken) -> Result<Option<A
     Ok(copy)
 }
 
-fn keep_files(db: &Db, call_id: i64, files: &[outside::Changed]) -> Result<()> {
-    let mut conn = db.conn()?;
+fn keep_files(conn: &mut Connection, call_id: i64, files: &[outside::Changed]) -> Result<()> {
     let tx = conn.transaction()?;
     for f in files {
         let kind = match f.kind {

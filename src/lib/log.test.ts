@@ -18,6 +18,8 @@ it("describes each kind of entry", () => {
   expect(describeEntry(entry({ name: "run_command" }))).toEqual({ name: "run_command", detail: null });
   const command = JSON.stringify({ program: "C:\\bin\\cargo.exe", args: ["test"], cwd: ".", timeout: 60 });
   expect(describeEntry(entry({ name: "run_command", target: command })).detail).toBe("cargo test");
+  const move = JSON.stringify({ from: "a.ts", to: "src/b.ts" });
+  expect(describeEntry(entry({ name: "move_file", target: move })).detail).toBe("a.ts → src/b.ts");
   const external = JSON.stringify({ server: "Files", tool: "read" });
   expect(describeEntry(entry({ name: "files__read", target: external })).name).toBe("Files · read");
   const answer = entry({ source: "answer", name: "qwen", provider: "Ollama", input: 1200, output: 30 });

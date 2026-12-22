@@ -903,7 +903,7 @@ pub fn restart_preview(db: &Db, session_id: i64, message_id: i64) -> Result<Left
         // may act outside the project.
         changes: count(&format!(
             "SELECT count(*) FROM tool_calls c WHERE {AFTER}
-               AND (c.tool IN ('write_file', 'edit_file') OR instr(c.tool, '__') > 0)
+               AND (c.tool IN ('write_file', 'edit_file', 'move_file', 'delete_file') OR instr(c.tool, '__') > 0)
                AND NOT EXISTS (SELECT 1 FROM file_changes f WHERE f.tool_call_id = c.id AND f.undone_at IS NOT NULL)
                AND NOT EXISTS (SELECT 1 FROM call_files f WHERE f.tool_call_id = c.id AND f.undone_at IS NOT NULL)"
         ))?,
@@ -1343,7 +1343,7 @@ fn build_context(
         .flat_map(|s| &s.msg.tool_calls)
         .filter_map(|c| Some((c, c.undone_at.as_deref()?)))
         .flat_map(|(c, at)| {
-            let file = c.target.as_deref().filter(|_| !mcp::is_external(&c.tool));
+            let file = c.target.as_deref().filter(|_| c.files.is_empty());
             c.files.iter().filter(|f| f.kept).map(|f| f.path.as_str()).chain(file).map(move |path| (at, path))
         })
         .chain(history.iter().flat_map(|s| &s.undone).map(|(path, at)| (at.as_str(), path.as_str())))
@@ -2286,7 +2286,7 @@ mod tests {
         assert_eq!(seen.len(), 2);
         let offered: Vec<_> = seen[0]["tools"].as_array().unwrap().iter().map(|t| t["function"]["name"].clone()).collect();
         // The temporary folder may itself be in a repository.
-        assert_eq!(offered[..6], ["list_dir", "read_file", "search_code", "edit_file", "write_file", "run_command"]);
+        assert_eq!(offered[..8], ["list_dir", "read_file", "search_code", "edit_file", "write_file", "move_file", "delete_file", "run_command"]);
         assert_eq!(offered.len(), tools::offered(Path::new(&e.project.path), PermissionLevel::Confirm, None).count());
         let m = seen[1]["messages"].as_array().unwrap();
         assert_eq!(m.len(), 5);
@@ -4000,6 +4000,90 @@ mod tests {
         let offered = sent["tools"].to_string();
         assert!(sent["messages"][0]["content"].as_str().unwrap().contains("read-only"));
         assert!(offered.contains("read_file") && !offered.contains("write_file"), "{offered}");
+    }
+
+    #[tokio::test]
+    async fn files_moved_and_deleted() {
+        let e = env();
+        let db = &e.st.data;
+        let root = Path::new(&e.project.path);
+        let id = plain(&e).id;
+        let asked = Mutex::new(Vec::new());
+        let accept = |conf: &Confirmations, c: &ToolCallRecord| {
+            if c.tool == "delete_file" {
+                assert_eq!(tool_calls::diff(db, conf, c.id).unwrap().removed, 2);
+            }
+            asked.lock().unwrap().push(c.target.clone().unwrap());
+            conf.answer(c.id, Answer::Once, None).unwrap();
+        };
+        let rename = |from: &str, to: &str| ("move_file", json!({"from": from, "to": to}));
+        let delete_file = |path: &str| ("delete_file", json!({"path": path}));
+        std::fs::write(root.join("m.txt"), "m").unwrap();
+        std::fs::write(root.join("d.txt"), "1\r\n2\r\n").unwrap();
+        let calls = [rename("m.txt", "sub/n.txt"), delete_file("d.txt"), rename("sub/n.txt", "m.txt"), rename("m.txt", ".vscode/m.txt")];
+        // Moves are ordinary changes, except to a protected folder; deletions are always asked.
+        set_permission_level(db, id, PermissionLevel::Edits).unwrap();
+        let server = MockServer::start().await;
+        let (done, sent) = writing_turn(&e, &server, id, &calls, &CancellationToken::new(), &accept).await;
+        assert!(done.iter().all(|c| c.status == "done" && c.undoable), "{done:?}");
+        assert_eq!(*asked.lock().unwrap(), ["d.txt", r#"{"from":"m.txt","to":".vscode/m.txt"}"#]);
+        assert!(sent["messages"].to_string().contains("m.txt moved to sub/n.txt."));
+        assert!(!root.join("d.txt").exists() && root.join(".vscode/m.txt").exists());
+        // Still shown later.
+        assert_eq!(tool_calls::diff(db, &Confirmations::default(), done[1].id).unwrap().removed, 2);
+        // The arguments stay readable for another server.
+        assert_eq!(done[0].args_for_model("http://other"), done[0].args);
+
+        // From the last to the first for the same file, in any order otherwise.
+        let undo = |i: usize| tool_calls::undo(db, done[i].id, Path::new("no-folder-needed"));
+        assert!(undo(0).unwrap_err().to_string().contains("has changed since"));
+        assert!(undo(1).unwrap().tool_calls[0].undone_at.is_some());
+        assert_eq!(std::fs::read_to_string(root.join("d.txt")).unwrap(), "1\r\n2\r\n");
+        for i in [3, 2] {
+            undo(i).unwrap();
+        }
+        assert!(root.join("sub/n.txt").exists() && !root.join("m.txt").exists());
+        // Another file took the first place.
+        std::fs::write(root.join("m.txt"), "user").unwrap();
+        assert!(undo(0).unwrap_err().to_string().contains("has changed since"));
+        assert_eq!(std::fs::read_to_string(root.join("m.txt")).unwrap(), "user");
+        std::fs::remove_file(root.join("m.txt")).unwrap();
+        undo(0).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("m.txt")).unwrap(), "m");
+        assert!(!root.join("sub/n.txt").exists() && !Path::new("no-folder-needed").exists());
+
+        // The model knows, by the names of the files.
+        let server = MockServer::start().await;
+        let (_, sent) = writing_turn(&e, &server, id, &[], &CancellationToken::new(), &accept).await;
+        let last = sent["messages"].as_array().unwrap().last().unwrap().to_string();
+        assert!(last.contains("to: .vscode/m.txt, d.txt, m.txt, sub/n.txt. "), "{last}");
+    }
+
+    /// The content is kept before: what is not done must leave nothing to put back.
+    #[tokio::test]
+    async fn a_deletion_refused_or_failed_leaves_nothing_to_undo() {
+        let e = env();
+        let root = Path::new(&e.project.path);
+        let id = plain(&e).id;
+        for f in ["1.txt", "2.txt"] {
+            std::fs::write(root.join(f), "x").unwrap();
+        }
+        let decide = |conf: &Confirmations, c: &ToolCallRecord| {
+            let answer = if c.target.as_deref() == Some("1.txt") { Answer::Deny } else { Answer::Once };
+            // Changed while the question waits.
+            std::fs::write(root.join("2.txt"), "changed").unwrap();
+            conf.answer(c.id, answer, None).unwrap();
+        };
+        let calls = ["1.txt", "2.txt"].map(|p| ("delete_file", json!({"path": p})));
+        let server = MockServer::start().await;
+        let (done, _) = writing_turn(&e, &server, id, &calls[..1], &CancellationToken::new(), &decide).await;
+        assert_eq!((done[0].status.as_str(), done[0].undoable, done[0].files.len()), ("denied", false, 0));
+        std::fs::write(root.join("2.txt"), "before").unwrap();
+        let server = MockServer::start().await;
+        let (done, _) = writing_turn(&e, &server, id, &calls[1..], &CancellationToken::new(), &decide).await;
+        let last = done.last().unwrap();
+        assert_eq!((last.status.as_str(), last.undoable, last.files.len()), ("error", false, 0), "{last:?}");
+        assert!(root.join("1.txt").exists() && root.join("2.txt").exists());
     }
 
     #[tokio::test]

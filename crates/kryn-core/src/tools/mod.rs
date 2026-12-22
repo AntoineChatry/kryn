@@ -12,6 +12,7 @@ mod command;
 mod fs;
 mod git;
 pub(crate) mod outside;
+pub(crate) mod relocate;
 mod search;
 mod text_edit;
 pub(crate) mod write;
@@ -42,7 +43,7 @@ pub struct ToolSpec {
     pub parameters: fn() -> Value,
 }
 
-pub const SPECS: &[ToolSpec] = &[fs::LIST_DIR, fs::READ_FILE, search::SEARCH_CODE, write::EDIT_FILE, write::WRITE_FILE, command::RUN_COMMAND, git::GIT_DIFF, git::GIT_COMMIT, ASK_AGENT];
+pub const SPECS: &[ToolSpec] = &[fs::LIST_DIR, fs::READ_FILE, search::SEARCH_CODE, write::EDIT_FILE, write::WRITE_FILE, relocate::MOVE_FILE, relocate::DELETE_FILE, command::RUN_COMMAND, git::GIT_DIFF, git::GIT_COMMIT, ASK_AGENT];
 
 /// Tools worth declaring for a project: each one takes room in every request.
 /// `allowed`: the tools of the agent, `None` for all of them.
@@ -110,6 +111,7 @@ pub enum Action {
     ReadFile(fs::ReadFile),
     SearchCode(search::SearchCode),
     Change(write::Change),
+    Relocate(relocate::Relocation),
     Command(command::RunCommand),
     GitDiff(git::Diff),
     GitCommit(git::Commit),
@@ -129,6 +131,11 @@ impl Action {
             Self::SearchCode(a) => Target::Path(&a.start.rel),
             Self::Change(c) if is_sensitive(&c.file.rel) => Target::Secret(&c.file.rel),
             Self::Change(c) => Target::Path(&c.file.rel),
+            // A secret file is refused before.
+            Self::Relocate(r) => match &r.to {
+                Some(to) => Target::Move(&r.file.rel, &to.rel),
+                None => Target::Path(&r.file.rel),
+            },
             // The list of the project is for its root: elsewhere the same words may run something else.
             Self::Command(c) if !c.at_root() => Target::Other,
             Self::Command(c) => Target::Command(&c.argv),
@@ -153,6 +160,7 @@ impl Action {
         match self {
             Self::Command(c) => Some(c.target()),
             Self::GitCommit(c) => Some(c.target()),
+            Self::Relocate(r) => r.target(),
             Self::External(c) => Some(c.target()),
             Self::Agent(a) => Some(a.target()),
             _ => None,
@@ -161,12 +169,19 @@ impl Action {
 
     /// Whether the history must say how it ended, even when the user stops.
     pub fn must_end(&self) -> bool {
-        matches!(self, Self::Change(_) | Self::Command(_) | Self::GitCommit(_) | Self::External(_))
+        matches!(self, Self::Change(_) | Self::Relocate(_) | Self::Command(_) | Self::GitCommit(_) | Self::External(_))
     }
 
     pub fn change(&self) -> Option<&write::Change> {
         match self {
             Self::Change(c) => Some(c),
+            _ => None,
+        }
+    }
+
+    pub fn relocation(&self) -> Option<&relocate::Relocation> {
+        match self {
+            Self::Relocate(r) => Some(r),
             _ => None,
         }
     }
@@ -187,6 +202,7 @@ impl Action {
             Self::ReadFile(a) => a.execute(masked),
             Self::SearchCode(a) => a.execute(stop),
             Self::Change(c) => c.execute(),
+            Self::Relocate(r) => r.execute(),
             Self::Command(c) => c.execute(stop, live),
             Self::GitDiff(d) => d.execute(),
             Self::GitCommit(c) => c.execute(),
@@ -216,6 +232,8 @@ pub fn prepare(name: &str, args: &Value, root: &Path, env: &crate::project_file:
         "search_code" => Action::SearchCode(search::SearchCode::prepare(parse(args)?, root)?),
         "edit_file" => Action::Change(write::Change::edit(parse(args)?, root)?),
         "write_file" => Action::Change(write::Change::write(parse(args)?, root)?),
+        "move_file" => Action::Relocate(relocate::Relocation::rename(parse(args)?, root)?),
+        "delete_file" => Action::Relocate(relocate::Relocation::delete(parse(args)?, root)?),
         "run_command" => Action::Command(command::RunCommand::prepare(parse(args)?, root, env)?),
         "git_diff" => Action::GitDiff(git::Diff::prepare(parse(args)?, root)?),
         "git_commit" => Action::GitCommit(git::Commit::prepare(parse(args)?, root)?),
@@ -223,6 +241,7 @@ pub fn prepare(name: &str, args: &Value, root: &Path, env: &crate::project_file:
     };
     let risk = match &action {
         Action::Change(c) => c.risk(),
+        Action::Relocate(r) => r.risk(),
         Action::Command(c) => c.risk(),
         _ => spec.risk,
     };
@@ -272,6 +291,7 @@ mod tests {
                         "string" if k == "old_text" => json!("[package]"),
                         "string" if k == "program" => json!("git"),
                         "string" if k == "cwd" => json!("."),
+                        "string" if k == "to" => json!("Moved.toml"),
                         "string" if k == "commits" => json!(""),
                         "array" if k == "paths" => json!(["Cargo.toml"]),
                         "array" => json!(["--version"]),

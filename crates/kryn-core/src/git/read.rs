@@ -592,6 +592,7 @@ fn parse_patch(path: &str, patch: &str) -> GitDiff {
         diff: FileDiff {
             path: path.to_owned(),
             created: created && !deleted,
+            binary,
             added: count(LineKind::Add),
             removed: count(LineKind::Del),
             endings_matter: (has("crlf") && has("lf")) || lines.iter().any(|l| l.text.contains('\r')),

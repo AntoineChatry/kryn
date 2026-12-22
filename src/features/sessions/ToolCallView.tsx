@@ -7,7 +7,7 @@ import { translateMessage } from "@/i18n/messages";
 import { Rich } from "@/i18n/Rich";
 import { formatElapsed } from "@/lib/format";
 import { errorMessage, ipc, type Session, type ToolAnswer, type ToolCall } from "@/lib/ipc";
-import { commandLine, exitCode, isAsk, isChange, isCommand, isExternal, parseCommand, parseCommit, parseExternal, summarizeArgs, visibleLines, visibleText } from "@/lib/tool-calls";
+import { changedPaths, commandLine, exitCode, hasDiff, isAsk, isChange, isCommand, isExternal, parseCommand, parseCommit, parseExternal, parseMove, summarizeArgs, visibleLines, visibleText } from "@/lib/tool-calls";
 import { FileChanges, FileName } from "@/features/git/files";
 import { useSessions } from "@/stores/sessions";
 import { AskConfirmation, AskedAgent } from "./AskedAgent";
@@ -42,6 +42,13 @@ export function useAnswer(call: ToolCall) {
   return { busy, error, answer };
 }
 
+const QUESTION = {
+  write_file: "tools.writeQuestion",
+  move_file: "tools.moveQuestion",
+  delete_file: "tools.deleteQuestion",
+  edit_file: "tools.editQuestion",
+} as const;
+
 /** The question asked before changing a file. */
 function ChangeConfirmation({ call, session }: { call: ToolCall; session: Session }) {
   const { busy: answering, error, answer } = useAnswer(call);
@@ -50,7 +57,9 @@ function ChangeConfirmation({ call, session }: { call: ToolCall; session: Sessio
   const setPermissionLevel = useSessions((s) => s.setPermissionLevel);
   const [note, setNote] = useState("");
   const box = useRef<HTMLDivElement>(null);
-  const [loaded, setLoaded] = useState(false);
+  const move = parseMove(call);
+  // The content of a file that moves does not change: there is nothing more to show.
+  const [loaded, setLoaded] = useState(move !== null);
   // Nothing can be accepted before it is shown.
   const [shown, setShown] = useState(false);
 
@@ -69,13 +78,16 @@ function ChangeConfirmation({ call, session }: { call: ToolCall; session: Sessio
         {sensitive ? <ShieldAlert className="size-4 shrink-0 text-warn" /> : <FilePen className="size-4 shrink-0 text-warn" />}
         <span className="min-w-0 break-all select-text">
           <Rich
-            text={call.tool === "write_file" ? t("tools.writeQuestion") : t("tools.editQuestion")}
-            parts={{ target: <span className="font-mono">{visibleText(call.target ?? "")}</span> }}
+            text={t(QUESTION[call.tool as keyof typeof QUESTION])}
+            parts={{
+              target: <span className="font-mono">{visibleText(changedPaths(call)[0] ?? "")}</span>,
+              to: <span className="font-mono">{visibleText(move?.to ?? "")}</span>,
+            }}
           />
         </span>
       </div>
       {sensitive && <p className="text-warn">{translateMessage(call.reason ?? "")}</p>}
-      <DiffView callId={call.id} onLoaded={() => setLoaded(true)} />
+      {!move && <DiffView callId={call.id} onLoaded={() => setLoaded(true)} />}
       <form
         className="flex flex-wrap items-center gap-1.5"
         onSubmit={(e) => {
@@ -422,7 +434,7 @@ export function ToolCallView({ call, session }: { call: ToolCall; session: Sessi
   if (isAsk(call)) return <AskedAgent call={call} session={session} />;
   const command = parseCommand(call);
   const code = exitCode(call);
-  const summary = command ? commandLine(command) : change && call.target ? call.target : summarizeArgs(call.args);
+  const summary = command ? commandLine(command) : change && call.target ? changedPaths(call).join(" → ") : summarizeArgs(call.args);
   return (
     <details className="rounded-md border border-border text-xs" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary className="flex cursor-default flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1.5">
@@ -437,7 +449,7 @@ export function ToolCallView({ call, session }: { call: ToolCall; session: Sessi
         <span className="min-w-0 flex-1 basis-32 truncate font-mono text-muted-foreground" title={summary}>{summary}</span>
         <span className="ml-auto flex shrink-0 items-center gap-2">
           {call.scope && !change && <span className="text-[11px] text-warn">{t(`tools.scope.${call.scope}`)}</span>}
-          {call.files.length > 0 && <span className="text-[11px] text-warn">{t("tools.files", { count: call.files.length })}</span>}
+          {!change && call.files.length > 0 && <span className="text-[11px] text-warn">{t("tools.files", { count: call.files.length })}</span>}
           {call.removedAt && <span className="text-[11px] text-muted-foreground" title={t("tools.removedHint")}>{t("tools.removed")}</span>}
           {call.risk && <span className="text-[11px] text-muted-foreground">{t(`tools.risk.${call.risk}`)}</span>}
           {call.undoneAt ? (
@@ -462,7 +474,7 @@ export function ToolCallView({ call, session }: { call: ToolCall; session: Sessi
         {change && call.target ? (
           open && (
             <>
-              <DiffView callId={call.id} />
+              {hasDiff(call) && <DiffView callId={call.id} />}
               <UndoChange call={call} session={session} />
             </>
           )
@@ -475,7 +487,7 @@ export function ToolCallView({ call, session }: { call: ToolCall; session: Sessi
         )}
         {call.removedAt && <p className="text-muted-foreground">{t("tools.removedHint")}</p>}
         {call.copied === false && <p className="text-muted-foreground">{t("tools.notCopied")}</p>}
-        {call.files.length > 0 && (
+        {!change && call.files.length > 0 && (
           <div className="flex flex-col gap-1">
             <div className="text-[11px] text-muted-foreground">{t("tools.filesTitle")}</div>
             <ul className="max-h-60 overflow-auto font-mono text-[11px]">

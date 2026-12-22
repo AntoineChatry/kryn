@@ -12,7 +12,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { t } from "@/i18n";
 import { errorMessage, ipc, type Session, type ToolCall } from "@/lib/ipc";
-import { visibleText } from "@/lib/tool-calls";
+import { changedPaths, isExternal, visibleText } from "@/lib/tool-calls";
 import { useProjects } from "@/stores/projects";
 import { useSessions } from "@/stores/sessions";
 import { useUi } from "@/stores/ui";
@@ -28,10 +28,10 @@ export function UndoChange({ call, session }: { call: ToolCall; session: Session
   const [error, setError] = useState<string | null>(null);
   const dataDir = useUi((s) => s.status?.dataDir);
   if (!call.undoable) return null;
-  const isCreated = (path: string) => call.files.some((f) => f.kept && f.kind === "created" && f.path === path);
-  const created = call.files.some((f) => f.kept && f.kind === "created");
-  const many = call.files.length > 0;
-  const paths = many ? call.files.filter((f) => f.kept).map((f) => f.path) : [call.target ?? ""];
+  const many = isExternal(call.tool);
+  const isCreated = (path: string) => many && call.files.some((f) => f.kept && f.kind === "created" && f.path === path);
+  const created = many && call.files.some((f) => f.kept && f.kind === "created");
+  const paths = many ? call.files.filter((f) => f.kept).map((f) => f.path) : changedPaths(call);
 
   const undo = async () => {
     setBusy(true);

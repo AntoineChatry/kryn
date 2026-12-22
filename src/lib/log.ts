@@ -2,7 +2,7 @@ import { formatNumber, t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
 import { describeEvent } from "./format";
 import type { LogEntry, LogPosition } from "./ipc";
-import { commandLine, parseCommand, parseCommit, parseExternal, visibleText } from "./tool-calls";
+import { changedPaths, commandLine, parseCommand, parseCommit, parseExternal, visibleText } from "./tool-calls";
 
 /** Same order as the log: later first, then by source and number. */
 const older = (a: LogPosition, b: LogPosition) =>
@@ -30,7 +30,7 @@ export function describeEntry(e: LogEntry): { name: string; detail: string | nul
       if (external) return { name: `${external.server} · ${external.tool}`, detail: null };
       const command = parseCommand(call);
       const commit = parseCommit(call);
-      const detail = command ? commandLine(command) : commit ? visibleText(commit.message.split("\n")[0]) : e.target && visibleText(e.target);
+      const detail = command ? commandLine(command) : commit ? visibleText(commit.message.split("\n")[0]) : e.target && visibleText(changedPaths(call).join(" → "));
       return { name: e.name, detail };
     }
   }

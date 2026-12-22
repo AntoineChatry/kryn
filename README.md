@@ -53,6 +53,7 @@ Kryn works with models that run on your computer: Ollama, LM Studio, or any Open
 - Write `@Reviewer` in a message to have this agent answer it, in the same conversation.
 - Six ready-made agents: Planner, Coder, Reviewer, Debugger, Researcher and Tester. You can change them or create your own, each with its instructions, its tools, its icon and colour (or your own image) and, if you want, its model.
 - If the model supports tool calls, the agent lists, reads and searches the files of the project. Otherwise the session is a plain chat, and Kryn says so.
+- The agent creates, edits, moves and deletes files (one at a time, not folders). Moves and deletions can be undone too.
 - Reading a file that holds secrets (`.env`, keys...) needs your approval.
 - The agent runs commands, each one after your approval. "Stop" ends the command and everything it started.
 - A **Check** button runs the command you chose for the project (its tests, its build...) in the folder of the session. A failure can be given to the agent, after you read it.
@@ -65,8 +66,8 @@ Each session has a level:
 
 - **Read only**: the agent cannot change anything.
 - **Confirm** (default): the agent asks before each change and each command.
-- **Accepted edits**: the agent changes the files of the project without asking, and you can undo each change. Secret files, protected folders (`.git`, `.vscode`, `.claude`...), MCP tools, commits and the commands you have not allowed for the session still ask. You can switch to it while the agent works.
-- **Autonomous**: only in a session with its own copy of the project. The agent changes files without asking. Commands still ask, except the ones you allowed for this project. Secret files and commits always ask.
+- **Accepted edits**: the agent changes the files of the project without asking, and you can undo each change. Deletions, secret files, protected folders (`.git`, `.vscode`, `.claude`...), MCP tools, commits and the commands you have not allowed for the session still ask. You can switch to it while the agent works.
+- **Autonomous**: only in a session with its own copy of the project. The agent changes files without asking. Commands still ask, except the ones you allowed for this project. Deletions, secret files and commits always ask.
 
 ### Parallel work and plans
 

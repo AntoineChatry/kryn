@@ -126,6 +126,8 @@ pub enum Target<'a> {
     Path(&'a Path),
     /// Same, for the content of a file that usually holds secrets (see `sensitive.rs`).
     Secret(&'a Path),
+    /// A file that goes from the first path to the second.
+    Move(&'a Path, &'a Path),
     /// Program and arguments, without a shell.
     Command(&'a [String]),
     /// A tool of an MCP server: what it really does is not known.
@@ -163,6 +165,7 @@ fn is_protected(rel: &Path, policy: &ProjectPolicy) -> bool {
 pub fn effective_risk(policy: &ProjectPolicy, risk: Risk, target: Target<'_>) -> Risk {
     match (risk, target) {
         (Risk::Write, Target::Path(p) | Target::Secret(p)) if is_protected(p, policy) => Risk::Critical,
+        (Risk::Write, Target::Move(from, to)) if is_protected(from, policy) || is_protected(to, policy) => Risk::Critical,
         _ => risk,
     }
 }
@@ -185,7 +188,7 @@ pub fn decide(level: PermissionLevel, policy: &ProjectPolicy, risk: Risk, target
         (Confirm, Risk::Write) => ask("File change."),
         (Confirm | Edits, Risk::Execute) => ask("Runs with your own rights."),
         (Edits | Autonomous, Risk::Write) => match target {
-            Target::Path(_) => Decision::Allow,
+            Target::Path(_) | Target::Move(..) => Decision::Allow,
             _ => ask("Write whose target is not a file of the project."),
         },
         (Autonomous, Risk::Execute) => match target {
@@ -245,6 +248,8 @@ mod tests {
         let rules = Target::Path(Path::new(".kryn/project.toml"));
         let (ok, ko) = (argv("cargo test"), argv("cargo publish"));
         let (ok, ko) = (Target::Command(&ok), Target::Command(&ko));
+        let (a, b, git) = (Path::new("src/a.rs"), Path::new("b.rs"), Path::new(".git/hooks/pre-commit"));
+        let (moved, into_git, out_of_git) = (Target::Move(a, b), Target::Move(a, git), Target::Move(git, b));
         let o = Target::Other;
         let env = Target::Secret(Path::new(".env"));
         let git_config = Target::Secret(Path::new(".git/config"));
@@ -268,6 +273,9 @@ mod tests {
             (Risk::Critical, git_config, [Deny, Ask, Ask, Ask]),
             (Risk::Write, file, [Deny, Ask, Allow, Allow]),
             (Risk::Write, hook, [Deny, Ask, Ask, Ask]),
+            (Risk::Write, moved, [Deny, Ask, Allow, Allow]),
+            (Risk::Write, into_git, [Deny, Ask, Ask, Ask]),
+            (Risk::Write, out_of_git, [Deny, Ask, Ask, Ask]),
             (Risk::Write, rules, [Deny, Ask, Ask, Ask]),
             (Risk::Write, ok, [Deny, Ask, Ask, Ask]),
             (Risk::Write, ko, [Deny, Ask, Ask, Ask]),

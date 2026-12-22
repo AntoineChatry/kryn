@@ -88,6 +88,16 @@ impl Db {
             .map_err(|_| CoreError::Internal("database lock poisoned".into()))
     }
 
+    /// What `write` commits is on the disk when this returns, even if the power goes out: with
+    /// `NORMAL` (see `configure`), the last commits may be lost then.
+    pub(crate) fn synced<T>(&self, write: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
+        let mut conn = self.conn()?;
+        conn.pragma_update(None, "synchronous", "FULL")?;
+        let result = write(&mut conn);
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        result
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }

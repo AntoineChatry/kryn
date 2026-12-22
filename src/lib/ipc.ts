@@ -381,6 +381,8 @@ export interface DiffLine {
 export interface FileDiff {
   path: string;
   created: boolean;
+  /** Not a text: `lines` is empty. */
+  binary: boolean;
   added: number;
   removed: number;
   /** Line endings are mixed or unusual: show them. */
@@ -569,7 +571,7 @@ export interface ToolCall {
 }
 
 export interface ToolInfo {
-  name: "list_dir" | "read_file" | "search_code" | "edit_file" | "write_file" | "run_command" | "git_diff" | "git_commit" | "ask_agent" | "propose_plan";
+  name: "list_dir" | "read_file" | "search_code" | "edit_file" | "write_file" | "move_file" | "delete_file" | "run_command" | "git_diff" | "git_commit" | "ask_agent" | "propose_plan";
   risk: "read" | "write" | "execute" | "critical";
   description: null;
 }

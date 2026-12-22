@@ -36,6 +36,8 @@ pub struct FileDiff {
     pub path: String,
     /// The file does not exist before.
     pub created: bool,
+    /// Not a text: `lines` is empty.
+    pub binary: bool,
     pub added: usize,
     pub removed: usize,
     /// Line endings deserve attention: not the same everywhere, or unusual.
@@ -65,6 +67,7 @@ pub fn file_diff(path: &str, before: Option<&str>, after: &str) -> FileDiff {
     let mut out = FileDiff {
         path: path.to_owned(),
         created: before.is_none(),
+        binary: false,
         added: 0,
         removed: 0,
         endings_matter: mixed || lone_cr || (before.is_none() && crlf > 0),

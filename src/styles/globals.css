@@ -195,6 +195,11 @@ html[data-density="comfortable"] {
   }
 }
 
+/* What the search found, in the message it leads to (`found.ts`). */
+::highlight(search) {
+  background-color: color-mix(in oklab, var(--warn) 40%, transparent);
+}
+
 /* Conversation Markdown (model output). Kept compact: desktop density, 13px base. */
 @layer components {
   .markdown {

@@ -35,6 +35,7 @@ import { ModelPicker } from "./ModelPicker";
 import { RestartFrom } from "./RestartFrom";
 import { CheckButton, CheckPanel, startCheck } from "./ProjectCheck";
 import { pasted, useFileDrop } from "@/features/sessions/incoming";
+import { useFoundPlace } from "@/features/sessions/found";
 import { SideButton, SideChat } from "./SideChat";
 import { ToolCallView } from "./ToolCallView";
 import { useSupportsTools } from "./useChatModels";
@@ -490,6 +491,7 @@ export function Conversation({ session, panel }: { session: Session; panel?: { o
     const el = scroller.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [messages]);
+  useFoundPlace(session.id, messages !== undefined, scroller, stick);
 
   return (
     <div
@@ -572,7 +574,11 @@ export function Conversation({ session, panel }: { session: Session; panel?: { o
                   {t("chat.empty")}
                 </p>
               )}
-              {messages?.map((m) => <MessageView key={m.id} m={m} session={session} onRestarted={restarted} />)}
+              {messages?.map((m) => (
+                <div key={m.id} data-message={m.id}>
+                  <MessageView m={m} session={session} onRestarted={restarted} />
+                </div>
+              ))}
             </div>
           </div>
           <SideChat session={session} />

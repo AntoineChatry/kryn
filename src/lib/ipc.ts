@@ -886,6 +886,38 @@ export interface ProjectInstructions {
   truncated: boolean;
 }
 
+/** A piece of a text, `found`: what was searched. */
+export interface SearchPart {
+  text: string;
+  found: boolean;
+}
+
+export interface SearchExcerpt {
+  /** For an agent asked by the session: the message that asked it. */
+  messageId: number;
+  role: "user" | "assistant";
+  asked: boolean;
+  at: string;
+  parts: SearchPart[];
+}
+
+export interface FoundSession {
+  sessionId: number;
+  projectId: number;
+  project: string;
+  title: SearchPart[];
+  archived: boolean;
+  updatedAt: string;
+  excerpts: SearchExcerpt[];
+}
+
+export interface SearchResults {
+  sessions: FoundSession[];
+  /** Without case or accents. */
+  terms: string[];
+  more: boolean;
+}
+
 export interface PickedAttachments {
   files: AttachmentMeta[];
   errors: string[];
@@ -1007,6 +1039,8 @@ export const ipc = {
   sessionsRestartPreview: (id: number, messageId: number) => invoke<LeftBehind>("sessions_restart_preview", { id, messageId }),
   /** Hides this message and the following ones; returns it, to be written again. */
   sessionsRestart: (id: number, messageId: number) => invoke<Message>("sessions_restart", { id, messageId }),
+  /** Every project. A new search ends the one before, which then finds nothing. */
+  sessionsSearch: (query: string) => invoke<SearchResults>("sessions_search", { query }),
   sessionsActive: () => invoke<Session[]>("sessions_active"),
   /** The asked agents at work, all projects. */
   sessionsActiveAsked: () => invoke<Session[]>("sessions_active_asked"),

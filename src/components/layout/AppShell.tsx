@@ -10,6 +10,7 @@ import { McpPage } from "@/features/mcp/McpPage";
 import { MonitoringPage } from "@/features/monitoring/MonitoringPage";
 import { PlansPage } from "@/features/plans/PlansPage";
 import { ProvidersPage } from "@/features/providers/ProvidersPage";
+import { SearchDialog, useSearch } from "@/features/sessions/SearchDialog";
 import { SessionsPage } from "@/features/sessions/SessionsPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 import { BottomPanel, useAgentSession, usePanelShown } from "@/features/terminal/BottomPanel";
@@ -55,6 +56,7 @@ export function AppShell() {
     (a: ShortcutAction) => {
       if (a.type === "toggleSidebar") toggleSidebar();
       else if (a.type === "toggleTerminal") togglePanel();
+      else if (a.type === "search") useSearch.getState().setOpen(true);
       else setView(a.view);
     },
     [toggleSidebar, togglePanel, setView],
@@ -91,6 +93,7 @@ export function AppShell() {
       <Separator className="w-px bg-border transition-colors data-[separator]:hover:bg-primary/60" />
       <Panel id="content" minSize={480}>
         <div className="flex h-full flex-col">
+          <SearchDialog />
           <TopBar onToggleSidebar={toggleSidebar} panelShown={panelShown} onTogglePanel={togglePanel} />
           <Group id="content-rows" orientation="vertical" className="min-h-0 flex-1">
             <Panel id="page" minSize={240}>

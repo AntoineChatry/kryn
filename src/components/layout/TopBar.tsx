@@ -1,5 +1,6 @@
-import { GitBranch, Globe, PanelBottom, PanelLeft, Settings } from "lucide-react";
+import { GitBranch, Globe, PanelBottom, PanelLeft, Search, Settings } from "lucide-react";
 import { StatusPill } from "@/components/ui/status-pill";
+import { useSearch } from "@/features/sessions/SearchDialog";
 import { t } from "@/i18n";
 import { useShortcutHint } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
@@ -20,6 +21,7 @@ export function TopBar({ onToggleSidebar, panelShown, onTogglePanel }: {
   const preview = usePreview();
   const terminalHint = useShortcutHint("toggleTerminal");
   const sidebarHint = useShortcutHint("toggleSidebar");
+  const searchHint = useShortcutHint("search");
   const settingsHint = useShortcutHint("go.settings");
   const git = useProjects((s) => (project ? s.git[project.id] : undefined));
   const branch =
@@ -64,6 +66,15 @@ export function TopBar({ onToggleSidebar, panelShown, onTogglePanel }: {
 
       {/* Layout controls (concept): one button per panel that exists. */}
       <div className="ml-auto flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => useSearch.getState().setOpen(true)}
+          title={t("search.title") + searchHint}
+          className={iconButton}
+        >
+          <Search className="size-4" strokeWidth={1.75} />
+        </button>
+        <div className="mx-1 h-4 w-px bg-border" />
         <button
           type="button"
           onClick={onToggleSidebar}

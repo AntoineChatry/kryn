@@ -22,6 +22,7 @@ pub mod projects;
 pub mod prompts;
 pub mod providers;
 pub mod routing;
+pub mod search;
 pub mod secrets;
 pub mod sensitive;
 pub mod session_export;

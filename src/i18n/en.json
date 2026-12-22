@@ -103,6 +103,17 @@
     "merge_one": "Merge the work of {{count}} task…",
     "merge_other": "Merge the work of {{count}} tasks…"
   },
+  "search": {
+    "title": "Search the conversations",
+    "placeholder": "Search all the conversations…",
+    "hint": "Titles and messages of every project, archived sessions included. All the words must be in the same message; use quotes for an exact phrase.",
+    "short": "Type at least two letters.",
+    "none": "No conversation found.",
+    "more": "Only the 50 most recent sessions are shown: add a word to be more precise.",
+    "archived": "archived",
+    "answer": "Agent",
+    "asked": "Agent asked"
+  },
   "sidebar": {
     "runtime": "Runtime",
     "noProvider": "No active provider",

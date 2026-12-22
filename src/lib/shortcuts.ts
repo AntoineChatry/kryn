@@ -4,7 +4,7 @@ import { t } from "@/i18n";
 import { KEYS, settings } from "@/lib/settings";
 import type { View } from "@/stores/ui";
 
-export type ShortcutAction = { type: "toggleSidebar" } | { type: "toggleTerminal" } | { type: "go"; view: View };
+export type ShortcutAction = { type: "toggleSidebar" } | { type: "toggleTerminal" } | { type: "search" } | { type: "go"; view: View };
 
 /** Keys of a shortcut, as pressed. */
 export interface Binding {
@@ -38,6 +38,7 @@ export const SHORTCUTS: ShortcutDef[] = [
   // The key left of "1", whatever the keyboard writes with it ("²" on a French one).
   { id: "toggleTerminal", action: { type: "toggleTerminal" }, default: ctrl("`", "Backquote", "` (²)") },
   { id: "toggleSidebar", action: { type: "toggleSidebar" }, default: ctrl("b", "KeyB") },
+  { id: "search", action: { type: "search" }, default: ctrl("k", "KeyK") },
   go("dashboard", "1"),
   go("projects", "2"),
   go("sessions", "3"),
@@ -172,7 +173,7 @@ export function useShortcutHint(id: string): string {
 }
 
 export const describeShortcut = (a: ShortcutAction) =>
-  a.type === "go" ? t(`nav.${a.view}`) : a.type === "toggleTerminal" ? t("terminals.toggle") : t("sidebar.toggle");
+  a.type === "go" ? t(`nav.${a.view}`) : a.type === "toggleTerminal" ? t("terminals.toggle") : a.type === "search" ? t("search.title") : t("sidebar.toggle");
 
 export function useShortcuts(run: (a: ShortcutAction) => void) {
   useEffect(() => {

@@ -101,6 +101,7 @@
   "The session is working: stop it before archiving it.": "A sessão está trabalhando: pare-a antes de arquivá-la.",
   "not a #rrggbb colour: {background}": "não é uma cor #rrggbb: {background}",
   "Unsupported path: {e}": "Caminho não compatível: {e}",
+  "Search too long (maximum {MAX_QUERY} characters).": "Pesquisa longa demais (máximo de {MAX_QUERY} caracteres).",
   "This image cannot be read: {e}": "Não foi possível ler esta imagem: {e}",
   "The clipboard is used by another program: try again.": "A área de transferência está em uso por outro programa: tente novamente.",
   "The provider “{}” no longer exists: choose another model for this session.": "O provedor “{}” não existe mais: escolha outro modelo para esta sessão.",

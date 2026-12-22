@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use kryn_core::git::worktree::WorktreeState;
 use kryn_core::llm::Endpoint;
@@ -7,6 +8,7 @@ use kryn_core::sessions::{
     self, CancellationToken, LeftBehind, Message, ProjectInstructions, Session, SessionEvent,
 };
 use kryn_core::model_params::{self, ModelParams};
+use kryn_core::search;
 use kryn_core::session_export::{self, ExportFormat};
 use kryn_core::diff::FileDiff;
 use kryn_core::permissions::PermissionLevel;
@@ -48,6 +50,15 @@ pub async fn sessions_create(
         if own_copy { sessions::give_copy(&s.data, &session, None) } else { Ok(session) }
     })
     .await
+}
+
+/// Searches the conversations of every project. A new search ends the one before, which then
+/// finds nothing.
+#[tauri::command]
+pub async fn sessions_search(state: State<'_, AppState>, query: String) -> Result<search::Results> {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let own = LAST.fetch_add(1, Ordering::Relaxed) + 1;
+    with_storage(&state, move |s| search::search(&s.data, &query, &|| LAST.load(Ordering::Relaxed) != own)).await
 }
 
 /// Sessions generating an answer, all projects (Dashboard).

@@ -107,7 +107,7 @@ At startup, nothing waits for the settings: the window is created hidden (`tauri
 
 ### Shortcuts
 
-`Ctrl+\`` (the key left of `1`, `Ctrl+²` on a French keyboard): show or hide the bottom panel · `Ctrl+B`: show or hide the sidebar · `Ctrl+1`: Dashboard · `Ctrl+2`: Projects · `Ctrl+3`: Sessions · `Ctrl+4`: Git · `Ctrl+5`: Agents · `Ctrl+6`: Providers · `Ctrl+7`: Plans · `Ctrl+8`: MCP servers · `Ctrl+9`: Monitoring · `Ctrl+0`: Logs · `Ctrl+,`: Settings. While typing in a terminal, only the first one is for Kryn.
+`Ctrl+\`` (the key left of `1`, `Ctrl+²` on a French keyboard): show or hide the bottom panel · `Ctrl+B`: show or hide the sidebar · `Ctrl+K`: search the conversations · `Ctrl+1`: Dashboard · `Ctrl+2`: Projects · `Ctrl+3`: Sessions · `Ctrl+4`: Git · `Ctrl+5`: Agents · `Ctrl+6`: Providers · `Ctrl+7`: Plans · `Ctrl+8`: MCP servers · `Ctrl+9`: Monitoring · `Ctrl+0`: Logs · `Ctrl+,`: Settings. While typing in a terminal, only the first one is for Kryn.
 
 These are the defaults: each one can be changed (by pressing the new keys), removed or put back in Settings. Only the changes are saved (`ui.shortcuts`, by id of action). A letter is found by what the keyboard writes, another key also by its place (the digits on a French keyboard, the keypad). Refused: a shortcut without Ctrl or Alt (except F1 to F12), Ctrl+C/V/X/A/Z/Y (editing of text), and one taken by another action. The titles of the buttons show the current shortcut.
 
@@ -236,6 +236,7 @@ If the storage cannot be opened, the application still starts: `app_status.stora
 | `sessions_messages` | `id` | `Message[]` (attachments: name, path, size, `mime` for an image; their content stays on the Rust side) |
 | `sessions_restart_preview` | `id, messageId` | `LeftBehind` {messages, changes, commands, commits}: what starting again from this message of the user hides, and what the agent did afterwards that stays on the disk |
 | `sessions_restart` | `id, messageId` | `Message`: hides this message and the following ones (`left_at`), deletes the bytes of their images (attached or given by tools), and returns it to be written again (its files and images are read again from the disk) |
+| `sessions_search` | `query` | `{ sessions: [{ sessionId, projectId, project, title, archived, updatedAt, excerpts }], terms, more }`: 50 sessions, 3 excerpts each; a new search ends the one before |
 | `sessions_active` | — | `Session[]` generating an answer, all projects (Dashboard) |
 | `sessions_export` | `id, format: markdown\|json, title` | `string \| null`: path written after the native "Save as" dialog (`null` if cancelled) |
 | `model_params_get` | `providerId, model` | `ModelParams` (empty if never set) |
@@ -638,6 +639,15 @@ RUST_LOG = "debug"
 - **Long outputs**: reading stops at 256 KB not displayed yet (`terminal_seen` tells what was). The program then waits, memory does not grow, and Ctrl+C acts at once.
 - **Ctrl+C**: Windows passes "ignore Ctrl+C" from a program to those it starts. This state is removed before starting a shell, otherwise nothing could be stopped when Kryn was itself started by such a program.
 - **Copy and paste**: Ctrl+C copies if text is selected, otherwise it goes to the program; Ctrl+V pastes. Links hidden behind a text only open if they are http(s).
+
+## Search in the conversations
+
+`search.rs` (core), `SearchDialog.tsx` and `found.ts` (`src/features/sessions`). `Ctrl+K`, or the magnifying glass of the top bar.
+
+- Titles and messages of every project, archived sessions and the agents asked included. Not the reasoning, the tools, the attached files, the side questions, nor the messages left by "start again from here".
+- All the words in the same title or message, without case or accents; an exact phrase between quotes. Titles first, then the most recent messages: 50 sessions, 3 excerpts each.
+- **No index**: the messages are read, the most recent first, in groups of 200 between which the database is free. An index (FTS5) would keep a second copy of every message, to follow at each change and deletion. Measured: 50,000 messages (105 MB) in 0.36 s in a release build. A new search ends the one before.
+- A result opens the project and the session, at the first word found of the message, highlighted for 6 s (CSS highlights: the text is not changed). One in the conversation of an agent asked leads to the message that asked it.
 
 ## Web preview
 

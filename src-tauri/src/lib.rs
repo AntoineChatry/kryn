@@ -109,6 +109,7 @@ pub fn run() {
             commands::sessions::sessions_messages,
             commands::sessions::sessions_restart_preview,
             commands::sessions::sessions_restart,
+            commands::sessions::sessions_search,
             commands::sessions::sessions_active,
             commands::sessions::sessions_active_asked,
             commands::sessions::worktrees_leftover,

@@ -103,6 +103,17 @@
     "merge_one": "Mesclar o trabalho de {{count}} tarefa…",
     "merge_other": "Mesclar o trabalho de {{count}} tarefas…"
   },
+  "search": {
+    "title": "Pesquisar nas conversas",
+    "placeholder": "Pesquisar em todas as conversas…",
+    "hint": "Títulos e mensagens de todos os projetos, incluindo as sessões arquivadas. Todas as palavras devem estar na mesma mensagem; use aspas para uma expressão exata.",
+    "short": "Digite pelo menos duas letras.",
+    "none": "Nenhuma conversa encontrada.",
+    "more": "Só as 50 sessões mais recentes são mostradas: acrescente uma palavra para refinar.",
+    "archived": "arquivada",
+    "answer": "Agente",
+    "asked": "Agente consultado"
+  },
   "sidebar": {
     "runtime": "Servidores",
     "noProvider": "Nenhum provedor ativo",

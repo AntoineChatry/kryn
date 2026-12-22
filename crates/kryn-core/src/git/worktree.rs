@@ -14,7 +14,7 @@ use crate::error::Result;
 use crate::projects::normalize_dir;
 
 /// Holds a `.gitignore` that hides all of it, as build folders do.
-const FOLDER: &str = ".kryn-wt";
+pub(crate) const FOLDER: &str = ".kryn-wt";
 const REMOVED: &str = ".removed";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

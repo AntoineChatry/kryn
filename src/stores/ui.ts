@@ -4,7 +4,7 @@ import type { AppStatus } from "@/lib/ipc";
 import type { ThemeChoice } from "@/lib/theme";
 
 /** Screens that actually exist. Add an entry only when its page is implemented. */
-export type View = "dashboard" | "projects" | "sessions" | "plans" | "schedules" | "git" | "agents" | "providers" | "mcp" | "skills" | "monitoring" | "logs" | "settings";
+export type View = "dashboard" | "projects" | "sessions" | "plans" | "schedules" | "files" | "git" | "agents" | "providers" | "mcp" | "skills" | "monitoring" | "logs" | "settings";
 export type Density = "compact" | "comfortable";
 
 interface UiState {
@@ -12,7 +12,7 @@ interface UiState {
   view: View;
   /** The first steps are shown instead of the Dashboard. */
   welcome: boolean;
-  /** Git screen: session whose copy is shown, `null` for the project folder. */
+  /** Git and Files screens: session whose copy is shown, `null` for the project folder. */
   gitSession: number | null;
   density: Density;
   /** `null` until the settings are read: the window keeps the night one meanwhile. */

@@ -1040,6 +1040,19 @@ export interface ProjectFiles {
   cut: boolean;
 }
 
+export interface ProjectFolder {
+  /** Folders first. `ignored`: by Git, or an installed package. */
+  entries: { name: string; folder: boolean; ignored: boolean; secret: boolean }[];
+  /** There are more. */
+  cut: boolean;
+}
+
+/** `cut`: only the beginning. `utf8`: false if some characters could not be read. */
+export type ProjectFile =
+  | { kind: "text"; text: string; size: number; cut: boolean; utf8: boolean }
+  | { kind: "binary"; size: number }
+  | { kind: "secret" };
+
 export interface PickedAttachments {
   files: AttachmentMeta[];
   errors: string[];
@@ -1218,7 +1231,11 @@ export const ipc = {
   /** Returns once the turn has started; the answer arrives as `kryn://session` events. */
   sessionsSend: (id: number, text: string, attachments: string[], agentId: number | null) =>
     invoke<void>("sessions_send", { id, text, attachments, agentId }),
-  sessionsFiles: (id: number) => invoke<ProjectFiles>("sessions_files", { id }),
+  filesList: (place: GitPlace) => invoke<ProjectFiles>("files_list", { ...place }),
+  /** `path`: from the root, "." for the root. */
+  filesFolder: (place: GitPlace, path: string) => invoke<ProjectFolder>("files_folder", { ...place, path }),
+  /** `reveal`: even if the file may hold secrets. */
+  filesRead: (place: GitPlace, path: string, reveal: boolean) => invoke<ProjectFile>("files_read", { ...place, path, reveal }),
   sessionsSetPermissionLevel: (id: number, level: PermissionLevel) =>
     invoke<Session>("sessions_set_permission_level", { id, level }),
   /** Only for a conversation without a project, and for good. */

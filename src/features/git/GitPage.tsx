@@ -1,5 +1,5 @@
 import { ArrowDownToLine, ArrowUpFromLine, RefreshCw, Sparkles, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -13,7 +13,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { t } from "@/i18n";
-import { relativeTime, sessionTitle } from "@/lib/format";
+import { relativeTime } from "@/lib/format";
 import {
   errorMessage,
   ipc,
@@ -31,8 +31,6 @@ import { visibleText } from "@/lib/tool-calls";
 import { cn } from "@/lib/utils";
 import { readSmallModel } from "@/features/settings/SmallModelSection";
 import { useCurrentProject, useProjects } from "@/stores/projects";
-import { useSessions } from "@/stores/sessions";
-import { useUi } from "@/stores/ui";
 import {
   FileChanges,
   FileName,
@@ -45,6 +43,7 @@ import { FIRST_VIEW, GithubLists, type GithubView } from "./Github";
 import { GithubDetail } from "./GithubDetail";
 import { GithubNew } from "./GithubNew";
 import { NotesPanel, useNotes } from "./notes";
+import { Places } from "./Places";
 
 type Tab = "changes" | "history" | "branches" | "github";
 const TABS: Tab[] = ["changes", "history", "branches", "github"];
@@ -947,40 +946,12 @@ function Repository({ place }: { place: GitPlace }) {
   );
 }
 
-/** The folder of the project and the copies of its sessions. */
-function Places({ project }: { project: number }) {
-  const { sessions, projectId, loadProject } = useSessions();
-  const { gitSession, setGitSession } = useUi();
-  useEffect(() => void loadProject(project), [project, loadProject]);
-  const copies = projectId === project ? sessions.filter((s) => s.worktree) : [];
-  const session = copies.some((s) => s.id === gitSession) ? gitSession : null;
-  const place = useMemo(() => ({ project, session }), [project, session]);
-  return (
-    <div className="flex h-full flex-col">
-      {copies.length > 0 && (
-        <label className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3 text-xs text-muted-foreground">
-          {t("git.place")}
-          <select
-            value={session ?? ""}
-            onChange={(e) => setGitSession(e.target.value ? Number(e.target.value) : null)}
-            className="h-7 max-w-[480px] min-w-0 truncate rounded-md border border-input bg-popover px-2 text-foreground outline-none focus-visible:border-ring"
-          >
-            <option value="">{t("git.projectFolder")}</option>
-            {copies.map((s) => (
-              <option key={s.id} value={s.id}>
-                {t("git.copyOf", { title: sessionTitle(s.title), branch: s.worktree?.branch ?? "" })}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      <Repository key={session ?? 0} place={place} />
-    </div>
-  );
-}
-
 export function GitPage() {
   const project = useCurrentProject();
   if (!project) return <Hint>{t("git.noProject")}</Hint>;
-  return <Places key={project.id} project={project.id} />;
+  return (
+    <Places key={project.id} project={project.id}>
+      {(place) => <Repository key={place.session ?? 0} place={place} />}
+    </Places>
+  );
 }

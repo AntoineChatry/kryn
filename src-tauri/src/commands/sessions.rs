@@ -14,7 +14,7 @@ use kryn_core::diff::FileDiff;
 use kryn_core::permissions::PermissionLevel;
 use kryn_core::storage::Storage;
 use kryn_core::tool_calls::{self, Answer};
-use kryn_core::tools::{ProjectFiles, ToolInfo};
+use kryn_core::tools::ToolInfo;
 use kryn_core::{agents, projects, providers, CoreError, Result};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -301,12 +301,6 @@ pub async fn tool_calls_diff(state: State<'_, AppState>, id: i64) -> Result<File
 pub async fn tool_calls_undo(state: State<'_, AppState>, id: i64) -> Result<Message> {
     let removed = state.data_dir.join("removed");
     with_storage(&state, move |s| tool_calls::undo(&s.data, id, &removed)).await
-}
-
-/// The files that a message of this session can name.
-#[tauri::command]
-pub async fn sessions_files(state: State<'_, AppState>, id: i64) -> Result<ProjectFiles> {
-    with_storage(&state, move |s| sessions::files(&s.data, id)).await
 }
 
 /// The tools of a session, if its model can use them.

@@ -1,7 +1,7 @@
 // Syntax highlighting with Shiki (docs/DESIGN.md §4.3).
 // Fine-grained core + JavaScript regex engine: no WebAssembly, so the CSP needs no
 // 'wasm-unsafe-eval'. Languages are loaded on first use (one chunk per language).
-import type { HighlighterCore } from "shiki/core";
+import type { GrammarState, HighlighterCore, ThemedToken } from "shiki/core";
 
 /** Both are in each block; globals.css shows that of the theme of the interface. */
 const THEMES = { light: "github-light-default", dark: "github-dark-default" } as const;
@@ -23,11 +23,8 @@ async function getHighlighter(): Promise<HighlighterCore> {
   return highlighter;
 }
 
-/**
- * HTML for a code block, or `null` when the language is unknown (shown as plain text).
- * Shiki escapes the code: the result is safe to insert.
- */
-export async function highlight(code: string, lang: string): Promise<string | null> {
+/** The highlighter with this language, `null` if it does not know it. */
+async function forLanguage(lang: string): Promise<{ h: HighlighterCore; key: string } | null> {
   const { bundledLanguages, bundledLanguagesAlias } = await import("shiki/langs");
   const key = lang.toLowerCase();
   const loader =
@@ -37,5 +34,37 @@ export async function highlight(code: string, lang: string): Promise<string | nu
   const h = await getHighlighter();
   const loaded = h.getLoadedLanguages();
   if (!loaded.includes(key)) await h.loadLanguage(loader());
-  return h.codeToHtml(code, { lang: key, themes: THEMES, defaultColor: false });
+  return { h, key };
+}
+
+/**
+ * HTML for a code block, or `null` when the language is unknown (shown as plain text).
+ * Shiki escapes the code: the result is safe to insert.
+ */
+export async function highlight(code: string, lang: string): Promise<string | null> {
+  const known = await forLanguage(lang);
+  return known && known.h.codeToHtml(code, { lang: known.key, themes: THEMES, defaultColor: false });
+}
+
+/** Longer lines (minified files) stay without colours. */
+const MAX_LINE = 5000;
+
+const escaped = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
+const span = (k: ThemedToken) =>
+  `<span style="${Object.entries(k.htmlStyle ?? {}).map(([name, value]) => `${name}:${value}`).join(";")}">${escaped(k.content)}</span>`;
+
+/**
+ * HTML for each part of a long text cut between two lines, nothing when the language is
+ * unknown. The colours are those of the whole text. The window can answer between two parts.
+ */
+export async function* highlightParts(parts: string[], lang: string): AsyncGenerator<string> {
+  const known = await forLanguage(lang);
+  if (!known) return;
+  let grammarState: GrammarState | undefined;
+  for (const part of parts) {
+    const r = known.h.codeToTokens(part, { lang: known.key, themes: THEMES, defaultColor: false, grammarState, tokenizeMaxLineLength: MAX_LINE });
+    grammarState = r.grammarState;
+    yield r.tokens.map((line) => line.map(span).join("")).join("\n");
+    await new Promise((done) => setTimeout(done));
+  }
 }

@@ -168,6 +168,8 @@
   "Unknown tool: {unknown}.": "Ferramenta desconhecida: {unknown}.",
   "This conversation has no project.": "Esta conversa não tem projeto.",
   "This conversation already has a project.": "Esta conversa já tem um projeto.",
+  "“{path}” is no longer there, or leads outside the project.": "“{path}” não está mais lá, ou leva para fora do projeto.",
+  "“{path}” cannot be read: {e}": "“{path}” não pode ser lido: {e}",
   "The session is working: stop it before giving it a project.": "A sessão está trabalhando: pare-a antes de dar um projeto a ela.",
   "Unknown tool “{}”.": "Ferramenta desconhecida “{}”.",
   "An agent is already named “{}”.": "Já existe um agente chamado “{}”.",

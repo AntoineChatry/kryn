@@ -1,18 +1,18 @@
-import { FileText } from "lucide-react";
+import { FileText, Folder } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { agentDescription, AgentTile } from "@/features/agents/identity";
 import { t } from "@/i18n";
 import { agentModel } from "@/lib/agent-model";
 import { ipc, type Agent, type ProjectFiles, type Session } from "@/lib/ipc";
-import { filesNamed, suggestions, typedFile } from "@/lib/mention";
+import { filesNamed, foldersOf, suggestions, typedFile } from "@/lib/mention";
 import { cn } from "@/lib/utils";
 import { useAgents } from "@/stores/agents";
 import { useProviders } from "@/stores/providers";
 
 /**
- * The agents and the files proposed while `@name` is being written in a box. `onFile`: a file
- * was chosen, and its path from the root of the project written in the message. The files are
- * read again each time the list opens.
+ * The agents, files and folders proposed while `@name` is being written in a box. `onFile`: a
+ * file was chosen. Its path from the root of the project is written in the message; that of a
+ * folder too, which the agent then explores. They are read again each time the list opens.
  */
 export function useMentions(
   box: RefObject<HTMLTextAreaElement | null>,
@@ -33,19 +33,20 @@ export function useMentions(
   const part = caret === null || session.projectId === null ? null : typedFile(text, caret, agents);
   const looking = part !== null;
   const written = part?.name;
-  const matching = useMemo(() => (written !== undefined && files ? filesNamed(files.files, written) : []), [files, written]);
+  const paths = useMemo(() => (files ? [...foldersOf(files.files), ...files.files] : []), [files]);
+  const matching = useMemo(() => (written === undefined ? [] : filesNamed(paths, written)), [paths, written]);
   const items = [...(named?.agents ?? []), ...matching];
   const start = named?.start ?? part?.start ?? 0;
   const current = Math.min(index, Math.max(items.length - 1, 0));
   useEffect(() => {
     // One at a time: the first one of a large project may take several seconds.
-    if (!looking || reading.current) return;
+    if (!looking || session.projectId === null || reading.current) return;
     reading.current = true;
     void ipc
-      .sessionsFiles(session.id)
+      .filesList({ project: session.projectId, session: session.id })
       .then(setFiles, () => {})
       .finally(() => (reading.current = false));
-  }, [looking, session.id]);
+  }, [looking, session.projectId, session.id]);
   // Not returned: WebView2 gives a Promise, which React would take for a clean-up.
   useEffect(() => {
     chosen.current?.scrollIntoView({ block: "nearest" });
@@ -63,7 +64,7 @@ export function useMentions(
     el.focus();
     // Once the new text is in the box.
     requestAnimationFrame(() => el.setSelectionRange(before.length, before.length));
-    if (typeof item === "string" && files) onFile(`${files.folder}\\${item.replaceAll("/", "\\")}`);
+    if (typeof item === "string" && files && !item.endsWith("/")) onFile(`${files.folder}\\${item.replaceAll("/", "\\")}`);
   };
 
   return {
@@ -117,7 +118,7 @@ export function useMentions(
         </ul>
         {looking && (
           <p className={cn("px-2 pt-1 pb-0.5 text-[10px] text-muted-foreground", items.length > 0 && "border-t border-border")}>
-            {t(!files ? "chat.filesReading" : session.status === "running" ? "chat.filesRunning" : "chat.filesHint")}
+            {t(!files ? "chat.filesReading" : isFolder(items[current]) ? "chat.foldersHint" : session.status === "running" ? "chat.filesRunning" : "chat.filesHint")}
             {files?.cut && <span className="text-warn"> {t("chat.filesCut", { n: files.files.length })}</span>}
           </p>
         )}
@@ -136,11 +137,14 @@ function AgentRow({ agent }: { agent: Agent }) {
   );
 }
 
+const isFolder = (item: Agent | string | undefined) => typeof item === "string" && item.endsWith("/");
+
 function FileRow({ path }: { path: string }) {
-  const name = path.slice(path.lastIndexOf("/") + 1);
+  const name = path.slice(path.lastIndexOf("/", path.length - 2) + 1);
+  const Icon = isFolder(path) ? Folder : FileText;
   return (
     <>
-      <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+      <Icon className="size-3.5 shrink-0 text-muted-foreground" />
       <span className="max-w-[70%] shrink-0 truncate font-mono font-medium">{name}</span>
       <span className="min-w-0 truncate font-mono text-[10px] text-muted-foreground">{path.slice(0, -name.length - 1)}</span>
     </>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filesNamed, mentioned, suggestions, typedFile } from "./mention";
+import { filesNamed, foldersOf, mentioned, suggestions, typedFile } from "./mention";
 
 const agents = [
   { id: 1, name: "Code" },
@@ -55,5 +55,12 @@ describe("file named in a message", () => {
     expect(filesNamed(files, "")[0]).toBe("README.md");
     expect(filesNamed(files, "", 2)).toHaveLength(2);
     expect(filesNamed(files, "absent")).toEqual([]);
+  });
+
+  it("may be a folder", () => {
+    const folders = foldersOf(["docs/mention/notes.md", "docs/a.md", "README.md"]);
+    expect(folders).toEqual(["docs/", "docs/mention/"]);
+    expect(filesNamed([...folders, "docs/mention/notes.md", "mention.md"], "mention")).toEqual(["mention.md", "docs/mention/", "docs/mention/notes.md"]);
+    expect(filesNamed(folders, "docs/")).toEqual(["docs/", "docs/mention/"]);
   });
 });

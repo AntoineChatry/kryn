@@ -51,15 +51,22 @@ export function typedFile(text: string, caret: number, agents: Named[]): { start
   return { start: at.start, name: at.name.replaceAll("\\", "/") };
 }
 
-/** The files whose path holds `part`: first those whose name starts with it, then holds it; the closest to the root first. */
+/** The folders of these files, with a `/` at the end. */
+export function foldersOf(files: string[]): string[] {
+  const found = new Set<string>();
+  for (const f of files) for (let at = f.indexOf("/"); at !== -1; at = f.indexOf("/", at + 1)) found.add(f.slice(0, at + 1));
+  return [...found];
+}
+
+/** The files and folders whose path holds `part`: first those whose name starts with it, then holds it; the closest to the root first. */
 export function filesNamed(files: string[], part: string, max = 20): string[] {
   const found: { file: string; rank: number; depth: number }[] = [];
   for (const file of files) {
     const path = file.toLowerCase();
-    const at = path.lastIndexOf("/") + 1;
+    const at = path.lastIndexOf("/", path.length - 2) + 1;
     const name = path.slice(at);
     const rank = name.startsWith(part) ? 0 : name.includes(part) ? 1 : path.includes(part) ? 2 : 3;
-    if (rank < 3) found.push({ file, rank, depth: path.split("/").length });
+    if (rank < 3) found.push({ file, rank, depth: path.slice(0, at).split("/").length });
   }
   found.sort((a, b) => a.rank - b.rank || a.depth - b.depth || a.file.length - b.file.length);
   return found.slice(0, max).map((f) => f.file);

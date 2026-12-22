@@ -205,7 +205,12 @@ pub fn list_files(root: &Path) -> ProjectFiles {
 
 /// Files of the project under `start`, without those that Git ignores nor the packages.
 pub(super) fn walk(root: &Path, start: PathBuf) -> ignore::Walk {
-    WalkBuilder::new(root)
+    walker(root, start).build()
+}
+
+pub(crate) fn walker(root: &Path, start: PathBuf) -> WalkBuilder {
+    let mut builder = WalkBuilder::new(root);
+    builder
         .hidden(false)
         .parents(false)
         .require_git(false)
@@ -217,8 +222,8 @@ pub(super) fn walk(root: &Path, start: PathBuf) -> ignore::Walk {
                 || (e.path().starts_with(&start)
                     && e.file_name() != ".git"
                     && !PACKAGES.iter().any(|p| e.file_name() == *p))
-        })
-        .build()
+        });
+    builder
 }
 
 #[cfg(test)]

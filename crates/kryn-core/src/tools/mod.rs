@@ -15,6 +15,7 @@ pub(crate) mod outside;
 pub(crate) mod relocate;
 mod search;
 pub use search::{list_files, ProjectFiles};
+pub(crate) use search::walker;
 mod text_edit;
 pub(crate) mod write;
 

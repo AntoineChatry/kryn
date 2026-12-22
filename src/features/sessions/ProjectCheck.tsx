@@ -32,23 +32,26 @@ function endingLabel(r: CheckRun): string {
 }
 
 /** Button of the composer: runs the command of the project, or asks for it the first time. */
+/** Runs the check of the project in this session, or asks for its command if there is none. */
+export async function startCheck(session: Session, onEdit: () => void) {
+  try {
+    const c = await ipc.checksGet(session.projectId);
+    if (c.check) void useChecks.getState().run(session.id);
+    else onEdit();
+  } catch (e) {
+    useChecks.setState((s) => ({
+      bySession: { ...s.bySession, [session.id]: { running: false, output: "", result: null, error: errorMessage(e) } },
+    }));
+  }
+}
+
 export function CheckButton({ session, onEdit }: { session: Session; onEdit(): void }) {
   const state = useChecks((s) => s.bySession[session.id]);
-  const run = useChecks((s) => s.run);
   const [busy, setBusy] = useState(false);
   const click = async () => {
     setBusy(true);
-    try {
-      const c = await ipc.checksGet(session.projectId);
-      if (c.check) void run(session.id);
-      else onEdit();
-    } catch (e) {
-      useChecks.setState((s) => ({
-        bySession: { ...s.bySession, [session.id]: { running: false, output: "", result: null, error: errorMessage(e) } },
-      }));
-    } finally {
-      setBusy(false);
-    }
+    await startCheck(session, onEdit);
+    setBusy(false);
   };
   return (
     <Button type="button" size="sm" variant="ghost" onClick={click} disabled={busy || state?.running || session.status === "running"} title={t("check.hint")}>

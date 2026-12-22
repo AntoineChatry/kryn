@@ -396,6 +396,15 @@ Native dialogs and Explorer go through `tauri-plugin-dialog` and `tauri-plugin-o
 - `messages.agent` keeps who answered (id and name), `NULL` for the agent of the session. When the one that answers changes, a note before the message of the user tells the model whose answers are above (`tell_who_answers`): it would take them for its own. The notes depend on stored messages only, so what was already sent stays the same for the prompt cache, but the instructions and the tools of another agent are not in this cache.
 - **While an answer is under way**, a message that names an agent other than the one answering waits for its end, then is sent; each named agent gets its own message. If the answer is stopped or fails, they come back in the box. In the session of a task of a plan, such a message comes after the task is done: the tasks that start from it do not have what it changes.
 
+### Slash commands
+
+`/` at the start of the message being written lists the commands (`features/sessions/Slash.tsx`, `lib/slash.ts`); Enter or Tab chooses one, Escape closes the list.
+
+- **Templates**: choosing one puts its text in the box, the caret where `$ARGUMENTS` was; the user reads it, completes it and sends it like their own text. `/name arguments` written in full and sent goes out as the template with its arguments (at `$ARGUMENTS`, or after a blank line without it). Nothing is hidden: the conversation keeps the text sent.
+- **Of Kryn**: `/review`, `/explain`, `/tests`, in the language of the interface; and `/check`, an action that runs the check of the project (or asks for its command), refused while the agent or a check works.
+- **Of the project** (`prompts::list`): one file `.kryn/commands/<name>.md` each, versioned with the project; `name` in lower case letters, digits, `-` and `_`; 16 KB and 100 files at most; the first line that is not empty describes it. Read again each time the list opens. One of them may take the name of one of Kryn. Files left out are named under the list, with why.
+- From a cloned repository, a template is only text the user sees before sending it: it runs nothing by itself.
+
 ### Agents
 
 - An agent (`agents.rs`, `config.db`) has a name, a role (colour and icon only), instructions, a list of allowed tools, a starting permission level and, optionally, a model.

@@ -100,6 +100,12 @@ pub async fn allowed_commands_remove(state: State<'_, AppState>, id: i64) -> Res
     with_storage(&state, move |s| permissions::forget_command(&s.data, id)).await
 }
 
+/// Message templates of the project (`/name` in the message box).
+#[tauri::command]
+pub async fn prompts_list(state: State<'_, AppState>, project: i64) -> Result<kryn_core::prompts::Templates> {
+    with_storage(&state, move |s| kryn_core::prompts::list(std::path::Path::new(&projects::get(&s.data, project)?.path))).await
+}
+
 /// `.kryn/project.toml` of the project and whether the user approved it.
 #[tauri::command]
 pub async fn project_file_get(state: State<'_, AppState>, project: i64) -> Result<Status> {

@@ -1,0 +1,36 @@
+import { expect, it } from "vitest";
+import { allCommands, expand, matching, typedName, written, type SlashCommand } from "./slash";
+
+const kryn = (name: string, text: string | null = `Do ${name}`): SlashCommand => ({ name, description: name, text, fromProject: false });
+const builtIn = [kryn("review"), kryn("check", null), kryn("explain")];
+
+it("puts the templates of the project first when they take a name of Kryn", () => {
+  const all = allCommands(builtIn, [{ name: "review", description: "Ours", text: "Our review" }, { name: "deploy", description: "D", text: "D" }]);
+  expect(all.map((c) => [c.name, c.fromProject])).toEqual([["check", false], ["deploy", true], ["explain", false], ["review", true]]);
+  expect(all.find((c) => c.name === "review")?.text).toBe("Our review");
+});
+
+it("follows the name while it is written at the start of the message", () => {
+  expect(typedName("/rev", 4)).toBe("rev");
+  expect(typedName("/", 1)).toBe("");
+  expect(typedName("/review src", 11)).toBeNull();
+  expect(typedName("/review src", 3)).toBe("re");
+  expect(typedName("a /review", 9)).toBeNull();
+  expect(typedName("/x", 0)).toBeNull();
+  expect(matching("e", builtIn).map((c) => c.name)).toEqual(["explain", "review", "check"]);
+});
+
+it("reads a command written in full, with its arguments", () => {
+  expect(written("/review src/a.ts and b", builtIn)).toEqual({ command: builtIn[0], args: "src/a.ts and b" });
+  expect(written("  /check\n", builtIn)?.command.name).toBe("check");
+  expect(written("/unknown x", builtIn)).toBeNull();
+  expect(written("/reviewer", builtIn)).toBeNull();
+  expect(written("see /review", builtIn)).toBeNull();
+});
+
+it("places the arguments", () => {
+  expect(expand("Test $ARGUMENTS well.", "a.ts")).toEqual({ text: "Test a.ts well.", caret: 9 });
+  expect(expand("Test $ARGUMENTS well.", "")).toEqual({ text: "Test  well.", caret: 5 });
+  expect(expand("Review.", "src")).toEqual({ text: "Review.\n\nsrc", caret: 12 });
+  expect(expand("Review.", "")).toEqual({ text: "Review.", caret: 7 });
+});

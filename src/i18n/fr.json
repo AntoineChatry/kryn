@@ -846,6 +846,21 @@
     "envNote": "L'environnement de .kryn/project.toml n'a pas été appliqué : {{why}}",
     "toAgent": "La vérification `{{command}}` a échoué ({{ending}}). Voici sa sortie :\n\n{{fence}}\n{{output}}\n{{fence}}\n\nTrouve la cause et corrige-la."
   },
+  "slash": {
+    "title": "Commandes",
+    "action": "action",
+    "project": "projet",
+    "hint": "Vos modèles : un fichier .kryn/commands/<nom>.md par commande. $ARGUMENTS reçoit ce qui suit /nom.",
+    "skipped": "Ignoré : {{reason}}",
+    "checkNotNow": "La vérification ne peut pas démarrer pendant que l'agent ou une autre vérification travaille.",
+    "check": "Lancer la vérification du projet",
+    "review": "Relire les modifications non commitées",
+    "reviewText": "Relisez les modifications non commitées de ce projet : signalez les bugs, les risques et ce qui manque, du plus grave au moins grave. Ne modifiez rien.",
+    "explain": "Expliquer une partie du code",
+    "explainText": "Expliquez comment fonctionne $ARGUMENTS dans ce projet, en citant les fichiers et les fonctions. Ne modifiez rien.",
+    "tests": "Écrire les tests qui manquent",
+    "testsText": "Écrivez les tests qui manquent pour $ARGUMENTS, lancez-les et corrigez ce qui échoue."
+  },
   "chat": {
     "tell": "Ajouter",
     "agents": "Agents",

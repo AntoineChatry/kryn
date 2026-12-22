@@ -845,6 +845,21 @@
     "envNote": "The environment of .kryn/project.toml was not applied: {{why}}",
     "toAgent": "The check `{{command}}` failed ({{ending}}). Here is its output:\n\n{{fence}}\n{{output}}\n{{fence}}\n\nFind the cause and fix it."
   },
+  "slash": {
+    "title": "Commands",
+    "action": "action",
+    "project": "project",
+    "hint": "Your templates: one file .kryn/commands/<name>.md per command. $ARGUMENTS takes what follows /name.",
+    "skipped": "Left out: {{reason}}",
+    "checkNotNow": "The check cannot start while the agent or another check works.",
+    "check": "Run the check of the project",
+    "review": "Review the uncommitted changes",
+    "reviewText": "Review the uncommitted changes of this project: point out bugs, risks and what is missing, from the most serious to the least. Do not change anything.",
+    "explain": "Explain a part of the code",
+    "explainText": "Explain how $ARGUMENTS works in this project, citing the files and functions. Do not change anything.",
+    "tests": "Write the missing tests",
+    "testsText": "Write the missing tests for $ARGUMENTS, run them and fix what fails."
+  },
   "chat": {
     "tell": "Add",
     "agents": "Agents",

@@ -19,6 +19,7 @@ pub mod plans;
 pub mod process;
 pub mod project_file;
 pub mod projects;
+pub mod prompts;
 pub mod providers;
 pub mod routing;
 pub mod secrets;

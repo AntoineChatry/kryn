@@ -142,6 +142,18 @@ export interface Project {
   setupCommand: string | null;
 }
 
+export interface Template {
+  name: string;
+  description: string;
+  text: string;
+}
+
+export interface Templates {
+  templates: Template[];
+  /** Files left out, and why. */
+  skipped: string[];
+}
+
 export interface RepoStatus {
   toplevel: string;
   branch: string | null;
@@ -861,6 +873,8 @@ export const ipc = {
   sessionsOpenFolder: (id: number) => invoke<void>("sessions_open_folder", { id }),
   allowedCommandsList: (project: number) => invoke<AllowedCommand[]>("allowed_commands_list", { project }),
   allowedCommandsRemove: (id: number) => invoke<void>("allowed_commands_remove", { id }),
+  /** Message templates of the project, `.kryn/commands/<name>.md`. */
+  promptsList: (project: number) => invoke<Templates>("prompts_list", { project }),
   projectFileGet: (project: number) => invoke<ProjectFileStatus>("project_file_get", { project }),
   /** `content`: the text shown to the user; refused if the file has changed since. */
   projectFileApprove: (project: number, content: string) => invoke<void>("project_file_approve", { project, content }),

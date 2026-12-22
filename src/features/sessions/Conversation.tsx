@@ -16,6 +16,8 @@ import { translateMessage } from "@/i18n/messages";
 import { formatBytes, sessionTitle } from "@/lib/format";
 import { errorMessage, ipc, type AttachmentMeta, type ExportFormat, type Message, type Session, type PermissionLevel } from "@/lib/ipc";
 import { mentioned, named } from "@/lib/mention";
+import { expand, written, type SlashCommand } from "@/lib/slash";
+import { useChecks } from "@/stores/checks";
 import { ASK_AGENT } from "@/lib/tool-calls";
 import { cn } from "@/lib/utils";
 import { useAgents } from "@/stores/agents";
@@ -28,9 +30,10 @@ import { useCommands } from "./AgentTerminal";
 import { ContextGauge } from "./ContextGauge";
 import { McpOffers } from "./McpOffers";
 import { Answerer, useAgentNames } from "./Mention";
+import { useSlashCommands } from "./Slash";
 import { ModelPicker } from "./ModelPicker";
 import { RestartFrom } from "./RestartFrom";
-import { CheckButton, CheckPanel } from "./ProjectCheck";
+import { CheckButton, CheckPanel, startCheck } from "./ProjectCheck";
 import { ToolCallView } from "./ToolCallView";
 import { useSupportsTools } from "./useChatModels";
 
@@ -185,6 +188,14 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
   const agents = useAgents((s) => s.agents);
   const own = session.agent?.id ?? null;
   const names = useAgentNames(ref, text, setText, own);
+  const checking = useChecks((s) => s.bySession[session.id]?.running ?? false);
+  /** An action of Kryn chosen with `/`. */
+  const act = (command: SlashCommand) => {
+    if (command.name !== "check") return;
+    if (running || checking) setNotice(t("slash.checkNotNow"));
+    else void startCheck(session, () => setEditingCheck(true));
+  };
+  const slash = useSlashCommands(ref, text, setText, session.projectId, act);
 
   const waiting = useSessions((s) => s.waiting[session.id]);
   const tell = useSessions((s) => s.tell);
@@ -199,17 +210,25 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
   }, [givenBack, session.id, takeGivenBack]);
 
   const submit = async () => {
+    // `/name arguments` written in full: its text is sent, or its action done.
+    const typed = written(text, slash.commands);
+    if (typed?.command.text === null) {
+      setText("");
+      act(typed.command);
+      return;
+    }
+    const message = typed?.command.text != null ? expand(typed.command.text, typed.args).text : text;
     if (running) {
       // Read by the model after the current step; attachments wait for the end of the turn.
       // The box empties at once: Enter twice must not give it twice.
       const told = text;
       if (!told.trim()) return;
       setText("");
-      if (!(await tell(session.id, told))) setText((cur) => (cur.trim() ? `${told}\n\n${cur}` : told));
+      if (!(await tell(session.id, message))) setText((cur) => (cur.trim() ? `${told}\n\n${cur}` : told));
       return;
     }
     if (!text.trim() && attachments.length === 0) return;
-    if (await send(session.id, text, attachments)) {
+    if (await send(session.id, message, attachments)) {
       // What was written or attached meanwhile stays.
       const restText = (cur: string) => (cur.startsWith(text) ? cur.slice(text.length) : cur);
       const restFiles = (cur: AttachmentMeta[]) => cur.filter((a) => !attachments.includes(a));
@@ -259,6 +278,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
       )}
       <div className="relative rounded-lg border border-input bg-input/20 focus-within:border-ring">
         {names.list}
+        {slash.list}
         {attachments.length > 0 && (
           <div className="px-2 pt-2">
             <AttachmentChips items={attachments} onRemove={(p) => setAttachments((a) => a.filter((x) => x.path !== p))} />
@@ -271,12 +291,22 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
           placeholder={t(running ? "chat.placeholderRunning" : compact ? "chat.placeholderShort" : "chat.placeholder")}
           title={compact ? t("chat.placeholder") : undefined}
           {...names.input}
+          {...slash.aria}
+          onBlur={() => {
+            names.input.onBlur();
+            slash.close();
+          }}
+          onClick={() => {
+            names.input.onClick();
+            slash.close();
+          }}
           onChange={(e) => {
             setText(e.target.value);
             names.moved(e.target);
+            slash.moved(e.target);
           }}
           onKeyDown={(e) => {
-            if (names.key(e)) return;
+            if (slash.key(e) || names.key(e)) return;
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               void submit();

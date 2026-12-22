@@ -1,4 +1,7 @@
 {
+  "{file}: name in lower case letters, digits, - and _ only": "{file} : nom en lettres minuscules, chiffres, - et _ seulement",
+  "{file}: more than {MAX_COUNT} templates": "{file} : plus de {MAX_COUNT} modèles",
+  "{file}: larger than {} KB": "{file} : plus de {} Ko",
   "The preparation of the copy failed (exit code {code}): {detail}": "La préparation de la copie a échoué (code de sortie {code}) : {detail}",
   "The preparation of the copy took more than {} minutes: {detail}": "La préparation de la copie a duré plus de {} minutes : {detail}",
   "The preparation of the copy was stopped.": "La préparation de la copie a été arrêtée.",

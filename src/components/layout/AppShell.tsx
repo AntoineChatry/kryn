@@ -2,6 +2,7 @@ import { useCallback } from "react";
 import { Group, Panel, Separator, usePanelRef, type Layout } from "react-resizable-panels";
 import { DashboardPage } from "@/features/dashboard/DashboardPage";
 import { GitPage } from "@/features/git/GitPage";
+import { PreviewPanel } from "@/features/preview/PreviewPanel";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
 import { AgentsPage } from "@/features/agents/AgentsPage";
 import { LogsPage } from "@/features/logs/LogsPage";
@@ -14,6 +15,7 @@ import { SettingsPage } from "@/features/settings/SettingsPage";
 import { BottomPanel, useAgentSession, usePanelShown } from "@/features/terminal/BottomPanel";
 import { KEYS, settings } from "@/lib/settings";
 import { useShortcuts, type ShortcutAction } from "@/lib/shortcuts";
+import { usePreview } from "@/stores/preview";
 import { useTerminals } from "@/stores/terminals";
 import { useUi } from "@/stores/ui";
 import { Sidebar } from "./Sidebar";
@@ -42,6 +44,7 @@ export function AppShell() {
 
   const panelShown = usePanelShown();
   const agentSession = useAgentSession();
+  const previewOpen = usePreview((s) => s.open);
   const togglePanel = useCallback(() => {
     const { tabs, add, setOpen } = useTerminals.getState();
     if (!panelShown && tabs.length === 0 && agentSession === null) add();
@@ -91,19 +94,37 @@ export function AppShell() {
           <TopBar onToggleSidebar={toggleSidebar} panelShown={panelShown} onTogglePanel={togglePanel} />
           <Group id="content-rows" orientation="vertical" className="min-h-0 flex-1">
             <Panel id="page" minSize={240}>
-              <main className="h-full overflow-auto">
-                {view === "dashboard" && <DashboardPage />}
-                {view === "projects" && <ProjectsPage />}
-                {view === "sessions" && <SessionsPage />}
-                {view === "plans" && <PlansPage />}
-                {view === "git" && <GitPage />}
-                {view === "agents" && <AgentsPage />}
-                {view === "providers" && <ProvidersPage />}
-                {view === "mcp" && <McpPage />}
-                {view === "monitoring" && <MonitoringPage />}
-                {view === "logs" && <LogsPage />}
-                {view === "settings" && <SettingsPage />}
-              </main>
+              <Group id="page-columns" className="h-full">
+                <Panel id="view" minSize={380} onResize={(size) => usePreview.getState().setRoom(size.inPixels)}>
+                  <main className="h-full overflow-auto">
+                    {view === "dashboard" && <DashboardPage />}
+                    {view === "projects" && <ProjectsPage />}
+                    {view === "sessions" && <SessionsPage />}
+                    {view === "plans" && <PlansPage />}
+                    {view === "git" && <GitPage />}
+                    {view === "agents" && <AgentsPage />}
+                    {view === "providers" && <ProvidersPage />}
+                    {view === "mcp" && <McpPage />}
+                    {view === "monitoring" && <MonitoringPage />}
+                    {view === "logs" && <LogsPage />}
+                    {view === "settings" && <SettingsPage />}
+                  </main>
+                </Panel>
+                {previewOpen && (
+                  <>
+                    <Separator className="w-px bg-border transition-colors data-[separator]:hover:bg-primary/60" />
+                    <Panel
+                      id="preview"
+                      defaultSize={settings.get(KEYS.previewWidth, 480)}
+                      minSize={320}
+                      groupResizeBehavior="preserve-pixel-size"
+                      onResize={(size) => settings.set(KEYS.previewWidth, Math.round(size.inPixels))}
+                    >
+                      <PreviewPanel />
+                    </Panel>
+                  </>
+                )}
+              </Group>
             </Panel>
             {panelShown && (
               <>

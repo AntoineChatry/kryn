@@ -306,5 +306,6 @@
   "The branch {} is not on GitHub yet: send it first.": "A branch {} ainda não está no GitHub: envie-a primeiro.",
   "The branch has changed since it was shown: look at it again.": "A branch mudou desde que foi mostrada: olhe-a de novo.",
   "A pull request needs two branches: {base} cannot be asked into itself.": "Uma pull request precisa de duas branches: {base} não pode ser mesclada nela mesma.",
-  "GitHub CLI (gh) did not say which pull request it made: look on GitHub before trying again.": "O GitHub CLI (gh) não disse qual pull request criou: veja no GitHub antes de tentar de novo."
+  "GitHub CLI (gh) did not say which pull request it made: look on GitHub before trying again.": "O GitHub CLI (gh) não disse qual pull request criou: veja no GitHub antes de tentar de novo.",
+  "This is not a web address (http or https).": "Isto não é um endereço web (http ou https)."
 }

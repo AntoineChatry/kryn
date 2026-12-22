@@ -85,6 +85,7 @@ Each session has a level:
 - The agent can look at the changes and propose a commit. You always confirm it.
 - Comments on the lines of a diff in the Git screen, given to a session in its message box: you read the message before sending it.
 - Pull requests and issues of GitHub, through its command line (`gh`) and the account you signed in there: open ones, description, checks, changed files, comments and reviews; creation of a pull request from the current branch, after a question; and a button that puts an issue or a pull request in the message box of a session. Kryn never sees your token. Merging, reviewing and commenting stay on GitHub. Tried against a simulated `gh` only.
+- Web preview: the page of your development server beside any screen, with back, forward, reload and tablet or phone width. Choose an element with the mouse: its selector, HTML, main styles and, when the development build says it, its source file or components go to the message box of the session, and you send it. The page has no access to Kryn; cookies and sign-ins are lost when the preview closes.
 - Your own PowerShell terminals in tabs, opened in the project folder and opened again at the next start (never their text). The agent has no access to them.
 
 ### Monitoring and logs

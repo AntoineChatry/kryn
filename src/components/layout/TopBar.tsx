@@ -1,8 +1,9 @@
-import { GitBranch, PanelBottom, PanelLeft, Settings } from "lucide-react";
+import { GitBranch, Globe, PanelBottom, PanelLeft, Settings } from "lucide-react";
 import { StatusPill } from "@/components/ui/status-pill";
 import { t } from "@/i18n";
 import { useShortcutHint } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
+import { usePreview } from "@/stores/preview";
 import { useCurrentProject, useProjects } from "@/stores/projects";
 import { useUi } from "@/stores/ui";
 
@@ -16,6 +17,7 @@ export function TopBar({ onToggleSidebar, panelShown, onTogglePanel }: {
 }) {
   const { view, setView, status, persistError, sidebarCollapsed } = useUi();
   const project = useCurrentProject();
+  const preview = usePreview();
   const terminalHint = useShortcutHint("toggleTerminal");
   const sidebarHint = useShortcutHint("toggleSidebar");
   const settingsHint = useShortcutHint("go.settings");
@@ -78,6 +80,15 @@ export function TopBar({ onToggleSidebar, panelShown, onTogglePanel }: {
           className={cn(iconButton, panelShown && "text-foreground")}
         >
           <PanelBottom className="size-4" strokeWidth={1.75} />
+        </button>
+        <button
+          type="button"
+          onClick={() => preview.setOpen(!preview.open)}
+          aria-pressed={preview.open}
+          title={preview.open ? t("preview.hide") : t("preview.show")}
+          className={cn(iconButton, preview.open && "text-foreground")}
+        >
+          <Globe className="size-4" strokeWidth={1.75} />
         </button>
         <div className="mx-1 h-4 w-px bg-border" />
         <button

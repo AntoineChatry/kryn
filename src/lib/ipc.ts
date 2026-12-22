@@ -786,6 +786,22 @@ export type SessionEvent =
   | { type: "output"; sessionId: number; callId: number; text: string }
   | { type: "failed"; sessionId: number; error: string };
 
+/** Where the page of the preview is shown, in pixels of the interface. */
+export interface PreviewPlace {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface PreviewState {
+  url: string;
+  title: string;
+  loading: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
+}
+
 /** While a question asked beside a session is being answered. */
 export type SideEvent = { type: "queued"; queued: boolean } | { type: "thinking" } | { type: "text"; text: string };
 
@@ -1084,6 +1100,16 @@ export const ipc = {
   terminalSeen: (id: number, bytes: number) => invoke<void>("terminal_seen", { id, bytes }),
   terminalClose: (id: number) => invoke<void>("terminal_close", { id }),
   terminalCloseAll: () => invoke<void>("terminal_close_all"),
+  previewOpen: (url: string, place: PreviewPlace) => invoke<void>("preview_open", { url, place }),
+  /** `null`: hidden. */
+  previewPlace: (place: PreviewPlace | null) => invoke<void>("preview_place", { place }),
+  previewMove: (to: "back" | "forward" | "reload") => invoke<void>("preview_move", { to }),
+  /** `null`: no page is open. */
+  previewState: () => invoke<PreviewState | null>("preview_state"),
+  previewClose: () => invoke<void>("preview_close"),
+  previewPick: (on: boolean) => invoke<void>("preview_pick", { on }),
+  /** Written by the page: see `readElement`. */
+  previewPicked: () => invoke<unknown>("preview_picked"),
   openExternal: (url: string) => invoke<void>("open_external", { url }),
   /** `dark`: `null` follows Windows. */
   notify: (title: string, body: string) => invoke<void>("notify", { title, body }),

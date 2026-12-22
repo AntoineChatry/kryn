@@ -1,0 +1,289 @@
+//! Web preview: a page shown over a part of the window, next to the session.
+//!
+//! The page is made with `wry` itself and not as a view of Tauri, which would put its bridge
+//! in it: here it has no way to call Kryn. It shares the WebView2 of the window, with a
+//! private profile that is lost when it closes. What it answers is only data.
+
+use std::cell::RefCell;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use kryn_core::{CoreError, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tauri::{AppHandle, Manager, Url};
+use wry::dpi::{LogicalPosition, LogicalSize};
+use wry::{NewWindowResponse, PageLoadEvent, Rect, WebView, WebViewBuilder};
+
+const PICK: &str = include_str!("preview_pick.js");
+/// Longest answer of the page about the element chosen; the script cuts well before.
+const MAX_ANSWER: usize = 64 * 1024;
+const ANSWER_WAIT: Duration = Duration::from_secs(2);
+
+struct Page {
+    view: WebView,
+    loading: Arc<AtomicBool>,
+    title: Arc<Mutex<String>>,
+    /// Address asked last: the view has none until its first page.
+    asked: String,
+}
+
+thread_local! {
+    // A view belongs to the main thread.
+    static PAGE: RefCell<Option<Page>> = const { RefCell::new(None) };
+}
+
+/// In the coordinates of the interface.
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct Place {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+impl From<Place> for Rect {
+    fn from(p: Place) -> Self {
+        Self {
+            position: LogicalPosition::new(p.x, p.y).into(),
+            size: LogicalSize::new(p.width.max(1.0), p.height.max(1.0)).into(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageState {
+    url: String,
+    title: String,
+    loading: bool,
+    can_go_back: bool,
+    can_go_forward: bool,
+}
+
+fn failed(e: impl std::fmt::Display) -> CoreError {
+    CoreError::Internal(format!("The preview failed: {e}"))
+}
+
+/// Pages of a server only: not a file of the computer, nor the address of another program.
+fn web_address(url: &str) -> Result<Url> {
+    Url::parse(url.trim())
+        .ok()
+        .filter(|u| matches!(u.scheme(), "http" | "https") && u.has_host())
+        .ok_or_else(|| CoreError::InvalidInput("This is not a web address (http or https).".into()))
+}
+
+async fn on_main<T: Send + 'static>(app: &AppHandle, f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    let (tx, mut rx) = tauri::async_runtime::channel(1);
+    app.run_on_main_thread(move || {
+        let _ = tx.try_send(f());
+    })
+    .map_err(failed)?;
+    rx.recv().await.unwrap_or_else(|| Err(failed("no answer")))
+}
+
+/// Not open (any more): the interface asks a last time as it closes it.
+fn with_page<T>(f: impl FnOnce(&mut Page) -> Result<T>) -> Result<Option<T>> {
+    PAGE.with(|p| match p.try_borrow_mut() {
+        Ok(mut page) => page.as_mut().map(f).transpose(),
+        Err(_) => Ok(None),
+    })
+}
+
+fn create(app: &AppHandle, place: Place) -> Result<Page> {
+    let window = app.get_webview_window("main").ok_or_else(|| failed("no window"))?;
+    let loading = Arc::new(AtomicBool::new(false));
+    let title = Arc::new(Mutex::new(String::new()));
+    let (on_load, on_title, opener) = (loading.clone(), title.clone(), app.clone());
+    let builder = WebViewBuilder::new()
+        .with_bounds(place.into())
+        .with_visible(false)
+        .with_focused(false)
+        .with_incognito(true)
+        .with_devtools(true)
+        .with_general_autofill_enabled(false)
+        // "about:blank" is what a view shows first.
+        .with_navigation_handler(|url| url == "about:blank" || web_address(&url).is_ok())
+        // In the same place: a second window would be out of the interface.
+        .with_new_window_req_handler(move |url, _| {
+            if web_address(&url).is_ok() {
+                let _ = opener.run_on_main_thread(move || {
+                    let _ = with_page(|p| p.view.load_url(&url).map_err(failed));
+                });
+            }
+            NewWindowResponse::Deny
+        })
+        .with_download_started_handler(|_, _| false)
+        .with_document_title_changed_handler(move |t| {
+            if let Ok(mut title) = on_title.lock() {
+                *title = t.chars().take(200).collect();
+            }
+        })
+        .with_on_page_load_handler(move |event, _| on_load.store(matches!(event, PageLoadEvent::Started), Ordering::Relaxed));
+    #[cfg(windows)]
+    let builder = {
+        use wry::WebViewBuilderExtWindows;
+        type Share = Box<dyn FnOnce(WebViewBuilder<'static>) -> WebViewBuilder<'static>>;
+        thread_local!(static SHARE: RefCell<Option<Share>> = const { RefCell::new(None) });
+        // Called at once: this is the main thread.
+        window
+            .with_webview(|w| {
+                let env = w.environment();
+                SHARE.set(Some(Box::new(move |b| b.with_environment(env))));
+            })
+            .map_err(failed)?;
+        let share = SHARE.take().ok_or_else(|| failed("no WebView2"))?;
+        share(builder)
+    };
+    let view = builder.build_as_child(&window).map_err(failed)?;
+    Ok(Page { view, loading, title, asked: String::new() })
+}
+
+/// Shows this address, in the page already open if there is one.
+#[tauri::command]
+pub async fn preview_open(app: AppHandle, url: String, place: Place) -> Result<()> {
+    let url = web_address(&url)?.to_string();
+    let handle = app.clone();
+    on_main(&app, move || {
+        // A page can close itself (`window.close()`): its view is then of no use.
+        let alive = with_page(|p| Ok(p.view.set_bounds(place.into()).is_ok()))?.unwrap_or(false);
+        if !alive {
+            PAGE.take();
+            // Not while the cell is borrowed: messages are handled during the creation.
+            let page = create(&handle, place)?;
+            PAGE.set(Some(page));
+        }
+        with_page(|p| {
+            p.asked.clone_from(&url);
+            p.loading.store(true, Ordering::Relaxed);
+            p.view.load_url(&url).map_err(failed)
+        })?;
+        Ok(())
+    })
+    .await
+}
+
+/// `None`: hidden, as something of the interface must be seen there. The page is always above.
+#[tauri::command]
+pub async fn preview_place(app: AppHandle, place: Option<Place>) -> Result<()> {
+    on_main(&app, move || {
+        with_page(|p| {
+            if let Some(place) = place {
+                p.view.set_bounds(place.into()).map_err(failed)?;
+            }
+            p.view.set_visible(place.is_some()).map_err(failed)
+        })?;
+        Ok(())
+    })
+    .await
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Move {
+    Back,
+    Forward,
+    Reload,
+}
+
+#[tauri::command]
+pub async fn preview_move(app: AppHandle, to: Move) -> Result<()> {
+    on_main(&app, move || {
+        with_page(|p| {
+            match to {
+                Move::Back => p.view.go_back(),
+                Move::Forward => p.view.go_forward(),
+                Move::Reload => p.view.reload(),
+            }
+            .map_err(failed)
+        })?;
+        Ok(())
+    })
+    .await
+}
+
+/// `None`: closed, by the page itself for example.
+#[tauri::command]
+pub async fn preview_state(app: AppHandle) -> Result<Option<PageState>> {
+    on_main(&app, || {
+        let state = with_page(|p| {
+            if p.view.bounds().is_err() {
+                return Ok(None);
+            }
+            let url = p.view.url().unwrap_or_default();
+            Ok(Some(PageState {
+                url: if url.is_empty() || url == "about:blank" { p.asked.clone() } else { url },
+                title: p.title.lock().map(|t| t.clone()).unwrap_or_default(),
+                loading: p.loading.load(Ordering::Relaxed),
+                can_go_back: p.view.can_go_back().unwrap_or(false),
+                can_go_forward: p.view.can_go_forward().unwrap_or(false),
+            }))
+        })?;
+        Ok(state.flatten())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn preview_close(app: AppHandle) -> Result<()> {
+    on_main(&app, || {
+        // Dropped once out of the cell.
+        let page = PAGE.with(|p| p.try_borrow_mut().ok().and_then(|mut p| p.take()));
+        drop(page);
+        Ok(())
+    })
+    .await
+}
+
+/// The user chooses an element with the mouse; see `preview_picked`.
+#[tauri::command]
+pub async fn preview_pick(app: AppHandle, on: bool) -> Result<()> {
+    on_main(&app, move || {
+        with_page(|p| {
+            p.view.evaluate_script(&format!("({PICK})({on})")).map_err(failed)?;
+            // For the Escape key.
+            if on {
+                p.view.focus().map_err(failed)?;
+            }
+            Ok(())
+        })?;
+        Ok(())
+    })
+    .await
+}
+
+/// `{ state: "waiting" | "cancelled" }`, or `{ state: "picked", element }`: written by the
+/// page, which can say anything there. `null` when it has no answer (another page was opened).
+#[tauri::command]
+pub async fn preview_picked(app: AppHandle) -> Result<Value> {
+    let (tx, mut rx) = tauri::async_runtime::channel(1);
+    on_main(&app, move || {
+        with_page(|p| {
+            let answer = move |json: String| {
+                let _ = tx.try_send(json);
+            };
+            p.view.evaluate_script_with_callback("window.__krynPick?.answer() ?? null", answer).map_err(failed)
+        })?;
+        Ok(())
+    })
+    .await?;
+    // A page that is stuck does not answer.
+    let json = tokio::time::timeout(ANSWER_WAIT, rx.recv()).await.ok().flatten().filter(|j| j.len() <= MAX_ANSWER);
+    Ok(json.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or(Value::Null))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_pages_of_a_server() {
+        for ok in ["http://localhost:5173", " https://example.com/a?b#c ", "http://127.0.0.1:8000/", "http://[::1]:3000"] {
+            assert!(web_address(ok).is_ok(), "{ok}");
+        }
+        for no in ["", "localhost:5173", "file:///C:/a.txt", "javascript:alert(1)", "data:text/html,a", "vscode://file/a", "about:blank", "http://"] {
+            assert!(web_address(no).is_err(), "{no}");
+        }
+    }
+}

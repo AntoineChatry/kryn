@@ -2178,7 +2178,9 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
  "tauri-plugin-window-state",
+ "tokio",
  "winreg",
+ "wry",
 ]
 
 [[package]]

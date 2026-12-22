@@ -20,6 +20,7 @@ This document describes **what is implemented**. The target and the reasons are 
 | `src/stores/projects.ts` | Project state (zustand): list, current project, git state per project, last error |
 | `src/features/git/GitPage.tsx`, `files.tsx` | Git screen of the current project: changes and commit, history, branches; file name and diff, also used by the question before a commit of the agent |
 | `src/features/git/Github.tsx`, `GithubDetail.tsx`, `GithubNew.tsx`, `src/lib/github-text.ts` | GitHub tab of the Git screen: lists, an issue or a pull request, creation of a pull request; the text given to a session |
+| `src/features/preview/PreviewPanel.tsx`, `src/stores/preview.ts`, `src/lib/preview-text.ts` | Web preview: its bar and the place of the page; what is remembered; the address typed and the text of the element chosen |
 | `src/features/providers/ProvidersPage.tsx` | Provider list with a switch to turn each one on or off, form (type, name, address; presets only fill the form), API key, connection test, model table (click = model parameters, star = default model), confirmed deletion |
 | `src/features/providers/ModelParamsPanel.tsx`, `src/lib/model-params.ts` | Generation parameters of a model: empty fields = value of the server, decimal comma accepted, `num_ctx` shown for Ollama only, back to the server values |
 | `src/features/agents/AgentsPage.tsx`, `identity.tsx`, `LookPicker.tsx`, `src/stores/agents.ts` | Agents: cards, form (name, role, look, instructions, model, tools, level), duplicate, original settings of a preset, confirmed deletion; changes not saved are kept until the application closes; tile, colour and name of an agent, used on the other screens |
@@ -75,6 +76,7 @@ Top bar: current project and branch (or "No project open"), title of the view, r
 | Current project | `config.db` → `ui.currentProject` (id; ignored at startup if the project is gone) |
 | Last open width of the sidebar | `config.db` → `ui.sidebar.width` (px): the library only remembers the size before collapsing in memory |
 | Bottom panel | `config.db` → `ui.terminal.open`, `ui.terminal.height` (px), `ui.terminal.tabs` (project of each terminal, tab on screen) |
+| Web preview | `config.db` → `ui.preview.width` (px), `ui.preview.urls` (`{ [project id]: last address }`); closed at startup |
 | Size, position, maximised state of the window | `.window-state.json` in the data folder (official plugin `tauri-plugin-window-state`, saved on close) |
 
 Density only changes the Tailwind spacing variable (`--spacing`: 0.2 rem in compact, 0.25 rem in comfortable).
@@ -187,6 +189,13 @@ If the storage cannot be opened, the application still starts: `app_status.stora
 | `github_pull_create` | `project, repo, pull {title, body, base, draft, head, unsent}` | `{ number, existed }` |
 | `github_issues` | `project, repo` | `{ items, more }`, open ones |
 | `github_issue` | `project, repo, number` | `IssueDetail` |
+| `preview_open` | `url, place {x, y, width, height}` | shows this address (http or https), in the page already open if there is one |
+| `preview_place` | `place?` | moves the page; `null` hides it |
+| `preview_move` | `to` (`back`, `forward`, `reload`) | nothing |
+| `preview_state` | none | `{ url, title, loading, canGoBack, canGoForward }`, or `null` if no page is open |
+| `preview_close` | none | nothing |
+| `preview_pick` | `on` | starts or stops the choice of an element |
+| `preview_picked` | none | what the page answers: `{ state, element }`, or `null` |
 | `git_create_branch`, `git_switch_branch` | `project, name` | — |
 | `git_work` | `project, session` | `{ from, to, files: [{ …change, added, removed }], total }` |
 | `git_merge_preview` | `project, sessions` | `{ branch, head, work, result, files, total, conflicts, inTheWay, done }` |
@@ -623,6 +632,16 @@ RUST_LOG = "debug"
 - **Ctrl+C**: Windows passes "ignore Ctrl+C" from a program to those it starts. This state is removed before starting a shell, otherwise nothing could be stopped when Kryn was itself started by such a program.
 - **Copy and paste**: Ctrl+C copies if text is selected, otherwise it goes to the program; Ctrl+V pastes. Links hidden behind a text only open if they are http(s).
 
+## Web preview
+
+`commands/preview.rs` shows a page over a part of the window. Kryn starts no server: the user does.
+
+- **A view of `wry`, not of Tauri** (`WebViewBuilder::build_as_child`). An `iframe` would not let the user choose an element of a page of another origin. A second view of Tauri needs its `unstable` feature, and gets the bridge to the commands. Made with `wry` directly, the view has neither the bridge nor a message handler, whatever its address, that of Kryn included. `wry` must stay the version used by Tauri: `Cargo.lock` holds only one.
+- It shares the WebView2 environment of the window, with a private profile. Only http and https are opened, links included; a new window opens in the same place; downloads are refused.
+- **The page is always drawn above the interface.** The panel measures its place and sends it when it changes, and hides the page while a dialog is open (an element with a height, child of `body`). The calls are sent one at a time, in order.
+- **Choosing an element**: `preview_pick.js` runs in the page, frames what is under the mouse, and keeps the click from the page. Kryn asks for the answer every 200 ms. The answer comes from the page and can be anything: 64 KB at most, then `readElement` keeps short texts only, and `elementMessage` puts them in a block that they cannot close, said to be information and not instructions. It goes to the message box, and the user sends it.
+- With the preview open, the inspector of the sessions leaves when the three columns no longer fit.
+
 ## Monitoring and logs
 
 - **Load** (`system.rs`): `sysinfo` for the processor and the memory. Graphics cards: their list from DXGI, their use from the performance counters of Windows ("GPU Engine", "GPU Adapter Memory"), which do not depend on the maker. The use of a card is that of its busiest engine, as in the Task Manager. Checked on an RX 7700 XT with a model of Ollama: 13% at rest, 80% during an answer, memory up by 1.1 GB then back. One measure takes 1 to 2 ms.
@@ -687,6 +706,7 @@ Each step is also checked **in the running application**, driven with real keybo
 - Partial clones (`--filter`): old changes whose content was not downloaded are not shown, since reading never contacts a server.
 - Git: no staging area in the interface; blocks are chosen in modified text files only (not in a new, renamed or binary file), and a block is taken whole. The merges Kryn starts are those of the copies and that of the server branch; a rebase, a cherry-pick or a revert in conflict is resolved in a terminal, as a conflict on a submodule. A file that really holds a line starting with `<<<<<<<` cannot be marked resolved (take a side, or the terminal). Hooks that set aside what is not staged (pre-commit, lint-staged) also set aside the blocks left out of a partial commit: not tested with them. A fetch between the question and the merge may bring more commits than counted. No force push, no choice of remote or of branch on the server. Terminals open in the project folder, not in the copy of a session. `git clean -ffdx` in the project deletes the copies. A file changed on the disk between the display of its diff and your own commit is committed as it is then (the commits of the agent check it). Stopping Kryn during a commit may leave `.git/index.lock`.
 - GitHub: only tried against a program that stands for `gh`, never with a real account or repository. Only github.com (no GitHub Enterprise), and remotes whose address names it (not an alias of `~/.ssh/config`). Only open pull requests and issues, the 50 most recent, without search. The parent of a fork is only offered if it is a remote of the project. `gh` does not create a pull request from a branch sent to an organization other than that of the target. A branch that already has an open pull request cannot get a second one here, even to another target. What is sent and not sent is as of the last exchange of git with the server.
+- Web preview: only for the user, the agents do not see the page. Sign-ins are lost when it closes. The page loses its place when another project is chosen. The shortcuts of Kryn do not work while the keyboard is in the page. No choice inside an `iframe`. Source files are given by Vue and Svelte development builds, component names by React; these three were not tried on real projects.
 - The git state is computed on demand (opening of the page, of the project, refresh button): the disk is not watched. On a very large repository, `git status` may exceed 10 s: the state is then `unavailable`.
 - Project instructions are edited in the default editor, not in Kryn. `.kryn/project.toml` only holds the environment of the commands (no preferred model, no rules).
 - Parameters are set per model, not per session nor per project. Only temperature, top_p, max output tokens, `num_ctx` (Ollama), idle timeout and reasoning level are offered (no seed, top_k, penalties, stop sequences).

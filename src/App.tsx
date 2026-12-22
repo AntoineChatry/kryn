@@ -10,6 +10,7 @@ import { useCosts } from "@/stores/costs";
 import { useShortcutKeys } from "@/lib/shortcuts";
 import { useMcp } from "@/stores/mcp";
 import { usePlans } from "@/stores/plans";
+import { usePreview } from "@/stores/preview";
 import { useProjects } from "@/stores/projects";
 import { listen } from "@tauri-apps/api/event";
 import type { SessionEvent } from "@/lib/ipc";
@@ -34,6 +35,7 @@ export default function App() {
     (async () => {
       // After a reload of the interface, the terminals it had are lost.
       await ipc.terminalCloseAll();
+      await ipc.previewClose();
       const status = await ipc.appStatus();
       useUi.getState().setStatus(status);
       // Without storage there are no settings to load: start with defaults,
@@ -50,6 +52,7 @@ export default function App() {
         const theme = settings.get<unknown>(KEYS.theme, null);
         useUi.getState().setTheme(isThemeChoice(theme) ? theme : "system");
         useCosts.getState().load();
+        usePreview.getState().load();
         useShortcutKeys.getState().load();
         useTerminals.setState({ open: settings.get(KEYS.terminalOpen, true) });
         await useProjects.getState().load();

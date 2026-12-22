@@ -1,5 +1,6 @@
 import { t } from "@/i18n";
 import type { GithubIssueDetail, GithubPullDetail, GithubRemark } from "@/lib/ipc";
+import { quoted } from "@/lib/quoted";
 import { visibleLines, visibleText } from "@/lib/tool-calls";
 
 /** What an agent is given of an issue or a pull request, in characters. */
@@ -49,7 +50,5 @@ export function githubMessage(kind: "issue" | "pull", item: GithubIssueDetail | 
     ...(missing > 0 ? ["", t("github.remarksLeftOut", { count: missing })] : []),
     ...kept.flatMap((k) => ["", k]),
   ].join("\n");
-  // Longer than any run of backticks inside, which would end the block.
-  const fence = "`".repeat(Math.max(3, ...(content.match(/`+/g) ?? []).map((m) => m.length + 1)));
-  return `${t(kind === "issue" ? "github.issueIntro" : "github.pullIntro", { url: item.url })}\n\n${fence}text\n${content}\n${fence}\n`;
+  return `${t(kind === "issue" ? "github.issueIntro" : "github.pullIntro", { url: item.url })}\n\n${quoted(content)}`;
 }

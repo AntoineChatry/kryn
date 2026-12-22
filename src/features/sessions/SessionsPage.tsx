@@ -22,6 +22,7 @@ import { ipc, type Agent, type Session, type Worktree, type WorktreeState } from
 import { KEYS, settings } from "@/lib/settings";
 import { SNOOZE_CHOICES, snoozeTime } from "@/lib/snooze";
 import { cn } from "@/lib/utils";
+import { usePreview } from "@/stores/preview";
 import { useCurrentProject, useProjects } from "@/stores/projects";
 import { type LastModel, useSessions } from "@/stores/sessions";
 import { useAgents } from "@/stores/agents";
@@ -363,6 +364,7 @@ export function SessionsPage() {
     setView_(v);
   };
   const [creating, setCreating] = useState(false);
+  const noInspector = usePreview((s) => s.open && s.narrow);
   const selected = sessions.find((s) => s.id === selectedId) ?? null;
   const shown =
     view === "grid"
@@ -390,7 +392,9 @@ export function SessionsPage() {
       id="workspace"
       className="h-full"
       defaultLayout={settings.get<Layout | undefined>(KEYS.workspaceLayout, undefined)}
-      onLayoutChanged={(layout, meta) => settings.set(KEYS.workspaceLayout, meta.requestedLayout ?? layout)}
+      onLayoutChanged={(layout, meta) => {
+        if (!noInspector) settings.set(KEYS.workspaceLayout, meta.requestedLayout ?? layout);
+      }}
     >
       <Panel id="sessions" defaultSize={230} minSize={170} maxSize={380} groupResizeBehavior="preserve-pixel-size">
         <SessionList view={view} onView={changeView} onNew={() => setCreating(true)} />
@@ -428,10 +432,14 @@ export function SessionsPage() {
           </div>
         )}
       </Panel>
-      <Separator className="w-px bg-border transition-colors data-[separator]:hover:bg-primary/60" />
-      <Panel id="inspector" defaultSize={300} minSize={220} maxSize={560} groupResizeBehavior="preserve-pixel-size">
-        <Inspector session={creating ? null : selected} />
-      </Panel>
+      {!noInspector && (
+        <>
+          <Separator className="w-px bg-border transition-colors data-[separator]:hover:bg-primary/60" />
+          <Panel id="inspector" defaultSize={300} minSize={220} maxSize={560} groupResizeBehavior="preserve-pixel-size">
+            <Inspector session={creating ? null : selected} />
+          </Panel>
+        </>
+      )}
     </Group>
   );
 }

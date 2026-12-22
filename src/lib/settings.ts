@@ -39,6 +39,9 @@ export const KEYS = {
   /** Bottom panel (terminals and commands of the agent): shown or not, height in pixels. */
   terminalOpen: "ui.terminal.open",
   terminalHeight: "ui.terminal.height",
+  /** Web preview: width in pixels, last address of each project ({ [id]: url }). */
+  previewWidth: "ui.preview.width",
+  previewUrls: "ui.preview.urls",
   /** Terminals opened again after a restart ({ projects, active }, see stores/terminals.ts). */
   terminalTabs: "ui.terminal.tabs",
   /** Model preselected for new sessions ({ providerId, model }). Not a UI setting. */

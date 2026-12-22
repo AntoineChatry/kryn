@@ -1,7 +1,7 @@
 import { mixStyles, NAME, parseDirection, parseStyle } from "./flow";
 import { type Graph, type GraphGroup, labelText, NotDrawn, type Shape, sourceLines, type Style } from "./graph";
 
-const STATE = `(\\[\\*\\]|${NAME})\\s*(?::::([\\w-]+))?`;
+const STATE = `(\\[\\*\\]|${NAME})(?:\\s*:::([\\w-]+))?`;
 const TRANSITION = new RegExp(`^${STATE}\\s*-->\\s*${STATE}\\s*(?::\\s*(.*))?$`, "u");
 const DESCRIBED = new RegExp(`^(${NAME})(?::::([\\w-]+))?\\s*(?::\\s*(.+))?$`, "u");
 const DECLARED = new RegExp(`^state\\s+(?:"([^"]*)"\\s+as\\s+)?(${NAME})\\s*(\\{\\s*(\\})?)?$`, "u");
@@ -96,7 +96,7 @@ export function parseStates(code: string): Graph {
       }
     } else if ((m = /^classDef\s+([\w,-]+)\s+(.*)$/.exec(s))) {
       for (const name of m[1]!.split(",")) classes.set(name, parseStyle(m[2]!));
-    } else if ((m = /^class\s+(.+?)\s+([\w-]+)$/.exec(s))) for (const id of m[1]!.split(",")) addClass(id.trim(), m[2]);
+    } else if ((m = /^class\s+(\S(?:.*\S)?)\s+([\w-]+)$/.exec(s))) for (const id of m[1]!.split(",")) addClass(id.trim(), m[2]);
     else if ((m = /^style\s+(\S+)\s+(.*)$/.exec(s))) for (const id of m[1]!.split(",")) styleOf.set(id, parseStyle(m[2]!));
     else if (/^(?:hide empty description$|scale\s+\d+\s+width$|click\s|accTitle\s*:|accDescr\s*:)/.test(s)) continue;
     else if ((m = DESCRIBED.exec(s))) {

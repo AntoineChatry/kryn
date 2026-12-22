@@ -102,13 +102,15 @@ interface Link {
 
 const TIPS: Record<string, Tip> = { "<": "arrow", ">": "arrow", x: "cross", o: "circle" };
 
+// A text starts and ends with something else than a space, unless there are only spaces: were they
+// also in its middle part, each run of them would be cut in all possible ways.
 const LINKS: [re: RegExp, line: GraphEdge["line"], text: boolean][] = [
   [/^([<xo]?)-(-+)([->xo])/, "solid", false],
   [/^([<xo]?)=(=+)([=>xo])/, "thick", false],
   [/^([<xo]?)-(\.+)-([>xo]?)/, "dotted", false],
-  [/^([<xo]?)--\s*("[^"]*"|[^-].*?)\s*-(-+)([->]|[xo](?=\s))/, "solid", true],
-  [/^([<xo]?)==\s*("[^"]*"|[^=].*?)\s*=(=+)([=>]|[xo](?=\s))/, "thick", true],
-  [/^([<xo]?)-\.\s*("[^"]*"|[^.].*?)\s*(\.+)-([>xo]?)/, "dotted", true],
+  [/^([<xo]?)--\s*("[^"]*"|[^-\s](?:.*?\S)??|(?<=\s)(?:\S(?:.*?\S)??)??)\s*-(-+)([->]|[xo](?=\s))/, "solid", true],
+  [/^([<xo]?)==\s*("[^"]*"|[^=\s](?:.*?\S)??|(?<=\s)(?:\S(?:.*?\S)??)??)\s*=(=+)([=>]|[xo](?=\s))/, "thick", true],
+  [/^([<xo]?)-\.\s*("[^"]*"|[^.\s](?:.*?\S)??|(?<=\s)(?:\S(?:.*?\S)??)??)\s*(\.+)-([>xo]?)/, "dotted", true],
 ];
 
 function readLink(s: string): Link | null {
@@ -132,7 +134,7 @@ function readLink(s: string): Link | null {
     break;
   }
   if (!link) return null;
-  const after = /^\s*\|\s*("[^"]*"|[^|]*)\s*\|/.exec(s.slice(link.size));
+  const after = /^\s*\|(\s*"[^"]*"\s*|[^|]*)\|/.exec(s.slice(link.size));
   if (after) {
     link.size += after[0].length;
     link.label = labelText(after[1]!);
@@ -255,7 +257,7 @@ export function parseFlow(code: string): Graph {
       if (!m) throw new NotDrawn(s);
       for (const name of m[1]!.split(",")) classes.set(name, parseStyle(m[2]!));
     } else if (/^class\s/.test(s)) {
-      const m = /^class\s+(.+?)\s+([\w-]+)$/.exec(s);
+      const m = /^class\s+(\S(?:.*\S)?)\s+([\w-]+)$/.exec(s);
       if (!m) throw new NotDrawn(s);
       for (const id of m[1]!.split(",")) addClass(id.trim(), m[2]!);
     } else if (/^style\s/.test(s)) {

@@ -24,7 +24,8 @@ export interface Sequence {
   events: SequenceEvent[];
 }
 
-const MESSAGE = /^([^:]+?)\s*(<<-->>|<<->>|-->>|->>|--x|-x|--\)|-\)|-->|->)\s*([+-]?)\s*([^:]+?)\s*(?::\s*(.*))?$/;
+// No two parts in a row that both take spaces: a long run of them would be cut in all possible ways.
+const MESSAGE = /^([^:\s](?:[^:]*?[^:\s])??)\s*(<<-->>|<<->>|-->>|->>|--x|-x|--\)|-\)|-->(?!>)|->(?!>))(?:\s*([+-]))?\s*([^:\s](?:[^:]*[^:\s])?)\s*(?::\s*(.*))?$/;
 const HEADS: Record<string, Head> = { ">>": "arrow", x: "cross", ")": "open" };
 /** Parts that a block can have, by its first word. */
 const PARTS: Record<string, string | null> = { loop: null, opt: null, break: null, rect: null, alt: "else", par: "and", critical: "option" };
@@ -51,7 +52,7 @@ export function parseSequence(code: string): Sequence {
     else if ((m = /^title\s*:?\s*(.+)$/.exec(s))) seq.title = labelText(m[1]!);
     else if ((m = /^(activate|deactivate)\s+(.+)$/.exec(s))) {
       seq.events.push({ kind: m[1] as "activate" | "deactivate", id: known(m[2]!) });
-    } else if ((m = /^note\s+(left of|right of|over)\s+([^:]+?)\s*:\s*(.+)$/i.exec(s))) {
+    } else if ((m = /^note\s+(left of|right of|over)\s+([^:\s](?:[^:]*[^:\s])?)\s*:\s*(.+)$/i.exec(s))) {
       const side = m[1]!.toLowerCase().split(" ")[0] as "left" | "right" | "over";
       seq.events.push({ kind: "note", side, ids: m[2]!.split(",").map(known), text: labelText(m[3]!) });
     } else if (s === "end") {

@@ -519,7 +519,7 @@ describe("mindmap", () => {
 describe("hostile text", () => {
   it("never keeps the window waiting", () => {
     const heads = ["graph TD", "classDiagram", "sequenceDiagram", "stateDiagram-v2", "erDiagram", "pie", "mindmap", "timeline", "gantt"];
-    const starts = ["", "class ", "state ", "note right of ", "title ", "A : ", "A {", "A --> ", "linkStyle ", '"', "classDef a "];
+    const starts = ["", "class ", "state ", "note right of ", "title ", "A : ", "A {", "A --> ", "linkStyle ", '"', "classDef a ", "A -->|", "A -- ", "A == ", "A -. ", "A->>"];
     const bits = ["a ", "a-", " ", "~", ":", ": ", '"', "a,", "(", "[", "--", "a.", "1,", "{", "~a", "int a "];
     const slow: string[] = [];
     for (const head of heads) for (const start of starts) for (const bit of bits) {

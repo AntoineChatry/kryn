@@ -35,14 +35,19 @@ Kryn works with models that run on your computer: Ollama, LM Studio, or any Open
 
 ### Chat and models
 
-- Chat sessions per project, with streaming answers, a Stop button and history.
-- Markdown answers, attached text files and images, and export to Markdown or JSON.
+- Chat sessions per project, with streaming answers, a Stop button and history. Sessions can be pinned, archived, or put to sleep until a time: they come back with a notification.
+- Write to the agent while it works: it reads your message after its current step. Start a conversation again from any of your messages.
+- Slash commands: `/` lists message templates (`/review`, `/explain`, `/tests`, and your own in `.kryn/commands/<name>.md`) and actions such as `/check`. A template goes in the box, where you read and complete it before sending.
+- Markdown answers, attached text files and images, and export to Markdown or JSON, with the system prompt the agent got.
 - Project instructions in `.kryn/INSTRUCTIONS.md`, given to the agent.
 - A gauge next to your message shows how full the context of the model is. Near the limit, old tool results are left out to make room.
 - Generation settings per model, a default model, and a model for each type of task (planning, code, review...).
+- An optional small model writes the titles of the sessions and proposes commit messages.
+- Estimated cost of each answer, from the prices you give for each model.
 
 ### Agents and tools
 
+- You choose how many answers in a row an agent may give before it stops.
 - An agent can give a task to another one, such as a review, and gets its answer. It can ask others in turn. You see the whole conversation and answer its questions in the same session.
 - Write `@Reviewer` in a message to have this agent answer it, in the same conversation.
 - Six ready-made agents: Planner, Coder, Reviewer, Debugger, Researcher and Tester. You can change them or create your own, each with its instructions, its tools, its icon and colour (or your own image) and, if you want, its model.
@@ -67,12 +72,15 @@ Each session has a level:
 - Several sessions at once, up to 4 side by side.
 - Each provider has a limit of answers at the same time (1 by default for a local server). The other sessions wait for their turn.
 - In a plan, each task runs in its own copy of the project, in the order of their dependencies. A Reviewer agent can read what the others changed. You compare the results and merge the ones you choose into your branch, after a preview.
+- A copy only holds what Git tracks. A command you set for the project (`npm install`...) prepares each new copy: in a terminal you see for the sessions you create, and before the task starts for the tasks of a plan.
+- The Projects screen lists the copies that no session uses any more, and deletes them after a warning if files would be lost.
+- The Dashboard shows the sessions at work, with the agents they asked, and the plans under way.
 
 ### Git and terminals
 
 - A Git screen: changes, history, branches (create, switch), commit of the files or blocks of changes you choose, merge conflicts resolved file by file, and sending to or bringing from the server (never forced, a merge only after a question).
 - The agent can look at the changes and propose a commit. You always confirm it.
-- Your own PowerShell terminals in tabs, opened in the project folder. The agent has no access to them.
+- Your own PowerShell terminals in tabs, opened in the project folder and opened again at the next start (never their text). The agent has no access to them.
 
 ### Monitoring and logs
 
@@ -80,9 +88,12 @@ Each session has a level:
 - Requests, tokens, speed and errors of each model.
 - Logs of every answer, tool call and event, with a filter to show only problems.
 
-### Languages
+### Interface
 
-The interface is in English, French, Spanish and Brazilian Portuguese.
+- In English, French, Spanish and Brazilian Portuguese.
+- Themes: night, graphite, light, or that of Windows.
+- Keyboard shortcuts, which you can change in Settings.
+- Windows notifications when an answer ends, fails or waits for you, while Kryn is not in front.
 
 ## Providers
 

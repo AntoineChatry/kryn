@@ -13,6 +13,7 @@ This document describes **what is implemented**. The target and the reasons are 
 | `src/components/layout/AppShell.tsx` | Horizontal `Group` (`react-resizable-panels` v4): sidebar in pixels (240 by default, 180–360, 48 when collapsed) + central area, itself above the bottom panel. Shortcuts |
 | `src/components/layout/Sidebar.tsx`, `TopBar.tsx` | Navigation, state of the providers turned on (reachable, loaded models, VRAM) and "Current project" card at the bottom of the sidebar, top bar (current project and branch) |
 | `src/features/dashboard/DashboardPage.tsx` | Active sessions (`sessions/ActiveSessions.tsx`, also in Monitoring: generating an answer, all projects, each followed by the agents it asked that are working, with their task (`sessions_active_asked`); live duration; click = open the session, or the one an agent works for), plans under way, recent projects (last 5 opened), model servers (reachable, loaded models, VRAM, loaded context), recent activity (`events` journal) |
+| `src/features/welcome/Welcome.tsx`, `first-steps.ts` | First steps of a new user, in place of the Dashboard: a model, a folder, a first request (see "First steps") |
 | `src/features/monitoring/MonitoringPage.tsx`, `History.tsx` | Load of the computer (measured every 2 s while the screen is shown, curves of the last 2 minutes, not stored), active sessions, use of each model over a period |
 | `src/features/logs/LogsPage.tsx`, `src/lib/log.ts` | Log by pages of 100, by source or problems only; the first page is read again when a session changes state, the older ones stay; click on a session = open it |
 | `src/features/projects/ProjectsPage.tsx` | Project list (name, path, git state, last opening), details and actions, confirmation before removal |
@@ -75,6 +76,7 @@ Top bar: current project and branch (or "No project open"), title of the view, r
 | Shortcuts | `config.db` → `ui.shortcuts` (`{ [action]: { ctrl, alt, shift, key, code } | null }`, only the changed ones; `null`: none) |
 | Language | `config.db` → `ui.language` (absent: that of the system) |
 | Panel proportions | `config.db` → `ui.layout.main` (`{ panelId: % }`, `requestedLayout` of the library) |
+| First steps | `config.db` → `ui.welcome` (`true`: to be done, `false`: over; written at the first startup) |
 | Current project | `config.db` → `ui.currentProject` (id; ignored at startup if the project is gone) |
 | Last open width of the sidebar | `config.db` → `ui.sidebar.width` (px): the library only remembers the size before collapsing in memory |
 | Bottom panel | `config.db` → `ui.terminal.open`, `ui.terminal.height` (px), `ui.terminal.tabs` (project of each terminal, tab on screen) |
@@ -83,6 +85,14 @@ Top bar: current project and branch (or "No project open"), title of the view, r
 | Size, position, maximised state of the window | `.window-state.json` in the data folder (official plugin `tauri-plugin-window-state`, saved on close) |
 
 Density only changes the Tailwind spacing variable (`--spacing`: 0.2 rem in compact, 0.25 rem in comfortable).
+
+### First steps
+
+Shown in place of the Dashboard until a first session is created or the user skips them; closing Kryn in between does not end them. At the first startup with this setting, someone who already has a provider and a project does not see them, and removing everything later does not bring them back.
+
+- **Model**: `providers_find` asks the usual addresses of Ollama and LM Studio (`LOCAL` in `providers/presets.ts`, the presets of the Providers screen) which models that can chat they have. This is the only time a server is contacted without being registered, and only on this computer. The provider is saved when the user clicks. For an online one, it is saved turned off, then its key goes to the vault, then it is turned on: nothing is asked without the key. "Other…" takes the address of any OpenAI-compatible service, with or without a key; its name is that of the server, and correcting the address changes the same provider.
+- **Folder**: the usual picker, with a note if the folder is not a Git repository or if Git is missing.
+- **Request**: a session with the assistant, at the Confirm level. The model is only proposed if there is a reason to (`proposedModel`): already used, the only one, or loaded and able to use tools. A warning tells when it will not be able to read the files.
 
 ### Small model
 
@@ -217,6 +227,7 @@ If the storage cannot be opened, the application still starts: `app_status.stora
 | `providers_delete` | `id` | — (also deletes the key from the vault) |
 | `providers_set_secret` | `id, value \| null` | `ProviderConfig` (`null` deletes the key) |
 | `providers_test` | `id` | `Health {ok, version, modelCount, latencyMs, error}` (a failure is not an IPC error) |
+| `providers_find` | `servers` (`[kind, address][]`) | For each, the number of models that can chat, `null` if it does not answer; nothing is saved |
 | `providers_models` | `id` | `ModelInfo[]`, with `toolsSetting` (choice of the user); `provider` error if the server does not answer |
 | `runtime_status` | `force` | `ProviderRuntime[]` of the providers turned on, asked in parallel (loaded models: size, VRAM, loaded context). The state of a reachable remote server is kept 10 minutes, unless `force` (Dashboard button) |
 | `sessions_list` | `projectId` | `Session[]`, last activity first |

@@ -197,6 +197,12 @@ pub async fn list_models(client: &reqwest::Client, ep: &Endpoint) -> Result<Vec<
     }
 }
 
+/// Models that can hold a conversation, on a server that may not be there: `None` if none answers.
+pub async fn find(client: &reqwest::Client, ep: &Endpoint) -> Option<usize> {
+    let models = list_models(client, ep).await.ok()?;
+    Some(models.iter().filter(|m| matches!(m.kind, ModelKind::Chat | ModelKind::Unknown)).count())
+}
+
 /// Whether the server declares that the model reads images. `None`: it does not say.
 pub async fn sees_images(client: &reqwest::Client, ep: &Endpoint, model: &str) -> Option<bool> {
     match ep.kind {
@@ -305,6 +311,30 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
+
+    #[tokio::test]
+    async fn a_server_is_found_with_the_models_that_can_answer() {
+        let server = MockServer::start().await;
+        let ep = |kind, base: &str| Endpoint { kind, base_url: format!("{}{base}", server.uri()), api_key: None };
+        // Something else answers at this address.
+        assert_eq!(find(&http_client(), &ep(ProviderKind::Openai, "/v1")).await, None);
+        Mock::given(method("GET")).and(path("/v1/models"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": [{"id": "chat"}, {"id": "embed"}]})))
+            .mount(&server).await;
+        assert_eq!(find(&http_client(), &ep(ProviderKind::Openai, "/v1")).await, Some(2));
+        // LM Studio comes with an embedding model: it answers no message.
+        Mock::given(method("GET")).and(path("/api/v1/models"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"models": [{"type": "llm", "key": "chat"}, {"type": "embedding", "key": "embed"}]})))
+            .mount(&server).await;
+        assert_eq!(find(&http_client(), &ep(ProviderKind::Openai, "/v1")).await, Some(1));
+        // Ollama just installed.
+        for at in ["/api/tags", "/api/ps"] {
+            Mock::given(method("GET")).and(path(at)).respond_with(ResponseTemplate::new(200).set_body_json(json!({"models": []}))).mount(&server).await;
+        }
+        assert_eq!(find(&http_client(), &ep(ProviderKind::Ollama, "")).await, Some(0));
+        let gone = Endpoint { kind: ProviderKind::Ollama, base_url: "http://127.0.0.1:9".into(), api_key: None };
+        assert_eq!(find(&http_client(), &gone).await, None);
+    }
 
     /// Whatever the server, and the model.
     #[tokio::test]

@@ -91,6 +91,7 @@ pub fn run() {
             commands::providers::providers_set_secret,
             commands::providers::providers_test,
             commands::providers::providers_models,
+            commands::providers::providers_find,
             commands::providers::runtime_status,
             commands::agents::agents_list,
             commands::agents::agents_presets,

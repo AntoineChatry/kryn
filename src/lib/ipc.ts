@@ -1065,6 +1065,8 @@ export const ipc = {
     invoke<ProviderConfig>("providers_set_secret", { id, value }),
   providersTest: (id: number) => invoke<Health>("providers_test", { id }),
   providersModels: (id: number) => invoke<ModelInfo[]>("providers_models", { id }),
+  /** For each server: how many models that can chat it has, `null` if it does not answer. Nothing is saved. */
+  providersFind: (servers: [ProviderKind, string][]) => invoke<(number | null)[]>("providers_find", { servers }),
   runtimeStatus: (force: boolean) => invoke<ProviderRuntime[]>("runtime_status", { force }),
   sessionsList: (projectId: number) => invoke<Session[]>("sessions_list", { projectId }),
   agentsList: () => invoke<Agent[]>("agents_list"),

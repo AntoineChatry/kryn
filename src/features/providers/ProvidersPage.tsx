@@ -36,6 +36,7 @@ import { cn } from "@/lib/utils";
 import { useProviders } from "@/stores/providers";
 import type { LastModel } from "@/stores/sessions";
 import { ModelParamsPanel } from "./ModelParamsPanel";
+import { PRESETS } from "./presets";
 
 const KIND_LABEL: Record<ProviderKind, string> = {
   ollama: "Ollama",
@@ -44,20 +45,6 @@ const KIND_LABEL: Record<ProviderKind, string> = {
   anthropic: "Anthropic",
   google: "Google",
 };
-
-/** Usual addresses. They only fill the form: nothing is created automatically. */
-const PRESETS: { label: string | null; input: Omit<ProviderInput, "id" | "enabled" | "maxParallel"> }[] = [
-  { label: "Ollama", input: { kind: "ollama", name: "Ollama", baseUrl: "http://127.0.0.1:11434" } },
-  { label: "LM Studio", input: { kind: "openai", name: "LM Studio", baseUrl: "http://127.0.0.1:1234/v1" } },
-  { label: "OpenAI", input: { kind: "responses", name: "OpenAI", baseUrl: "https://api.openai.com/v1" } },
-  { label: "Anthropic", input: { kind: "anthropic", name: "Anthropic", baseUrl: "https://api.anthropic.com" } },
-  { label: "Google", input: { kind: "google", name: "Google", baseUrl: "https://generativelanguage.googleapis.com/v1beta" } },
-  { label: "OpenRouter", input: { kind: "openai", name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1" } },
-  { label: "DeepSeek", input: { kind: "openai", name: "DeepSeek", baseUrl: "https://api.deepseek.com" } },
-  { label: "DeepInfra", input: { kind: "openai", name: "DeepInfra", baseUrl: "https://api.deepinfra.com/v1/openai" } },
-  { label: "Refuseless", input: { kind: "openai", name: "Refuseless", baseUrl: "https://api.refuseless.com/v1" } },
-  { label: null, input: { kind: "openai", name: "", baseUrl: "" } },
-];
 
 /** The address of the preset is the only one that the company documents. */
 const official = (kind: ProviderKind) => kind !== "ollama" && kind !== "openai";

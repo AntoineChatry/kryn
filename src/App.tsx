@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { isLanguage, setLanguage, systemLanguage, t } from "@/i18n";
+import { startWelcome } from "@/features/welcome/first-steps";
 import { errorMessage, ipc } from "@/lib/ipc";
 import { notifyFor, notifySchedule, notifyWoken } from "@/lib/notify";
 import { KEYS, settings } from "@/lib/settings";
@@ -60,6 +61,7 @@ export default function App() {
         await useProjects.getState().load();
         useTerminals.getState().restore();
         await useProviders.getState().load();
+        startWelcome(useProviders.getState().providers.length, useProjects.getState().projects.length);
         await useAgents.getState().load();
         await useMcp.getState().load();
         await useSchedules.getState().refresh();

@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use kryn_core::llm::{self, Endpoint, Health, ModelInfo, ProviderRuntime};
-use kryn_core::providers::{self, ProviderConfig, ProviderInput};
+use kryn_core::providers::{self, ProviderConfig, ProviderInput, ProviderKind};
 use kryn_core::{model_params, secrets, CoreError, Result};
 use tauri::State;
 
@@ -101,6 +101,20 @@ pub async fn providers_models(state: State<'_, AppState>, id: i64) -> Result<Vec
         m.tools_setting = settings.remove(&m.id);
     }
     Ok(models)
+}
+
+/// Which of these servers answer, and how many models that can chat they have. Nothing is saved.
+#[tauri::command]
+pub async fn providers_find(state: State<'_, AppState>, servers: Vec<(ProviderKind, String)>) -> Result<Vec<Option<usize>>> {
+    let ask = servers.into_iter().map(|(kind, base_url)| {
+        let http = state.http.clone();
+        tauri::async_runtime::spawn(async move { llm::find(&http, &Endpoint { kind, base_url, api_key: None }).await })
+    });
+    let mut found = Vec::new();
+    for task in ask.collect::<Vec<_>>() {
+        found.push(task.await.map_err(|e| CoreError::Internal(format!("search task failed: {e}")))?);
+    }
+    Ok(found)
 }
 
 /// How long the state of a remote provider is kept: it loads no model to be watched, and

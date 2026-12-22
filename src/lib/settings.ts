@@ -27,6 +27,8 @@ export const KEYS = {
   shortcuts: "ui.shortcuts",
   /** Absent: language of the system. */
   language: "ui.language",
+  /** First steps: to be done (`true`) or over (`false`). Absent: not known yet. */
+  welcome: "ui.welcome",
   mainLayout: "ui.layout.main",
   /** Last expanded sidebar width (px), restored when expanding after a restart. */
   sidebarWidth: "ui.sidebar.width",

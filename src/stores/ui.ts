@@ -10,6 +10,8 @@ export type Density = "compact" | "comfortable";
 interface UiState {
   status: AppStatus | null;
   view: View;
+  /** The first steps are shown instead of the Dashboard. */
+  welcome: boolean;
   /** Git screen: session whose copy is shown, `null` for the project folder. */
   gitSession: number | null;
   density: Density;
@@ -25,6 +27,7 @@ interface UiState {
 
   setStatus(s: AppStatus): void;
   setView(v: View): void;
+  setWelcome(w: boolean): void;
   setGitSession(id: number | null): void;
   setDensity(d: Density): void;
   setTheme(t: ThemeChoice): void;
@@ -37,6 +40,7 @@ interface UiState {
 export const useUi = create<UiState>((set) => ({
   status: null,
   view: "dashboard",
+  welcome: false,
   gitSession: null,
   density: "compact",
   theme: null,
@@ -47,6 +51,7 @@ export const useUi = create<UiState>((set) => ({
 
   setStatus: (status) => set({ status }),
   setView: (view) => set({ view }),
+  setWelcome: (welcome) => set({ welcome }),
   setGitSession: (gitSession) => set({ gitSession }),
   setDensity: (density) => set({ density }),
   setTheme: (theme) => set({ theme }),

@@ -155,10 +155,13 @@ To build Kryn:
 
 ## Getting started
 
-1. Start your model server, or have a paid API key ready.
-2. In **Providers**, add the server or the API, turn it on, and test the connection.
-3. In **Projects**, add a folder of your computer.
-4. In **Sessions**, start a session, pick an agent and a model, and write your request.
+The first time, Kryn shows three steps:
+
+1. **A model.** Kryn looks for Ollama and LM Studio on your computer: start one of them before, or enter the API key of an online provider ("Other…" takes any OpenAI-compatible address).
+2. **A folder**, that of your project.
+3. **A first request.** The agent asks you before each change and each command.
+
+You can skip them, and do the same later in **Providers**, **Projects** and **Sessions**.
 
 ## Your data
 

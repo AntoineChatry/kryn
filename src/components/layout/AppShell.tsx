@@ -15,6 +15,7 @@ import { SearchDialog, useSearch } from "@/features/sessions/SearchDialog";
 import { SessionsPage } from "@/features/sessions/SessionsPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 import { UpdateDialog } from "@/features/updates/UpdateDialog";
+import { Welcome } from "@/features/welcome/Welcome";
 import { BottomPanel, useAgentSession, usePanelShown } from "@/features/terminal/BottomPanel";
 import { KEYS, settings } from "@/lib/settings";
 import { useShortcuts, type ShortcutAction } from "@/lib/shortcuts";
@@ -28,7 +29,7 @@ import { TopBar } from "./TopBar";
 const SIDEBAR = { default: 240, min: 180, max: 360, collapsed: 48 };
 
 export function AppShell() {
-  const { view, setView, setSidebarCollapsed, layoutEpoch } = useUi();
+  const { view, welcome, setView, setSidebarCollapsed, layoutEpoch } = useUi();
   const sidebarRef = usePanelRef();
 
   const toggleSidebar = useCallback(() => {
@@ -103,7 +104,7 @@ export function AppShell() {
               <Group id="page-columns" className="h-full">
                 <Panel id="view" minSize={380} onResize={(size) => usePreview.getState().setRoom(size.inPixels)}>
                   <main className="h-full overflow-auto">
-                    {view === "dashboard" && <DashboardPage />}
+                    {view === "dashboard" && (welcome ? <Welcome /> : <DashboardPage />)}
                     {view === "projects" && <ProjectsPage />}
                     {view === "sessions" && <SessionsPage />}
                     {view === "plans" && <PlansPage />}

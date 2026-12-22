@@ -42,6 +42,7 @@ use crate::storage::{events, settings, Db, Storage};
 use crate::agents::{self, Agent, SessionAgent};
 use crate::mcp;
 use crate::mcp::client::{Offered, Servers};
+use crate::web_preview::WEB_PREVIEW;
 use crate::tool_calls::{self, Confirmations, Runner, ToolCallRecord};
 use crate::tools::{self, ToolInfo, ToolSpec};
 
@@ -807,7 +808,7 @@ fn put_images(history: &mut [Stored], images: &Images) {
     }
 }
 
-/// Images given by MCP servers, by call: those not loaded yet are added (they come during
+/// Images given by MCP servers and the web preview, by call: those not loaded yet are added (they come during
 /// the turn, each once).
 fn load_call_images(db: &Db, session_id: i64, loaded: &mut HashMap<i64, Vec<Image>>) -> Result<()> {
     let conn = db.conn()?;
@@ -995,7 +996,8 @@ pub fn tools(st: &Storage, servers: &Servers, id: i64) -> Result<Vec<ToolInfo>> 
     let plan = plans::made_by(db, id)?;
     let external = servers.offered(external_tools(&session)).into_iter().map(ToolInfo::from);
     let alone = delegation::team(st, &session)?.is_empty();
-    Ok(offered(&session, &root, plan).filter(|s| !alone || s.name != ASK_AGENT.name).map(ToolSpec::info).chain(external).collect())
+    let page = page_open(servers, &session);
+    Ok(offered(&session, &root, plan).filter(|s| (!alone || s.name != ASK_AGENT.name) && (page || s.name != WEB_PREVIEW.name)).map(ToolSpec::info).chain(external).collect())
 }
 
 /// Takes tools away from the sessions, whose agent is a copy.
@@ -1035,6 +1037,11 @@ fn external_tools(session: &Session) -> &[String] {
         return &[];
     }
     session.allowed_tools().unwrap_or(&session.mcp_tools)
+}
+
+/// Without a page, the tool of the web preview is not offered.
+fn page_open(servers: &Servers, session: &Session) -> bool {
+    servers.page().is_some_and(|p| p.is_open(session.project_id))
 }
 
 /// `plan`: the one this session proposes the tasks of.
@@ -1821,7 +1828,8 @@ async fn offer(
     servers: &Servers,
     cancel: &CancellationToken,
 ) -> Result<std::result::Result<Offer, String>> {
-    let specs: Vec<_> = offered(session, root, plan).collect();
+    let page = page_open(servers, session);
+    let specs: Vec<_> = offered(session, root, plan).filter(|s| page || s.name != WEB_PREVIEW.name).collect();
     let with_tools = match params.tools {
         // Nothing to offer: no need to ask the server.
         _ if specs.is_empty() && !external_tools(session).iter().any(|t| mcp::is_external(t)) => false,
@@ -2395,7 +2403,7 @@ mod tests {
         let offered: Vec<_> = seen[0]["tools"].as_array().unwrap().iter().map(|t| t["function"]["name"].clone()).collect();
         // The temporary folder may itself be in a repository.
         assert_eq!(offered[..8], ["list_dir", "read_file", "search_code", "edit_file", "write_file", "move_file", "delete_file", "run_command"]);
-        assert_eq!(offered.len(), tools::offered(Path::new(&e.project.path), PermissionLevel::Confirm, None).count());
+        assert_eq!(offered.len(), tools::offered(Path::new(&e.project.path), PermissionLevel::Confirm, None).count() - 1);
         let m = seen[1]["messages"].as_array().unwrap();
         assert_eq!(m.len(), 5);
         // A request only adds to the previous one, or no provider could use its cache.
@@ -3040,6 +3048,69 @@ mod tests {
             .unwrap();
         assert!(restart_from(db, s.id, first).unwrap_err().to_string().contains("belongs to a plan"));
         assert_eq!(messages(db, s.id).unwrap().len(), 2);
+    }
+
+    /// The user agrees once for a site and a server, and the image goes to the model.
+    #[tokio::test]
+    async fn an_agent_looks_at_the_web_preview() {
+        use crate::web_preview::tests::fake;
+        let e = env();
+        let db = &e.st.data;
+        let id = create(db, e.project.id, 1, "Ollama", "m", None).unwrap().id;
+        let names = |servers: &Servers| tools(&e.st, servers, id).unwrap().iter().any(|t| t.name == "web_preview");
+        let ask = async |servers: &Servers, args: &[serde_json::Value], answer: Option<Answer>| {
+            let mut streams: Vec<String> = args.iter().map(|a| call_stream("web_preview", a.clone())).collect();
+            streams.push(STREAM.into());
+            let (server, seen) = tool_server(json!(["tools", "vision"]), streams).await;
+            let before = messages(db, id).unwrap().len();
+            let (conf, asked) = (Confirmations::default(), Mutex::new(vec![]));
+            let emit = |ev: SessionEvent| {
+                if let SessionEvent::Message { message, .. } = ev {
+                    for c in message.tool_calls.iter().filter(|c| c.status == "awaiting") {
+                        asked.lock().unwrap().push(c.target.clone().unwrap());
+                        assert_eq!(conf.answer(c.id, Answer::Project, None).unwrap_err().code(), "invalid_input");
+                        assert_eq!(conf.answer(c.id, Answer::Masked, None).unwrap_err().code(), "invalid_input");
+                        conf.answer(c.id, answer.expect("unexpected question"), None).unwrap();
+                    }
+                }
+            };
+            run_turn(&e.st, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, id, "x", vec![], None, &conf, servers, &Slots::default(), &CancellationToken::new(), &emit)
+                .await
+                .unwrap();
+            let calls: Vec<_> = messages(db, id).unwrap().split_off(before).into_iter().flat_map(|m| m.tool_calls).collect();
+            let sent = seen.lock().unwrap().clone();
+            (calls, sent, asked.into_inner().unwrap(), server)
+        };
+        let offered = |sent: &serde_json::Value| sent["tools"].as_array().unwrap().iter().any(|t| t["function"]["name"] == "web_preview");
+
+        // No page: not offered, and refused without a question.
+        let none = Servers::default();
+        assert!(!names(&none));
+        let (calls, sent, ..) = ask(&none, &[json!({})], None).await;
+        assert!(!offered(&sent[0]));
+        assert_eq!((calls[0].status.as_str(), calls[0].started_at.is_some()), ("error", false));
+
+        let servers = Servers::default();
+        servers.set_page(fake(&["http://localhost:5173/", "http://localhost:5173/b", "https://bank.example/"]));
+        assert!(names(&servers));
+        let (calls, _, asked, _s1) = ask(&servers, &[json!({})], Some(Answer::Deny)).await;
+        assert_eq!((calls[0].status.as_str(), calls[0].images, asked.len()), ("denied", 0, 1));
+        let (calls, sent, asked, _s2) = ask(&servers, &[json!({}), json!({"reload": true})], Some(Answer::Session)).await;
+        assert_eq!(asked, [r#"{"site":"http://localhost:5173"}"#]);
+        assert!(offered(&sent[0]));
+        assert!(calls.iter().all(|c| c.status == "done" && c.images == 1 && c.risk.as_deref() == Some("read")), "{calls:?}");
+        assert!(sent[1].to_string().contains("Title: Shop") && sent[1].to_string().contains("\"images\":["));
+
+        // Another server: neither the result nor the image, and the user is asked again.
+        let (_, sent, asked, _s3) = ask(&servers, &[json!({})], Some(Answer::Once)).await;
+        assert_eq!(asked.len(), 1);
+        let first = sent[0].to_string();
+        assert!(first.contains("allowed this page for another model server only") && !first.contains("Title: Shop") && !first.contains("\"images\":["));
+
+        // Another site after a reload: nothing of it is given.
+        let (calls, ..) = ask(&servers, &[json!({"reload": true})], Some(Answer::Once)).await;
+        assert_eq!(calls[0].status, "error");
+        assert!(!calls[0].result.as_deref().unwrap().contains("bank"));
     }
 
     /// A real MCP server, the program of `mcp::client::tests`.
@@ -3924,7 +3995,7 @@ mod tests {
         let last = messages(&e.st.data, id).unwrap().pop().unwrap();
         assert_eq!((last.content.as_str(), last.status.as_str()), ("ok", "done"));
         let sent = seen.lock().unwrap().clone();
-        assert_eq!(sent[0]["tools"].as_array().unwrap().len(), tools::offered(Path::new(&e.project.path), PermissionLevel::Confirm, None).count());
+        assert_eq!(sent[0]["tools"].as_array().unwrap().len(), tools::offered(Path::new(&e.project.path), PermissionLevel::Confirm, None).count() - 1);
         assert_eq!(sent[1]["messages"][2]["reasoning_details"], json!([block]));
         assert_eq!(sent[1]["messages"][3]["tool_call_id"], "c1");
         assert!(sent[1]["messages"][3]["content"].as_str().unwrap().contains("hello"));

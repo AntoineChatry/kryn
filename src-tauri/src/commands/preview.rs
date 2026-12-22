@@ -7,10 +7,11 @@
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use kryn_core::sessions::{self, AttachmentMeta};
+use kryn_core::web_preview::{Seen, WebPage};
 use kryn_core::{CoreError, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -20,6 +21,7 @@ use wry::{NewWindowResponse, PageLoadEvent, Rect, WebView, WebViewBuilder};
 
 use super::attachments;
 use super::preview_watch::{self, PageErrors, Watched};
+use crate::state::AppState;
 
 const PICK: &str = include_str!("preview_pick.js");
 /// Longest answer of the page about the element chosen; the script cuts well before.
@@ -28,6 +30,16 @@ const ANSWER_WAIT: Duration = Duration::from_secs(2);
 const CAPTURE_WAIT: Duration = Duration::from_secs(10);
 /// The page asks its server for the source maps.
 const SOURCES_WAIT: Duration = Duration::from_secs(5);
+/// For an agent, a page loaded again: at most, then the time to be drawn by its scripts.
+const LOAD_WAIT: Duration = Duration::from_secs(10);
+const DRAW_WAIT: Duration = Duration::from_millis(700);
+
+/// Project of the page open.
+static OPEN: Mutex<Option<i64>> = Mutex::new(None);
+
+fn set_open(project: Option<i64>) {
+    *OPEN.lock().unwrap_or_else(|e| e.into_inner()) = project;
+}
 
 struct Page {
     view: WebView,
@@ -36,6 +48,8 @@ struct Page {
     errors: Watched,
     /// Address asked last: the view has none until its first page.
     asked: String,
+    /// False under a dialog of the interface, see `preview_place`.
+    shown: bool,
 }
 
 thread_local! {
@@ -150,12 +164,12 @@ fn create(app: &AppHandle, place: Place) -> Result<Page> {
     let view = builder.build_as_child(&window).map_err(failed)?;
     let errors = Watched::default();
     preview_watch::watch(&view, &errors).map_err(failed)?;
-    Ok(Page { view, loading, title, errors, asked: String::new() })
+    Ok(Page { view, loading, title, errors, asked: String::new(), shown: false })
 }
 
-/// Shows this address, in the page already open if there is one.
+/// Shows this address, in the page already open if there is one. `project`: whose agents may look at it.
 #[tauri::command]
-pub async fn preview_open(app: AppHandle, url: String, place: Place) -> Result<()> {
+pub async fn preview_open(app: AppHandle, project: i64, url: String, place: Place) -> Result<()> {
     let url = web_address(&url)?.to_string();
     let handle = app.clone();
     on_main(&app, move || {
@@ -172,6 +186,7 @@ pub async fn preview_open(app: AppHandle, url: String, place: Place) -> Result<(
             p.loading.store(true, Ordering::Relaxed);
             p.view.load_url(&url).map_err(failed)
         })?;
+        set_open(Some(project));
         Ok(())
     })
     .await
@@ -185,7 +200,8 @@ pub async fn preview_place(app: AppHandle, place: Option<Place>) -> Result<()> {
             if let Some(place) = place {
                 p.view.set_bounds(place.into()).map_err(failed)?;
             }
-            p.view.set_visible(place.is_some()).map_err(failed)
+            p.shown = place.is_some();
+            p.view.set_visible(p.shown).map_err(failed)
         })?;
         Ok(())
     })
@@ -242,6 +258,7 @@ pub async fn preview_state(app: AppHandle) -> Result<Option<PageState>> {
 #[tauri::command]
 pub async fn preview_close(app: AppHandle) -> Result<()> {
     on_main(&app, || {
+        set_open(None);
         // Dropped once out of the cell.
         let page = PAGE.with(|p| p.try_borrow_mut().ok().and_then(|mut p| p.take()));
         drop(page);
@@ -326,15 +343,101 @@ async fn captured(app: &AppHandle, params: &'static str) -> Result<Vec<u8>> {
     base64::engine::general_purpose::STANDARD.decode(json["data"].as_str().unwrap_or_default()).map_err(failed)
 }
 
-/// What is seen of the page, as an image to attach to a message.
-#[tauri::command]
-pub async fn preview_capture(app: AppHandle) -> Result<AttachmentMeta> {
-    let mut image = captured(&app, "{\"format\":\"png\"}").await?;
+/// What is seen of the page, in PNG or JPEG.
+async fn image(app: &AppHandle) -> Result<Vec<u8>> {
+    let mut image = captured(app, "{\"format\":\"png\"}").await?;
     // Photos on a large screen: too heavy for a message.
     if image.len() as u64 > sessions::MAX_IMAGE_BYTES {
-        image = captured(&app, "{\"format\":\"jpeg\",\"quality\":80}").await?;
+        image = captured(app, "{\"format\":\"jpeg\",\"quality\":80}").await?;
     }
+    Ok(image)
+}
+
+/// Same, to attach to a message.
+#[tauri::command]
+pub async fn preview_capture(app: AppHandle) -> Result<AttachmentMeta> {
+    let image = image(&app).await?;
     attachments::keep(&app, "page", image).await
+}
+
+/// Whether the browser shows its own page instead: the server does not answer.
+async fn not_loaded(app: &AppHandle) -> Result<bool> {
+    let (tx, mut rx) = tauri::async_runtime::channel(1);
+    on_main(app, move || {
+        let done = move |answer| {
+            let _ = tx.try_send(answer);
+        };
+        with_page(|p| Ok(preview_watch::evaluate(&p.view, "", r#"{"expression":"location.protocol","returnByValue":true}"#, done).is_ok()))
+    })
+    .await?;
+    let answer = tokio::time::timeout(ANSWER_WAIT, rx.recv()).await.ok().flatten();
+    Ok(matches!(answer, Some(Ok(a)) if a.contains("\"chrome-error:\"")))
+}
+
+/// The page for the agents. Its methods are called from blocking threads.
+struct ForAgents(AppHandle);
+
+impl ForAgents {
+    fn state(&self, project: i64) -> Result<Option<PageState>> {
+        if !self.is_open(project) {
+            return Ok(None);
+        }
+        tauri::async_runtime::block_on(preview_state(self.0.clone()))
+    }
+}
+
+impl WebPage for ForAgents {
+    fn is_open(&self, project: i64) -> bool {
+        *OPEN.lock().unwrap_or_else(|e| e.into_inner()) == Some(project)
+    }
+
+    fn address(&self, project: i64) -> Result<Option<String>> {
+        Ok(self.state(project)?.map(|s| s.url))
+    }
+
+    fn reload(&self, project: i64) -> Result<()> {
+        tauri::async_runtime::block_on(on_main(&self.0, || {
+            with_page(|p| {
+                p.loading.store(true, Ordering::Relaxed);
+                p.view.reload().map_err(failed)
+            })
+        }))?;
+        let start = Instant::now();
+        while start.elapsed() < LOAD_WAIT && self.state(project)?.is_some_and(|s| s.loading) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        std::thread::sleep(DRAW_WAIT);
+        Ok(())
+    }
+
+    fn look(&self, project: i64, with_image: bool) -> Result<Option<Seen>> {
+        let app = &self.0;
+        // A page that is not drawn gives no image: no need to wait for it.
+        let hidden = tauri::async_runtime::block_on(on_main(app, {
+            let app = app.clone();
+            move || {
+                let minimized = app.get_webview_window("main").is_some_and(|w| w.is_minimized().unwrap_or(false));
+                Ok(minimized || with_page(|p| Ok(!p.shown))?.unwrap_or(false))
+            }
+        }))?;
+        let shown = with_image.then(|| {
+            if hidden {
+                return Err("the page is hidden, the window of Kryn is minimized or a dialog is above it".into());
+            }
+            tauri::async_runtime::block_on(image(app)).map_err(|e| e.to_string())
+        });
+        let mut errors = tauri::async_runtime::block_on(preview_errors(app.clone()))?.text();
+        if tauri::async_runtime::block_on(not_loaded(app))? {
+            errors = format!("- The page could not be loaded: its server does not answer.\n{errors}").trim_end().to_owned();
+        }
+        // Last: what was read before is of this site, or is not given.
+        Ok(self.state(project)?.map(|s| Seen { address: s.url, title: s.title, errors, image: shown }))
+    }
+}
+
+/// At startup.
+pub fn init(app: &AppHandle) {
+    app.state::<AppState>().mcp.set_page(Arc::new(ForAgents(app.clone())));
 }
 
 #[cfg(test)]

@@ -666,7 +666,7 @@ export interface ToolCall {
 }
 
 export interface ToolInfo {
-  name: "list_dir" | "read_file" | "search_code" | "edit_file" | "write_file" | "move_file" | "delete_file" | "run_command" | "git_diff" | "git_commit" | "ask_agent" | "propose_plan";
+  name: "list_dir" | "read_file" | "search_code" | "edit_file" | "write_file" | "move_file" | "delete_file" | "run_command" | "git_diff" | "git_commit" | "ask_agent" | "web_preview" | "propose_plan";
   risk: "read" | "write" | "execute" | "critical";
   description: null;
 }
@@ -1113,7 +1113,7 @@ export const ipc = {
   terminalSeen: (id: number, bytes: number) => invoke<void>("terminal_seen", { id, bytes }),
   terminalClose: (id: number) => invoke<void>("terminal_close", { id }),
   terminalCloseAll: () => invoke<void>("terminal_close_all"),
-  previewOpen: (url: string, place: PreviewPlace) => invoke<void>("preview_open", { url, place }),
+  previewOpen: (project: number, url: string, place: PreviewPlace) => invoke<void>("preview_open", { project, url, place }),
   /** `null`: hidden. */
   previewPlace: (place: PreviewPlace | null) => invoke<void>("preview_place", { place }),
   previewMove: (to: "back" | "forward" | "reload") => invoke<void>("preview_move", { to }),

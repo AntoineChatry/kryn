@@ -32,6 +32,7 @@ use crate::slots::Slots;
 use crate::storage::{Db, Storage};
 use crate::tools;
 use crate::tools::outside;
+use crate::web_preview::{Look, WEB_PREVIEW};
 
 /// The user's answer to a call that needs a confirmation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -372,7 +373,7 @@ pub struct ToolCallRecord {
     pub copied: Option<bool>,
     /// Since when the result is no longer sent to the model, to make room (see `history`).
     pub removed_at: Option<String>,
-    /// Images given by an MCP server with the result (marked in it as `[image n: …]`).
+    /// Images given by an MCP server or the web preview with the result (marked in it as `[image n: …]`).
     pub images: usize,
     /// Conversation of the agent asked by this call.
     pub asked_session: Option<i64>,
@@ -445,6 +446,10 @@ impl ToolCallRecord {
         mcp::is_external(&self.tool)
     }
 
+    fn is_page(&self) -> bool {
+        self.tool == WEB_PREVIEW.name
+    }
+
     /// Whether the call may hold the content of a secret file, for a server that is not the
     /// one it was written on. A command may have printed anything, an MCP server given anything. A call that failed early has
     /// no target: it is not trusted, since its path may be anything (other argument name, unknown tool…).
@@ -476,7 +481,7 @@ impl ToolCallRecord {
     /// Same, for the content of a secret file, read or changed, and not for what a command or
     /// another server gave.
     pub(crate) fn holds_secret(&self, destination: &str) -> bool {
-        let file = !self.is_command() && !self.is_external() && !self.is_ask() && self.tool != "git_commit";
+        let file = !self.is_command() && !self.is_external() && !self.is_ask() && !self.is_page() && self.tool != "git_commit";
         file && self.started_at.is_some() && self.target.is_some() && self.is_private(destination)
     }
 
@@ -542,7 +547,11 @@ impl ToolCallRecord {
     pub(crate) fn full_result(&self, destination: &str) -> String {
         let r = self.result.as_deref().unwrap_or_default();
         if self.is_agreed_content() && self.status == "done" && self.destination.as_deref() != Some(destination) {
-            return "Not available: the user allowed this file for another model server only.".into();
+            return if self.is_page() {
+                "Not available: the user allowed this page for another model server only.".into()
+            } else {
+                "Not available: the user allowed this file for another model server only.".into()
+            };
         }
         if self.is_command() && self.is_withheld(destination) && self.started_at.is_some() && self.status != "denied" {
             return "Not available: this command was run with another model server.".into();
@@ -644,7 +653,7 @@ pub(crate) fn interrupt_session(conn: &Connection, session_id: i64) -> Result<()
     Ok(())
 }
 
-/// Done, with the images given by an MCP server.
+/// Done, with the images given by an MCP server or the web preview.
 fn finish_with_images(db: &Db, id: i64, result: &str, images: &[Image]) -> Result<()> {
     let mut conn = db.conn()?;
     let tx = conn.transaction()?;
@@ -738,6 +747,14 @@ pub(crate) async fn run(
             .map(|c| (tools::Prepared { risk: Risk::Execute, action: tools::Action::External(c) }, None))
     } else if call.tool == ASK_AGENT.name {
         Ask::prepare(cx, &call.args).map(|a| (tools::Prepared { risk: Risk::Read, action: tools::Action::Agent(a) }, None))
+    } else if call.tool == WEB_PREVIEW.name {
+        let (page, project, args) = (cx.servers.page(), cx.project_id, call.args.clone());
+        let copy = cx.root != Path::new(&cx.project.path);
+        tokio::select! {
+            _ = cx.cancel.cancelled() => return Ok(()),
+            r = blocking(move || Look::prepare(page, project, copy, &args)) => r,
+        }
+        .map(|p| (tools::Prepared { risk: Risk::Read, action: tools::Action::Page(p) }, None))
     } else {
         let (name, args, root) = (call.tool.clone(), call.args.clone(), PathBuf::from(cx.root));
         // Read at each command: the user may have just approved the file.
@@ -899,8 +916,9 @@ pub(crate) async fn run(
     let (live, mut output) = mpsc::unbounded_channel();
     let execution = blocking(move || match &action {
         // With the images it may give. Its values cannot be hidden.
-        tools::Action::External(_) if masked => Err(CoreError::Internal("this action cannot hide values".into())),
+        tools::Action::External(_) | tools::Action::Page(_) if masked => Err(CoreError::Internal("this action cannot hide values".into())),
         tools::Action::External(c) => c.execute(&stop).map(|r| (r.text, r.images)),
+        tools::Action::Page(p) => p.execute(),
         a => a.execute(masked, &stop, &|text| {
             let _ = live.send(text);
         })

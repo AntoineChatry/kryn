@@ -48,6 +48,17 @@ impl PageErrors {
         self.errors.len() + self.more
     }
 
+    /// For an agent, as `errorsMessage` of the interface.
+    pub fn text(&self) -> String {
+        let line = |e: &PageError| {
+            let times = if e.times > 1 { format!("({} times) ", e.times) } else { String::new() };
+            let place = if e.place.is_empty() { String::new() } else { format!("\n    at {}", e.place) };
+            format!("- {times}{}{place}", e.text)
+        };
+        let more = (self.more > 0).then(|| format!("- {} more", self.more));
+        self.errors.iter().map(line).chain(more).collect::<Vec<_>>().join("\n")
+    }
+
     fn add(&mut self, session: &str, text: String, place: String) {
         let last = Instant::now();
         if let Some(same) = self.errors.iter_mut().find(|e| e.text == text && e.place == place && e.session == session) {

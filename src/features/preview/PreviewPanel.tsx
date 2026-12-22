@@ -81,10 +81,10 @@ function Preview({ project }: { project: number }) {
     if (!url) return;
     setError(null);
     setState(null);
-    run(() => ipc.previewOpen(url, measure()));
+    run(() => ipc.previewOpen(project, url, measure()));
     placed.current = "";
     place();
-  }, [url, opened, measure, place, run]);
+  }, [project, url, opened, measure, place, run]);
   useEffect(() => () => void inOrder(ipc.previewClose).catch(() => undefined), []);
 
   useEffect(() => {

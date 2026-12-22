@@ -61,6 +61,11 @@ export function parseExternal(call: { tool: string; target: string | null }): { 
   return isExternal(call.tool) && call.target !== null ? (JSON.parse(call.target) as { server: string; at?: string | null; tool: string }) : null;
 }
 
+/** Site that the agent looks at in the web preview; `null`: another tool, or the call was invalid. */
+export function parsePage(call: { tool: string; target: string | null }): string | null {
+  return call.tool === "web_preview" && call.target !== null ? (JSON.parse(call.target) as { site: string }).site : null;
+}
+
 /** Reads nothing by itself, but the agent it asks may do more. */
 export const ASK_AGENT = "ask_agent";
 export const isAsk = (call: { tool: string }) => call.tool === ASK_AGENT;

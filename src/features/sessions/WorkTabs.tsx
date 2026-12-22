@@ -5,7 +5,7 @@ import { useRequest } from "@/features/git/files";
 import { formatTime, t } from "@/i18n";
 import { formatBytes } from "@/lib/format";
 import { ipc, type Session, type ToolCall } from "@/lib/ipc";
-import { changedPaths, commandLine, hasDiff, isChange, parseCommand, parseExternal, sessionFiles, visibleLines, visibleText } from "@/lib/tool-calls";
+import { changedPaths, commandLine, hasDiff, isChange, parseCommand, parseExternal, parsePage, sessionFiles, visibleLines, visibleText } from "@/lib/tool-calls";
 import { DiffView } from "./DiffView";
 import { Empty, Section } from "./inspector-parts";
 import { TOOL_TONE } from "./ToolCallView";
@@ -157,7 +157,7 @@ export function ToolsTab({ session }: { session: Session }) {
               const external = parseExternal(c);
               return (
                 <li key={key} className="min-w-0">
-                  <div className="font-mono break-all select-text">{command ? commandLine(command) : visibleText(external ? `${external.server} · ${external.tool}` : (c.target ?? ""))}</div>
+                  <div className="font-mono break-all select-text">{command ? commandLine(command) : visibleText(external ? `${external.server} · ${external.tool}` : (parsePage(c) ?? c.target ?? ""))}</div>
                   <div className="text-[11px] break-all text-muted-foreground">{t("inspector.allowedFor", { tool: c.tool, destination: c.destination ?? "?" })}</div>
                 </li>
               );

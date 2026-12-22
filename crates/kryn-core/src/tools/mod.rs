@@ -31,6 +31,7 @@ use crate::permissions::{PermissionLevel, Risk, Target};
 use crate::delegation::{Ask, ASK_AGENT};
 use crate::plans::PROPOSE_PLAN;
 use crate::sensitive::{is_env_file, is_sensitive};
+use crate::web_preview::{Look, WEB_PREVIEW};
 
 pub use command::{installed_program, RunCommand};
 
@@ -43,7 +44,7 @@ pub struct ToolSpec {
     pub parameters: fn() -> Value,
 }
 
-pub const SPECS: &[ToolSpec] = &[fs::LIST_DIR, fs::READ_FILE, search::SEARCH_CODE, write::EDIT_FILE, write::WRITE_FILE, relocate::MOVE_FILE, relocate::DELETE_FILE, command::RUN_COMMAND, git::GIT_DIFF, git::GIT_COMMIT, ASK_AGENT];
+pub const SPECS: &[ToolSpec] = &[fs::LIST_DIR, fs::READ_FILE, search::SEARCH_CODE, write::EDIT_FILE, write::WRITE_FILE, relocate::MOVE_FILE, relocate::DELETE_FILE, command::RUN_COMMAND, git::GIT_DIFF, git::GIT_COMMIT, ASK_AGENT, WEB_PREVIEW];
 
 /// Tools worth declaring for a project: each one takes room in every request.
 /// `allowed`: the tools of the agent, `None` for all of them.
@@ -119,6 +120,8 @@ pub enum Action {
     External(Call),
     /// Another agent. Not from `prepare` either, and run by `delegation::run`.
     Agent(Ask),
+    /// The page of the web preview. Not from `prepare` either.
+    Page(Look),
 }
 
 impl Action {
@@ -145,6 +148,7 @@ impl Action {
             Self::External(_) => Target::External,
             Self::Agent(a) if a.elsewhere() => Target::Elsewhere,
             Self::Agent(_) => Target::Other,
+            Self::Page(_) => Target::Page,
         }
     }
 
@@ -163,6 +167,7 @@ impl Action {
             Self::Relocate(r) => r.target(),
             Self::External(c) => Some(c.target()),
             Self::Agent(a) => Some(a.target()),
+            Self::Page(p) => Some(p.target()),
             _ => None,
         }
     }
@@ -208,6 +213,7 @@ impl Action {
             Self::GitCommit(c) => c.execute(),
             Self::External(c) => c.execute(stop).map(|r| r.text),
             Self::Agent(_) => Err(CoreError::Internal("an agent is not run here".into())),
+            Self::Page(p) => p.execute().map(|(text, _)| text),
         }
     }
 }
@@ -279,8 +285,8 @@ mod tests {
     fn schemas_match_implementations() {
         let (_tmp, repo) = crate::git::tests::repo();
         crate::git::tests::write(&repo, "Cargo.toml", "x");
-        // `ask_agent` is prepared by `delegation`.
-        for s in SPECS.iter().filter(|s| s.name != ASK_AGENT.name) {
+        // Those are prepared by `delegation` and `web_preview`.
+        for s in SPECS.iter().filter(|s| ![ASK_AGENT.name, WEB_PREVIEW.name].contains(&s.name)) {
             let schema = (s.parameters)();
             assert_eq!(schema["additionalProperties"], false, "{}", s.name);
             let props = schema["properties"].as_object().unwrap();

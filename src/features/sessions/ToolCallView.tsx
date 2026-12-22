@@ -1,4 +1,4 @@
-import { Blocks, FilePen, GitCommitHorizontal, ShieldAlert, SquareTerminal, Wrench } from "lucide-react";
+import { Blocks, FilePen, GitCommitHorizontal, Globe, ShieldAlert, SquareTerminal, Wrench } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { StatusPill, type StatusTone } from "@/components/ui/status-pill";
@@ -7,7 +7,7 @@ import { translateMessage } from "@/i18n/messages";
 import { Rich } from "@/i18n/Rich";
 import { formatElapsed } from "@/lib/format";
 import { errorMessage, ipc, type Session, type ToolAnswer, type ToolCall } from "@/lib/ipc";
-import { changedPaths, commandLine, exitCode, hasDiff, isAsk, isChange, isCommand, isExternal, parseCommand, parseCommit, parseExternal, parseMove, summarizeArgs, visibleLines, visibleText } from "@/lib/tool-calls";
+import { changedPaths, commandLine, exitCode, hasDiff, isAsk, isChange, isCommand, isExternal, parseCommand, parseCommit, parseExternal, parseMove, parsePage, summarizeArgs, visibleLines, visibleText } from "@/lib/tool-calls";
 import { FileChanges, FileName } from "@/features/git/files";
 import { useSessions } from "@/stores/sessions";
 import { AskConfirmation, AskedAgent } from "./AskedAgent";
@@ -294,6 +294,44 @@ function ExternalConfirmation({ call }: { call: ToolCall }) {
   );
 }
 
+/** The question asked before an agent looks at the page of the web preview. */
+function PageConfirmation({ call, site }: { call: ToolCall; site: string }) {
+  const { busy, error, answer } = useAnswer(call);
+  const [ready, setReady] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    box.current?.scrollIntoView({ block: "nearest" });
+    // The delay absorbs a double click on the previous question.
+    const timer = setTimeout(() => setReady(true), 400);
+    return () => clearTimeout(timer);
+  }, []);
+
+  return (
+    <div ref={box} className="flex flex-col gap-2 rounded-md border border-warn/40 bg-warn/8 px-3 py-2 text-xs">
+      <div className="flex items-center gap-2 font-medium">
+        <Globe className="size-4 shrink-0 text-warn" />
+        <span className="min-w-0 break-all select-text">
+          <Rich text={t("tools.pageQuestion")} parts={{ site: <span className="font-mono">{visibleText(site)}</span> }} />
+        </span>
+      </div>
+      <p className="text-muted-foreground">{t("tools.pageConsequence", { destination: call.destination ?? "?" })}</p>
+      <div className="flex flex-wrap gap-1.5">
+        <Button size="xs" disabled={busy || !ready} onClick={() => answer("once")}>
+          {t("tools.allowOnce")}
+        </Button>
+        <Button size="xs" variant="outline" disabled={busy || !ready} onClick={() => answer("session")} title={t("tools.allowPageSessionHint")}>
+          {t("tools.allowPageSession")}
+        </Button>
+        <Button size="xs" variant="destructive" disabled={busy} onClick={() => answer("deny")}>
+          {t("tools.refuse")}
+        </Button>
+      </div>
+      {error && <p className="text-destructive">{error}</p>}
+    </div>
+  );
+}
+
 /** The question asked before a commit. */
 function CommitConfirmation({ call, session }: { call: ToolCall; session: Session }) {
   const { busy, error, answer } = useAnswer(call);
@@ -423,18 +461,20 @@ function ReadConfirmation({ call }: { call: ToolCall }) {
 export function ToolCallView({ call, session }: { call: ToolCall; session: Session }) {
   const [open, setOpen] = useState(false);
   const change = isChange(call);
+  const page = parsePage(call);
   const output = useSessions((s) => s.outputs[call.id]);
   if (call.status === "awaiting") {
     if (isAsk(call)) return <AskConfirmation call={call} />;
     if (change) return <ChangeConfirmation call={call} session={session} />;
     if (isExternal(call.tool)) return <ExternalConfirmation call={call} />;
+    if (page !== null) return <PageConfirmation call={call} site={page} />;
     if (parseCommit(call)) return <CommitConfirmation call={call} session={session} />;
     return isCommand(call) ? <CommandConfirmation call={call} session={session} /> : <ReadConfirmation call={call} />;
   }
   if (isAsk(call)) return <AskedAgent call={call} session={session} />;
   const command = parseCommand(call);
   const code = exitCode(call);
-  const summary = command ? commandLine(command) : change && call.target ? changedPaths(call).join(" → ") : summarizeArgs(call.args);
+  const summary = command ? commandLine(command) : change && call.target ? changedPaths(call).join(" → ") : (page ?? summarizeArgs(call.args));
   return (
     <details className="rounded-md border border-border text-xs" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary className="flex cursor-default flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1.5">
@@ -442,6 +482,8 @@ export function ToolCallView({ call, session }: { call: ToolCall; session: Sessi
           <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground" />
         ) : isExternal(call.tool) ? (
           <Blocks className="size-3.5 shrink-0 text-muted-foreground" />
+        ) : page !== null ? (
+          <Globe className="size-3.5 shrink-0 text-muted-foreground" />
         ) : (
           <Wrench className="size-3.5 shrink-0 text-muted-foreground" />
         )}

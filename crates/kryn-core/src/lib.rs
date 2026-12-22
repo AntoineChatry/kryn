@@ -32,6 +32,7 @@ pub mod system;
 pub mod terminal;
 pub mod tool_calls;
 pub mod tools;
+pub mod web_preview;
 
 pub use error::{CoreError, Result};
 

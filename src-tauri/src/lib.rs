@@ -39,6 +39,7 @@ pub fn run() {
             }
             commands::mcp::init(app.handle());
             commands::attachments::init(app.handle());
+            commands::preview::init(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

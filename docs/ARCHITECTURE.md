@@ -190,7 +190,7 @@ If the storage cannot be opened, the application still starts: `app_status.stora
 | `github_pull_create` | `project, repo, pull {title, body, base, draft, head, unsent}` | `{ number, existed }` |
 | `github_issues` | `project, repo` | `{ items, more }`, open ones |
 | `github_issue` | `project, repo, number` | `IssueDetail` |
-| `preview_open` | `url, place {x, y, width, height}` | shows this address (http or https), in the page already open if there is one |
+| `preview_open` | `project, url, place {x, y, width, height}` | shows this address (http or https), in the page already open if there is one; the agents of this project may look at it |
 | `preview_place` | `place?` | moves the page; `null` hides it |
 | `preview_move` | `to` (`back`, `forward`, `reload`) | nothing |
 | `preview_state` | none | `{ url, title, loading, canGoBack, canGoForward, errors }` (`errors`: how many in the console), or `null` if no page is open |
@@ -468,7 +468,7 @@ Native dialogs and Explorer go through `tauri-plugin-dialog` and `tauri-plugin-o
 
 ## Tools and permissions
 
-Ten tools of Kryn work on the project (`ask_agent` is apart). The two Git ones are only declared if the project is in a repository: what is declared is sent with every request.
+Ten tools of Kryn work on the project (`ask_agent` and `web_preview` are apart). The two Git ones are only declared if the project is in a repository, and `web_preview` if a page of the project is open: what is declared is sent with every request.
 
 | Tool | Effect | Limits (always told to the model) |
 |---|---|---|
@@ -653,6 +653,12 @@ RUST_LOG = "debug"
   - Source files: `preview_sources.js` runs in the page (or the frame) when the user gives the errors. It reads the source maps with the rights of the page, from its own site only, and leaves the places it cannot translate.
   - Capture: PNG of the visible part, or JPEG above the 5 MB of an attachment. It is a file, because an attachment is read again when the message is sent. `data.db` keeps it from then on, and the file is written again if its message is started again.
   - Both go to the message box like the element, in the same kind of block. The capture waits for the end of an answer: a message written during one leaves without its attachments.
+- **An agent looks at the page**: tool `web_preview(reload?, image?)` (core `web_preview.rs`, which only knows the trait `WebPage`; `commands/preview.rs` implements it and gives it to `Servers` at startup). One tool and not three: each one is sent with every request.
+  - It gives the address, the title, the errors of the console and the capture, said to be written by the page. The image is kept and sent like that of an MCP server. It cannot click, type, nor open another address.
+  - Offered while a page of the project of the session is open, looked at when each message is sent: opening or closing the page changes the tools, so the cache of the provider starts again.
+  - Read risk, always asked, at every level (`Target::Page`): once, or for the session, for one site (scheme, host and port) and one model server. The site is checked again just before and just after looking: a page that went elsewhere gives nothing. Another model server does not get the result later.
+  - Hidden page (dialog above, window minimized): WebView2 gives no image, the agent is told so and gets the rest. A server that does not answer is told as such (the browser shows its own page, `chrome-error:`).
+  - In a copy of the project, the agent is told that the page may show the project itself.
 - With the preview open, the inspector of the sessions leaves when the three columns no longer fit.
 
 ## Monitoring and logs
@@ -719,7 +725,7 @@ Each step is also checked **in the running application**, driven with real keybo
 - Partial clones (`--filter`): old changes whose content was not downloaded are not shown, since reading never contacts a server.
 - Git: no staging area in the interface; blocks are chosen in modified text files only (not in a new, renamed or binary file), and a block is taken whole. The merges Kryn starts are those of the copies and that of the server branch; a rebase, a cherry-pick or a revert in conflict is resolved in a terminal, as a conflict on a submodule. A file that really holds a line starting with `<<<<<<<` cannot be marked resolved (take a side, or the terminal). Hooks that set aside what is not staged (pre-commit, lint-staged) also set aside the blocks left out of a partial commit: not tested with them. A fetch between the question and the merge may bring more commits than counted. No force push, no choice of remote or of branch on the server. Terminals open in the project folder, not in the copy of a session. `git clean -ffdx` in the project deletes the copies. A file changed on the disk between the display of its diff and your own commit is committed as it is then (the commits of the agent check it). Stopping Kryn during a commit may leave `.git/index.lock`.
 - GitHub: only tried against a program that stands for `gh`, never with a real account or repository. Only github.com (no GitHub Enterprise), and remotes whose address names it (not an alias of `~/.ssh/config`). Only open pull requests and issues, the 50 most recent, without search. The parent of a fork is only offered if it is a remote of the project. `gh` does not create a pull request from a branch sent to an organization other than that of the target. A branch that already has an open pull request cannot get a second one here, even to another target. What is sent and not sent is as of the last exchange of git with the server.
-- Web preview: only for the user, the agents only see what the user gives them. A capture holds the visible part only. Without a source map of the same site (a script of a CDN, `eval` of webpack), a place is that of the code served. With another tool than Vite, webpack or Next.js, old errors stay until the page is loaded again. Sign-ins are lost when it closes. The page loses its place when another project is chosen. The shortcuts of Kryn do not work while the keyboard is in the page. No choice inside an `iframe`. Source files are given by Vue and Svelte development builds, component names by React; tried on small Vite projects (React 19, Vue 3.5, Svelte 5), not on a large one.
+- Web preview: an agent can look at the page and load it again, not use it. It only gets the errors if its model does not read images. A capture holds the visible part only. Without a source map of the same site (a script of a CDN, `eval` of webpack), a place is that of the code served. With another tool than Vite, webpack or Next.js, old errors stay until the page is loaded again. Sign-ins are lost when it closes. The page loses its place when another project is chosen. The shortcuts of Kryn do not work while the keyboard is in the page. No choice inside an `iframe`. Source files are given by Vue and Svelte development builds, component names by React; tried on small Vite projects (React 19, Vue 3.5, Svelte 5), not on a large one.
 - The git state is computed on demand (opening of the page, of the project, refresh button): the disk is not watched. On a very large repository, `git status` may exceed 10 s: the state is then `unavailable`.
 - Project instructions are edited in the default editor, not in Kryn. `.kryn/project.toml` only holds the environment of the commands (no preferred model, no rules).
 - Parameters are set per model, not per session nor per project. Only temperature, top_p, max output tokens, `num_ctx` (Ollama), idle timeout and reasoning level are offered (no seed, top_k, penalties, stop sequences).

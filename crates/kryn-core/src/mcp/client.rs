@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use reqwest::header::{HeaderName, HeaderValue};
@@ -32,6 +32,7 @@ use crate::process::{self, Job, Output};
 use crate::sessions::{image_type, MAX_IMAGES, MAX_IMAGE_BYTES};
 use crate::storage::{events, Storage};
 use crate::tools::installed_program;
+use crate::web_preview::WebPage;
 
 /// Long: `npx` may have to download the server first.
 const START: Duration = Duration::from_secs(120);
@@ -92,6 +93,8 @@ struct All {
 struct Inner {
     all: Mutex<All>,
     changed: watch::Sender<()>,
+    /// Not a server, but outside of Kryn as well.
+    page: OnceLock<Arc<dyn WebPage>>,
 }
 
 /// The servers turned on.
@@ -100,7 +103,7 @@ pub struct Servers(Arc<Inner>);
 
 impl Default for Servers {
     fn default() -> Self {
-        Self(Arc::new(Inner { all: Mutex::default(), changed: watch::Sender::new(()) }))
+        Self(Arc::new(Inner { all: Mutex::default(), changed: watch::Sender::new(()), page: OnceLock::new() }))
     }
 }
 
@@ -134,6 +137,15 @@ struct Running {
 impl Servers {
     fn all(&self) -> MutexGuard<'_, All> {
         self.0.all.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The web preview, once the interface is there. Only the first one counts.
+    pub fn set_page(&self, page: Arc<dyn WebPage>) {
+        let _ = self.0.page.set(page);
+    }
+
+    pub(crate) fn page(&self) -> Option<Arc<dyn WebPage>> {
+        self.0.page.get().cloned()
     }
 
     /// Told each time the state or the tools of a server change.

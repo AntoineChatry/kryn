@@ -1088,6 +1088,10 @@
     "acceptAllHint": "Acepta este cambio y luego los siguientes de esta sesión sin preguntar. Las eliminaciones, los archivos secretos, las carpetas protegidas, los commits y los comandos que no hayas permitido para la sesión se siguen preguntando.",
     "refuse": "Rechazar",
     "refusalNote": "Motivo del rechazo, comunicado al modelo (opcional)",
+    "pageQuestion": "¿Dejar que el agente mire la página [[site]]?",
+    "pageConsequence": "Lo que muestra la página (imagen, título, dirección) y los errores de su consola se envían a {{destination}} y quedan en el historial de la sesión. Comprueba que no muestra nada privado. El agente también puede recargarla: se perdería lo que hayas escrito en ella sin guardar.",
+    "allowPageSession": "Permitir este sitio para la sesión",
+    "allowPageSessionHint": "No se te volverá a preguntar por las páginas de este sitio en esta sesión, con este servidor de modelos.",
     "readQuestion": "¿Permitir la lectura de [[target]]?",
     "readConsequence": "Lo que se lee se envía a {{destination}} y queda en el historial y en las exportaciones de la sesión. Si cambias de servidor, el archivo no se envía al nuevo, pero las respuestas que citan su contenido sí.",
     "namesOnly": "Solo los nombres",
@@ -1202,6 +1206,7 @@
       "git_diff": "Muestra lo que cambió desde el último commit, o entre dos commits. Se pregunta para los archivos que pueden contener secretos.",
       "git_commit": "Crea un commit. Se te pregunta cada vez.",
       "ask_agent": "Da una tarea a otro agente y recibe su respuesta. Se pregunta si ese agente trabaja con otro servidor de modelos.",
+      "web_preview": "Mira la página abierta en la vista previa web (imagen, título, errores de la consola) y puede recargarla. Solo se ofrece cuando hay una página abierta. Se pregunta para cada sitio.",
       "propose_plan": "Propone las tareas de un plan. Solo empiezan si lo apruebas."
     },
     "instructions": "Instrucciones del proyecto",

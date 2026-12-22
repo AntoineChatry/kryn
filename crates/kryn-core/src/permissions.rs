@@ -134,6 +134,8 @@ pub enum Target<'a> {
     External,
     /// An agent that works with another model server.
     Elsewhere,
+    /// The page of the web preview.
+    Page,
     Other,
 }
 
@@ -178,6 +180,7 @@ pub fn decide(level: PermissionLevel, policy: &ProjectPolicy, risk: Risk, target
             ask("This file probably contains secrets.")
         }
         (_, Risk::Read) if target == Target::Elsewhere => ask("This agent works with another model server."),
+        (_, Risk::Read) if target == Target::Page => ask("The page may show personal data."),
         (_, Risk::Read) => Decision::Allow,
         (ReadOnly, _) => Decision::Deny { reason: "The session is read-only.".into() },
         (_, Risk::Write) if matches!(target, Target::Secret(_)) => {

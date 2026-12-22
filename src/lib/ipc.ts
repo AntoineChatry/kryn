@@ -309,6 +309,12 @@ export interface Worktree {
   base: string;
 }
 
+export interface Leftover {
+  projectId: number;
+  worktree: Worktree;
+  state: WorktreeState;
+}
+
 export interface WorktreeState {
   missing: boolean;
   /** Files not committed. */
@@ -839,6 +845,10 @@ export const ipc = {
     invoke<Session>("sessions_set_model", { id, providerId, model }),
   sessionsDelete: (id: number, loseChanges: boolean) => invoke<void>("sessions_delete", { id, loseChanges }),
   sessionsWorktree: (id: number) => invoke<WorktreeState | null>("sessions_worktree", { id }),
+  /** Copies in `.kryn-wt` that no session uses. */
+  worktreesLeftover: () => invoke<Leftover[]>("worktrees_leftover"),
+  worktreesRemoveLeftover: (projectId: number, top: string, loseChanges: boolean) =>
+    invoke<void>("worktrees_remove_leftover", { projectId, top, loseChanges }),
   sessionsOpenFolder: (id: number) => invoke<void>("sessions_open_folder", { id }),
   allowedCommandsList: (project: number) => invoke<AllowedCommand[]>("allowed_commands_list", { project }),
   allowedCommandsRemove: (id: number) => invoke<void>("allowed_commands_remove", { id }),

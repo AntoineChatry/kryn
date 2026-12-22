@@ -121,10 +121,10 @@ function NewSession({ onCancel }: { onCancel?: () => void }) {
   );
 }
 
-const losesFiles = (s: WorktreeState) => s.changes > 0 || s.ignored.length > 0 || s.submodules;
+export const losesFiles = (s: WorktreeState) => s.changes > 0 || s.ignored.length > 0 || s.submodules;
 
 /** What deleting the session does to its copy of the project. */
-function CopyWarning({ state, copy }: { state: WorktreeState; copy: Worktree }) {
+export function CopyWarning({ state, copy }: { state: WorktreeState; copy: Worktree }) {
   const { branch } = copy;
   if (state.unreachable) return <p className="text-xs break-words text-warn">{t("sessions.deleteUnreachable", { path: copy.top })}</p>;
   const shown = state.ignored.slice(0, 5).join(", ") + (state.ignored.length > 5 ? "…" : "");

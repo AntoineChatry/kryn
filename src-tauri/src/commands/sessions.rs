@@ -58,6 +58,16 @@ pub async fn sessions_active(state: State<'_, AppState>) -> Result<Vec<Session>>
 }
 
 #[tauri::command]
+pub async fn worktrees_leftover(state: State<'_, AppState>) -> Result<Vec<sessions::Leftover>> {
+    with_storage(&state, |s| sessions::leftovers(&s.data)).await
+}
+
+#[tauri::command]
+pub async fn worktrees_remove_leftover(state: State<'_, AppState>, project_id: i64, top: String, lose_changes: bool) -> Result<()> {
+    with_storage(&state, move |s| sessions::remove_leftover(&s.data, project_id, &top, lose_changes)).await
+}
+
+#[tauri::command]
 pub async fn sessions_active_asked(state: State<'_, AppState>) -> Result<Vec<Session>> {
     with_storage(&state, |s| sessions::active_asked(&s.data)).await
 }

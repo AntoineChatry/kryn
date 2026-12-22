@@ -610,6 +610,59 @@ pub fn set_permission_level(db: &Db, id: i64, level: PermissionLevel) -> Result<
     get(db, id)
 }
 
+/// A copy of a project in `.kryn-wt` that no session of this database uses: made by another
+/// installation of Kryn, or left by a database started again.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Leftover {
+    pub project_id: i64,
+    pub worktree: Worktree,
+    pub state: WorktreeState,
+}
+
+fn same_place(a: &str, b: &str) -> bool {
+    let n = |s: &str| s.replace('/', "\\").trim_end_matches('\\').to_lowercase();
+    n(a) == n(b)
+}
+
+/// The copies without a session, for all projects. A project whose folder cannot be read is
+/// left out.
+pub fn leftovers(db: &Db) -> Result<Vec<Leftover>> {
+    let used: Vec<String> = {
+        let conn = db.conn()?;
+        let mut st = conn.prepare("SELECT worktree FROM sessions WHERE worktree IS NOT NULL")?;
+        let rows = st.query_map([], |r| r.get::<_, String>(0))?;
+        rows.filter_map(|r| r.ok())
+            .filter_map(|j| serde_json::from_str::<Worktree>(&j).ok())
+            .map(|w| w.top)
+            .collect()
+    };
+    let mut out: Vec<Leftover> = Vec::new();
+    for p in crate::projects::list(db)? {
+        let Ok(listed) = worktree::listed(Path::new(&p.path)) else { continue };
+        for w in listed {
+            // Several projects may share a repository.
+            if used.iter().any(|u| same_place(u, &w.top)) || out.iter().any(|o| same_place(&o.worktree.top, &w.top)) {
+                continue;
+            }
+            let Ok(state) = worktree::state(Path::new(&p.path), &w) else { continue };
+            out.push(Leftover { project_id: p.id, worktree: w, state });
+        }
+    }
+    Ok(out)
+}
+
+/// Deletes a copy listed by `leftovers`, and its branch unless it has commits of its own.
+pub fn remove_leftover(db: &Db, project_id: i64, top: &str, lose_changes: bool) -> Result<()> {
+    let Some(l) = leftovers(db)?.into_iter().find(|l| l.project_id == project_id && same_place(&l.worktree.top, top)) else {
+        return Err(CoreError::InvalidInput(format!("This copy is not a copy without a session any more: {top}")));
+    };
+    let project = crate::projects::get(db, project_id)?;
+    worktree::remove(Path::new(&project.path), &l.worktree, lose_changes)?;
+    events::append(db, None, "worktree.removed", &json!({ "projectId": project_id, "path": top }))?;
+    Ok(())
+}
+
 /// Deletes the session, its messages and its copy of the project. `lose_changes`: the user
 /// agreed to lose what is not committed in this copy.
 pub fn delete(db: &Db, id: i64, lose_changes: bool) -> Result<()> {
@@ -4006,6 +4059,39 @@ mod tests {
         let (_, sent) = writing_turn(&e, &server, m.id, &[], &CancellationToken::new(), &|_, _| panic!()).await;
         assert!(sent.get("tools").is_none_or(|t| t.as_array().unwrap().is_empty()));
         assert!(sent["messages"][0]["content"].as_str().unwrap().contains("You cannot read files"));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn copies_without_a_session() {
+        use crate::git::tests::{commit, git, write};
+        let e = env();
+        let db = &e.st.data;
+        let dir = PathBuf::from(&e.project.path);
+        git(&dir, &["init", "-q", "-b", "main"]);
+        for (k, v) in [("core.autocrlf", "false"), ("user.name", "t"), ("user.email", "t@t")] {
+            git(&dir, &["config", k, v]);
+        }
+        write(&dir, "a.txt", "one\n");
+        git(&dir, &["add", "."]);
+        commit(&dir, "init");
+        let kept = give_copy(db, &plain(&e), None).unwrap();
+        let lost = give_copy(db, &plain(&e), None).unwrap();
+        // As with another database: the session is gone, not the copy.
+        db.conn().unwrap().execute("DELETE FROM sessions WHERE id = ?1", [lost.id]).unwrap();
+        let top = lost.worktree.unwrap().top;
+        let found = leftovers(db).unwrap();
+        assert_eq!(found.iter().map(|l| l.worktree.top.as_str()).collect::<Vec<_>>(), [top.as_str()]);
+        assert_eq!(found[0].state.changes, 0);
+
+        write(Path::new(&top), "new.txt", "x");
+        assert_eq!(leftovers(db).unwrap()[0].state.changes, 1);
+        assert!(remove_leftover(db, e.project.id, &top, false).is_err());
+        let used = &kept.worktree.as_ref().unwrap().top;
+        assert!(remove_leftover(db, e.project.id, used, true).unwrap_err().to_string().contains("not a copy without a session"));
+        remove_leftover(db, e.project.id, &top, true).unwrap();
+        assert!(!Path::new(&top).exists() && Path::new(used).exists());
+        assert!(leftovers(db).unwrap().is_empty());
     }
 
     /// Autonomous: files change without a question, but only in the copy of the session.

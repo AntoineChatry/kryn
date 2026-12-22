@@ -31,6 +31,7 @@ import { errorMessage, ipc, type Project } from "@/lib/ipc";
 import { commandLine } from "@/lib/tool-calls";
 import { useRequest } from "@/features/git/files";
 import { cn } from "@/lib/utils";
+import { LeftoverCopies } from "./LeftoverCopies";
 import { useProjects } from "@/stores/projects";
 import { useUi } from "@/stores/ui";
 
@@ -327,6 +328,8 @@ export function ProjectsPage() {
       </SectionCard>
 
       {selected && <ProjectDetail project={selected} onRemove={() => setConfirmRemove(selected)} />}
+
+      <LeftoverCopies />
 
       <AlertDialog open={confirmRemove !== null} onOpenChange={(o) => !o && setConfirmRemove(null)}>
         <AlertDialogContent>

@@ -151,6 +151,7 @@
     "gitCommitted": "Commit {{head}} en {{name}}",
     "gitMerged": "Trabajo fusionado en {{branch}} de {{name}}: {{head}}",
     "mcpFailed": "Servidor MCP con error: {{name}}",
+    "worktreeRemoved": "Copia sin sesión eliminada: {{path}}",
     "checkPassed": "Verificación correcta: {{command}}",
     "checkFailed": "Verificación fallida: {{command}}",
     "checkSet": "Comando de verificación del proyecto: {{command}}",
@@ -365,6 +366,13 @@
     "added": "Añadido",
     "removeTitle": "¿Quitar “{{name}}” de la lista?",
     "removeText": "El proyecto y sus sesiones de chat desaparecen de Kryn. La carpeta [[path]] y sus archivos no se eliminan."
+  },
+  "leftovers": {
+    "title_one": "{{count}} copia sin sesión",
+    "title_other": "{{count}} copias sin sesión",
+    "intro": "Copias de un proyecto (carpeta .kryn-wt) que ninguna sesión de este Kryn usa: hechas por otra instalación de Kryn, o dejadas por una base de datos empezada de nuevo. Elimine solo las que ya no necesite.",
+    "remove": "Eliminar",
+    "confirm": "Eliminar la copia"
   },
   "shortcuts": {
     "change": "Cambiar",

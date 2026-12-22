@@ -142,6 +142,26 @@ fn origin(project: &Path, w: &Worktree) -> Option<Repo> {
     same.then_some(repo)
 }
 
+/// The copies that git knows in `.kryn-wt` of the repository of `project`, whoever made them.
+pub fn listed(project: &Path) -> Result<Vec<Worktree>> {
+    let repo = Repo::open(project)?;
+    let out = read(&repo.top, &["worktree", "list", "--porcelain"])?;
+    if !out.status.success() {
+        return Err(refusal(&out.stderr));
+    }
+    let mut all = Vec::new();
+    for entry in out.text().split("\n\n") {
+        let Some(top) = entry.lines().find_map(|l| l.strip_prefix("worktree ")) else { continue };
+        let branch = entry.lines().find_map(|l| l.strip_prefix("branch refs/heads/")).unwrap_or_default();
+        let top = PathBuf::from(top).to_string_lossy().replace('/', std::path::MAIN_SEPARATOR_STR);
+        let w = Worktree { path: top.clone(), top, branch: branch.to_owned(), base: String::new() };
+        if origin(project, &w).is_some() {
+            all.push(w);
+        }
+    }
+    Ok(all)
+}
+
 /// Deletes what exists of a copy whose creation was not finished.
 pub fn abandon(project: &Path, planned: &Worktree) {
     if let Some(repo) = origin(project, planned) {

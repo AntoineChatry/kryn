@@ -31,6 +31,8 @@ export function describeEvent(ev: Pick<EventRecord, "kind" | "payload">): string
         count: typeof p.commits === "number" ? p.commits : 0,
         upstream: typeof p.upstream === "string" ? p.upstream : "?",
       });
+    case "worktree.removed":
+      return t("events.worktreeRemoved", { path: typeof p.path === "string" ? p.path : "?" });
     case "mcp.failed":
       return t("events.mcpFailed", { name });
     case "session.restarted":

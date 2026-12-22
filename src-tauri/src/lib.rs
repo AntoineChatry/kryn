@@ -103,6 +103,8 @@ pub fn run() {
             commands::sessions::sessions_restart,
             commands::sessions::sessions_active,
             commands::sessions::sessions_active_asked,
+            commands::sessions::worktrees_leftover,
+            commands::sessions::worktrees_remove_leftover,
             commands::sessions::sessions_export,
             commands::sessions::model_params_get,
             commands::sessions::model_params_set,

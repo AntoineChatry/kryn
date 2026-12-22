@@ -1,4 +1,5 @@
 {
+  "This copy is not a copy without a session any more: {top}": "Esta copia ya no es una copia sin sesión: {top}",
   "The provider of the small model no longer exists: choose another one in Settings.": "El proveedor del modelo pequeño ya no existe: elija otro en Ajustes.",
   "Choose a small model for the commit messages in Settings.": "Elija un modelo pequeño para los mensajes de commit en Ajustes.",
   "Choose the changes to commit first.": "Elija primero los cambios del commit.",

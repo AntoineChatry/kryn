@@ -151,6 +151,7 @@
     "gitCommitted": "Commit {{head}} in {{name}}",
     "gitMerged": "Work merged into {{branch}} of {{name}}: {{head}}",
     "mcpFailed": "MCP server in error: {{name}}",
+    "worktreeRemoved": "Copy without a session deleted: {{path}}",
     "checkPassed": "Check passed: {{command}}",
     "checkFailed": "Check failed: {{command}}",
     "checkSet": "Check command of the project: {{command}}",
@@ -364,6 +365,13 @@
     "added": "Added",
     "removeTitle": "Remove “{{name}}” from the list?",
     "removeText": "The project and its chat sessions disappear from Kryn. The folder [[path]] and its files are not deleted."
+  },
+  "leftovers": {
+    "title_one": "{{count}} copy without a session",
+    "title_other": "{{count}} copies without a session",
+    "intro": "Copies of a project (folder .kryn-wt) that no session of this Kryn uses: made by another installation of Kryn, or left by a database started again. Delete only those you no longer need.",
+    "remove": "Delete",
+    "confirm": "Delete the copy"
   },
   "shortcuts": {
     "change": "Change",

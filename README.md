@@ -29,6 +29,7 @@ Kryn works with models that run on your computer: Ollama, LM Studio, or any Open
 - **You stay in control.** The agent asks before it runs a command. File changes are shown as a diff, and you can undo them later.
 - **Several agents at once.** A session can work in its own copy of the project (a Git worktree, on its own branch). You compare the results and merge only what you want.
 - **Plans.** An agent splits a big request into tasks. You edit and approve the tasks, then agents do them in order.
+- **Try again.** Regenerate the last answer, or start again from any of your messages, with the file changes of the agent undone if you want.
 - **Scheduled tasks.** A message sent to an agent at the time you choose, once or on days of the week, while Kryn is open. A time missed is offered to you, never started late.
 - **Updates.** Kryn tells you when a new version is published on GitHub and installs it when you ask, after checking its signature. The check can be turned off in the settings.
 - **Your keys stay on your computer.** API keys are kept in an encrypted vault. Each key is only sent to the server it was saved for, and never to the model.

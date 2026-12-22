@@ -75,7 +75,7 @@ interface SessionsState {
   /** Puts this in the message box of the session, before what is being written. */
   giveBack(id: number, text: string, attachments?: AttachmentMeta[]): void;
   /** Starts the conversation again from this message of the user, which is returned. */
-  restart(id: number, messageId: number): Promise<Message | null>;
+  restart(id: number, messageId: number, undo: boolean): Promise<Message | null>;
   apply(ev: SessionEvent): void;
   clearError(sessionId: number): void;
 }
@@ -374,13 +374,15 @@ export const useSessions = create<SessionsState>((set, get) => {
       return back;
     },
 
-    async restart(id, messageId) {
+    async restart(id, messageId, undo) {
       let m: Message;
       try {
-        m = await ipc.sessionsRestart(id, messageId);
+        m = await ipc.sessionsRestart(id, messageId, undo);
         // They were about what is hidden now.
         useSide.getState().clear(id);
       } catch (e) {
+        // Some changes may be undone already.
+        if (undo) await reloadMessages(id).catch(() => {});
         fail(e, id);
         return null;
       }

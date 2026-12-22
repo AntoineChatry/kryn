@@ -244,6 +244,40 @@ pub fn undo(db: &Db, call_id: i64, removed: &Path) -> Result<Message> {
     message(db, call.message_id)
 }
 
+/// The calls whose changes can be undone, from this message of the session on, the last one
+/// first. Those of the agents it asked count too.
+pub(crate) fn undoable_since(db: &Db, session_id: i64, message_id: i64) -> Result<Vec<ToolCallRecord>> {
+    let conn = db.conn()?;
+    let mut st = conn.prepare(&format!(
+        "SELECT {COLUMNS} FROM tool_calls WHERE EXISTS (
+           SELECT 1 FROM tool_calls o JOIN messages m ON m.id = o.message_id
+           WHERE o.id IN (tool_calls.id, (SELECT s.root_call FROM sessions s WHERE s.id = tool_calls.session_id))
+             AND o.session_id = ?1 AND o.message_id >= ?2 AND m.left_at IS NULL)
+         ORDER BY id DESC"
+    ))?;
+    let calls = st.query_map([session_id, message_id], from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(calls.into_iter().filter(|c| c.undoable).collect())
+}
+
+/// Undoes them all, the last one first. Stops at the first one that cannot be.
+pub(crate) fn undo_since(db: &Db, session_id: i64, message_id: i64, removed: &Path) -> Result<()> {
+    let calls = undoable_since(db, session_id, message_id)?;
+    let total = calls.len();
+    for (done, c) in calls.into_iter().enumerate() {
+        if let Err(e) = undo(db, c.id, removed) {
+            // Its own message says that nothing was undone.
+            if done == 0 {
+                return Err(e);
+            }
+            let name = c.target.unwrap_or(c.tool);
+            return Err(CoreError::InvalidInput(format!(
+                "The change of “{name}” could not be undone. The conversation stays as it is. Changes undone: {done} of {total}."
+            )));
+        }
+    }
+    Ok(())
+}
+
 type StoredFile = (String, Option<Vec<u8>>, Option<Vec<u8>>);
 
 fn changed_since(path: &str) -> CoreError {

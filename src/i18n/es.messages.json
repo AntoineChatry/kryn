@@ -98,6 +98,7 @@
   "This build does not look for updates.": "Esta compilación de Kryn no busca actualizaciones.",
   "Sessions are working: wait for them or stop them before updating.": "Hay sesiones trabajando: espera a que terminen o detenlas antes de actualizar.",
   "Look for updates first.": "Busca primero una actualización.",
+  "The change of “{name}” could not be undone. The conversation stays as it is. Changes undone: {done} of {total}.": "No se pudo deshacer el cambio de «{name}». La conversación queda como está. Cambios deshechos: {done} de {total}.",
   "The name is empty.": "El nombre está vacío.",
   "Name too long (maximum {MAX_NAME} characters).": "Nombre demasiado largo (máximo {MAX_NAME} caracteres).",
   "The message is empty.": "El mensaje está vacío.",

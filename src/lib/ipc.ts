@@ -14,6 +14,8 @@ export interface AppError {
 export interface LeftBehind {
   messages: number;
   changes: number;
+  /** Calls among them that Kryn can undo. */
+  undoable: number;
   commands: number;
   commits: number;
 }
@@ -1092,8 +1094,8 @@ export const ipc = {
     invoke<Session>("sessions_create", { projectId, providerId, model, agentId, ownCopy }),
   sessionsMessages: (id: number) => invoke<Message[]>("sessions_messages", { id }),
   sessionsRestartPreview: (id: number, messageId: number) => invoke<LeftBehind>("sessions_restart_preview", { id, messageId }),
-  /** Hides this message and the following ones; returns it, to be written again. */
-  sessionsRestart: (id: number, messageId: number) => invoke<Message>("sessions_restart", { id, messageId }),
+  /** Hides this message and the following ones; returns it, to be written again. `undo`: puts back the files first. */
+  sessionsRestart: (id: number, messageId: number, undo: boolean) => invoke<Message>("sessions_restart", { id, messageId, undo }),
   /** Every project. A new search ends the one before, which then finds nothing. */
   sessionsSearch: (query: string) => invoke<SearchResults>("sessions_search", { query }),
   sessionsActive: () => invoke<Session[]>("sessions_active"),

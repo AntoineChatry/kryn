@@ -892,6 +892,8 @@ pub struct LeftBehind {
     pub messages: usize,
     /// Changes of files made afterwards and not undone: they stay on the disk.
     pub changes: usize,
+    /// Calls among them that Kryn can undo.
+    pub undoable: usize,
     /// Commands run afterwards.
     pub commands: usize,
     pub commits: usize,
@@ -927,6 +929,7 @@ fn restart_point(db: &Db, session_id: i64, message_id: i64) -> Result<()> {
 
 pub fn restart_preview(db: &Db, session_id: i64, message_id: i64) -> Result<LeftBehind> {
     restart_point(db, session_id, message_id)?;
+    let undoable = tool_calls::undoable_since(db, session_id, message_id)?.len();
     let conn = db.conn()?;
     let count = |sql: &str| -> Result<usize> {
         Ok(conn.query_row(sql, (session_id, message_id), |r| r.get::<_, i64>(0))? as usize)
@@ -947,6 +950,7 @@ pub fn restart_preview(db: &Db, session_id: i64, message_id: i64) -> Result<Left
                AND NOT EXISTS (SELECT 1 FROM file_changes f WHERE f.tool_call_id = c.id AND f.undone_at IS NOT NULL)
                AND NOT EXISTS (SELECT 1 FROM call_files f WHERE f.tool_call_id = c.id AND f.undone_at IS NOT NULL)"
         ))?,
+        undoable,
         commands: count(&format!("SELECT count(*) FROM tool_calls c WHERE {AFTER} AND c.tool = 'run_command'"))?,
         commits: count(&format!("SELECT count(*) FROM tool_calls c WHERE {AFTER} AND c.tool = 'git_commit'"))?,
     })
@@ -959,6 +963,12 @@ pub fn message_images(db: &Db, message_id: i64) -> Result<Vec<(PathBuf, Vec<u8>)
     let mut st = conn.prepare("SELECT position, data FROM message_images WHERE message_id = ?1 ORDER BY position")?;
     let rows = st.query_map([message_id], |r| Ok((r.get::<_, i64>(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows.into_iter().filter_map(|(n, data)| Some((PathBuf::from(&attachments.get(n as usize)?.path), data))).collect())
+}
+
+/// Undoes the changes of files made since this message, before starting again from it.
+pub fn undo_since(db: &Db, session_id: i64, message_id: i64, removed: &Path) -> Result<()> {
+    restart_point(db, session_id, message_id)?;
+    tool_calls::undo_since(db, session_id, message_id, removed)
 }
 
 /// Hides this message of the user and everything after it, and gives it back to be
@@ -3035,7 +3045,7 @@ mod tests {
         let other = create(db, e.project.id, 1, "Ollama", "m", None).unwrap();
         assert_eq!(restart_preview(db, other.id, second).unwrap_err().code(), "not_found");
         let left = restart_preview(db, s.id, second).unwrap();
-        assert_eq!(left, LeftBehind { messages: 2, changes: 3, commands: 1, commits: 0 });
+        assert_eq!(left, LeftBehind { messages: 2, changes: 3, undoable: 1, commands: 1, commits: 0 });
 
         let given_back = restart_from(db, s.id, second).unwrap();
         assert_eq!(given_back.content, "two");
@@ -3056,6 +3066,49 @@ mod tests {
             .unwrap();
         assert!(restart_from(db, s.id, first).unwrap_err().to_string().contains("belongs to a plan"));
         assert_eq!(messages(db, s.id).unwrap().len(), 2);
+    }
+
+    /// The last change first, those of the agents asked included; all of them, or it says where
+    /// it stopped and the conversation stays.
+    #[tokio::test]
+    async fn changes_are_undone_before_starting_again() {
+        let e = env();
+        let db = &e.st.data;
+        let root = Path::new(&e.project.path);
+        std::fs::write(root.join("a.txt"), "one").unwrap();
+        agent(&e, "Writer", PermissionLevel::Confirm, &["edit_file"], None);
+        let edit = |from: &str, to: &str| ("edit_file", json!({"path": "a.txt", "old_text": from, "new_text": to}));
+        let new = |p: &str| ("write_file", json!({"path": p, "content": "new"}));
+        let (server, _seen) = agents_server(0, move |first, n| match (first, n) {
+            ("go", 0) => answer("", &[edit("one", "two"), new("b.txt")]),
+            ("go", 1) => answer("", &[ask("Writer", "t")]),
+            ("go", _) => answer("Over.", &[]),
+            (_, 0) => answer("", &[edit("two", "three")]),
+            _ => answer("Edited.", &[]),
+        })
+        .await;
+        let a = || std::fs::read_to_string(root.join("a.txt")).unwrap();
+        for changed in [false, true] {
+            let id = plain(&e).id;
+            set_permission_level(db, id, PermissionLevel::Edits).unwrap();
+            asking_turn(&e, &server, id, &CancellationToken::new(), &no_question, &|_| ()).await;
+            assert_eq!((a().as_str(), root.join("b.txt").exists()), ("three", true));
+            let first = messages(db, id).unwrap()[0].id;
+            assert_eq!(restart_preview(db, id, first).unwrap().undoable, 3);
+            if changed {
+                std::fs::write(root.join("b.txt"), "mine").unwrap();
+                let error = undo_since(db, id, first, Path::new("")).unwrap_err().to_string();
+                assert!(error.contains("“b.txt”") && error.contains("1 of 3"), "{error}");
+                assert_eq!((a().as_str(), std::fs::read_to_string(root.join("b.txt")).unwrap().as_str()), ("two", "mine"));
+                assert!(messages(db, id).unwrap().len() > 1);
+            } else {
+                undo_since(db, id, first, Path::new("")).unwrap();
+                assert_eq!((a().as_str(), root.join("b.txt").exists()), ("one", false));
+                let left = restart_preview(db, id, first).unwrap();
+                assert_eq!((left.changes, left.undoable), (0, 0));
+                assert_eq!(restart_from(db, id, first).unwrap().content, "go");
+            }
+        }
     }
 
     /// The user agrees once for a site and a server, and the image goes to the model.
@@ -5129,7 +5182,8 @@ mod tests {
         tool_calls::undo(db, of_child[1].id, Path::new("")).unwrap();
         assert!(!root.join("2.txt").exists());
         let first = messages(db, id).unwrap()[0].id;
-        assert_eq!(restart_preview(db, id, first).unwrap().changes, 1);
+        let left = restart_preview(db, id, first).unwrap();
+        assert_eq!((left.changes, left.undoable), (1, 1));
         // The agent that asked is told: the other one will not go on.
         asking_turn(&e, &server, id, &CancellationToken::new(), &no_question, &|_| ()).await;
         assert!(seen.lock().unwrap().last().unwrap().to_string().contains("by an agent you asked, to: 2.txt. "));

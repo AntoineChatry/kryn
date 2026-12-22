@@ -465,6 +465,8 @@ export function Conversation({ session, panel }: { session: Session; panel?: { o
   const commandsShown = terminals.open && terminals.active === AGENT_TAB;
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const messages = useSessions((s) => s.messages[session.id]);
+  const lastAsked = messages?.filter((m) => m.role === "user").at(-1);
+  const sending = useSessions((s) => s.sending.has(session.id));
   const selected = useSessions((s) => s.selectedId === session.id);
   const select = useSessions((s) => s.select);
   // An error without a session is shown once, in the selected one.
@@ -579,6 +581,11 @@ export function Conversation({ session, panel }: { session: Session; panel?: { o
                   <MessageView m={m} session={session} onRestarted={restarted} />
                 </div>
               ))}
+              {lastAsked && !sending && (
+                <div className="-mt-2 flex items-center gap-2 px-2">
+                  <RestartFrom resend m={lastAsked} session={session} onRestarted={restarted} />
+                </div>
+              )}
             </div>
           </div>
           <SideChat session={session} />

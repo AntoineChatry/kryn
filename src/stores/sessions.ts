@@ -65,6 +65,8 @@ interface SessionsState {
   /** Whether a message written during an answer names an agent that is not the one answering. */
   waitsForEnd(id: number, text: string): boolean;
   takeGivenBack(id: number): string | null;
+  /** Puts this text in the message box of the session, before what is being written. */
+  giveBack(id: number, text: string): void;
   /** Starts the conversation again from this message of the user, which is returned. */
   restart(id: number, messageId: number): Promise<Message | null>;
   apply(ev: SessionEvent): void;
@@ -347,6 +349,8 @@ export const useSessions = create<SessionsState>((set, get) => {
         return false;
       }
     },
+
+    giveBack,
 
     takeGivenBack(id) {
       const text = get().givenBack[id];

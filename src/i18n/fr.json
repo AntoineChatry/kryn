@@ -1018,6 +1018,19 @@
     "unchanged_other": "… {{count}} lignes inchangées",
     "noFinalNewline": "sans saut de ligne final"
   },
+  "diffNotes": {
+    "intro": "Mes commentaires sur les changements :",
+    "line": "{{path}}, ligne {{line}} :",
+    "removedLine": "{{path}}, ligne {{line}} supprimée :",
+    "comment": "Commenter cette ligne",
+    "placeholder": "Votre commentaire pour l'agent…",
+    "title": "Commentaires ({{n}})",
+    "hint": "Cliquez sur le numéro d'une ligne pour la commenter, puis donnez les commentaires à l'agent.",
+    "give": "Donner à « {{title}} »",
+    "giveHint": "Met les commentaires dans le message de cette session : vous le relisez avant de l'envoyer.",
+    "noSession": "Sélectionnez une session de ce projet pour lui donner les commentaires.",
+    "clear": "Tout retirer"
+  },
   "undo": {
     "textCreated": "Les nouveaux fichiers sont déplacés dans {{folder}}.",
     "moved": "déplacé",

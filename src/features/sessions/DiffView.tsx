@@ -1,3 +1,4 @@
+import { MessageSquare } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { t } from "@/i18n";
 import { errorMessage, ipc, type DiffLine, type FileDiff } from "@/lib/ipc";
@@ -51,8 +52,19 @@ export interface DiffBlock {
   onToggle(): void;
 }
 
+/** Lines that can be commented: a click on the number of one picks it. */
+export interface DiffComments {
+  has(line: DiffLine): boolean;
+  onPick(line: DiffLine): void;
+}
+
 /** `className`: height of the lines. */
-export function FileDiffView({ diff, className, blocks }: { diff: FileDiff; className?: string; blocks?: DiffBlock[] }) {
+export function FileDiffView({ diff, className, blocks, comments }: {
+  diff: FileDiff;
+  className?: string;
+  blocks?: DiffBlock[];
+  comments?: DiffComments;
+}) {
   const [first, setFirst] = useState(0);
   // Block of each line.
   const owner = useMemo(() => {
@@ -111,8 +123,27 @@ export function FileDiffView({ diff, className, blocks }: { diff: FileDiff; clas
                       )}
                     </span>
                   )}
-                  <span className="w-14 shrink-0 pr-2 text-right text-muted-foreground/70 select-none">{l.old}</span>
-                  <span className="w-14 shrink-0 pr-2 text-right text-muted-foreground/70 select-none">{l.new}</span>
+                  {comments && (
+                    <span className="flex w-5 shrink-0 items-center justify-center text-primary">
+                      {comments.has(l) && <MessageSquare className="size-3" aria-label={t("diffNotes.comment")} />}
+                    </span>
+                  )}
+                  {comments && l.kind !== "gap" ? (
+                    <button
+                      type="button"
+                      onClick={() => comments.onPick(l)}
+                      title={t("diffNotes.comment")}
+                      className="flex w-28 shrink-0 text-muted-foreground/70 select-none hover:bg-primary/15 hover:text-foreground"
+                    >
+                      <span className="w-14 pr-2 text-right">{l.old}</span>
+                      <span className="w-14 pr-2 text-right">{l.new}</span>
+                    </button>
+                  ) : (
+                    <>
+                      <span className="w-14 shrink-0 pr-2 text-right text-muted-foreground/70 select-none">{l.old}</span>
+                      <span className="w-14 shrink-0 pr-2 text-right text-muted-foreground/70 select-none">{l.new}</span>
+                    </>
+                  )}
                   <span className="w-4 shrink-0 select-none">{LINE[l.kind].sign}</span>
                   <span className="pr-3 whitespace-pre select-text">
                     {l.kind === "gap" ? t("diff.unchanged", { count: Number(l.text) }) : visibleText(l.text)}

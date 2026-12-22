@@ -80,6 +80,7 @@ Each session has a level:
 
 - A Git screen: changes, history, branches (create, switch), commit of the files or blocks of changes you choose, merge conflicts resolved file by file, and sending to or bringing from the server (never forced, a merge only after a question).
 - The agent can look at the changes and propose a commit. You always confirm it.
+- Comments on the lines of a diff in the Git screen, given to a session in its message box: you read the message before sending it.
 - Your own PowerShell terminals in tabs, opened in the project folder and opened again at the next start (never their text). The agent has no access to them.
 
 ### Monitoring and logs

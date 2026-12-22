@@ -1,6 +1,7 @@
 import { ShieldAlert } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { FileDiffView } from "@/features/sessions/DiffView";
+import type { Notes } from "./notes";
 import { t } from "@/i18n";
 import {
   errorMessage,
@@ -105,13 +106,15 @@ function canSplit(file: GitChange, data: GitDiff): boolean {
 
 /** Changes of one file: since the last commit, in a given one, or between two.
  *  `blocks`: the file is chosen for a commit, which may leave some of its blocks out. */
-export function FileChanges({ place, file, commit, from = null, epoch, blocks }: {
+export function FileChanges({ place, file, commit, from = null, epoch, blocks, comments }: {
   place: GitPlace;
   file: GitChange;
   commit: string | null;
   from?: string | null;
   epoch: number;
   blocks?: { kept?: Blocks; onChange(b: Blocks): void };
+  /** Its lines can be commented. */
+  comments?: Notes;
 }) {
   const { data, error } = useRequest<GitDiff>(
     () => ipc.gitDiff(place, file, commit, from),
@@ -153,7 +156,13 @@ export function FileChanges({ place, file, commit, from = null, epoch, blocks }:
       {split && <p className="text-xs text-muted-foreground">{t("git.blocksHint")}</p>}
       {(data.diff.lines.length > 0 || (!data.binary && (data.diff.created || data.deleted))) && (
         // A new file starts again at its first line.
-        <FileDiffView key={`${file.path} ${commit}`} diff={data.diff} className="min-h-0 flex-1" blocks={shown} />
+        <FileDiffView
+          key={`${file.path} ${commit}`}
+          diff={data.diff}
+          className="min-h-0 flex-1"
+          blocks={shown}
+          comments={comments && { has: (l) => comments.has(file.path, l), onPick: (l) => comments.pick(file.path, l) }}
+        />
       )}
     </div>
   );

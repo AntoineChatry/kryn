@@ -41,6 +41,7 @@ import {
   useRequest,
   type Blocks,
 } from "./files";
+import { NotesPanel, useNotes } from "./notes";
 
 type Tab = "changes" | "history" | "branches";
 const TABS: Tab[] = ["changes", "history", "branches"];
@@ -776,6 +777,7 @@ function Repository({ place }: { place: GitPlace }) {
   const [commit, setCommit] = useState<string | null>(null);
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
   const [blocks, setBlocks] = useState<Readonly<Record<string, Blocks>>>({});
+  const notes = useNotes(place);
   const { data: changes, error } = useRequest<GitChanges>(
     () => ipc.gitChanges(place),
     [place, epoch],
@@ -886,10 +888,12 @@ function Repository({ place }: { place: GitPlace }) {
                     }
                   : undefined
               }
+              comments={notes}
             />
           ) : (
             changes !== null && changes.files.length > 0 && <Hint>{t("git.selectFile")}</Hint>
           ))}
+        {tab === "changes" && (shown || notes.list.length > 0) && <NotesPanel place={place} notes={notes} />}
         {tab === "history" &&
           (commit ? <CommitView key={commit} place={place} hash={commit} /> : !error && <Hint>{t("git.selectCommit")}</Hint>)}
       </section>

@@ -1017,6 +1017,19 @@
     "unchanged_other": "… {{count}} unchanged lines",
     "noFinalNewline": "no final newline"
   },
+  "diffNotes": {
+    "intro": "My comments on the changes:",
+    "line": "{{path}}, line {{line}}:",
+    "removedLine": "{{path}}, removed line {{line}}:",
+    "comment": "Comment this line",
+    "placeholder": "Your comment for the agent…",
+    "title": "Comments ({{n}})",
+    "hint": "Click the number of a line to comment it, then give the comments to the agent.",
+    "give": "Give to “{{title}}”",
+    "giveHint": "Puts the comments in the message of this session: you read it before sending.",
+    "noSession": "Select a session of this project to give it the comments.",
+    "clear": "Remove all"
+  },
   "undo": {
     "textCreated": "The new files are moved to {{folder}}.",
     "moved": "moved away",

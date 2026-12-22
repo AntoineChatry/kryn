@@ -1018,6 +1018,19 @@
     "unchanged_other": "… {{count}} linhas inalteradas",
     "noFinalNewline": "sem quebra de linha final"
   },
+  "diffNotes": {
+    "intro": "Meus comentários sobre as mudanças:",
+    "line": "{{path}}, linha {{line}}:",
+    "removedLine": "{{path}}, linha {{line}} removida:",
+    "comment": "Comentar esta linha",
+    "placeholder": "Seu comentário para o agente…",
+    "title": "Comentários ({{n}})",
+    "hint": "Clique no número de uma linha para comentá-la e depois passe os comentários ao agente.",
+    "give": "Passar a “{{title}}”",
+    "giveHint": "Coloca os comentários na mensagem desta sessão: você a lê antes de enviar.",
+    "noSession": "Selecione uma sessão deste projeto para passar os comentários a ela.",
+    "clear": "Remover tudo"
+  },
   "undo": {
     "textCreated": "Os arquivos novos são movidos para {{folder}}.",
     "moved": "movido",

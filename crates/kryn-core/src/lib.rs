@@ -4,6 +4,7 @@
 pub mod activity;
 pub mod agents;
 pub mod assist;
+pub mod backup;
 pub mod checks;
 pub mod delegation;
 pub mod diff;

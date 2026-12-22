@@ -13,6 +13,7 @@ import { ProvidersPage } from "@/features/providers/ProvidersPage";
 import { SchedulesPage } from "@/features/schedules/SchedulesPage";
 import { SearchDialog, useSearch } from "@/features/sessions/SearchDialog";
 import { SessionsPage } from "@/features/sessions/SessionsPage";
+import { RestoredDialog } from "@/features/settings/RestoredDialog";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 import { UpdateDialog } from "@/features/updates/UpdateDialog";
 import { Welcome } from "@/features/welcome/Welcome";
@@ -98,6 +99,7 @@ export function AppShell() {
         <div className="flex h-full flex-col">
           <SearchDialog />
           <UpdateDialog />
+          <RestoredDialog />
           <TopBar onToggleSidebar={toggleSidebar} panelShown={panelShown} onTogglePanel={togglePanel} />
           <Group id="content-rows" orientation="vertical" className="min-h-0 flex-1">
             <Panel id="page" minSize={240}>

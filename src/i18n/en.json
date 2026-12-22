@@ -2,6 +2,8 @@
   "dialogs": {
     "addProject": "Add a project",
     "exportSession": "Export the session",
+    "saveBackup": "Save a backup",
+    "restoreBackup": "Restore a backup",
     "attachFiles": "Attach text files or images"
   },
   "app": { "startupError": "Startup error: {{error}}" },
@@ -186,6 +188,26 @@
       "ideas": "Suggest three useful improvements for this project."
     }
   },
+  "backup": {
+    "title": "Backup",
+    "save": "Save a backup…",
+    "restore": "Restore a backup…",
+    "hint": "Conversations, projects, agents and settings in one file. The API keys and the files of your projects are not in it. The file is not encrypted: keep it in a safe place.",
+    "saved": "Backup saved: {{path}} ({{size}})",
+    "ask": "Restore the backup of {{date}}?",
+    "content": "Projects: {{projects}} · Sessions: {{sessions}} · Made with Kryn {{version}}",
+    "replaces": "It replaces all your current conversations, agents and settings. They are first saved in another backup. Kryn closes, then opens again; your terminals are closed.",
+    "replacesBroken": "It takes the place of the data that does not open. The current files are kept in another folder. Kryn closes, then opens again.",
+    "trust": "Only restore a backup you made yourself: it also brings back what the agents may do without asking, and the MCP servers, which are programs started on this computer.",
+    "confirm": "Replace and restart",
+    "restarting": "Restarting…",
+    "done": "Backup restored",
+    "doneText": "Kryn is back to the backup of {{date}}. If an API key is missing on this computer, enter it again in Providers.",
+    "before": "What was there before is in this file. Restore it to go back:",
+    "beforeFiles": "The files that did not open are kept in this folder:",
+    "failed": "Backup not restored",
+    "unchanged": "Your data did not change."
+  },
   "updates": {
     "section": "Updates",
     "check": "Look for updates",
@@ -230,7 +252,7 @@
     "noProject": "No open project",
     "ready": "Ready",
     "settings": "Settings",
-    "storageError": "Storage unavailable: {{error}}",
+    "storageError": "Storage unavailable (Settings › Data can restore a backup): {{error}}",
     "persistError": "A setting could not be saved: {{error}}"
   },
   "markdown": {

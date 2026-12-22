@@ -2,6 +2,8 @@
   "dialogs": {
     "addProject": "Adicionar um projeto",
     "exportSession": "Exportar a sessão",
+    "saveBackup": "Salvar um backup",
+    "restoreBackup": "Restaurar um backup",
     "attachFiles": "Anexar arquivos de texto ou imagens"
   },
   "app": { "startupError": "Erro ao iniciar: {{error}}" },
@@ -186,6 +188,26 @@
       "ideas": "Sugira três melhorias úteis para este projeto."
     }
   },
+  "backup": {
+    "title": "Backup",
+    "save": "Salvar um backup…",
+    "restore": "Restaurar um backup…",
+    "hint": "Conversas, projetos, agentes e configurações em um único arquivo. As chaves de API e os arquivos dos seus projetos não estão nele. O arquivo não é criptografado: guarde-o em um lugar seguro.",
+    "saved": "Backup salvo: {{path}} ({{size}})",
+    "ask": "Restaurar o backup de {{date}}?",
+    "content": "Projetos: {{projects}} · Sessões: {{sessions}} · Feito com o Kryn {{version}}",
+    "replaces": "Ele substitui todas as suas conversas, agentes e configurações atuais. Antes, eles são salvos em outro backup. O Kryn fecha e abre de novo; seus terminais são fechados.",
+    "replacesBroken": "Ele toma o lugar dos dados que não abrem. Os arquivos atuais são guardados em outra pasta. O Kryn fecha e abre de novo.",
+    "trust": "Restaure apenas um backup feito por você: ele também traz de volta o que os agentes podem fazer sem perguntar e os servidores MCP, que são programas iniciados neste computador.",
+    "confirm": "Substituir e reiniciar",
+    "restarting": "Reiniciando…",
+    "done": "Backup restaurado",
+    "doneText": "O Kryn voltou ao backup de {{date}}. Se faltar uma chave de API neste computador, digite-a de novo em Provedores.",
+    "before": "O que havia antes está neste arquivo. Restaure-o para voltar atrás:",
+    "beforeFiles": "Os arquivos que não abriam estão guardados nesta pasta:",
+    "failed": "Backup não restaurado",
+    "unchanged": "Seus dados não mudaram."
+  },
   "updates": {
     "section": "Atualizações",
     "check": "Procurar atualizações",
@@ -230,7 +252,7 @@
     "noProject": "Nenhum projeto aberto",
     "ready": "Pronto",
     "settings": "Configurações",
-    "storageError": "Armazenamento indisponível: {{error}}",
+    "storageError": "Armazenamento indisponível (Configurações › Dados permite restaurar um backup): {{error}}",
     "persistError": "Não foi possível salvar uma configuração: {{error}}"
   },
   "markdown": {

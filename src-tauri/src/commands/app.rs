@@ -1,3 +1,4 @@
+use kryn_core::backup::Restored;
 use serde::Serialize;
 use tauri::State;
 
@@ -10,6 +11,10 @@ pub struct AppStatus {
     data_dir: String,
     /// Set when the databases could not be opened; the UI must display it.
     storage_error: Option<String>,
+    /// A backup took their place at this start.
+    restored: Option<Restored>,
+    /// Why the one asked for did not: they are as before.
+    restore_error: Option<String>,
 }
 
 #[tauri::command]
@@ -18,6 +23,8 @@ pub fn app_status(state: State<'_, AppState>) -> AppStatus {
         version: kryn_core::VERSION,
         data_dir: state.data_dir.display().to_string(),
         storage_error: state.storage_error().map(str::to_owned),
+        restored: state.restored.as_ref().ok().cloned().flatten(),
+        restore_error: state.restored.as_ref().err().cloned(),
     }
 }
 

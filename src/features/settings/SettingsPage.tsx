@@ -1,4 +1,4 @@
-import { Bot, Database, MonitorCog, type LucideIcon } from "lucide-react";
+import { Bot, MonitorCog, type LucideIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { SectionCard } from "@/components/layout/SectionCard";
 import { Switch } from "@/components/ui/switch";
@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { useTerminals } from "@/stores/terminals";
 import { useUi, type Density } from "@/stores/ui";
 import { CostSection } from "./CostSection";
+import { DataSection } from "./DataSection";
 import { ShortcutsSection } from "./ShortcutsSection";
 import { SmallModelSection } from "./SmallModelSection";
 import { UpdatesSection } from "./UpdatesSection";
@@ -46,7 +47,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 }
 
 export function SettingsPage() {
-  const { density, setDensity, theme, setTheme, bumpLayout, status, language } = useUi();
+  const { density, setDensity, theme, setTheme, bumpLayout, language } = useUi();
   const [maxRounds, setMaxRounds] = useState(() => settings.get(KEYS.maxRounds, DEFAULT_ROUNDS));
   const [notifications, setNotifications] = useState(() => settings.get(KEYS.notifications, true));
 
@@ -188,11 +189,7 @@ export function SettingsPage() {
 
       <UpdatesSection />
 
-      <Section icon={Database} title={t("settings.data")}>
-        <Row label={t("settings.dataFolder")}>
-          <code className="font-mono text-xs select-text">{status?.dataDir}</code>
-        </Row>
-      </Section>
+      <DataSection />
     </div>
   );
 }

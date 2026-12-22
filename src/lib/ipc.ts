@@ -69,6 +69,24 @@ export interface AppStatus {
   version: string;
   dataDir: string;
   storageError: string | null;
+  /** A backup took the place of the data at this start. */
+  restored: Restored | null;
+  /** Why the one asked for did not. */
+  restoreError: string | null;
+}
+
+export interface Restored {
+  createdAt: string;
+  /** What was there before: a backup if `readable`, else the folder of the files. */
+  before: string;
+  readable: boolean;
+}
+
+export interface BackupInfo {
+  createdAt: string;
+  version: string;
+  projects: number;
+  sessions: number;
 }
 
 export interface EventRecord {
@@ -1053,6 +1071,12 @@ export const ipc = {
   gitMerge: (project: number, sessions: number[], { branch, head, work }: MergePreview, message: string) =>
     invoke<{ head: string; files: number }>("git_merge", { project, sessions, agreed: { branch, head, work }, message }),
   gitSwitchBranch: (place: GitPlace, name: string) => invoke<void>("git_switch_branch", { ...place, name }),
+  /** Native save dialog; null if cancelled. */
+  backupSave: () => invoke<{ path: string; size: number } | null>("backup_save", { title: t("dialogs.saveBackup") }),
+  /** Native file picker; checks the backup, replaces nothing. Null if cancelled. */
+  backupOpen: () => invoke<BackupInfo | null>("backup_open", { title: t("dialogs.restoreBackup") }),
+  /** Restarts Kryn on the backup opened last. */
+  backupRestore: () => invoke<void>("backup_restore"),
   vaultStatus: () => invoke<VaultStatus>("vault_status"),
   vaultMoveKey: (to: KeyPlace) => invoke<void>("vault_move_key", { to }),
   vaultRemove: (reference: string) => invoke<void>("vault_remove", { reference }),

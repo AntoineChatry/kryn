@@ -328,5 +328,13 @@
   "The branch has changed since it was shown: look at it again.": "A branch mudou desde que foi mostrada: olhe-a de novo.",
   "A pull request needs two branches: {base} cannot be asked into itself.": "Uma pull request precisa de duas branches: {base} não pode ser mesclada nela mesma.",
   "GitHub CLI (gh) did not say which pull request it made: look on GitHub before trying again.": "O GitHub CLI (gh) não disse qual pull request criou: veja no GitHub antes de tentar de novo.",
-  "This is not a web address (http or https).": "Isto não é um endereço web (http ou https)."
+  "This is not a web address (http or https).": "Isto não é um endereço web (http ou https).",
+  "This backup was made by a newer version of Kryn: update Kryn first.": "Este backup foi feito por uma versão mais recente do Kryn: atualize o Kryn primeiro.",
+  "This file is not a backup of Kryn.": "Este arquivo não é um backup do Kryn.",
+  "The file is damaged: {found}": "O arquivo está danificado: {found}",
+  "Choose the backup again.": "Escolha o backup de novo.",
+  "Choose a file.": "Escolha um arquivo.",
+  "Unsupported path.": "Caminho não suportado.",
+  "The data of Kryn could not be replaced, another Kryn may be open: {e}": "Não foi possível substituir os dados do Kryn, talvez outro Kryn esteja aberto: {e}",
+  "Sessions are working: wait for them or stop them before restoring a backup.": "Há sessões trabalhando: espere por elas ou pare-as antes de restaurar um backup."
 }

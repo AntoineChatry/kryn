@@ -169,6 +169,8 @@ You can skip them, and do the same later in **Providers**, **Projects** and **Se
 
 Everything Kryn saves stays on your computer, in `%APPDATA%\dev.kryn.app\` (`config.db`, `data.db`, `vault\`). The key of the vault is in the Credential Manager of Windows, unless you move it. Captures of the web preview and pasted images are kept for a day in `%LOCALAPPDATA%\dev.kryn.app\captures\`.
 
+**Settings › Data** saves your conversations, projects, agents and settings in one file, and restores it, also on another computer. The API keys are not in it, and it is not encrypted. Kryn makes no backup by itself, except of what a restoration replaces.
+
 With a paid API, what the agent reads and writes is sent to that provider. With a model on your computer, it stays local, except with the cloud models that Ollama also offers: those run on its servers.
 
 ## Known limitations

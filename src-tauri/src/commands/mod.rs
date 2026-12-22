@@ -4,6 +4,7 @@ pub mod agents;
 pub mod app;
 pub mod assist;
 pub mod attachments;
+pub mod backup;
 pub mod checks;
 pub mod events;
 pub mod git;

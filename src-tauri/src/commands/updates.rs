@@ -75,7 +75,7 @@ pub async fn update_check(app: AppHandle, found: State<'_, Found>) -> Result<Opt
 
 /// Kryn closes to be replaced: nothing must be at work.
 fn check_idle(state: &AppState) -> Result<()> {
-    if state.runs()?.is_empty() && state.checks()?.is_empty() {
+    if state.idle()? {
         return Ok(());
     }
     Err(CoreError::InvalidInput("Sessions are working: wait for them or stop them before updating.".into()))

@@ -2,6 +2,8 @@
   "dialogs": {
     "addProject": "Añadir un proyecto",
     "exportSession": "Exportar la sesión",
+    "saveBackup": "Guardar una copia de seguridad",
+    "restoreBackup": "Restaurar una copia de seguridad",
     "attachFiles": "Adjuntar archivos de texto o imágenes"
   },
   "app": { "startupError": "Error al iniciar: {{error}}" },
@@ -186,6 +188,26 @@
       "ideas": "Propón tres mejoras útiles para este proyecto."
     }
   },
+  "backup": {
+    "title": "Copia de seguridad",
+    "save": "Guardar una copia…",
+    "restore": "Restaurar una copia…",
+    "hint": "Conversaciones, proyectos, agentes y ajustes en un solo archivo. Las claves API y los archivos de sus proyectos no están incluidos. El archivo no está cifrado: guárdelo en un lugar seguro.",
+    "saved": "Copia guardada: {{path}} ({{size}})",
+    "ask": "¿Restaurar la copia del {{date}}?",
+    "content": "Proyectos: {{projects}} · Sesiones: {{sessions}} · Hecha con Kryn {{version}}",
+    "replaces": "Reemplaza todas sus conversaciones, agentes y ajustes actuales. Antes se guardan en otra copia. Kryn se cierra y se vuelve a abrir; sus terminales se cierran.",
+    "replacesBroken": "Ocupa el lugar de los datos que no se abren. Los archivos actuales se conservan en otra carpeta. Kryn se cierra y se vuelve a abrir.",
+    "trust": "Restaure solo una copia hecha por usted: también restablece lo que los agentes pueden hacer sin preguntar y los servidores MCP, que son programas iniciados en este ordenador.",
+    "confirm": "Reemplazar y reiniciar",
+    "restarting": "Reiniciando…",
+    "done": "Copia restaurada",
+    "doneText": "Kryn ha vuelto a la copia del {{date}}. Si falta una clave API en este ordenador, introdúzcala de nuevo en Proveedores.",
+    "before": "Lo que había antes está en este archivo. Restáurelo para volver atrás:",
+    "beforeFiles": "Los archivos que no se abrían se conservan en esta carpeta:",
+    "failed": "Copia no restaurada",
+    "unchanged": "Sus datos no han cambiado."
+  },
   "updates": {
     "section": "Actualizaciones",
     "check": "Buscar actualizaciones",
@@ -230,7 +252,7 @@
     "noProject": "Ningún proyecto abierto",
     "ready": "Listo",
     "settings": "Ajustes",
-    "storageError": "Almacenamiento no disponible: {{error}}",
+    "storageError": "Almacenamiento no disponible (Ajustes › Datos permite restaurar una copia): {{error}}",
     "persistError": "No se pudo guardar un ajuste: {{error}}"
   },
   "markdown": {

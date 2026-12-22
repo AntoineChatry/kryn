@@ -2,6 +2,8 @@
   "dialogs": {
     "addProject": "Ajouter un projet",
     "exportSession": "Exporter la session",
+    "saveBackup": "Enregistrer une sauvegarde",
+    "restoreBackup": "Restaurer une sauvegarde",
     "attachFiles": "Joindre des fichiers texte ou des images"
   },
   "app": { "startupError": "Erreur de démarrage : {{error}}" },
@@ -186,6 +188,26 @@
       "ideas": "Propose trois améliorations utiles pour ce projet."
     }
   },
+  "backup": {
+    "title": "Sauvegarde",
+    "save": "Enregistrer une sauvegarde…",
+    "restore": "Restaurer une sauvegarde…",
+    "hint": "Conversations, projets, agents et réglages dans un seul fichier. Les clés API et les fichiers de vos projets n'y sont pas. Le fichier n'est pas chiffré : gardez-le en lieu sûr.",
+    "saved": "Sauvegarde enregistrée : {{path}} ({{size}})",
+    "ask": "Restaurer la sauvegarde du {{date}} ?",
+    "content": "Projets : {{projects}} · Sessions : {{sessions}} · Faite avec Kryn {{version}}",
+    "replaces": "Elle remplace toutes vos conversations, vos agents et vos réglages actuels. Ils sont d'abord enregistrés dans une autre sauvegarde. Kryn se ferme, puis se rouvre ; vos terminaux sont fermés.",
+    "replacesBroken": "Elle prend la place des données qui ne s'ouvrent pas. Les fichiers actuels sont gardés dans un autre dossier. Kryn se ferme, puis se rouvre.",
+    "trust": "Ne restaurez qu'une sauvegarde faite par vous : elle rétablit aussi ce que les agents peuvent faire sans demander, et les serveurs MCP, qui sont des programmes lancés sur cet ordinateur.",
+    "confirm": "Remplacer et redémarrer",
+    "restarting": "Redémarrage…",
+    "done": "Sauvegarde restaurée",
+    "doneText": "Kryn est revenu à la sauvegarde du {{date}}. S'il manque une clé API sur cet ordinateur, saisissez-la de nouveau dans Fournisseurs.",
+    "before": "Ce qu'il y avait avant est dans ce fichier. Restaurez-le pour revenir en arrière :",
+    "beforeFiles": "Les fichiers qui ne s'ouvraient pas sont gardés dans ce dossier :",
+    "failed": "Sauvegarde non restaurée",
+    "unchanged": "Vos données n'ont pas changé."
+  },
   "updates": {
     "section": "Mises à jour",
     "check": "Rechercher une mise à jour",
@@ -230,7 +252,7 @@
     "noProject": "Aucun projet ouvert",
     "ready": "Prêt",
     "settings": "Paramètres",
-    "storageError": "Stockage indisponible : {{error}}",
+    "storageError": "Stockage indisponible (Paramètres › Données permet de restaurer une sauvegarde) : {{error}}",
     "persistError": "Échec d'enregistrement d'un réglage : {{error}}"
   },
   "markdown": {

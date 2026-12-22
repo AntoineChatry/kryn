@@ -129,7 +129,7 @@ Refuseless was used with a real key, tools and MCP tools included. The other pai
 
 Download `Kryn_<version>_x64-setup.exe` from the [latest release](https://github.com/AntoineChatry/kryn/releases/latest) and run it.
 
-The installer has no Windows certificate, so Windows SmartScreen shows a warning before it runs. After that, Kryn tells you when a new version is out.
+The installer has no Windows certificate, so Windows SmartScreen shows a warning before it runs. Windows Defender may also block Kryn at its first run: see the [known limitations](#known-limitations). After that, Kryn tells you when a new version is out.
 
 You can also build the installer from source:
 
@@ -175,6 +175,7 @@ With a paid API, what the agent reads and writes is sent to that provider. With 
 
 - **Windows only.** Commands, terminals and key storage are only written for Windows. Kryn was never built on macOS or Linux.
 - **The installer has no Windows certificate.** Windows SmartScreen warns before running it.
+- **Windows Defender may block Kryn 0.3.0.** On our own computer, it quarantined `kryn.exe` at the first run as `Trojan:Win32/Bearfoos.A!ml`, a verdict of its machine learning. We believe it is a false positive and sent the file to Microsoft, which has not answered yet. If you would rather not take the risk, wait for the answer or build Kryn from source.
 - **Updates only tried against a local server.** 0.3.0 is the first version published: no installed copy was updated from GitHub yet.
 - **Most paid APIs not tested with real keys.** Only Refuseless was used with a real key (tools and MCP tools included); the others were only tried against simulated servers.
 - **GitHub not tested with a real account.** Pull requests and issues were only tried against a simulated `gh`.

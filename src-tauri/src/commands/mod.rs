@@ -6,6 +6,7 @@ pub mod assist;
 pub mod checks;
 pub mod events;
 pub mod git;
+pub mod github;
 pub mod mcp;
 pub mod plans;
 pub mod projects;

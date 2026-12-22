@@ -45,7 +45,7 @@ pub struct Change {
 }
 
 impl Change {
-    fn new(path: &str, old_path: Option<&str>, kind: ChangeKind) -> Self {
+    pub(super) fn new(path: &str, old_path: Option<&str>, kind: ChangeKind) -> Self {
         let sensitive = [Some(path), old_path].into_iter().flatten().any(|p| is_sensitive(Path::new(p)));
         Self { path: path.to_owned(), old_path: old_path.map(str::to_owned), kind, sensitive }
     }
@@ -514,7 +514,7 @@ pub(super) fn parse_hunk(line: &str) -> Option<[usize; 4]> {
 
 /// Parses the patch of one file. A rename with many changes is made of two parts, the new
 /// file and the deleted one, shown one after the other.
-fn parse_patch(path: &str, patch: &str) -> GitDiff {
+pub(super) fn parse_patch(path: &str, patch: &str) -> GitDiff {
     let mut lines: Vec<DiffLine> = Vec::new();
     let (mut created, mut deleted, mut binary) = (false, false, false);
     let (mut old_mode, mut mode) = ("", None);

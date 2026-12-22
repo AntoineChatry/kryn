@@ -2,9 +2,10 @@
 //!
 //! Here: repository detection, branch and change counts. `read`: changes, differences,
 //! history, branches. `write`: commit and branches, only when the user asks. `merge`: the work
-//! of the copies, shown then brought into the project.
+//! of the copies, shown then brought into the project. `github`: pull requests and issues.
 
 pub mod conflicts;
+pub mod github;
 pub mod merge;
 pub mod read;
 pub mod snapshot;

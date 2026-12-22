@@ -66,7 +66,7 @@ export function FileName({ file }: { file: GitChange }) {
   );
 }
 
-export function LineCount({ file }: { file: GitChangedFile }) {
+export function LineCount({ file }: { file: Pick<GitChangedFile, "added" | "removed"> }) {
   if (file.added === null || file.removed === null) return null;
   return (
     <span className="shrink-0 font-mono text-[11px]">
@@ -104,6 +104,21 @@ function canSplit(file: GitChange, data: GitDiff): boolean {
   return file.kind === "modified" && !file.oldPath && !data.binary && !data.mode && data.hunks.length > 1;
 }
 
+/** What the lines of a file do not say. */
+export function changeNotes(file: GitChange, data: GitDiff): string[] {
+  return [
+    data.deleted && t("git.deletedFile"),
+    file.oldPath && t("git.renamedFrom", { path: visibleText(file.oldPath) }),
+    data.mode && t("git.mode", { mode: data.mode }),
+    data.binary && t("git.binary"),
+    !data.binary && data.diff.lines.length === 0 && !data.diff.created && !data.deleted && t("git.noLine"),
+  ].filter((n) => typeof n === "string");
+}
+
+/** An empty file created or deleted is shown as such. */
+export const hasLines = (data: GitDiff) =>
+  data.diff.lines.length > 0 || (!data.binary && (data.diff.created || data.deleted));
+
 /** Changes of one file: since the last commit, in a given one, or between two.
  *  `blocks`: the file is chosen for a commit, which may leave some of its blocks out. */
 export function FileChanges({ place, file, commit, from = null, epoch, blocks, comments }: {
@@ -131,13 +146,7 @@ export function FileChanges({ place, file, commit, from = null, epoch, blocks, c
   }, [data, kept, onChange, file]);
   if (error) return <Hint>{error}</Hint>;
   if (!data) return <Hint>{t("diff.loading")}</Hint>;
-  const notes = [
-    data.deleted && t("git.deletedFile"),
-    file.oldPath && t("git.renamedFrom", { path: visibleText(file.oldPath) }),
-    data.mode && t("git.mode", { mode: data.mode }),
-    data.binary && t("git.binary"),
-    !data.binary && data.diff.lines.length === 0 && !data.diff.created && !data.deleted && t("git.noLine"),
-  ].filter(Boolean);
+  const notes = changeNotes(file, data);
   const all = data.hunks.map((h) => h.id);
   const split = blocks && canSplit(file, data);
   const out = kept?.out ?? [];
@@ -154,7 +163,7 @@ export function FileChanges({ place, file, commit, from = null, epoch, blocks, c
     <div className="flex min-h-0 flex-1 flex-col gap-2 p-3">
       {notes.length > 0 && <p className="text-xs text-muted-foreground">{notes.join(" · ")}</p>}
       {split && <p className="text-xs text-muted-foreground">{t("git.blocksHint")}</p>}
-      {(data.diff.lines.length > 0 || (!data.binary && (data.diff.created || data.deleted))) && (
+      {hasLines(data) && (
         // A new file starts again at its first line.
         <FileDiffView
           key={`${file.path} ${commit}`}

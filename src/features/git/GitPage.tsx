@@ -41,10 +41,13 @@ import {
   useRequest,
   type Blocks,
 } from "./files";
+import { FIRST_VIEW, GithubLists, type GithubView } from "./Github";
+import { GithubDetail } from "./GithubDetail";
+import { GithubNew } from "./GithubNew";
 import { NotesPanel, useNotes } from "./notes";
 
-type Tab = "changes" | "history" | "branches";
-const TABS: Tab[] = ["changes", "history", "branches"];
+type Tab = "changes" | "history" | "branches" | "github";
+const TABS: Tab[] = ["changes", "history", "branches", "github"];
 
 /** Git lists a repository inside this one as a folder. */
 const canCommit = (f: GitChange) => f.kind !== "conflicted" && !f.path.endsWith("/");
@@ -630,10 +633,16 @@ function ServerBar({
   project,
   status,
   onDone,
+  pushAsked,
+  onPushAsked,
 }: {
   project: number;
   status: RepoStatus;
   onDone(): void;
+  /** Another part of the screen asks to send the branch. */
+  pushAsked: boolean;
+  /** The question is shown: not again when this bar comes back. */
+  onPushAsked(): void;
 }) {
   const [busy, setBusy] = useState<"push" | "pull" | "merge" | "fetch" | null>(
     null,
@@ -644,6 +653,11 @@ function ServerBar({
   const [done, setDone] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { branch, upstream, ahead, behind } = status;
+  useEffect(() => {
+    if (!pushAsked) return;
+    setConfirming(true);
+    onPushAsked();
+  }, [pushAsked, onPushAsked]);
 
   const run = async (what: "push" | "pull" | "merge" | "fetch") => {
     setConfirming(false);
@@ -777,6 +791,9 @@ function Repository({ place }: { place: GitPlace }) {
   const [commit, setCommit] = useState<string | null>(null);
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
   const [blocks, setBlocks] = useState<Readonly<Record<string, Blocks>>>({});
+  const [github, setGithub] = useState<GithubView>(FIRST_VIEW);
+  const [pushAsked, setPushAsked] = useState(false);
+  const forgetPush = useCallback(() => setPushAsked(false), []);
   const notes = useNotes(place);
   const { data: changes, error } = useRequest<GitChanges>(
     () => ipc.gitChanges(place),
@@ -824,7 +841,8 @@ function Repository({ place }: { place: GitPlace }) {
     <div className="flex min-h-0 flex-1">
       <section className="flex w-[360px] shrink-0 flex-col border-r border-border">
         <div className="flex h-10 shrink-0 items-center gap-1 border-b border-border px-2">
-          {TABS.map((x) => (
+          {/* The copies of the sessions have no server. */}
+          {TABS.filter((x) => x !== "github" || session === null).map((x) => (
             <button
               key={x}
               type="button"
@@ -848,7 +866,7 @@ function Repository({ place }: { place: GitPlace }) {
             <RefreshCw className="size-3.5" />
           </button>
         </div>
-        {session === null && lastStatus && <ServerBar project={project} status={lastStatus} onDone={refresh} />}
+        {session === null && lastStatus && <ServerBar project={project} status={lastStatus} onDone={refresh} pushAsked={pushAsked} onPushAsked={forgetPush} />}
         {error ? (
           <Hint>{error}</Hint>
         ) : tab === "changes" ? (
@@ -868,8 +886,10 @@ function Repository({ place }: { place: GitPlace }) {
           )
         ) : tab === "history" ? (
           <HistoryTab place={place} epoch={epoch} selected={commit} onSelect={setCommit} />
-        ) : (
+        ) : tab === "branches" ? (
           <BranchesTab place={place} epoch={epoch} onDone={refresh} />
+        ) : (
+          <GithubLists project={project} epoch={epoch} view={github} onView={setGithub} />
         )}
       </section>
       <section className="flex min-w-0 flex-1 flex-col">
@@ -896,6 +916,32 @@ function Repository({ place }: { place: GitPlace }) {
         {tab === "changes" && (shown || notes.list.length > 0) && <NotesPanel place={place} notes={notes} />}
         {tab === "history" &&
           (commit ? <CommitView key={commit} place={place} hash={commit} /> : !error && <Hint>{t("git.selectCommit")}</Hint>)}
+        {tab === "github" &&
+          github.repo !== null &&
+          (github.open === null ? (
+            <Hint>{t("github.select")}</Hint>
+          ) : github.open === "new" ? (
+            <GithubNew
+              key={github.repo}
+              project={project}
+              repo={github.repo}
+              epoch={epoch}
+              onPush={() => setPushAsked(true)}
+              onOpen={(number) => {
+                setGithub({ ...github, kind: "pull", open: { kind: "pull", number } });
+                refresh();
+              }}
+            />
+          ) : (
+            <GithubDetail
+              key={`${github.repo} ${github.open.kind} ${github.open.number}`}
+              place={place}
+              repo={github.repo}
+              kind={github.open.kind}
+              number={github.open.number}
+              epoch={epoch}
+            />
+          ))}
       </section>
     </div>
   );

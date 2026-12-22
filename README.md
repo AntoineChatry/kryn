@@ -84,6 +84,7 @@ Each session has a level:
 - A Git screen: changes, history, branches (create, switch), commit of the files or blocks of changes you choose, merge conflicts resolved file by file, and sending to or bringing from the server (never forced, a merge only after a question).
 - The agent can look at the changes and propose a commit. You always confirm it.
 - Comments on the lines of a diff in the Git screen, given to a session in its message box: you read the message before sending it.
+- Pull requests and issues of GitHub, through its command line (`gh`) and the account you signed in there: open ones, description, checks, changed files, comments and reviews; creation of a pull request from the current branch, after a question; and a button that puts an issue or a pull request in the message box of a session. Kryn never sees your token. Merging, reviewing and commenting stay on GitHub. Tried against a simulated `gh` only.
 - Your own PowerShell terminals in tabs, opened in the project folder and opened again at the next start (never their text). The agent has no access to them.
 
 ### Monitoring and logs
@@ -127,6 +128,7 @@ The installer is not signed, so Windows SmartScreen shows a warning before it ru
 To run Kryn:
 
 - **Git** 2.40 or newer (tested with 2.53). Kryn uses the `git` command line.
+- Optional: [GitHub CLI](https://cli.github.com) (`gh`, written for 2.94), signed in with `gh auth login`, for pull requests and issues.
 - **WebView2 Runtime**. It is installed by default on Windows 10/11. If it is missing, the installer downloads it.
 - A model server ([Ollama](https://ollama.com), [LM Studio](https://lmstudio.ai) or any OpenAI-compatible server), or a paid API key.
 

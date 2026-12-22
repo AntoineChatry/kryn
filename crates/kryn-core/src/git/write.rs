@@ -80,7 +80,7 @@ fn value(repo: &Repo, args: &[&str]) -> Result<Option<String>> {
 
 /// The current branch. Its full name: a tag of the same name would make the short one
 /// ambiguous.
-fn current_branch(repo: &Repo) -> Result<String> {
+pub(super) fn current_branch(repo: &Repo) -> Result<String> {
     value(repo, &["symbolic-ref", "--quiet", "HEAD"])?
         .and_then(|r| r.strip_prefix("refs/heads/").map(str::to_owned))
         .ok_or_else(|| bad("You are on no branch (a commit is checked out): switch to a branch first.".into()))
@@ -89,7 +89,7 @@ fn current_branch(repo: &Repo) -> Result<String> {
 /// What git itself resolves for the branch: `@{upstream}` (where it brings from) or `@{push}`
 /// (where it sends to, after `push.default`, `remote.pushDefault` and `branch.<name>.pushRemote`).
 /// `Err` with the message of git when the branch follows a branch but git refuses to say.
-fn resolved(repo: &Repo, branch: &str, which: &str) -> Result<Option<String>> {
+pub(super) fn resolved(repo: &Repo, branch: &str, which: &str) -> Result<Option<String>> {
     let config = format!("push.default={}", push_mode(repo)?);
     // A branch name (never starts with "-"): with a tag of the same name, `@{…}` still means
     // the branch.
@@ -140,7 +140,7 @@ pub enum Merge {
 }
 
 /// Commits in `to` that `from` does not have.
-fn count(repo: &Repo, from: &str, to: &str) -> Result<u32> {
+pub(super) fn count(repo: &Repo, from: &str, to: &str) -> Result<u32> {
     Ok(value(repo, &["rev-list", "--count", &format!("{from}..{to}"), "--"])?.and_then(|n| n.parse().ok()).unwrap_or(0))
 }
 

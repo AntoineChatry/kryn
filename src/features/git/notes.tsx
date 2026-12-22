@@ -44,7 +44,7 @@ export function useNotes(place: GitPlace): Notes {
 }
 
 /** The session the comments go to: that of the copy, or the one selected that works in the project folder. */
-function useTarget(place: GitPlace) {
+export function useTarget(place: GitPlace) {
   return useSessions((s) => {
     const id = place.session ?? s.selectedId;
     const session = s.sessions.find((x) => x.id === id && x.projectId === place.project);

@@ -289,5 +289,22 @@
   "Unknown icon.": "Icône inconnue.",
   "A colour is written #rrggbb.": "Une couleur s'écrit #rrggbb.",
   "The image of an agent must be a PNG.": "L'image d'un agent doit être un PNG.",
-  "The image of an agent has at most 32 KB.": "L'image d'un agent fait au plus 32 Ko."
+  "The image of an agent has at most 32 KB.": "L'image d'un agent fait au plus 32 Ko.",
+  "GitHub CLI (gh) is not installed: install it from cli.github.com, sign in with gh auth login in a terminal, then refresh.": "GitHub CLI (gh) n'est pas installé : installez-le depuis cli.github.com, connectez-vous avec gh auth login dans un terminal, puis actualisez.",
+  "GitHub CLI (gh) could not be run: {e}": "GitHub CLI (gh) n'a pas pu être lancé : {e}",
+  "GitHub did not answer within {} s.": "GitHub n'a pas répondu en {} s.",
+  "GitHub CLI (gh) gave an unexpected answer: {e}": "GitHub CLI (gh) a donné une réponse inattendue : {e}",
+  "GitHub CLI (gh) is not signed in, or its sign-in is no longer valid: run gh auth login in a terminal, then refresh.": "GitHub CLI (gh) n'est pas connecté, ou sa connexion n'est plus valide : lancez gh auth login dans un terminal, puis actualisez.",
+  "GitHub does not know this repository, or the account signed in to gh cannot see it: check with gh auth status in a terminal.": "GitHub ne connaît pas ce dépôt, ou le compte connecté à gh ne peut pas le voir : vérifiez avec gh auth status dans un terminal.",
+  "GitHub answered: {short}": "GitHub a répondu : {short}",
+  "This project has no remote on github.com: its pull requests and issues cannot be read.": "Ce projet n'a aucun dépôt distant sur github.com : ses pull requests et ses issues ne peuvent pas être lues.",
+  "The project has no remote for {name} any more: refresh.": "Le projet n'a plus de dépôt distant pour {name} : actualisez.",
+  "The branch {branch} is sent to {}, which is not on github.com.": "La branche {branch} est envoyée vers {}, qui n'est pas sur github.com.",
+  "The title must be one line of 1 to {MAX_TITLE} characters.": "Le titre doit être une ligne de 1 à {MAX_TITLE} caractères.",
+  "The description is longer than {MAX_BODY} characters.": "La description dépasse {MAX_BODY} caractères.",
+  "The target branch is not valid.": "La branche cible n'est pas valide.",
+  "The branch {} is not on GitHub yet: send it first.": "La branche {} n'est pas encore sur GitHub : envoyez-la d'abord.",
+  "The branch has changed since it was shown: look at it again.": "La branche a changé depuis son affichage : relisez-la.",
+  "A pull request needs two branches: {base} cannot be asked into itself.": "Une pull request demande deux branches : {base} ne peut pas être fusionnée dans elle-même.",
+  "GitHub CLI (gh) did not say which pull request it made: look on GitHub before trying again.": "GitHub CLI (gh) n'a pas dit quelle pull request il a créée : regardez sur GitHub avant de réessayer."
 }

@@ -479,6 +479,101 @@ export interface GitHunk {
   end: number;
 }
 
+export type GithubCheckState = "passed" | "pending" | "failed";
+
+/** `more`: there are others. */
+export interface GithubListed<T> {
+  items: T[];
+  more: boolean;
+}
+
+export interface GithubPull {
+  number: number;
+  title: string;
+  author: string;
+  /** "branch", or "owner:branch" from a fork. */
+  head: string;
+  base: string;
+  draft: boolean;
+  updatedAt: string;
+  /** All the checks together, `null` when there is none. */
+  checks: GithubCheckState | null;
+}
+
+export interface GithubRemark {
+  kind: "comment" | "review" | "line";
+  author: string;
+  date: string;
+  body: string;
+  /** Of a review: "APPROVED", "CHANGES_REQUESTED"… */
+  state: string | null;
+  path: string | null;
+  line: number | null;
+}
+
+interface GithubTalk {
+  body: string;
+  /** "OPEN", "CLOSED" or "MERGED". */
+  state: string;
+  url: string;
+  createdAt: string;
+  /** Comments and reviews, oldest first. */
+  remarks: GithubRemark[];
+  /** Older ones left out. */
+  older: number;
+}
+
+export interface GithubPullDetail extends GithubPull, GithubTalk {
+  changedFiles: number;
+  checkList: { name: string; state: GithubCheckState }[];
+  /** The first 100. */
+  files: { path: string; added: number; removed: number }[];
+  /** Only the last comments on lines were read. */
+  linesCut: boolean;
+  /** Why the comments on lines could not be read. */
+  linesError: string | null;
+}
+
+export interface GithubPullDiff {
+  file: GitChange;
+  changes: GitDiff;
+}
+
+export interface GithubIssue {
+  number: number;
+  title: string;
+  author: string;
+  labels: string[];
+  updatedAt: string;
+}
+
+export interface GithubIssueDetail extends GithubIssue, GithubTalk {}
+
+/** What a pull request from the current branch would hold. */
+export interface GithubProposal {
+  branch: string;
+  /** What GitHub calls it, `null` if it was never sent. */
+  head: string | null;
+  /** The repository it was sent to. */
+  from: string | null;
+  /** Main branch of the repository. */
+  base: string;
+  /** Commits that are only here. */
+  unsent: number;
+  /** Number of the open pull request of this branch. */
+  existing: number | null;
+}
+
+/** `head`, `unsent`: as shown to the user. */
+export interface GithubNewPull {
+  title: string;
+  body: string;
+  base: string;
+  draft: boolean;
+  head: string;
+  unsent: number;
+}
+
 /** Only these blocks of a modified file are committed. */
 export interface GitPartial {
   path: string;
@@ -826,6 +921,18 @@ export const ipc = {
   gitPull: (project: number, merge = false) => invoke<GitExchanged>("git_pull", { project, merge }),
   /** Reads what the server has, without changing the files. */
   gitFetch: (project: number) => invoke<void>("git_fetch", { project }),
+  /** "owner/name" of the remotes on GitHub, which is not asked anything. */
+  githubRepositories: (project: number) => invoke<string[]>("github_repositories", { project }),
+  githubPulls: (project: number, repo: string) => invoke<GithubListed<GithubPull>>("github_pulls", { project, repo }),
+  githubPull: (project: number, repo: string, number: number) => invoke<GithubPullDetail>("github_pull", { project, repo, number }),
+  githubPullDiff: (project: number, repo: string, number: number) =>
+    invoke<GithubPullDiff[]>("github_pull_diff", { project, repo, number }),
+  githubProposal: (project: number, repo: string) => invoke<GithubProposal>("github_proposal", { project, repo }),
+  /** `existed`: nothing was created, one was already open for this branch. */
+  githubPullCreate: (project: number, repo: string, pull: GithubNewPull) =>
+    invoke<{ number: number; existed: boolean }>("github_pull_create", { project, repo, pull }),
+  githubIssues: (project: number, repo: string) => invoke<GithubListed<GithubIssue>>("github_issues", { project, repo }),
+  githubIssue: (project: number, repo: string, number: number) => invoke<GithubIssueDetail>("github_issue", { project, repo, number }),
   gitCreateBranch: (place: GitPlace, name: string) => invoke<void>("git_create_branch", { ...place, name }),
   gitWork: (project: number, session: number) => invoke<GitWork>("git_work", { project, session }),
   gitMergePreview: (project: number, sessions: number[]) => invoke<MergePreview>("git_merge_preview", { project, sessions }),

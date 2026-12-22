@@ -102,6 +102,7 @@ pub fn run() {
             commands::sessions::sessions_restart_preview,
             commands::sessions::sessions_restart,
             commands::sessions::sessions_active,
+            commands::sessions::sessions_active_asked,
             commands::sessions::sessions_export,
             commands::sessions::model_params_get,
             commands::sessions::model_params_set,

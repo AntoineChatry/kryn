@@ -493,6 +493,16 @@ pub fn active(db: &Db) -> Result<Vec<Session>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// The agents asked by a session that are working, all projects, by session they work for.
+pub fn active_asked(db: &Db) -> Result<Vec<Session>> {
+    let conn = db.conn()?;
+    let mut st = conn.prepare(&format!(
+        "SELECT {SESSION_COLUMNS} FROM sessions WHERE status = 'running' AND root_id IS NOT NULL ORDER BY root_id, created_at, id"
+    ))?;
+    let rows = st.query_map([], session_from_row)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 pub fn rename(db: &Db, id: i64, title: &str) -> Result<Session> {
     let title = title.trim();
     if title.is_empty() {
@@ -1935,6 +1945,22 @@ mod tests {
     }
 
     const STREAM: &str = include_str!("llm/fixtures/ollama_chat.ndjson");
+
+    #[test]
+    fn working_sessions_apart_from_asked_agents() {
+        let e = env();
+        let db = &e.st.data;
+        let root = create(db, e.project.id, 1, "Ollama", "m", None).unwrap();
+        let asked = create(db, e.project.id, 1, "Ollama", "m", None).unwrap();
+        let idle = create(db, e.project.id, 1, "Ollama", "m", None).unwrap();
+        db.conn().unwrap().execute("UPDATE sessions SET root_id = ?1 WHERE id IN (?2, ?3)", (root.id, asked.id, idle.id)).unwrap();
+        for id in [root.id, asked.id] {
+            set_status(db, id, "running").unwrap();
+        }
+        let ids = |l: Vec<Session>| l.iter().map(|s| s.id).collect::<Vec<_>>();
+        assert_eq!(ids(active(db).unwrap()), [root.id]);
+        assert_eq!(ids(active_asked(db).unwrap()), [asked.id]);
+    }
 
     #[test]
     fn pinned_first_archived_not_while_working() {

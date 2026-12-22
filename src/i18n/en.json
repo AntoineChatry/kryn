@@ -274,6 +274,7 @@
     "duration": "Duration",
     "durationHint": "Since the start of the current answer",
     "openSession": "Open the session",
+    "openAsking": "Open the session it works for",
     "toConfirm": "to confirm",
     "generating": "generating",
     "localRuntime": "Model servers",

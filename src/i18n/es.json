@@ -274,6 +274,7 @@
     "duration": "Duración",
     "durationHint": "Desde el inicio de la respuesta actual",
     "openSession": "Abrir la sesión",
+    "openAsking": "Abrir la sesión para la que trabaja",
     "toConfirm": "por confirmar",
     "generating": "generando",
     "localRuntime": "Servidores de modelos",

@@ -57,6 +57,11 @@ pub async fn sessions_active(state: State<'_, AppState>) -> Result<Vec<Session>>
     with_storage(&state, |s| sessions::active(&s.data)).await
 }
 
+#[tauri::command]
+pub async fn sessions_active_asked(state: State<'_, AppState>) -> Result<Vec<Session>> {
+    with_storage(&state, |s| sessions::active_asked(&s.data)).await
+}
+
 /// Exports a session to a file chosen in the native save dialog. Returns the path
 /// written, or `None` if the dialog was cancelled.
 #[tauri::command]

@@ -18,8 +18,16 @@ export async function openSession(s: Pick<Session, "id" | "projectId">) {
   useUi.getState().setView("sessions");
 }
 
+/** Each session, then the agents working for it; those whose session is not listed at the end. */
+export function rows(active: Session[], asked: Session[]): { s: Session; asked: boolean }[] {
+  const out = active.flatMap((s) => [{ s, asked: false }, ...asked.filter((a) => a.rootId === s.id).map((a) => ({ s: a, asked: true }))]);
+  return [...out, ...asked.filter((a) => !active.some((s) => s.id === a.rootId)).map((a) => ({ s: a, asked: true }))];
+}
+
 export function ActiveSessions() {
   const [active, setActive] = useState<Session[] | null>(null);
+  /** The agents they asked that are working. */
+  const [asked, setAsked] = useState<Session[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
   const tick = useSessions((s) => s.statusTick);
@@ -28,6 +36,7 @@ export function ActiveSessions() {
 
   useEffect(() => {
     ipc.sessionsActive().then(setActive, (e) => setError(errorMessage(e)));
+    ipc.sessionsActiveAsked().then(setAsked, () => setAsked([]));
   }, [tick]);
 
   // Live durations, only while something runs.
@@ -54,14 +63,17 @@ export function ActiveSessions() {
             </tr>
           </thead>
           <tbody>
-            {active.map((s) => (
+            {rows(active, asked).map(({ s, asked: by }) => (
               <tr
                 key={s.id}
-                onClick={() => void openSession(s)}
-                title={t("dashboard.openSession")}
+                onClick={() => void openSession({ id: s.rootId ?? s.id, projectId: s.projectId })}
+                title={by ? t("dashboard.openAsking") : t("dashboard.openSession")}
                 className="border-b border-border last:border-0 hover:bg-accent/60"
               >
-                <td className="truncate px-3 py-1.5">{sessionTitle(s.title)}</td>
+                <td className={cn("truncate px-3 py-1.5", by && "pl-7 text-muted-foreground")}>
+                  {by && "↳ "}
+                  {sessionTitle(s.title)}
+                </td>
                 <td className="truncate px-3 py-1.5">{agentName(s.agent)}</td>
                 <td className="truncate px-3 py-1.5" title={`${s.model} (${s.providerName})`}>
                   {s.model}

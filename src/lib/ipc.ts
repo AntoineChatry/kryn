@@ -824,6 +824,8 @@ export const ipc = {
   /** Hides this message and the following ones; returns it, to be written again. */
   sessionsRestart: (id: number, messageId: number) => invoke<Message>("sessions_restart", { id, messageId }),
   sessionsActive: () => invoke<Session[]>("sessions_active"),
+  /** The asked agents at work, all projects. */
+  sessionsActiveAsked: () => invoke<Session[]>("sessions_active_asked"),
   /** Native save dialog; resolves to the written path, or null if cancelled. */
   sessionsExport: (id: number, format: ExportFormat) =>
     invoke<string | null>("sessions_export", { id, format, title: t("dialogs.exportSession") }),

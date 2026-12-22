@@ -113,9 +113,9 @@ pub const READ_FILE: ToolSpec = ToolSpec {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReadFileArgs {
-    path: String,
-    start_line: Option<usize>,
-    line_count: Option<usize>,
+    pub path: String,
+    pub start_line: Option<usize>,
+    pub line_count: Option<usize>,
 }
 
 #[derive(Debug)]
@@ -139,6 +139,10 @@ impl ReadFile {
     }
 
     pub fn execute(&self, masked: bool) -> Result<String> {
+        self.show(self.content()?, masked)
+    }
+
+    pub fn content(&self) -> Result<Vec<u8>> {
         let name = self.file.display();
         let size = std::fs::metadata(&self.file.abs)?.len();
         if size > MAX_FILE_BYTES {
@@ -148,7 +152,13 @@ impl ReadFile {
                 MAX_FILE_BYTES / 1024 / 1024
             )));
         }
-        let text = String::from_utf8(std::fs::read(&self.file.abs)?)
+        Ok(std::fs::read(&self.file.abs)?)
+    }
+
+    /// The part that was asked of `content`.
+    pub fn show(&self, content: Vec<u8>, masked: bool) -> Result<String> {
+        let name = self.file.display();
+        let text = String::from_utf8(content)
             .ok()
             .filter(|t| !t.contains('\0'))
             .ok_or_else(|| CoreError::InvalidInput(format!("“{name}” is not a UTF-8 text file.")))?;

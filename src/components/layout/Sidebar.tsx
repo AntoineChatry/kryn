@@ -6,6 +6,7 @@ import {
   FolderGit2,
   GitBranch,
   GitCommitHorizontal,
+  GraduationCap,
   LayoutDashboard,
   ListTodo,
   MessagesSquare,
@@ -43,6 +44,7 @@ const PRIMARY: NavItem[] = [
   { view: "agents", icon: UsersRound },
   { view: "providers", icon: Server },
   { view: "mcp", icon: Blocks },
+  { view: "skills", icon: GraduationCap },
   { view: "monitoring", icon: Activity },
   { view: "logs", icon: ScrollText },
 ];

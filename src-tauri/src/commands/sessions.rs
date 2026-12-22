@@ -112,7 +112,7 @@ pub async fn sessions_export(
     let (export, project_dir) = with_storage(&state, move |s| {
         let now: String =
             s.data.conn()?.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", [], |r| r.get(0))?;
-        let e = session_export::export(&s.data, id, format, &now)?;
+        let e = session_export::export(s, id, format, &now)?;
         let dir = projects::get(&s.data, sessions::get(&s.data, id)?.project_id)?.path;
         Ok((e, dir))
     })

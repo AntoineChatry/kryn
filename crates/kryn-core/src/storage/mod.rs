@@ -63,6 +63,7 @@ pub const DATA_MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/data/0027_setup_command.sql"),
     include_str!("../../migrations/data/0028_side_answers.sql"),
     include_str!("../../migrations/data/0029_schedules.sql"),
+    include_str!("../../migrations/data/0030_approved_skills.sql"),
 ];
 
 pub const CONFIG_FILE: &str = "config.db";
@@ -122,6 +123,8 @@ fn configure(conn: &Connection) -> Result<()> {
 pub struct Storage {
     pub config: Db,
     pub data: Db,
+    /// Folder of the user, where their skills are.
+    pub home: Option<PathBuf>,
 }
 
 impl Storage {
@@ -130,7 +133,7 @@ impl Storage {
         std::fs::create_dir_all(dir)?;
         let config = Db::open(dir.join(CONFIG_FILE), "config", CONFIG_MIGRATIONS)?;
         crate::agents::add_presets(&config)?;
-        Ok(Self { config, data: Db::open(dir.join(DATA_FILE), "data", DATA_MIGRATIONS)? })
+        Ok(Self { config, data: Db::open(dir.join(DATA_FILE), "data", DATA_MIGRATIONS)?, home: std::env::home_dir() })
     }
 }
 

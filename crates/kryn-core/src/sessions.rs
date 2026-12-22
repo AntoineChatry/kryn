@@ -37,6 +37,7 @@ use crate::plans::{self, PROPOSE_PLAN};
 use crate::providers::{self, ProviderKind};
 use crate::projects::Project;
 use crate::routing;
+use crate::skills::{self, Chosen, USE_SKILL};
 use crate::slots::{Refused, Slots};
 use crate::storage::{events, settings, Db, Storage};
 use crate::agents::{self, Agent, SessionAgent};
@@ -1015,7 +1016,14 @@ pub fn tools(st: &Storage, servers: &Servers, id: i64) -> Result<Vec<ToolInfo>> 
     let external = servers.offered(external_tools(&session)).into_iter().map(ToolInfo::from);
     let alone = delegation::team(st, &session)?.is_empty();
     let page = page_open(servers, &session);
-    Ok(offered(&session, &root, plan).filter(|s| (!alone || s.name != ASK_AGENT.name) && (page || s.name != WEB_PREVIEW.name)).map(ToolSpec::info).chain(external).collect())
+    let skills = skills::any(st, session.project_id)?;
+    let there = |s: &&ToolSpec| match s.name {
+        n if n == ASK_AGENT.name => !alone,
+        n if n == WEB_PREVIEW.name => page,
+        n if n == USE_SKILL.name => skills,
+        _ => true,
+    };
+    Ok(offered(&session, &root, plan).filter(there).map(ToolSpec::info).chain(external).collect())
 }
 
 /// Takes tools away from the sessions, whose agent is a copy.
@@ -1830,6 +1838,8 @@ struct Offer {
     with_tools: bool,
     external: Vec<Offered>,
     team: Vec<Helper>,
+    /// Whether it can load skills.
+    skills: bool,
     declarations: Vec<serde_json::Value>,
 }
 
@@ -1847,7 +1857,12 @@ async fn offer(
     cancel: &CancellationToken,
 ) -> Result<std::result::Result<Offer, String>> {
     let page = page_open(servers, session);
-    let specs: Vec<_> = offered(session, root, plan).filter(|s| page || s.name != WEB_PREVIEW.name).collect();
+    let mut specs: Vec<_> = offered(session, root, plan).filter(|s| page || s.name != WEB_PREVIEW.name).collect();
+    let skills = match Chosen::read(st, session.project_id)? {
+        c if !c.is_empty() && specs.iter().any(|s| s.name == USE_SKILL.name) => tool_calls::blocking(move || Ok(c.declaration())).await?,
+        _ => None,
+    };
+    specs.retain(|s| skills.is_some() || s.name != USE_SKILL.name);
     let with_tools = match params.tools {
         // Nothing to offer: no need to ask the server.
         _ if specs.is_empty() && !external_tools(session).iter().any(|t| mcp::is_external(t)) => false,
@@ -1875,10 +1890,14 @@ async fn offer(
     let mut declarations: Vec<_> = specs
         .iter()
         .filter(|s| with_tools && (s.name != ASK_AGENT.name || !team.is_empty()))
-        .map(|s| if s.name == ASK_AGENT.name { delegation::declaration(&team) } else { s.declaration() })
+        .map(|s| match &skills {
+            _ if s.name == ASK_AGENT.name => delegation::declaration(&team),
+            Some(list) if s.name == USE_SKILL.name => list.clone(),
+            _ => s.declaration(),
+        })
         .collect();
     declarations.extend(external.iter().map(|o| o.tool.declaration()));
-    Ok(Ok(Offer { with_tools, external, team, declarations }))
+    Ok(Ok(Offer { with_tools, external, team, skills: with_tools && skills.is_some(), declarations }))
 }
 
 /// Builds the requests of a session from what is stored. The same for its turns and for the
@@ -1988,9 +2007,15 @@ impl<'a> Requests<'a> {
         withhold_answers(db, &mut history, &ep.base_url, self.by.is_some())?;
         tell_who_answers(&mut history, self.own, self.by);
         let level = self.offer.with_tools.then_some(session.permission_level);
+        let mut messages = build_context(self.project, self.instr, session, &history, level, ep, &session.model);
+        if self.offer.skills
+            && let Some(ChatMessage::System(prompt)) = messages.first_mut()
+        {
+            prompt.push_str(skills::NOTE);
+        }
         Ok(ChatRequest {
             model: session.model.clone(),
-            messages: build_context(self.project, self.instr, session, &history, level, ep, &session.model),
+            messages,
             params: self.params.clone(),
             tools: self.offer.declarations.clone(),
         })
@@ -2421,7 +2446,7 @@ mod tests {
         let offered: Vec<_> = seen[0]["tools"].as_array().unwrap().iter().map(|t| t["function"]["name"].clone()).collect();
         // The temporary folder may itself be in a repository.
         assert_eq!(offered[..8], ["list_dir", "read_file", "search_code", "edit_file", "write_file", "move_file", "delete_file", "run_command"]);
-        assert_eq!(offered.len(), tools::offered(Path::new(&e.project.path), PermissionLevel::Confirm, None).count() - 1);
+        assert_eq!(offered.len(), tools::offered(Path::new(&e.project.path), PermissionLevel::Confirm, None).count() - 2);
         let m = seen[1]["messages"].as_array().unwrap();
         assert_eq!(m.len(), 5);
         // A request only adds to the previous one, or no provider could use its cache.
@@ -3172,6 +3197,65 @@ mod tests {
         let (calls, ..) = ask(&servers, &[json!({"reload": true})], Some(Answer::Once)).await;
         assert_eq!(calls[0].status, "error");
         assert!(!calls[0].result.as_deref().unwrap().contains("bank"));
+    }
+
+    /// Nothing about them until one is on; then its text is followed, unlike the other results.
+    #[tokio::test]
+    async fn an_agent_loads_a_skill() {
+        use crate::skills::tests::{text, write};
+        let mut e = env();
+        e.st.home = Some(e._tmp.path().join("home"));
+        let (home, dir) = (e.st.home.clone().unwrap(), PathBuf::from(&e.project.path));
+        write(&home, ".claude/skills/pdf", &text("pdf", "Works with PDF files.", "Always count the pages."));
+        write(&dir, ".claude/skills/deploy", &text("deploy", "Deploys it.", "Ask first."));
+        let db = &e.st.data;
+        let ask = async |level: PermissionLevel, agent: Option<&[&str]>, name: &str| {
+            let agent = agent.map(|tools| {
+                let mut a = crate::agents::list(&e.st.config).unwrap().remove(1);
+                a.spec.tools = tools.iter().map(|t| (*t).to_owned()).collect();
+                a.id = crate::agents::save(&e.st.config, Some(a.id), &a.spec).unwrap().id;
+                crate::agents::list(&e.st.config).unwrap().into_iter().find(|x| x.id == a.id).unwrap()
+            });
+            let id = create(db, e.project.id, 1, "Ollama", "m", agent.as_ref()).unwrap().id;
+            set_permission_level(db, id, level).unwrap();
+            let (server, seen) = tool_server(json!(["tools"]), vec![call_stream("use_skill", json!({"name": name})), STREAM.into()]).await;
+            run_turn(&e.st, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, id, "x", vec![], None, &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
+                .await
+                .unwrap();
+            let call = messages(db, id).unwrap().into_iter().flat_map(|m| m.tool_calls).next().unwrap();
+            let listed = tools(&e.st, &Servers::default(), id).unwrap().iter().any(|t| t.name == "use_skill");
+            let sent = seen.lock().unwrap().clone();
+            let tool = sent[0]["tools"].as_array().unwrap().iter().find(|t| t["function"]["name"] == "use_skill").map(|t| t["function"]["description"].as_str().unwrap().to_owned());
+            assert_eq!(tool.is_some(), listed);
+            let prompt = sent[0]["messages"][0]["content"].as_str().unwrap().to_owned();
+            assert_eq!(prompt.contains("use_skill"), listed, "{prompt}");
+            let export = crate::session_export::export(&e.st, id, crate::session_export::ExportFormat::Markdown, "2026-12-22T02:00:00.000Z").unwrap();
+            assert_eq!(export.content.contains(skills::NOTE.trim()), listed);
+            (call, tool, sent[1].to_string())
+        };
+        let (call, tool, _) = ask(PermissionLevel::Confirm, None, "pdf").await;
+        assert_eq!((tool, call.status.as_str()), (None, "error"));
+
+        skills::enable(&e.st, ".claude/skills/pdf", true).unwrap();
+        let (call, tool, sent) = ask(PermissionLevel::ReadOnly, None, "pdf").await;
+        let tool = tool.unwrap();
+        assert!(tool.ends_with("Skills:\n- pdf: Works with PDF files."), "{tool}");
+        assert_eq!((call.status.as_str(), call.risk.as_deref(), call.scope), ("done", Some("read"), None));
+        assert!(sent.contains("Always count the pages."));
+        // That of the project was not approved.
+        let (call, ..) = ask(PermissionLevel::Confirm, None, "deploy").await;
+        assert_eq!((call.status.as_str(), call.result.as_deref()), ("error", Some("No skill “deploy” is turned on. Skills: pdf.")));
+        let shown = skills::show(&e.st, Some(e.project.id), ".claude/skills/deploy").unwrap().fingerprint.unwrap();
+        skills::approve(&e.st, e.project.id, ".claude/skills/deploy", &shown).unwrap();
+        let (call, tool, _) = ask(PermissionLevel::Confirm, None, "deploy").await;
+        assert!(tool.unwrap().ends_with("\n- deploy: Deploys it.\n- pdf: Works with PDF files."));
+        assert!(call.status == "done" && call.result.unwrap().contains("Ask first."));
+
+        // An agent needs the tool.
+        let (call, tool, _) = ask(PermissionLevel::Confirm, Some(&["read_file"]), "pdf").await;
+        assert_eq!((tool, call.status.as_str()), (None, "denied"));
+        let (call, ..) = ask(PermissionLevel::Confirm, Some(&["use_skill"]), "pdf").await;
+        assert_eq!(call.status, "done");
     }
 
     /// A real MCP server, the program of `mcp::client::tests`.
@@ -4056,7 +4140,7 @@ mod tests {
         let last = messages(&e.st.data, id).unwrap().pop().unwrap();
         assert_eq!((last.content.as_str(), last.status.as_str()), ("ok", "done"));
         let sent = seen.lock().unwrap().clone();
-        assert_eq!(sent[0]["tools"].as_array().unwrap().len(), tools::offered(Path::new(&e.project.path), PermissionLevel::Confirm, None).count() - 1);
+        assert_eq!(sent[0]["tools"].as_array().unwrap().len(), tools::offered(Path::new(&e.project.path), PermissionLevel::Confirm, None).count() - 2);
         assert_eq!(sent[1]["messages"][2]["reasoning_details"], json!([block]));
         assert_eq!(sent[1]["messages"][3]["tool_call_id"], "c1");
         assert!(sent[1]["messages"][3]["content"].as_str().unwrap().contains("hello"));

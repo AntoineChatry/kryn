@@ -28,6 +28,7 @@ use crate::project_file;
 use crate::projects::Project;
 use crate::sessions::{self, message, Message, Session, SessionEvent};
 use crate::sensitive::{is_env_file, is_sensitive};
+use crate::skills::{Chosen, Use, USE_SKILL};
 use crate::slots::Slots;
 use crate::storage::{Db, Storage};
 use crate::tools;
@@ -569,6 +570,7 @@ impl ToolCallRecord {
         }
         let advice = match self.tool.as_str() {
             "read_file" => "read it again, only the part you need, and always before you change the file",
+            "use_skill" => "load it again before you go on with the work it is about",
             _ if self.risk.as_deref() == Some("read") => "call the tool again",
             _ => "say so; do not run this again only to see it, it may have effects",
         };
@@ -789,6 +791,13 @@ pub(crate) async fn run(
             r = blocking(move || Look::prepare(page, project, copy, &args)) => r,
         }
         .map(|p| (tools::Prepared { risk: Risk::Read, action: tools::Action::Page(p) }, None))
+    } else if call.tool == USE_SKILL.name {
+        let (chosen, args) = (Chosen::read(cx.st, cx.project_id)?, call.args.clone());
+        tokio::select! {
+            _ = cx.cancel.cancelled() => return Ok(()),
+            r = blocking(move || Use::prepare(&chosen, &args)) => r,
+        }
+        .map(|u| (tools::Prepared { risk: Risk::Read, action: tools::Action::Skill(u) }, None))
     } else {
         let (name, args, root) = (call.tool.clone(), call.args.clone(), PathBuf::from(cx.root));
         // Read at each command: the user may have just approved the file.
@@ -1020,7 +1029,7 @@ fn keep_files(conn: &mut Connection, call_id: i64, files: &[outside::Changed]) -
     Ok(())
 }
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
     tokio::task::spawn_blocking(f)
         .await
         .unwrap_or_else(|e| Err(CoreError::Internal(format!("tool task failed: {e}"))))

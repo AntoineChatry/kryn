@@ -11,6 +11,7 @@ import { MonitoringPage } from "@/features/monitoring/MonitoringPage";
 import { PlansPage } from "@/features/plans/PlansPage";
 import { ProvidersPage } from "@/features/providers/ProvidersPage";
 import { SchedulesPage } from "@/features/schedules/SchedulesPage";
+import { SkillsPage } from "@/features/skills/SkillsPage";
 import { SearchDialog, useSearch } from "@/features/sessions/SearchDialog";
 import { SessionsPage } from "@/features/sessions/SessionsPage";
 import { RestoredDialog } from "@/features/settings/RestoredDialog";
@@ -115,6 +116,7 @@ export function AppShell() {
                     {view === "agents" && <AgentsPage />}
                     {view === "providers" && <ProvidersPage />}
                     {view === "mcp" && <McpPage />}
+                    {view === "skills" && <SkillsPage />}
                     {view === "monitoring" && <MonitoringPage />}
                     {view === "logs" && <LogsPage />}
                     {view === "settings" && <SettingsPage />}

@@ -1,15 +1,15 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
-import { ipc, type Templates } from "@/lib/ipc";
+import { ipc, type SkillInfo, type Templates } from "@/lib/ipc";
 import { allCommands, expand, matching, typedName, type SlashCommand } from "@/lib/slash";
 import { cn } from "@/lib/utils";
 
 /** Those of Kryn, in the language of the interface. `check` is an action. */
 function builtIn(): SlashCommand[] {
-  const text = (name: "explain" | "review" | "tests") => ({ name, description: t(`slash.${name}`), text: t(`slash.${name}Text`), fromProject: false });
+  const text = (name: "explain" | "review" | "tests") => ({ name, description: t(`slash.${name}`), text: t(`slash.${name}Text`), from: "kryn" as const });
   return [
-    { name: "check", description: t("slash.check"), text: null, fromProject: false },
+    { name: "check", description: t("slash.check"), text: null, from: "kryn" },
     text("explain"),
     text("review"),
     text("tests"),
@@ -18,23 +18,30 @@ function builtIn(): SlashCommand[] {
 
 /**
  * The commands proposed while `/name` is written at the start of the box. `run`: what an
- * action does. The templates of the project are read again each time the list opens.
+ * action does. The templates of the project and the skills are read again each time the list
+ * opens. `withSkills`: whether the agent can use them.
  */
 export function useSlashCommands(
   box: RefObject<HTMLTextAreaElement | null>,
   text: string,
   setText: (text: string) => void,
   project: number,
+  withSkills: boolean,
   run: (command: SlashCommand) => void,
 ) {
   const [caret, setCaret] = useState<number | null>(null);
   const [index, setIndex] = useState(0);
   const [templates, setTemplates] = useState<Templates>({ templates: [], skipped: [] });
+  const [skills, setSkills] = useState<SkillInfo[]>([]);
   const id = useId();
   const chosen = useRef<HTMLLIElement>(null);
   const name = caret === null ? null : typedName(text, caret);
   const open = name !== null;
-  const commands = useMemo(() => allCommands(builtIn(), templates.templates), [templates]);
+  const commands = useMemo(() => {
+    const text = (s: SkillInfo) => t("slash.useSkill", { name: s.name });
+    const named = skills.map((s) => ({ name: s.name, description: s.description, text: text(s), from: "skill" as const }));
+    return allCommands(builtIn(), templates.templates, named);
+  }, [templates, skills]);
   const found = open ? matching(name, commands) : [];
   const current = Math.min(index, Math.max(found.length - 1, 0));
 
@@ -45,8 +52,14 @@ export function useSlashCommands(
       (t) => live && setTemplates(t),
       () => {},
     );
+    if (withSkills) {
+      ipc.skillsList(project).then(
+        (s) => live && setSkills([...s.own, ...s.project].filter((k) => k.on && !k.replaced)),
+        () => {},
+      );
+    }
     return () => void (live = false);
-  }, [open, project]);
+  }, [open, project, withSkills]);
   useEffect(() => {
     chosen.current?.scrollIntoView({ block: "nearest" });
   }, [current]);
@@ -109,7 +122,7 @@ export function useSlashCommands(
               <span className="shrink-0 font-mono font-medium">/{c.name}</span>
               <span className="min-w-0 truncate text-muted-foreground">{c.description}</span>
               <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">
-                {c.text === null ? t("slash.action") : c.fromProject ? t("slash.project") : "Kryn"}
+                {c.text === null ? t("slash.action") : c.from === "project" ? t("slash.project") : c.from === "skill" ? t("slash.skill") : "Kryn"}
               </span>
             </li>
           ))}

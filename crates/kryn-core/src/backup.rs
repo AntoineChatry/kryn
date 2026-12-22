@@ -641,7 +641,7 @@ mod tests {
         prepare(dir.path(), Some(&st), &file).unwrap();
         commit(dir.path(), Some(&st)).unwrap();
         // Only the second one is held: the first was already replaced.
-        let Storage { config, data } = st;
+        let Storage { config, data, .. } = st;
         drop(data);
         let e = apply_within(dir.path(), NOW).unwrap_err().to_string();
         assert!(e.contains("another Kryn may be open"), "{e}");

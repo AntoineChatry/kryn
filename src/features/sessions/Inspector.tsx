@@ -8,6 +8,7 @@ import { formatNumber, t } from "@/i18n";
 import { answerCost, formatCost, priceOf, providerOf, totalCost } from "@/lib/cost";
 import { formatBytes, formatContext, formatShare, relativeTime, sessionTitle } from "@/lib/format";
 import { errorMessage, ipc, type Message, type ModelParams, type ProjectInstructions, type Session, type SideUse, type Worktree } from "@/lib/ipc";
+import { hasSkills, visibleText } from "@/lib/tool-calls";
 import { cn } from "@/lib/utils";
 import { useCosts } from "@/stores/costs";
 import { useCurrentProject } from "@/stores/projects";
@@ -34,6 +35,40 @@ function describeParams(p: ModelParams | undefined): string {
     p.tools !== undefined && (p.tools ? t("inspector.pToolsOn") : t("inspector.pToolsOff")),
   ].filter(Boolean);
   return parts.length ? parts.join(", ") : t("inspector.serverValues");
+}
+
+/** The skills the agent can load, and those of the project that the user has not decided about. */
+function SkillsSection({ session }: { session: Session }) {
+  const setView = useUi((s) => s.setView);
+  const { data, error } = useRequest(() => ipc.skillsList(session.projectId), [session.projectId, session.status]);
+  if (error) return <Section title={t("inspector.skills")}><p className="text-xs text-destructive">{error}</p></Section>;
+  if (!data) return null;
+  const active = [...data.own, ...data.project].filter((s) => s.on && !s.replaced);
+  const waiting = data.project.filter((s) => !s.on && s.problem === null).length;
+  if (active.length + waiting === 0) return null;
+  return (
+    <Section
+      title={t("inspector.skills")}
+      actions={
+        <Button size="xs" variant="outline" onClick={() => setView("skills")}>
+          {t("common.open")}
+        </Button>
+      }
+    >
+      {active.length > 0 && !hasSkills(session) ? (
+        <p className="text-xs text-muted-foreground">{t("inspector.skillsNoTool")}</p>
+      ) : (
+        <ul className="flex flex-col gap-1 text-xs">
+          {active.map((s) => (
+            <li key={s.name} className="truncate" title={s.description}>
+              <span className="font-mono">{s.name}</span> <span className="text-muted-foreground">{visibleText(s.description)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {waiting > 0 && <p className="mt-1.5 text-xs text-warn">{t("inspector.skillsWaiting", { count: waiting })}</p>}
+    </Section>
+  );
 }
 
 function ContextTab({ session }: { session: Session }) {
@@ -97,6 +132,7 @@ function ContextTab({ session }: { session: Session }) {
           </>
         )}
       </Section>
+      <SkillsSection session={session} />
       <Section title={t("inspector.modelContext")}>
         <dl className="grid grid-cols-[120px_1fr] gap-x-3 gap-y-1.5 text-xs">
           <Row label={t("inspector.maximum")}>{info?.contextLength != null ? t("inspector.tokens", { n: formatContext(info.contextLength) }) : NA(t("inspector.maximumUnknown"))}</Row>

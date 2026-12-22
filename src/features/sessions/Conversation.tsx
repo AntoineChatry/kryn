@@ -18,7 +18,7 @@ import { errorMessage, ipc, type AttachmentMeta, type ExportFormat, type PickedA
 import { mentioned, named } from "@/lib/mention";
 import { expand, written, type SlashCommand } from "@/lib/slash";
 import { useChecks } from "@/stores/checks";
-import { ASK_AGENT } from "@/lib/tool-calls";
+import { ASK_AGENT, hasSkills } from "@/lib/tool-calls";
 import { cn } from "@/lib/utils";
 import { useAgents } from "@/stores/agents";
 import { useCosts } from "@/stores/costs";
@@ -198,7 +198,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
     if (running || checking) setNotice(t("slash.checkNotNow"));
     else void startCheck(session, () => setEditingCheck(true));
   };
-  const slash = useSlashCommands(ref, text, setText, session.projectId, act);
+  const slash = useSlashCommands(ref, text, setText, session.projectId, hasSkills(session), act);
 
   const waiting = useSessions((s) => s.waiting[session.id]);
   const tell = useSessions((s) => s.tell);

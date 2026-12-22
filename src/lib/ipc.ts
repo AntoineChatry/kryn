@@ -176,6 +176,41 @@ export interface Templates {
   skipped: string[];
 }
 
+/** Instructions for one kind of work, that the agents load when they need them. */
+export interface SkillInfo {
+  /** From the folder of the user or of the project. */
+  folder: string;
+  name: string;
+  description: string;
+  /** Used only when the user names it. */
+  manual: boolean;
+  /** Turned on; of a project: approved as it is now. */
+  on: boolean;
+  /** Of a project: a file has changed since it was approved. */
+  changed: boolean;
+  /** Another one that is on has this name and is used. */
+  replaced: boolean;
+  /** Of a project: why it cannot be approved. */
+  problem: string | null;
+}
+
+export interface Skills {
+  own: SkillInfo[];
+  project: SkillInfo[];
+  /** Folders left out, and why. */
+  skipped: string[];
+}
+
+export interface SkillText {
+  path: string;
+  text: string;
+  /** Its other files. */
+  files: { path: string; size: number }[];
+  more: boolean;
+  /** Of a project, to approve exactly this. */
+  fingerprint: string | null;
+}
+
 export interface RepoStatus {
   toplevel: string;
   branch: string | null;
@@ -688,7 +723,7 @@ export interface ToolCall {
 }
 
 export interface ToolInfo {
-  name: "list_dir" | "read_file" | "search_code" | "edit_file" | "write_file" | "move_file" | "delete_file" | "run_command" | "git_diff" | "git_commit" | "ask_agent" | "web_preview" | "propose_plan";
+  name: "list_dir" | "read_file" | "search_code" | "edit_file" | "write_file" | "move_file" | "delete_file" | "run_command" | "git_diff" | "git_commit" | "ask_agent" | "web_preview" | "use_skill" | "propose_plan";
   risk: "read" | "write" | "execute" | "critical";
   description: null;
 }
@@ -1159,6 +1194,14 @@ export const ipc = {
   /** `content`: the text shown to the user; refused if the file has changed since. */
   projectFileApprove: (project: number, content: string) => invoke<void>("project_file_approve", { project, content }),
   projectFileRevoke: (project: number) => invoke<void>("project_file_revoke", { project }),
+  /** `project`: `null` for the skills of the user only. */
+  skillsList: (project: number | null) => invoke<Skills>("skills_list", { project }),
+  skillsShow: (project: number | null, folder: string) => invoke<SkillText>("skills_show", { project, folder }),
+  skillsEnable: (folder: string, on: boolean) => invoke<void>("skills_enable", { folder, on }),
+  /** `fingerprint`: that of the files shown; refused if they have changed since. */
+  skillsApprove: (project: number, folder: string, fingerprint: string) => invoke<void>("skills_approve", { project, folder, fingerprint }),
+  skillsRevoke: (project: number, folder: string) => invoke<void>("skills_revoke", { project, folder }),
+  skillsOpenFolder: (project: number | null, folder: string) => invoke<void>("skills_open_folder", { project, folder }),
   sessionsCancel: (id: number) => invoke<void>("sessions_cancel", { id }),
   /** A message written while the session works. False: the turn is ending, send it afterwards. */
   sessionsTell: (id: number, text: string) => invoke<boolean>("sessions_tell", { id, text }),

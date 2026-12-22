@@ -1,13 +1,21 @@
 import { expect, it } from "vitest";
 import { allCommands, expand, matching, typedName, written, type SlashCommand } from "./slash";
 
-const kryn = (name: string, text: string | null = `Do ${name}`): SlashCommand => ({ name, description: name, text, fromProject: false });
+const kryn = (name: string, text: string | null = `Do ${name}`): SlashCommand => ({ name, description: name, text, from: "kryn" });
 const builtIn = [kryn("review"), kryn("check", null), kryn("explain")];
 
 it("puts the templates of the project first when they take a name of Kryn", () => {
   const all = allCommands(builtIn, [{ name: "review", description: "Ours", text: "Our review" }, { name: "deploy", description: "D", text: "D" }]);
-  expect(all.map((c) => [c.name, c.fromProject])).toEqual([["check", false], ["deploy", true], ["explain", false], ["review", true]]);
+  expect(all.map((c) => [c.name, c.from])).toEqual([["check", "kryn"], ["deploy", "project"], ["explain", "kryn"], ["review", "project"]]);
   expect(all.find((c) => c.name === "review")?.text).toBe("Our review");
+});
+
+it("adds the skills, which take the name of no command", () => {
+  const skill = (name: string): SlashCommand => ({ ...kryn(name), from: "skill" });
+  const all = allCommands(builtIn, [], [skill("Review"), skill("PdfTools")]);
+  expect(all.map((c) => [c.name, c.from])).toEqual([["check", "kryn"], ["explain", "kryn"], ["PdfTools", "skill"], ["review", "kryn"]]);
+  expect(matching("pdf", all).map((c) => c.name)).toEqual(["PdfTools"]);
+  expect(written("/pdftools count a.pdf", all)?.args).toBe("count a.pdf");
 });
 
 it("follows the name while it is written at the start of the message", () => {

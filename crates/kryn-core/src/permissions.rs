@@ -151,7 +151,7 @@ pub enum Decision {
 /// editors and of other agents hold commands they run by themselves, `.cargo` the programs cargo uses. Some repositories keep their hooks among their files: the usual names, or `hooks`.
 fn is_protected(rel: &Path, policy: &ProjectPolicy) -> bool {
     const NAMES: &[&str] = &[
-        ".git", ".kryn", ".husky", ".githooks", ".vscode", ".vs", ".idea", ".zed", ".cursor", ".claude", ".codex", ".gemini",
+        ".git", ".kryn", ".husky", ".githooks", ".vscode", ".vs", ".idea", ".zed", ".cursor", ".agents", ".claude", ".codex", ".gemini",
         ".mcp.json", ".cargo",
     ];
     let under = |folder: &Path| {

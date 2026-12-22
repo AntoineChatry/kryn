@@ -9,7 +9,7 @@
 //! and shown to the user.
 
 mod command;
-mod fs;
+pub(crate) mod fs;
 mod git;
 pub(crate) mod outside;
 pub(crate) mod relocate;
@@ -31,6 +31,7 @@ use crate::permissions::{PermissionLevel, Risk, Target};
 use crate::delegation::{Ask, ASK_AGENT};
 use crate::plans::PROPOSE_PLAN;
 use crate::sensitive::{is_env_file, is_sensitive};
+use crate::skills::{Use, USE_SKILL};
 use crate::web_preview::{Look, WEB_PREVIEW};
 
 pub use command::{installed_program, RunCommand};
@@ -44,7 +45,7 @@ pub struct ToolSpec {
     pub parameters: fn() -> Value,
 }
 
-pub const SPECS: &[ToolSpec] = &[fs::LIST_DIR, fs::READ_FILE, search::SEARCH_CODE, write::EDIT_FILE, write::WRITE_FILE, relocate::MOVE_FILE, relocate::DELETE_FILE, command::RUN_COMMAND, git::GIT_DIFF, git::GIT_COMMIT, ASK_AGENT, WEB_PREVIEW];
+pub const SPECS: &[ToolSpec] = &[fs::LIST_DIR, fs::READ_FILE, search::SEARCH_CODE, write::EDIT_FILE, write::WRITE_FILE, relocate::MOVE_FILE, relocate::DELETE_FILE, command::RUN_COMMAND, git::GIT_DIFF, git::GIT_COMMIT, ASK_AGENT, WEB_PREVIEW, USE_SKILL];
 
 /// Tools worth declaring for a project: each one takes room in every request.
 /// `allowed`: the tools of the agent, `None` for all of them.
@@ -122,6 +123,8 @@ pub enum Action {
     Agent(Ask),
     /// The page of the web preview. Not from `prepare` either.
     Page(Look),
+    /// Not from `prepare` either.
+    Skill(Use),
 }
 
 impl Action {
@@ -149,6 +152,7 @@ impl Action {
             Self::Agent(a) if a.elsewhere() => Target::Elsewhere,
             Self::Agent(_) => Target::Other,
             Self::Page(_) => Target::Page,
+            Self::Skill(_) => Target::Other,
         }
     }
 
@@ -214,6 +218,7 @@ impl Action {
             Self::External(c) => c.execute(stop).map(|r| r.text),
             Self::Agent(_) => Err(CoreError::Internal("an agent is not run here".into())),
             Self::Page(p) => p.execute().map(|(text, _)| text),
+            Self::Skill(s) => s.execute(),
         }
     }
 }
@@ -285,8 +290,8 @@ mod tests {
     fn schemas_match_implementations() {
         let (_tmp, repo) = crate::git::tests::repo();
         crate::git::tests::write(&repo, "Cargo.toml", "x");
-        // Those are prepared by `delegation` and `web_preview`.
-        for s in SPECS.iter().filter(|s| ![ASK_AGENT.name, WEB_PREVIEW.name].contains(&s.name)) {
+        // Those are prepared by `delegation`, `web_preview` and `skills`.
+        for s in SPECS.iter().filter(|s| ![ASK_AGENT.name, WEB_PREVIEW.name, USE_SKILL.name].contains(&s.name)) {
             let schema = (s.parameters)();
             assert_eq!(schema["additionalProperties"], false, "{}", s.name);
             let props = schema["properties"].as_object().unwrap();

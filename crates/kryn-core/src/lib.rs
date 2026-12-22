@@ -29,6 +29,7 @@ pub mod secrets;
 pub mod sensitive;
 pub mod session_export;
 pub mod sessions;
+pub mod skills;
 pub mod slots;
 pub mod storage;
 pub mod system;

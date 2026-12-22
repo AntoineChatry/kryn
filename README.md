@@ -63,6 +63,7 @@ Kryn works with models that run on your computer: Ollama, LM Studio, or any Open
 - The agent runs commands, each one after your approval. "Stop" ends the command and everything it started.
 - A **Check** button runs the command you chose for the project (its tests, its build...) in the folder of the session. A failure can be given to the agent, after you read it.
 - A `.kryn/project.toml` file sets the environment of the commands (a conda environment, folders of PATH, variables). It applies once you approve its content, and again after each change.
+- Skills: folders of instructions (`SKILL.md`, the format of Claude Code) that an agent loads only when the work matches. Yours work in every project, and you turn them on one by one. Those of a project are used once you approved them, and again after each change of their files.
 - MCP servers (Model Context Protocol), local or remote: you choose which of their tools each agent may use, and you approve each call. Their prompts and resources can be put in your messages.
 
 ### Permission levels

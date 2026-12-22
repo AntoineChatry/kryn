@@ -52,6 +52,7 @@ export const SHORTCUTS: ShortcutDef[] = [
   go("logs", "0"),
   // The digits are taken.
   { id: "go.schedules", action: { type: "go", view: "schedules" }, default: null },
+  { id: "go.skills", action: { type: "go", view: "skills" }, default: null },
   { id: "go.settings", action: { type: "go", view: "settings" }, default: ctrl(",", "Comma") },
 ];
 

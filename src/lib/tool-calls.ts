@@ -1,4 +1,4 @@
-import type { GitChange, Message, ToolCall } from "./ipc";
+import type { GitChange, Message, Session, ToolCall } from "./ipc";
 
 /** Tool arguments on one line: the values alone, or the raw text if it was not an object. */
 export function summarizeArgs(args: unknown): string {
@@ -65,6 +65,9 @@ export function parseExternal(call: { tool: string; target: string | null }): { 
 export function parsePage(call: { tool: string; target: string | null }): string | null {
   return call.tool === "web_preview" && call.target !== null ? (JSON.parse(call.target) as { site: string }).site : null;
 }
+
+/** Whether the agent of the session can load skills, once some are on. */
+export const hasSkills = (session: Session) => session.agent === null || session.agent.tools.includes("use_skill");
 
 /** Reads nothing by itself, but the agent it asks may do more. */
 export const ASK_AGENT = "ask_agent";

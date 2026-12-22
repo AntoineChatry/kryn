@@ -10,7 +10,9 @@ use serde_json::json;
 
 use crate::projects;
 use crate::sessions::{self, Message};
-use crate::storage::Db;
+use crate::skills::{self, USE_SKILL};
+use crate::storage::Storage;
+use crate::tools;
 use crate::{Result, VERSION};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,13 +41,17 @@ pub struct Export {
     pub content: String,
 }
 
-pub fn export(db: &Db, session_id: i64, format: ExportFormat, exported_at: &str) -> Result<Export> {
+pub fn export(st: &Storage, session_id: i64, format: ExportFormat, exported_at: &str) -> Result<Export> {
+    let db = &st.data;
     let session = sessions::get(db, session_id)?;
     let project = projects::get(db, session.project_id)?;
     let stored = sessions::stored(db, session_id)?;
     // As for a model that uses tools. Unreadable instructions: the prompt without them.
     let instr = sessions::instructions(&project).ok();
-    let prompt = sessions::system_prompt(&project, instr.as_ref(), &session, Some(session.permission_level));
+    let mut prompt = sessions::system_prompt(&project, instr.as_ref(), &session, Some(session.permission_level));
+    if tools::is_allowed(session.agent.as_ref().map(|a| a.tools.as_slice()), USE_SKILL.name) && skills::any(st, project.id)? {
+        prompt.push_str(skills::NOTE);
+    }
 
     let content = match format {
         ExportFormat::Json => {
@@ -280,7 +286,7 @@ mod tests {
     #[test]
     fn markdown_export() {
         let (_t, st, id) = setup();
-        let e = export(&st.data, id, ExportFormat::Markdown, "2026-12-15T02:00:00.000Z").unwrap();
+        let e = export(&st, id, ExportFormat::Markdown, "2026-12-15T02:00:00.000Z").unwrap();
         assert_eq!(e.file_name, "Fix_ parser <v2>_.md".replace(['<', '>'], "_"));
         let md = e.content;
         assert!(md.starts_with("# Fix: parser <v2>?\n"));
@@ -302,7 +308,7 @@ mod tests {
     #[test]
     fn json_export_keeps_everything() {
         let (_t, st, id) = setup();
-        let e = export(&st.data, id, ExportFormat::Json, "2026-12-15T02:00:00.000Z").unwrap();
+        let e = export(&st, id, ExportFormat::Json, "2026-12-15T02:00:00.000Z").unwrap();
         assert!(e.file_name.ends_with(".json"));
         let v: serde_json::Value = serde_json::from_str(&e.content).unwrap();
         assert_eq!(v["format"], "kryn.session");

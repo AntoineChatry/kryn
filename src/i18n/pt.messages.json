@@ -1,4 +1,7 @@
 {
+  "The preparation of the copy failed (exit code {code}): {detail}": "A preparação da cópia falhou (código de saída {code}): {detail}",
+  "The preparation of the copy took more than {} minutes: {detail}": "A preparação da cópia levou mais de {} minutos: {detail}",
+  "The preparation of the copy was stopped.": "A preparação da cópia foi interrompida.",
   "The command of preparation holds on one line.": "O comando de preparação cabe em uma linha.",
   "The command of preparation is too long (maximum {MAX_SETUP} characters).": "O comando de preparação é longo demais (máximo {MAX_SETUP} caracteres).",
   "This session has no copy of the project.": "Esta sessão não tem cópia do projeto.",

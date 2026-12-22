@@ -340,7 +340,7 @@
     "fileTitle": "Ambiente dos comandos (.kryn/project.toml)",
     "setupTitle": "Preparação das cópias",
     "setupRemove": "Remover",
-    "setupHint": "Digitado em um terminal aberto em cada nova cópia do projeto que você cria (npm install…). O agente pode começar antes do fim. Não para as cópias das tarefas de um plano.",
+    "setupHint": "Um programa e seus argumentos, sem shell (npm install…): uma cópia só contém o que o Git acompanha. Para uma sessão que você cria, é digitado em um terminal aberto na cópia, e o agente pode começar antes do fim. Para as tarefas de um plano, é executado antes, e a tarefa só começa se tiver sucesso.",
     "fileApproved": "Aprovado",
     "fileWaiting": "Aguardando sua aprovação",
     "fileReload": "Ler o arquivo de novo",

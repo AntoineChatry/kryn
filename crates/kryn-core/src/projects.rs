@@ -150,6 +150,8 @@ pub fn set_setup(db: &Db, id: i64, command: Option<&str>) -> Result<Project> {
         if c.contains(['\n', '\r']) {
             return Err(CoreError::InvalidInput("The command of preparation holds on one line.".into()));
         }
+        // Run as a check for the tasks of a plan: the same command must work there.
+        crate::checks::words(c)?;
         if c.chars().count() > MAX_SETUP {
             return Err(CoreError::InvalidInput(format!("The command of preparation is too long (maximum {MAX_SETUP} characters).")));
         }
@@ -199,6 +201,7 @@ mod tests {
         assert_eq!(set_setup(&st.data, p.id, Some("  npm install ")).unwrap().setup_command.as_deref(), Some("npm install"));
         assert_eq!(get(&st.data, p.id).unwrap().setup_command.as_deref(), Some("npm install"));
         assert!(set_setup(&st.data, p.id, Some("npm install\nnpm test")).is_err());
+        assert!(set_setup(&st.data, p.id, Some("npm install && npm test")).is_err());
         assert!(set_setup(&st.data, p.id, Some(&"x".repeat(2001))).is_err());
         assert_eq!(set_setup(&st.data, p.id, Some("  ")).unwrap().setup_command, None);
         assert!(set_setup(&st.data, p.id + 1, None).is_err());

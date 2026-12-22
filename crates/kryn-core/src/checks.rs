@@ -15,6 +15,10 @@ use crate::project_file::Applied;
 use crate::tools::RunCommand;
 
 pub const DEFAULT_TIMEOUT: u64 = 600;
+/// Installing the dependencies of a project may be long.
+const SETUP_TIMEOUT: u64 = 1800;
+/// End of the output of a preparation that failed, kept in the error of its task.
+const SETUP_TAIL: usize = 2000;
 const MAX_TIMEOUT: u64 = 1800;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -175,6 +179,27 @@ pub fn run(check: &Check, dir: &Path, env: &Applied, stop: &CancellationToken, l
     })
 }
 
+/// Blocking. Prepares a new copy of the project (`projects.setup_command`) before an agent
+/// works in it, as a check: no shell, everything it starts under control. Its error holds
+/// the end of the output.
+pub fn prepare_copy(command: &str, dir: &Path, env: &Applied, stop: &CancellationToken) -> Result<()> {
+    let check = Check { command: command.to_owned(), timeout_s: SETUP_TIMEOUT };
+    let run = run(&check, dir, env, stop, &|_| {})?;
+    let output = run.output.trim();
+    let detail = format!("{command}\n{}", &output[output.char_indices().rev().nth(SETUP_TAIL).map_or(0, |(i, _)| i)..]);
+    Err(match (run.ending, run.exit_code) {
+        (Ending::Exited, Some(0)) => return Ok(()),
+        (Ending::Exited, code) => {
+            let code = code.map_or("?".into(), |c| c.to_string());
+            bad(format!("The preparation of the copy failed (exit code {code}): {detail}"))
+        }
+        (Ending::TimedOut, _) => {
+            bad(format!("The preparation of the copy took more than {} minutes: {detail}", SETUP_TIMEOUT / 60))
+        }
+        (Ending::Stopped, _) => bad("The preparation of the copy was stopped."),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,6 +215,21 @@ mod tests {
             let e = words(bad).unwrap_err().to_string();
             assert!(e.contains(why), "{bad:?}: {e}");
         }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_copy_is_prepared_or_says_why_not() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (env, stop) = (Applied::default(), CancellationToken::new());
+        prepare_copy("cmd /c echo ready> ready.txt", tmp.path(), &env, &stop).unwrap();
+        assert_eq!(std::fs::read_to_string(tmp.path().join("ready.txt")).unwrap().trim(), "ready");
+        let e = prepare_copy("cmd /c echo missing package& exit 3", tmp.path(), &env, &stop).unwrap_err().to_string();
+        assert!(e.starts_with("The preparation of the copy failed (exit code 3): cmd /c"), "{e}");
+        assert!(e.ends_with("missing package"), "{e}");
+        stop.cancel();
+        let e = prepare_copy("cmd /c ping -n 30 127.0.0.1", tmp.path(), &env, &stop).unwrap_err().to_string();
+        assert_eq!(e, "The preparation of the copy was stopped.");
     }
 
     #[test]

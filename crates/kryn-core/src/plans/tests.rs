@@ -290,6 +290,24 @@ fn a_task_can_go_on_after_another_started_from_it() {
 }
 
 #[test]
+fn a_new_copy_comes_with_the_command_that_prepares_it() {
+    let e = env();
+    let id = e.approved(&[&[]], false);
+    projects::set_setup(e.db(), e.project, Some("npm install")).unwrap();
+    let started = e.start(id);
+    assert_eq!(launched(&started[0]).setup.as_deref(), Some("npm install"));
+    let s = launched(&started[0]).session_id;
+    assert!(may_send(e.db(), s).unwrap());
+    stop(e.db(), id).unwrap();
+    assert!(!may_send(e.db(), s).unwrap(), "stopped while its copy was prepared");
+    set_status(e.db(), id, "stopped", "approved").unwrap();
+    // Going on in the same copy prepares nothing.
+    e.answer(s, "error", "");
+    session_ended(e.db(), s, None).unwrap();
+    assert_eq!(retry(e.db(), id, 1).unwrap().unwrap().setup, None);
+}
+
+#[test]
 fn a_task_that_fails_blocks_the_next_ones_until_it_is_done() {
     let e = env();
     let id = e.approved(&[&[], &[1]], false);
@@ -301,7 +319,7 @@ fn a_task_that_fails_blocks_the_next_ones_until_it_is_done() {
         session_ended(e.db(), s, None).unwrap();
         assert_eq!(e.states(id), [state, "waiting"]);
         assert!(e.start(id).is_empty());
-        assert_eq!(retry(e.db(), id, 1).unwrap(), Some(Launch { session_id: s, text: GO_ON.into() }));
+        assert_eq!(retry(e.db(), id, 1).unwrap(), Some(Launch { session_id: s, text: GO_ON.into(), setup: None }));
         assert_eq!(e.states(id), ["running", "waiting"]);
         assert!(retry(e.db(), id, 1).is_err() && retry(e.db(), id, 2).is_err());
     }

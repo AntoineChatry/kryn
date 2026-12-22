@@ -3,7 +3,8 @@ use std::pin::Pin;
 
 use kryn_core::plans::{self, Launch, Plan, TaskInput};
 use kryn_core::storage::Storage;
-use kryn_core::Result;
+use kryn_core::sessions::{self, CancellationToken};
+use kryn_core::{checks, project_file, CoreError, Result};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -56,8 +57,57 @@ fn start_ready(app: &AppHandle, plan: i64) -> Pin<Box<dyn Future<Output = Result
     })
 }
 
-/// A message that cannot be sent is the error of its task, not of the plan.
+/// A message that cannot be sent is the error of its task, not of the plan. A new copy is
+/// prepared first, apart: the other tasks start meanwhile.
 async fn launch_task(app: &AppHandle, launch: Launch) -> Result<()> {
+    let Some(command) = launch.setup.clone() else { return send_task(app, launch).await };
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let session = launch.session_id;
+        let sent = match prepare_copy(&app, session, command).await {
+            Ok(()) => {
+                let state = app.state::<AppState>();
+                let _turn = state.plans.lock().await;
+                // Stopped meanwhile: it starts again when the plan is resumed.
+                if with(&app, move |s| plans::may_send(&s.data, session)).await.unwrap_or(false) {
+                    send_task(&app, launch).await
+                } else {
+                    Err(CoreError::InvalidInput("The preparation of the copy was stopped.".into()))
+                }
+            }
+            Err(e) => Err(e),
+        };
+        if let Err(e) = sent {
+            let error = e.to_string();
+            go_on(&app, with(&app, move |s| plans::session_ended(&s.data, session, Some(&error))).await).await.ok();
+        }
+    });
+    Ok(())
+}
+
+/// Runs the command of preparation in the copy of `session`, as a check: stopping the plan
+/// or deleting the session stops it.
+async fn prepare_copy(app: &AppHandle, session: i64, command: String) -> Result<()> {
+    let state = app.state::<AppState>();
+    let stop = CancellationToken::new();
+    state.checks()?.insert(session, stop.clone());
+    let place = with(app, move |s| {
+        let project = sessions::get(&s.data, session)?.project_id;
+        Ok((sessions::folder(&s.data, project, Some(session))?, project_file::applied(&s.data, project)?))
+    })
+    .await;
+    let result = match place {
+        Ok((dir, env)) => tauri::async_runtime::spawn_blocking(move || checks::prepare_copy(&command, &dir, &env, &stop))
+            .await
+            .map_err(|e| CoreError::Internal(format!("preparation task failed: {e}")))
+            .and_then(|r| r),
+        Err(e) => Err(e),
+    };
+    state.checks()?.remove(&session);
+    result
+}
+
+async fn send_task(app: &AppHandle, launch: Launch) -> Result<()> {
     let session = launch.session_id;
     if let Err(e) = send(app, session, launch.text, vec![], None).await {
         let error = e.to_string();
@@ -130,9 +180,12 @@ pub async fn plans_stop(app: AppHandle, state: State<'_, AppState>, id: i64) -> 
     cancel(&state, &with(&app, move |s| plans::running_sessions(&s.data, id)).await?)
 }
 
+/// Their answers, and the preparation of their copies.
 fn cancel(state: &AppState, sessions: &[i64]) -> Result<()> {
     let runs = state.runs()?;
     sessions.iter().filter_map(|s| runs.get(s)).for_each(|t| t.cancel());
+    let checks = state.checks()?;
+    sessions.iter().filter_map(|s| checks.get(s)).for_each(|t| t.cancel());
     Ok(())
 }
 

@@ -142,6 +142,8 @@ struct Candidate {
 pub struct Launch {
     pub session_id: i64,
     pub text: String,
+    /// Command that prepares the new copy of the task, to run before the text is sent.
+    pub setup: Option<String>,
 }
 
 fn bad(message: String) -> CoreError {
@@ -321,7 +323,7 @@ pub fn create(
          each other may run at the same time: they must not change the same files. Make as few tasks as needed.\n\n\
          Agents:\n{listed}\nRequest:\n{request}"
     );
-    Ok((get(&st.data, id)?, Launch { session_id: session.id, text }))
+    Ok((get(&st.data, id)?, Launch { session_id: session.id, text, setup: None }))
 }
 
 fn check_repository(project: &Path) -> Result<()> {
@@ -557,6 +559,16 @@ pub fn stop(db: &Db, id: i64) -> Result<Vec<i64>> {
     running_sessions(db, id)
 }
 
+/// The task of this session is running in a plan that goes on: its message may be sent.
+pub fn may_send(db: &Db, session: i64) -> Result<bool> {
+    Ok(db.conn()?.query_row(
+        "SELECT EXISTS (SELECT 1 FROM tasks t JOIN plans p ON p.id = t.plan_id
+         WHERE t.session_id = ?1 AND t.status = 'running' AND p.status = 'approved')",
+        [session],
+        |r| r.get(0),
+    )?)
+}
+
 pub fn running_sessions(db: &Db, id: i64) -> Result<Vec<i64>> {
     Ok(get(db, id)?.tasks.iter().filter(|t| t.status == "running").filter_map(|t| t.session_id).collect())
 }
@@ -609,7 +621,7 @@ pub fn retry(db: &Db, id: i64, number: u32) -> Result<Option<Launch>> {
             "UPDATE tasks SET status = 'running', error = NULL, ended_at = NULL WHERE plan_id = ?1 AND number = ?2",
             (id, number),
         )?;
-        return Ok(Some(Launch { session_id, text: GO_ON.into() }));
+        return Ok(Some(Launch { session_id, text: GO_ON.into(), setup: None }));
     }
     // Its instructions never reached its session.
     if let Some(empty) = session {
@@ -725,7 +737,7 @@ fn prepare(st: &Storage, plan: &Plan, task: &Task) -> Result<Launch> {
         let _ = sessions::delete(db, session.id, true);
         return Err(e);
     }
-    Ok(Launch { session_id: session.id, text: task_text(plan, task, &before) })
+    Ok(Launch { session_id: session.id, text: task_text(plan, task, &before), setup: project.setup_command })
 }
 
 fn finish_session(db: &Db, plan: &Plan, task: &Task, session: &Session, writes: bool) -> Result<()> {

@@ -35,3 +35,5 @@ winreg = "0.56"
 # The one of `wry`: captures and console errors of the web preview.
 webview2-com = "0.39"
 windows-core = "0.62"
+# Requests to close (`helper_window`).
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

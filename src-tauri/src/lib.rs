@@ -2,6 +2,8 @@
 //! No business logic here (docs/DESIGN.md, D1).
 
 mod commands;
+#[cfg(windows)]
+mod helper_window;
 mod state;
 
 use tauri::Manager;
@@ -32,6 +34,8 @@ pub fn run() {
                 // Hidden until then (tauri.conf.json): no instant in another theme.
                 commands::app::startup_theme(&window, &app.state::<AppState>());
                 window.show()?;
+                #[cfg(windows)]
+                helper_window::protect(window.hwnd()?.0);
             }
             commands::mcp::init(app.handle());
             commands::preview::init(app.handle());

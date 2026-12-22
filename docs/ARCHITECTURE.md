@@ -116,7 +116,7 @@ These are the defaults: each one can be changed (by pressing the new keys), remo
 | Crate | Role |
 |---|---|
 | `crates/kryn-core` | Business logic, no Tauri dependency. Modules: `error`, `storage`, `projects`, `git`, `providers` (configuration), `secrets` (vault; `secrets::keychain`: Credential Manager), `llm` (clients of the five APIs: `ollama`, `openai`, `responses`, `anthropic`, `google`; streaming chat), `sessions` (sessions, messages, turn, project instructions), `plans` (plans, tasks and their order), `model_params` (generation parameters per model), `session_export` (Markdown, JSON), `paths` (checks of the paths given by a model), `permissions` (`decide`), `sensitive` (secret files, masking of `.env`), `tools`, `process` (running a program and stopping all it started), `terminal` (shells of the user in a pseudo console), `tool_calls` (decision, execution and journal of calls), `activity` (use of the models, log), `system` (load of the computer), `mcp` (configuration of the MCP servers; `mcp::client`: running or reaching them, calling their tools; `mcp::login`: signing in to a remote one), `routing` (model of each type of task), `diff` |
-| `src-tauri` | Shell: `state.rs` (shared state), `commands/*` (IPC) |
+| `src-tauri` | Shell: `state.rs` (shared state), `commands/*` (IPC), `helper_window.rs` (a request to close sent to the invisible window of `tao`, as `taskkill` does when Kryn is minimized, goes to the real one: otherwise Kryn went on without a window) |
 
 ## Storage (`kryn-core::storage`)
 

@@ -84,9 +84,15 @@ Each session has a level:
 - A Git screen: changes, history, branches (create, switch), commit of the files or blocks of changes you choose, merge conflicts resolved file by file, and sending to or bringing from the server (never forced, a merge only after a question).
 - The agent can look at the changes and propose a commit. You always confirm it.
 - Comments on the lines of a diff in the Git screen, given to a session in its message box: you read the message before sending it.
-- Pull requests and issues of GitHub, through its command line (`gh`) and the account you signed in there: open ones, description, checks, changed files, comments and reviews; creation of a pull request from the current branch, after a question; and a button that puts an issue or a pull request in the message box of a session. Kryn never sees your token. Merging, reviewing and commenting stay on GitHub. Tried against a simulated `gh` only.
-- Web preview: the page of your development server beside any screen, with back, forward, reload and tablet or phone width. Choose an element with the mouse: its selector, HTML, main styles and, when the development build says it, its source file or components go to the message box of the session, and you send it. The page has no access to Kryn; cookies and sign-ins are lost when the preview closes.
+- Pull requests and issues of GitHub, through its command line (`gh`) and the account you signed in there: open ones, description, checks, changed files, comments and reviews; creation of a pull request from the current branch, after a question; and a button that puts an issue or a pull request in the message box of a session. Kryn never sees your token. Merging, reviewing and commenting stay on GitHub.
 - Your own PowerShell terminals in tabs, opened in the project folder and opened again at the next start (never their text). The agent has no access to them.
+
+### Web preview
+
+- See the page of your development server beside any screen: type its address or just its port. You start the server yourself, in a terminal of Kryn for example.
+- Back, forward, reload, and tablet or phone width.
+- Choose an element with the mouse: its selector, HTML and main styles go to the message box of the session, with its source file or its components when the development build gives them. You read the message before sending it.
+- The page has no access to Kryn, and downloads are refused.
 
 ### Monitoring and logs
 
@@ -159,6 +165,8 @@ With a paid API, what the agent reads and writes is sent to that provider. With 
 - **Windows only.** Commands, terminals and key storage are only written for Windows. Kryn was never built on macOS or Linux.
 - **No prebuilt release, and the installer is not signed.** Windows SmartScreen warns before running it.
 - **Most paid APIs not tested with real keys.** Only Refuseless was used with a real key (tools and MCP tools included); the others were only tried against simulated servers.
+- **GitHub not tested with a real account.** Pull requests and issues were only tried against a simulated `gh`.
+- **The web preview is for you, not for the agents**: they do not see the page. Cookies and sign-ins are lost when it closes. It was only tried on a test page, not on a real React, Vue or Svelte project.
 - **External agents are paused.** Kryn does not run other agent programs for now.
 - **No subscriptions.** Only API keys work.
 - **No sandbox.** Approvals let you stop an action before it runs. They do not isolate the agent: a command you allow runs with your rights.

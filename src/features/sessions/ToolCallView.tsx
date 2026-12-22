@@ -223,7 +223,7 @@ function CommandConfirmation({ call, session }: { call: ToolCall; session: Sessi
 }
 
 /** The question asked before a call to an MCP server. */
-function ExternalConfirmation({ call }: { call: ToolCall }) {
+function ExternalConfirmation({ call, session }: { call: ToolCall; session: Session }) {
   const { busy, error, answer } = useAnswer(call);
   const [note, setNote] = useState("");
   const [ready, setReady] = useState(false);
@@ -252,7 +252,12 @@ function ExternalConfirmation({ call }: { call: ToolCall }) {
           />
         </span>
       </div>
-      <p className="text-muted-foreground">{t(external.at ? "tools.externalConsequenceRemote" : "tools.externalConsequence", { address: external.at, destination: call.destination ?? "?" })}</p>
+      <p className="text-muted-foreground">
+        {t(external.at ? "tools.externalConsequenceRemote" : session.projectId === null ? "tools.externalConsequenceAlone" : "tools.externalConsequence", {
+          address: external.at,
+          destination: call.destination ?? "?",
+        })}
+      </p>
       {/* Never cut: all that the server will get. */}
       <pre className="rounded-md bg-accent/40 p-2 font-mono break-all whitespace-pre-wrap select-text">
         {visibleLines(call.argsText ?? JSON.stringify(call.args, null, 2))}
@@ -333,14 +338,14 @@ function PageConfirmation({ call, site }: { call: ToolCall; site: string }) {
 }
 
 /** The question asked before a commit. */
-function CommitConfirmation({ call, session }: { call: ToolCall; session: Session }) {
+function CommitConfirmation({ call, session, project }: { call: ToolCall; session: Session; project: number }) {
   const { busy, error, answer } = useAnswer(call);
   const [note, setNote] = useState("");
   const [ready, setReady] = useState(false);
   const [shown, setShown] = useState<string | null>(null);
   const place = useMemo(
-    () => ({ project: session.projectId, session: session.worktree ? session.id : null }),
-    [session.projectId, session.id, session.worktree === null],
+    () => ({ project, session: session.worktree ? session.id : null }),
+    [project, session.id, session.worktree === null],
   );
   const box = useRef<HTMLDivElement>(null);
   const commit = parseCommit(call);
@@ -466,9 +471,9 @@ export function ToolCallView({ call, session }: { call: ToolCall; session: Sessi
   if (call.status === "awaiting") {
     if (isAsk(call)) return <AskConfirmation call={call} />;
     if (change) return <ChangeConfirmation call={call} session={session} />;
-    if (isExternal(call.tool)) return <ExternalConfirmation call={call} />;
+    if (isExternal(call.tool)) return <ExternalConfirmation call={call} session={session} />;
     if (page !== null) return <PageConfirmation call={call} site={page} />;
-    if (parseCommit(call)) return <CommitConfirmation call={call} session={session} />;
+    if (parseCommit(call) && session.projectId !== null) return <CommitConfirmation call={call} session={session} project={session.projectId} />;
     return isCommand(call) ? <CommandConfirmation call={call} session={session} /> : <ReadConfirmation call={call} />;
   }
   if (isAsk(call)) return <AskedAgent call={call} session={session} />;

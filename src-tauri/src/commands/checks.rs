@@ -68,7 +68,7 @@ pub async fn checks_run(state: State<'_, AppState>, session: i64, channel: Chann
         running.insert(session, stop.clone());
     }
     let prepared = with_storage(&state, move |s| {
-        let project = sessions::get(&s.data, session)?.project_id;
+        let project = sessions::get(&s.data, session)?.project_id.ok_or_else(sessions::no_project)?;
         let check = checks::get(&s.data, project)?
             .ok_or_else(|| CoreError::InvalidInput("No check command for this project.".into()))?;
         let env = project_file::applied(&s.data, project)?;

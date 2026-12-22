@@ -64,6 +64,7 @@ pub const DATA_MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/data/0028_side_answers.sql"),
     include_str!("../../migrations/data/0029_schedules.sql"),
     include_str!("../../migrations/data/0030_approved_skills.sql"),
+    include_str!("../../migrations/data/0031_no_project.sql"),
 ];
 
 pub const CONFIG_FILE: &str = "config.db";
@@ -215,6 +216,49 @@ mod tests {
         let of_agent: Option<i64> = c.query_row("SELECT provider_id FROM agents WHERE name = 'A'", [], |r| r.get(0)).unwrap();
         assert_eq!(of_agent, Some(7));
         assert!(c.execute("UPDATE providers SET kind = 'unknown'", []).is_err());
+    }
+
+    /// The project of a session may be missing from v31: nothing that depends on it is lost.
+    #[test]
+    fn the_sessions_survive_without_their_constraint() {
+        const TABLES: &[&str] = &["projects", "sessions", "messages", "tool_calls", "file_changes", "tasks", "approved_skills"];
+        let count = |c: &Connection| TABLES.iter().map(|t| c.query_row(&format!("SELECT count(*) FROM {t}"), [], |r| r.get(0)).unwrap()).collect::<Vec<i64>>();
+        let dir = tempfile::tempdir().unwrap();
+        let before = {
+            let mut c = Connection::open(dir.path().join(DATA_FILE)).unwrap();
+            c.pragma_update(None, "foreign_keys", true).unwrap();
+            migrate::migrate(&mut c, "data", &DATA_MIGRATIONS[..30]).unwrap();
+            c.execute_batch(
+                "INSERT INTO projects (id, name, path) VALUES (1, 'P', 'C:/p'), (2, 'Q', 'C:/q');
+                 INSERT INTO sessions (id, project_id, title, provider_id, provider_name, model) VALUES (1, 1, 'S', 1, 'O', 'm'), (2, 2, 'T', 1, 'O', 'm');
+                 INSERT INTO messages (id, session_id, role, content, status) VALUES (1, 1, 'user', 'x', 'done'), (2, 1, 'assistant', 'y', 'done');
+                 INSERT INTO tool_calls (id, session_id, message_id, call_id, tool, args) VALUES (1, 1, 2, 'c', 'write_file', '{}');
+                 INSERT INTO file_changes (tool_call_id, path, after_text) VALUES (1, 'a', 'b');
+                 INSERT INTO sessions (id, project_id, title, provider_id, provider_name, model, parent_id, parent_call, root_id, root_call)
+                 VALUES (3, 1, 'Asked', 1, 'O', 'm', 1, 1, 1, 1);
+                 INSERT INTO approved_skills VALUES (1, 'f', 'x');",
+            )
+            .unwrap();
+            assert!(c.execute("UPDATE sessions SET project_id = NULL", []).is_err());
+            count(&c)
+        };
+        let st = Storage::open(dir.path()).unwrap();
+        let c = st.data.conn().unwrap();
+        assert_eq!(count(&c), before);
+        let sound = |c: &Connection| {
+            assert_eq!(c.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0)).unwrap(), "ok");
+            assert!(!c.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
+        };
+        sound(&c);
+        c.execute("INSERT INTO sessions (project_id, title, provider_id, provider_name, model) VALUES (NULL, 'Alone', 1, 'O', 'm')", []).unwrap();
+        // What is left of the column still holds: a project that exists, and its end takes its sessions.
+        assert!(c.execute("INSERT INTO sessions (project_id, title, provider_id, provider_name, model) VALUES (9, 'x', 1, 'O', 'm')", []).is_err());
+        assert!(c.execute("UPDATE sessions SET title = NULL", []).is_err());
+        c.execute("DELETE FROM projects WHERE id = 1", []).unwrap();
+        let left: String = c.query_row("SELECT group_concat(title, ',' ORDER BY id) FROM sessions", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, "T,Alone");
+        assert_eq!(c.query_row("SELECT count(*) FROM messages", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        sound(&c);
     }
 
     #[test]

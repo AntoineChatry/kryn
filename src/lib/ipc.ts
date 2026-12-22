@@ -137,7 +137,7 @@ export interface LogEntry extends LogPosition {
   /** Model, tool, or kind of event. */
   name: string;
   provider: string | null;
-  session: { id: number; projectId: number; title: string } | null;
+  session: { id: number; projectId: number | null; title: string } | null;
   status: "done" | "error" | "denied" | "cancelled" | "interrupted" | null;
   error: string | null;
   /** See `ToolCall`. */
@@ -305,7 +305,8 @@ export interface ProviderRuntime {
 
 export interface Session {
   id: number;
-  projectId: number;
+  /** `null`: a conversation without a project, so without a folder. */
+  projectId: number | null;
   title: string;
   providerId: number;
   providerName: string;
@@ -1015,8 +1016,8 @@ export interface SearchExcerpt {
 
 export interface FoundSession {
   sessionId: number;
-  projectId: number;
-  project: string;
+  projectId: number | null;
+  project: string | null;
   title: SearchPart[];
   archived: boolean;
   updatedAt: string;
@@ -1129,7 +1130,7 @@ export const ipc = {
   /** For each server: how many models that can chat it has, `null` if it does not answer. Nothing is saved. */
   providersFind: (servers: [ProviderKind, string][]) => invoke<(number | null)[]>("providers_find", { servers }),
   runtimeStatus: (force: boolean) => invoke<ProviderRuntime[]>("runtime_status", { force }),
-  sessionsList: (projectId: number) => invoke<Session[]>("sessions_list", { projectId }),
+  sessionsList: (projectId: number | null) => invoke<Session[]>("sessions_list", { projectId }),
   agentsList: () => invoke<Agent[]>("agents_list"),
   agentsPresets: () => invoke<AgentSpec[]>("agents_presets"),
   agentsTools: () => invoke<ToolInfo[]>("agents_tools"),
@@ -1153,7 +1154,7 @@ export const ipc = {
   /** Read now, and again when the message is sent. */
   mcpResource: (server: string, uri: string) => invoke<AttachmentMeta>("mcp_resource", { server, uri }),
   mcpSignOut: (id: number) => invoke<void>("mcp_sign_out", { id }),
-  sessionsCreate: (projectId: number, providerId: number, model: string, agentId: number | null, ownCopy: boolean) =>
+  sessionsCreate: (projectId: number | null, providerId: number, model: string, agentId: number | null, ownCopy: boolean) =>
     invoke<Session>("sessions_create", { projectId, providerId, model, agentId, ownCopy }),
   sessionsMessages: (id: number) => invoke<Message[]>("sessions_messages", { id }),
   sessionsRestartPreview: (id: number, messageId: number) => invoke<LeftBehind>("sessions_restart_preview", { id, messageId }),
@@ -1210,6 +1211,8 @@ export const ipc = {
     invoke<void>("sessions_send", { id, text, attachments, agentId }),
   sessionsSetPermissionLevel: (id: number, level: PermissionLevel) =>
     invoke<Session>("sessions_set_permission_level", { id, level }),
+  /** Only for a conversation without a project, and for good. */
+  sessionsGiveProject: (id: number, projectId: number) => invoke<Session>("sessions_give_project", { id, projectId }),
   toolCallsAnswer: (id: number, answer: ToolAnswer, note: string | null = null) =>
     invoke<void>("tool_calls_answer", { id, answer, note }),
   toolCallsDiff: (id: number) => invoke<FileDiff>("tool_calls_diff", { id }),

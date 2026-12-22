@@ -40,7 +40,7 @@ export function UndoChange({ call, session }: { call: ToolCall; session: Session
       const message = await ipc.toolCallsUndo(call.id);
       setOpen(false);
       useSessions.getState().apply({ type: "message", sessionId: message.sessionId, message });
-      void useProjects.getState().refreshGit(session.projectId);
+      if (session.projectId !== null) void useProjects.getState().refreshGit(session.projectId);
     } catch (e) {
       setError(errorMessage(e));
     } finally {

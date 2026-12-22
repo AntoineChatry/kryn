@@ -123,7 +123,7 @@ pub struct Position {
 #[serde(rename_all = "camelCase")]
 pub struct SessionRef {
     pub id: i64,
-    pub project_id: i64,
+    pub project_id: Option<i64>,
     pub title: String,
 }
 

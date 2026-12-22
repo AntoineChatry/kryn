@@ -57,6 +57,7 @@ function NewSession({ onCancel }: { onCancel?: () => void }) {
   const repo = git && !git.loading && "status" in git && git.status.state === "repo" && git.status.head !== null ? git.status : null;
   const [ownCopy, setOwnCopy] = useState(false);
   const project = useCurrentProject();
+  const setView = useUi((s) => s.setView);
   const [busy, setBusy] = useState(false);
   const error = useSessions((s) => (s.error?.sessionId === null ? s.error.text : null));
   const notCommitted = repo ? repo.changed + repo.conflicted + repo.untracked : 0;
@@ -72,6 +73,14 @@ function NewSession({ onCancel }: { onCancel?: () => void }) {
   return (
     <div className="flex h-full flex-col gap-3 p-6">
       <h2 className="text-[15px] font-semibold">{t("sessions.new")}</h2>
+      {!project && (
+        <p className="rounded-lg border border-border bg-card/60 px-3 py-2">
+          {t("sessions.withoutProject")}{" "}
+          <button type="button" className="text-primary hover:underline" onClick={() => setView("projects")}>
+            {t("sessions.goToProjects")}
+          </button>
+        </p>
+      )}
       <p className="text-muted-foreground">{t("sessions.chooseAgent")}</p>
       <div className="grid min-h-0 grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-2 overflow-y-auto">
         {[null, ...agents].map((a) => {
@@ -356,7 +365,6 @@ function SessionList({ view, onView, onNew }: { view: View; onView(v: View): voi
 
 export function SessionsPage() {
   const project = useCurrentProject();
-  const setView = useUi((s) => s.setView);
   const { sessions, selectedId, panels, loadProject, select, closePanel } = useSessions();
   const [view, setView_] = useState<View>(() => settings.get<View>(KEYS.sessionsView, "focus"));
   const changeView = (v: View) => {
@@ -377,15 +385,6 @@ export function SessionsPage() {
     void loadProject(project?.id ?? null);
   }, [project?.id, loadProject]);
   useEffect(() => setCreating(false), [selectedId]);
-
-  if (!project) {
-    return (
-      <div className="flex flex-col items-start gap-3 p-6">
-        <p className="text-muted-foreground">{t("sessions.needProject")}</p>
-        <Button onClick={() => setView("projects")}>{t("sessions.goToProjects")}</Button>
-      </div>
-    );
-  }
 
   return (
     <Group

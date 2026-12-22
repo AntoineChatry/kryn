@@ -10,7 +10,7 @@ import { useProjects } from "@/stores/projects";
 import { useSessions } from "@/stores/sessions";
 import { useUi } from "@/stores/ui";
 
-/** Shows a session of any project. */
+/** Shows a session of any project, or of none. */
 export async function openSession(s: Pick<Session, "id" | "projectId">) {
   await useProjects.getState().open(s.projectId);
   await useSessions.getState().loadProject(s.projectId);
@@ -78,7 +78,7 @@ export function ActiveSessions() {
                 <td className="truncate px-3 py-1.5" title={`${s.model} (${s.providerName})`}>
                   {s.model}
                 </td>
-                <td className="truncate px-3 py-1.5">{projects.find((p) => p.id === s.projectId)?.name ?? "?"}</td>
+                <td className="truncate px-3 py-1.5">{s.projectId === null ? t("projects.without") : (projects.find((p) => p.id === s.projectId)?.name ?? "?")}</td>
                 <td className="px-3 py-1.5">
                   <span className={cn("inline-flex items-center gap-1.5", s.awaiting ? "text-warn" : queued.has(s.id) ? "text-muted-foreground" : "text-ok")}>
                     <span className="size-1.5 animate-pulse rounded-full bg-current" />{" "}

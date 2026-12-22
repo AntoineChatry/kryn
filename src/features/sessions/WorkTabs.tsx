@@ -127,6 +127,8 @@ export function ToolsTab({ session }: { session: Session }) {
           <Empty>{t(supported === false ? "inspector.toolsIncompatible" : "inspector.toolsUndeclared")}</Empty>
         ) : error ? (
           <p className="text-xs text-destructive">{error}</p>
+        ) : session.projectId === null && data?.length === 0 ? (
+          <Empty>{t("inspector.noProjectTools")}</Empty>
         ) : (
           <ul className="flex flex-col gap-2 text-xs">
             {data?.map((tool) => {

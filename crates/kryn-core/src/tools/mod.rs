@@ -47,16 +47,24 @@ pub struct ToolSpec {
 
 pub const SPECS: &[ToolSpec] = &[fs::LIST_DIR, fs::READ_FILE, search::SEARCH_CODE, write::EDIT_FILE, write::WRITE_FILE, relocate::MOVE_FILE, relocate::DELETE_FILE, command::RUN_COMMAND, git::GIT_DIFF, git::GIT_COMMIT, ASK_AGENT, WEB_PREVIEW, USE_SKILL];
 
+/// Whether this tool needs the folder of a project.
+pub fn needs_project(name: &str) -> bool {
+    name != USE_SKILL.name
+}
+
 /// Tools worth declaring for a project: each one takes room in every request.
+/// `root`: `None` for a conversation without a project.
 /// `allowed`: the tools of the agent, `None` for all of them.
 pub fn offered<'a>(
-    root: &Path,
+    root: Option<&Path>,
     level: PermissionLevel,
     allowed: Option<&'a [String]>,
 ) -> impl Iterator<Item = &'static ToolSpec> + use<'a> {
-    let repository = root.ancestors().any(|d| d.join(".git").exists());
+    let repository = root.is_some_and(|r| r.ancestors().any(|d| d.join(".git").exists()));
+    let project = root.is_some();
     SPECS
         .iter()
+        .filter(move |s| project || !needs_project(s.name))
         .filter(move |s| repository || !matches!(s.name, "git_diff" | "git_commit"))
         .filter(move |s| level != PermissionLevel::ReadOnly || s.risk == Risk::Read)
         .filter(move |s| is_allowed(allowed, s.name))

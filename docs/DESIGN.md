@@ -245,6 +245,7 @@ One enum, five APIs (`ollama`, `openai`, `responses`, `anthropic`, `google`), di
 ### 4.6 Agent engine and sessions
 
 - Each active session is a **tokio task**, stopped by a `CancellationToken`. Decisions of the user reach it through a channel.
+- Since 2026-12-22 a session may have no project: no folder, so none of the tools that work on one. The column was made optional rather than giving these sessions a hidden folder, so that nothing can be read or run by mistake.
 - Loop: the context is built (system prompt of the agent + project instructions + history + attached files), then the answer is streamed, then:
   - text → deltas emitted;
   - tool call → permission decision → execution, or waiting for the user → result added to the context → new round.

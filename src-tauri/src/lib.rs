@@ -153,6 +153,7 @@ pub fn run() {
             commands::sessions::tool_calls_undo,
             commands::sessions::sessions_tools,
             commands::sessions::sessions_set_permission_level,
+            commands::sessions::sessions_give_project,
             commands::attachments::attachments_pick,
             commands::attachments::attachments_dropped,
             commands::attachments::attachments_clipboard,

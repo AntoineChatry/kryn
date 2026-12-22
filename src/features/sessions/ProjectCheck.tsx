@@ -34,6 +34,7 @@ function endingLabel(r: CheckRun): string {
 /** Button of the composer: runs the command of the project, or asks for it the first time. */
 /** Runs the check of the project in this session, or asks for its command if there is none. */
 export async function startCheck(session: Session, onEdit: () => void) {
+  if (session.projectId === null) return;
   try {
     const c = await ipc.checksGet(session.projectId);
     if (c.check) void useChecks.getState().run(session.id);
@@ -74,7 +75,7 @@ export function CheckPanel({
 }) {
   const state = useChecks((s) => s.bySession[session.id]);
   const { run, stop, dismiss } = useChecks();
-  if (editing) {
+  if (editing && session.projectId !== null) {
     return (
       <CommandEditor
         project={session.projectId}

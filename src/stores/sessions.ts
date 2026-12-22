@@ -21,8 +21,8 @@ export interface Draft {
 }
 
 interface SessionsState {
-  /** Project whose sessions are listed. */
-  projectId: number | null;
+  /** Project whose sessions are listed; `null`: those without a project; `undefined`: none yet. */
+  projectId: number | null | undefined;
   sessions: Session[];
   selectedId: number | null;
   /** Sessions shown side by side, the selected one included. */
@@ -93,7 +93,7 @@ export const useSessions = create<SessionsState>((set, get) => {
 
   const reloadList = async () => {
     const pid = get().projectId;
-    if (pid === null) return;
+    if (pid === undefined) return;
     const sessions = await ipc.sessionsList(pid);
     if (get().projectId === pid) set({ sessions });
   };
@@ -148,7 +148,7 @@ export const useSessions = create<SessionsState>((set, get) => {
   const loading = new Set<number>();
 
   return {
-    projectId: null,
+    projectId: undefined,
     sessions: [],
     selectedId: null,
     panels: [],
@@ -163,7 +163,6 @@ export const useSessions = create<SessionsState>((set, get) => {
     async loadProject(projectId) {
       if (projectId === get().projectId && get().sessions.length > 0) return;
       set({ projectId, sessions: [], selectedId: null, panels: [], error: null });
-      if (projectId === null) return;
       try {
         const sessions = await ipc.sessionsList(projectId);
         if (get().projectId !== projectId) return;
@@ -210,7 +209,7 @@ export const useSessions = create<SessionsState>((set, get) => {
 
     async create(providerId, model, agentId, ownCopy) {
       const pid = get().projectId;
-      if (pid === null) return null;
+      if (pid === undefined) return null;
       try {
         const s = await ipc.sessionsCreate(pid, providerId, model, agentId, ownCopy);
         // The model of an agent is not a choice for the other sessions.

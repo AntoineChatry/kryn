@@ -59,7 +59,7 @@ async fn answer(
     let (session, project, provider, ep, params) = with_storage(state, move |s| {
         let session = sessions::get(&s.data, id)?;
         sessions::check_own(&session)?;
-        let project = projects::get(&s.data, session.project_id)?;
+        let project = session.project_id.map(|p| projects::get(&s.data, p)).transpose()?;
         let provider = providers::get(&s.config, session.provider_id).map_err(|_| {
             CoreError::InvalidInput(format!(
                 "The provider “{}” no longer exists: choose another model for this session.",
@@ -74,7 +74,7 @@ async fn answer(
     .await?;
     state.slots.set_limit(provider.id, provider.parallel());
     let storage = state.storage()?;
-    side::ask(&storage, &state.http, &ep, &params, &project, &session, question, earlier, &state.mcp, &state.slots, stop, &|ev| {
+    side::ask(&storage, &state.http, &ep, &params, project.as_ref(), &session, question, earlier, &state.mcp, &state.slots, stop, &|ev| {
         let _ = channel.send(ev);
     })
     .await

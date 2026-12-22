@@ -92,7 +92,7 @@ async fn prepare_copy(app: &AppHandle, session: i64, command: String) -> Result<
     let stop = CancellationToken::new();
     state.checks()?.insert(session, stop.clone());
     let place = with(app, move |s| {
-        let project = sessions::get(&s.data, session)?.project_id;
+        let project = sessions::get(&s.data, session)?.project_id.ok_or_else(sessions::no_project)?;
         Ok((sessions::folder(&s.data, project, Some(session))?, project_file::applied(&s.data, project)?))
     })
     .await;

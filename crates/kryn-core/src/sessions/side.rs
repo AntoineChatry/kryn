@@ -156,12 +156,12 @@ async fn request(requests: &mut Requests<'_>, question: &str, earlier: &[Exchang
 
 /// `earlier`: the questions before this one, kept by the interface.
 #[allow(clippy::too_many_arguments)]
-pub async fn ask(
+pub async fn ask<'p>(
     st: &Storage,
     client: &HttpClient,
     ep: &Endpoint,
     params: &ModelParams,
-    project: &Project,
+    project: impl Into<Option<&'p Project>>,
     session: &Session,
     question: &str,
     earlier: &[Exchange],
@@ -176,10 +176,11 @@ pub async fn ask(
     }
     let version = slots.version(session.provider_id);
     let own = session.agent.as_ref().map_or("the assistant of Kryn".to_owned(), |a| a.name.clone());
-    let root = folder(db, project.id, Some(session.id))?;
-    let instr = instructions(project).ok();
+    let project = project.into();
+    let root = place(db, session)?;
+    let instr = project.and_then(|p| instructions(p).ok());
     let plan = plans::made_by(db, session.id)?;
-    let offer = offer(st, client, ep, params, session, &root, plan, servers, cancel).await?.map_err(CoreError::InvalidInput)?;
+    let offer = offer(st, client, ep, params, session, root.as_deref(), plan, servers, cancel).await?.map_err(CoreError::InvalidInput)?;
     let mut requests = Requests::new(db, client, ep, params, project, instr.as_ref(), session, &own, None, &offer, cancel)?;
 
     let mut waited = false;

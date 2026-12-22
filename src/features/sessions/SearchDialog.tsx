@@ -143,7 +143,7 @@ function Choice({ onDone }: { onDone(): void }) {
                 <span className="min-w-0 truncate font-medium">{s.title.length === 1 && !s.title[0].found ? sessionTitle(s.title[0].text) : <Parts parts={s.title} />}</span>
                 {s.archived && <Archive className="size-3 shrink-0 text-muted-foreground" aria-label={t("search.archived")} />}
                 <span className="ml-auto max-w-[40%] shrink-0 truncate text-[11px] text-muted-foreground">
-                  {s.project} · {relativeTime(s.updatedAt)}
+                  {s.project ?? t("projects.without")} · {relativeTime(s.updatedAt)}
                 </span>
               </>,
             )}

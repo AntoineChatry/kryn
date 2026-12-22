@@ -2,6 +2,7 @@ import {
   FolderGit2,
   FolderOpen,
   FolderPlus,
+  MessageSquare,
   GitBranch,
   GitCommitHorizontal,
   Play,
@@ -286,7 +287,7 @@ function ProjectFile({ project }: { project: number }) {
 }
 
 export function ProjectsPage() {
-  const { projects, currentId, error, pickAndAdd, remove, refreshGit, clearError } =
+  const { projects, currentId, error, open, pickAndAdd, remove, refreshGit, clearError } =
     useProjects();
   const [selectedId, setSelectedId] = useState<number | null>(currentId);
   const [confirmRemove, setConfirmRemove] = useState<Project | null>(null);
@@ -322,6 +323,17 @@ export function ProjectsPage() {
           </button>
         </div>
       )}
+
+      <div className="flex items-center gap-3 rounded-lg border border-border bg-card/60 px-3 py-2">
+        <MessageSquare className="size-4 shrink-0 text-muted-foreground" />
+        <div className="min-w-0">
+          <p className="font-medium">{t("projects.withoutTitle")}</p>
+          <p className="text-xs text-muted-foreground">{t("projects.withoutText")}</p>
+        </div>
+        <Button size="sm" variant="outline" className="ml-auto" onClick={() => void open(null).then(() => useUi.getState().setView("sessions"))}>
+          {t("common.open")}
+        </Button>
+      </div>
 
       <SectionCard icon={FolderGit2} title={t("projects.title", { n: projects.length })}>
         {projects.length === 0 ? (

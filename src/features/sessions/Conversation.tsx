@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { StatusPill, type StatusTone } from "@/components/ui/status-pill";
 import { agentName, AgentTile } from "@/features/agents/identity";
+import { useRequest } from "@/features/git/files";
 import { answerCost, formatCost, priceOf, providerOf } from "@/lib/cost";
 import { formatNumber, formatTime, t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
@@ -18,7 +19,7 @@ import { errorMessage, ipc, type AttachmentMeta, type ExportFormat, type PickedA
 import { mentioned, named } from "@/lib/mention";
 import { expand, written, type SlashCommand } from "@/lib/slash";
 import { useChecks } from "@/stores/checks";
-import { ASK_AGENT, hasSkills } from "@/lib/tool-calls";
+import { ASK_AGENT, hasSkills, isExternal } from "@/lib/tool-calls";
 import { cn } from "@/lib/utils";
 import { useAgents } from "@/stores/agents";
 import { useCosts } from "@/stores/costs";
@@ -28,6 +29,7 @@ import { type Draft, useSessions } from "@/stores/sessions";
 import { AGENT_TAB, useTerminals } from "@/stores/terminals";
 import { useCommands } from "./AgentTerminal";
 import { ContextGauge } from "./ContextGauge";
+import { GiveProject } from "./GiveProject";
 import { McpOffers } from "./McpOffers";
 import { Answerer, useAgentNames } from "./Mention";
 import { useSlashCommands } from "./Slash";
@@ -174,11 +176,16 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
   const selected = useSessions((s) => s.selectedId === session.id);
   const running = session.status === "running";
   const sending = useSessions((s) => s.sending.has(session.id));
-  const tools = useSupportsTools(session.providerId, session.model) && session.agent?.tools.length !== 0;
+  // Without a project, only the skills of the user and the MCP tools they chose.
+  const alone = session.projectId === null;
+  const offered = useRequest(alone ? () => ipc.sessionsTools(session.id) : null, [session.id, session.permissionLevel, session.status]).data;
+  const supported = useSupportsTools(session.providerId, session.model);
+  const tools = supported && (alone ? offered !== null && offered.length > 0 : session.agent?.tools.length !== 0);
   const catalogue = useAgents((s) => s.tools);
   // The level only matters for an agent that can do more than read, or ask one that can.
   // Between these two, the level may change while the agent works.
   const sameTools = session.permissionLevel === "confirm" || session.permissionLevel === "edits";
+  const external = session.agent ? session.agent.tools.some(isExternal) : session.permissionLevel === "readonly" || offered?.some((x) => isExternal(x.name));
   const canChange =
     !session.agent || catalogue.some((x) => (x.risk !== "read" || x.name === ASK_AGENT) && session.agent?.tools.includes(x.name));
 
@@ -334,24 +341,39 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
             <Paperclip /> {t("chat.attach")}
           </Button>
           <McpOffers onText={add} onAttach={(f) => join([f])} onClosed={() => ref.current?.focus()} />
-          <CheckButton session={session} onEdit={() => setEditingCheck(true)} />
+          {alone ? <GiveProject session={session} /> : <CheckButton session={session} onEdit={() => setEditingCheck(true)} />}
           <SideButton session={session} />
           <span
             className="flex items-center gap-1.5 text-[11px] text-muted-foreground"
             title={
               session.agent?.tools.length === 0
                 ? t("chat.agentWithoutTools")
-                : !tools
+                : !supported
                   ? t("chat.noToolsHint")
-                  : session.agent
-                    ? t("chat.agentToolsHint", { tools: session.agent.tools.join(", ") })
-                    : t("chat.toolsHint")
+                  : alone
+                    ? t("chat.noProjectHint")
+                    : session.agent
+                      ? t("chat.agentToolsHint", { tools: session.agent.tools.join(", ") })
+                      : t("chat.toolsHint")
             }
           >
             <AgentTile role={session.agent?.role ?? null} look={session.agent} className="size-4 rounded-sm" />
             {t(tools ? "chat.agent" : "chat.agentNoTools", { name: agentName(session.agent) })}
           </span>
-          {tools && canChange && (
+          {alone && supported && external && (
+            <select
+              value={session.permissionLevel === "readonly" ? "readonly" : "confirm"}
+              disabled={running}
+              onChange={(e) => setPermissionLevel(session.id, e.target.value as PermissionLevel)}
+              aria-label={t("chat.permissionLevel")}
+              title={t(session.permissionLevel === "readonly" ? "chat.mcpOffHint" : "chat.mcpConfirmHint")}
+              className="h-6 rounded-md border border-input bg-popover px-1.5 text-[11px] text-foreground outline-none focus:border-ring disabled:opacity-50"
+            >
+              <option value="readonly">{t("chat.readonly")}</option>
+              <option value="confirm">{t("chat.confirm")}</option>
+            </select>
+          )}
+          {!alone && tools && canChange && (
             <select
               value={session.permissionLevel}
               disabled={running && !sameTools}

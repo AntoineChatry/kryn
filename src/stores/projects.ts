@@ -14,7 +14,8 @@ interface ProjectsState {
   load(): Promise<void>;
   pickAndAdd(): Promise<Project | null>;
   remove(id: number): Promise<void>;
-  open(id: number): Promise<void>;
+  /** `null`: closes the project, for the conversations without one. */
+  open(id: number | null): Promise<void>;
   openFolder(id: number): Promise<void>;
   refreshGit(id: number): Promise<void>;
   clearError(): void;
@@ -69,6 +70,11 @@ export const useProjects = create<ProjectsState>((set, get) => {
 
     async open(id) {
       try {
+        if (id === null) {
+          set({ currentId: null, error: null });
+          await settings.remove(KEYS.currentProject);
+          return;
+        }
         await ipc.projectsMarkOpened(id);
         set({ currentId: id, error: null });
         settings.set(KEYS.currentProject, id);

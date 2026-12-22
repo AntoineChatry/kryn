@@ -44,12 +44,12 @@ pub struct Export {
 pub fn export(st: &Storage, session_id: i64, format: ExportFormat, exported_at: &str) -> Result<Export> {
     let db = &st.data;
     let session = sessions::get(db, session_id)?;
-    let project = projects::get(db, session.project_id)?;
+    let project = session.project_id.map(|p| projects::get(db, p)).transpose()?;
     let stored = sessions::stored(db, session_id)?;
     // As for a model that uses tools. Unreadable instructions: the prompt without them.
-    let instr = sessions::instructions(&project).ok();
-    let mut prompt = sessions::system_prompt(&project, instr.as_ref(), &session, Some(session.permission_level));
-    if tools::is_allowed(session.agent.as_ref().map(|a| a.tools.as_slice()), USE_SKILL.name) && skills::any(st, project.id)? {
+    let instr = project.as_ref().and_then(|p| sessions::instructions(p).ok());
+    let mut prompt = sessions::system_prompt(project.as_ref(), instr.as_ref(), &session, Some(session.permission_level));
+    if tools::is_allowed(session.agent.as_ref().map(|a| a.tools.as_slice()), USE_SKILL.name) && skills::any(st, session.project_id)? {
         prompt.push_str(skills::NOTE);
     }
 
@@ -81,7 +81,7 @@ pub fn export(st: &Storage, session_id: i64, format: ExportFormat, exported_at: 
                 "version": 1,
                 "app": format!("Kryn {VERSION}"),
                 "exportedAt": exported_at,
-                "project": { "name": project.name, "path": project.path },
+                "project": project.as_ref().map(|p| json!({ "name": p.name, "path": p.path })),
                 "session": session,
                 "systemPrompt": { "text": prompt, "builtAt": exported_at, "note": PROMPT_NOTE },
                 "messages": messages,
@@ -90,7 +90,9 @@ pub fn export(st: &Storage, session_id: i64, format: ExportFormat, exported_at: 
         }
         ExportFormat::Markdown => {
             let mut out = format!("# {}\n\n", session.title);
-            out += &format!("- Project: {} (`{}`)\n", project.name, project.path);
+            if let Some(p) = &project {
+                out += &format!("- Project: {} (`{}`)\n", p.name, p.path);
+            }
             if let Some(a) = &session.agent {
                 out += &format!("- Agent: {}\n", a.name);
             }

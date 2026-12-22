@@ -42,8 +42,8 @@ pub struct Excerpt {
 #[serde(rename_all = "camelCase")]
 pub struct Found {
     pub session_id: i64,
-    pub project_id: i64,
-    pub project: String,
+    pub project_id: Option<i64>,
+    pub project: Option<String>,
     pub title: Vec<Part>,
     pub archived: bool,
     pub updated_at: String,
@@ -165,7 +165,7 @@ pub fn search(db: &Db, query: &str, stop: &dyn Fn() -> bool) -> Result<Results> 
     {
         let conn = db.conn()?;
         let mut st = conn.prepare(
-            "SELECT s.id, s.project_id, p.name, s.title, s.archived, s.updated_at FROM sessions s JOIN projects p ON p.id = s.project_id
+            "SELECT s.id, s.project_id, p.name, s.title, s.archived, s.updated_at FROM sessions s LEFT JOIN projects p ON p.id = s.project_id
              WHERE s.root_id IS NULL ORDER BY s.updated_at DESC, s.id DESC",
         )?;
         let mut rows = st.query([])?;
@@ -299,7 +299,7 @@ mod tests {
         assert_eq!(r.sessions.iter().map(|s| s.session_id).collect::<Vec<_>>(), [1, 3, 2]);
         assert_eq!((text(&r.sessions[0].title), r.sessions[0].excerpts.len(), r.more), ("[Cache] bug".into(), 0, false));
         let third = &r.sessions[1];
-        assert_eq!((third.project.as_str(), third.excerpts.len()), ("Two", 2));
+        assert_eq!((third.project.as_deref().unwrap(), third.excerpts.len()), ("Two", 2));
         // That of the agent leads to the message that asked it.
         assert!(third.excerpts[0].asked && !third.excerpts[1].asked);
         assert_eq!(third.excerpts[0].message_id, third.excerpts[1].message_id);

@@ -94,44 +94,46 @@ function ContextTab({ session }: { session: Session }) {
 
   return (
     <>
-      <Section
-        title={t("inspector.instructions")}
-        actions={
-          <>
-            <Button size="xs" variant="ghost" onClick={load} title={t("inspector.reload")}>
-              <RefreshCw />
-            </Button>
-            {project && (
-              <Button
-                size="xs"
-                variant="outline"
-                onClick={() => ipc.projectInstructionsEdit(project.id).then(setInstr, (e) => setError(errorMessage(e)))}
-              >
-                {instr?.exists ? t("common.open") : t("common.create")}
+      {session.projectId !== null && (
+        <Section
+          title={t("inspector.instructions")}
+          actions={
+            <>
+              <Button size="xs" variant="ghost" onClick={load} title={t("inspector.reload")}>
+                <RefreshCw />
               </Button>
-            )}
-          </>
-        }
-      >
-        {error && <p className="text-xs text-destructive">{error}</p>}
-        {instr && (
-          <>
-            <p className="mb-1.5 font-mono text-[11px] break-all text-muted-foreground select-text">{instr.path}</p>
-            {instr.exists ? (
-              <>
-                <pre className="max-h-48 overflow-auto rounded-md bg-accent/40 p-2 font-mono text-[11px] whitespace-pre-wrap select-text">
-                  {instr.content}
-                </pre>
-                {instr.truncated && <p className="mt-1 text-xs text-warn">{t("inspector.truncated")}</p>}
-              </>
-            ) : (
-              <p className="text-xs text-muted-foreground">
-                {t("inspector.noInstructions")}
-              </p>
-            )}
-          </>
-        )}
-      </Section>
+              {project && (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => ipc.projectInstructionsEdit(project.id).then(setInstr, (e) => setError(errorMessage(e)))}
+                >
+                  {instr?.exists ? t("common.open") : t("common.create")}
+                </Button>
+              )}
+            </>
+          }
+        >
+          {error && <p className="text-xs text-destructive">{error}</p>}
+          {instr && (
+            <>
+              <p className="mb-1.5 font-mono text-[11px] break-all text-muted-foreground select-text">{instr.path}</p>
+              {instr.exists ? (
+                <>
+                  <pre className="max-h-48 overflow-auto rounded-md bg-accent/40 p-2 font-mono text-[11px] whitespace-pre-wrap select-text">
+                    {instr.content}
+                  </pre>
+                  {instr.truncated && <p className="mt-1 text-xs text-warn">{t("inspector.truncated")}</p>}
+                </>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  {t("inspector.noInstructions")}
+                </p>
+              )}
+            </>
+          )}
+        </Section>
+      )}
       <SkillsSection session={session} />
       <Section title={t("inspector.modelContext")}>
         <dl className="grid grid-cols-[120px_1fr] gap-x-3 gap-y-1.5 text-xs">
@@ -192,7 +194,7 @@ function CopySection({ session, worktree }: { session: Session; worktree: Worktr
         </Button>
       </div>
       {merged && <p className="mt-2 text-xs text-ok">{merged}</p>}
-      {merging && (
+      {merging && session.projectId !== null && (
         <MergeDialog
           project={session.projectId}
           sessions={[session.id]}

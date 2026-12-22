@@ -27,19 +27,23 @@ use crate::state::{with_storage, AppState};
 pub const SESSION_EVENT: &str = "kryn://session";
 
 #[tauri::command]
-pub async fn sessions_list(state: State<'_, AppState>, project_id: i64) -> Result<Vec<Session>> {
+pub async fn sessions_list(state: State<'_, AppState>, project_id: Option<i64>) -> Result<Vec<Session>> {
     with_storage(&state, move |s| sessions::list(&s.data, project_id)).await
 }
 
+/// `project_id`: `None` for a conversation without a project.
 #[tauri::command]
 pub async fn sessions_create(
     state: State<'_, AppState>,
-    project_id: i64,
+    project_id: Option<i64>,
     provider_id: i64,
     model: String,
     agent_id: Option<i64>,
     own_copy: bool,
 ) -> Result<Session> {
+    if own_copy && project_id.is_none() {
+        return Err(sessions::no_project());
+    }
     with_storage(&state, move |s| {
         let session = new_session(s, project_id, provider_id, &model, agent_id)?;
         if own_copy { sessions::give_copy(&s.data, &session, None) } else { Ok(session) }
@@ -48,8 +52,8 @@ pub async fn sessions_create(
 }
 
 /// In the project folder. Also used for the scheduled tasks.
-pub fn new_session(s: &Storage, project_id: i64, provider_id: i64, model: &str, agent_id: Option<i64>) -> Result<Session> {
-    projects::get(&s.data, project_id)?;
+pub fn new_session(s: &Storage, project_id: Option<i64>, provider_id: i64, model: &str, agent_id: Option<i64>) -> Result<Session> {
+    project_id.map(|p| projects::get(&s.data, p)).transpose()?;
     let p = providers::get(&s.config, provider_id)?;
     let agent = agent_id.map(|id| agents::get(&s.config, id)).transpose()?;
     // Read first: a failure must not leave an empty session.
@@ -113,8 +117,8 @@ pub async fn sessions_export(
         let now: String =
             s.data.conn()?.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", [], |r| r.get(0))?;
         let e = session_export::export(s, id, format, &now)?;
-        let dir = projects::get(&s.data, sessions::get(&s.data, id)?.project_id)?.path;
-        Ok((e, dir))
+        let project = sessions::get(&s.data, id)?.project_id;
+        Ok((e, project.map(|p| projects::get(&s.data, p)).transpose()?.map(|p| p.path)))
     })
     .await?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -122,11 +126,11 @@ pub async fn sessions_export(
             ExportFormat::Markdown => ("Markdown", "md"),
             ExportFormat::Json => ("JSON", "json"),
         };
-        let picked = app
-            .dialog()
-            .file()
-            .set_title(title)
-            .set_directory(project_dir)
+        let mut dialog = app.dialog().file().set_title(title);
+        if let Some(dir) = project_dir {
+            dialog = dialog.set_directory(dir);
+        }
+        let picked = dialog
             .set_file_name(&export.file_name)
             .add_filter(filter, &[ext])
             .blocking_save_file();
@@ -252,7 +256,7 @@ pub async fn sessions_worktree(state: State<'_, AppState>, id: i64) -> Result<Op
 /// Opens the folder a session works in.
 #[tauri::command]
 pub async fn sessions_open_folder(app: AppHandle, state: State<'_, AppState>, id: i64) -> Result<()> {
-    let dir = with_storage(&state, move |s| sessions::folder(&s.data, sessions::get(&s.data, id)?.project_id, Some(id))).await?;
+    let dir = with_storage(&state, move |s| sessions::place(&s.data, &sessions::get(&s.data, id)?)?.ok_or_else(sessions::no_project)).await?;
     app.opener()
         .open_path(dir.to_string_lossy(), None::<&str>)
         .map_err(|e| CoreError::Internal(format!("could not open {}: {e}", dir.display())))
@@ -316,6 +320,12 @@ pub async fn sessions_set_permission_level(
     with_storage(&state, move |s| sessions::set_permission_level(&s.data, id, level)).await
 }
 
+/// Gives a project to a conversation that has none.
+#[tauri::command]
+pub async fn sessions_give_project(state: State<'_, AppState>, id: i64, project_id: i64) -> Result<Session> {
+    with_storage(&state, move |s| sessions::give_project(&s.data, id, project_id)).await
+}
+
 /// Sends a message. Validation errors (busy session, unreadable attachment, missing
 /// provider) are returned; the answer then arrives through `kryn://session` events.
 #[tauri::command]
@@ -337,7 +347,7 @@ pub async fn send(app: &AppHandle, id: i64, text: String, attachments: Vec<Strin
     let (project, ep, params, atts, provider, model, by) = with_storage(&state, move |s| {
         let session = sessions::get(&s.data, id)?;
         sessions::check_own(&session)?;
-        let project = projects::get(&s.data, session.project_id)?;
+        let project = session.project_id.map(|p| projects::get(&s.data, p)).transpose()?;
         let by = agent_id.map(|a| sessions::answerer(s, &session, a)).transpose()?.flatten();
         let (provider_id, model) = by.as_ref().map_or((session.provider_id, session.model.clone()), |b| (b.provider_id, b.model.clone()));
         let cfg = providers::get(&s.config, provider_id).map_err(|_| {
@@ -348,7 +358,7 @@ pub async fn send(app: &AppHandle, id: i64, text: String, attachments: Vec<Strin
         })?;
         providers::check_enabled(&cfg)?;
         // Before the message leaves the input: the copy may be missing.
-        sessions::folder(&s.data, project.id, Some(id))?;
+        sessions::place(&s.data, &session)?;
         let key = providers::key(&cfg)?;
         let atts = attachments
             .iter()
@@ -400,7 +410,7 @@ pub async fn send(app: &AppHandle, id: i64, text: String, attachments: Vec<Strin
             let _ = emit_app.emit(SESSION_EVENT, ev);
         };
         let res = sessions::run_turn(
-            &storage, &http, &ep, &params, &project, id, &text, atts, by.as_ref(), &confirmations, &servers, &slots, &token,
+            &storage, &http, &ep, &params, project.as_ref(), id, &text, atts, by.as_ref(), &confirmations, &servers, &slots, &token,
             &emit,
         )
         .await;

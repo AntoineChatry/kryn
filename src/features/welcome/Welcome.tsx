@@ -236,7 +236,8 @@ function ModelStep({ groups }: { groups: ProviderModels[] }) {
   );
 }
 
-function ProjectStep({ project }: { project: Project | null }) {
+/** `alone`: the user goes on without a folder. */
+function ProjectStep({ project, alone, onAlone }: { project: Project | null; alone: boolean; onAlone(): void }) {
   const { projects, pickAndAdd, open, error } = useProjects();
   const git = useProjects((s) => (project ? s.git[project.id] : undefined));
   const state = git && !git.loading && "status" in git ? git.status.state : null;
@@ -245,14 +246,14 @@ function ProjectStep({ project }: { project: Project | null }) {
     if (added) await open(added.id);
   };
   return (
-    <Step n={2} icon={FolderPlus} title={t("welcome.project")} done={project !== null}>
+    <Step n={2} icon={FolderPlus} title={t("welcome.project")} done={project !== null || alone}>
       {project ? (
         <p>
           <span className="font-medium">{project.name}</span>{" "}
           <span className="font-mono text-xs break-all text-muted-foreground select-text">{project.path}</span>
         </p>
       ) : (
-        <p>{t("welcome.projectText")}</p>
+        <p>{t(alone ? "welcome.withoutFolderText" : "welcome.projectText")}</p>
       )}
       {state === "notARepo" && <p className="text-xs text-muted-foreground">{t("welcome.noRepository")}</p>}
       {state === "unavailable" && (
@@ -262,7 +263,7 @@ function ProjectStep({ project }: { project: Project | null }) {
         </>
       )}
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant={project ? "outline" : "default"} onClick={() => void pick()}>
+        <Button size="sm" variant={project || alone ? "outline" : "default"} onClick={() => void pick()}>
           <FolderPlus /> {t(project ? "welcome.anotherFolder" : "welcome.folder")}
         </Button>
         {!project &&
@@ -271,13 +272,18 @@ function ProjectStep({ project }: { project: Project | null }) {
               {p.name}
             </Button>
           ))}
+        {!project && !alone && (
+          <Button size="sm" variant="ghost" onClick={onAlone}>
+            {t("welcome.withoutFolder")}
+          </Button>
+        )}
       </div>
       {error && <p className="text-xs text-destructive select-text">{error}</p>}
     </Step>
   );
 }
 
-function FirstRequest({ groups }: { groups: ProviderModels[] }) {
+function FirstRequest({ groups, alone }: { groups: ProviderModels[]; alone: boolean }) {
   const { create, send, giveBack } = useSessions();
   const setView = useUi((s) => s.setView);
   const [text, setText] = useState("");
@@ -301,19 +307,22 @@ function FirstRequest({ groups }: { groups: ProviderModels[] }) {
 
   return (
     <>
-      <p>{t("welcome.requestText")}</p>
+      {!alone && <p>{t("welcome.requestText")}</p>}
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs text-muted-foreground">{t("chat.model")}</span>
         <ModelPicker value={choice} onChange={setPicked} className="h-8 max-w-[420px] text-[13px]" />
       </div>
-      {choice && tools !== true && <p className="text-xs text-warn">{t(tools === false ? "welcome.noTools" : "welcome.toolsUnknown")}</p>}
-      <div className="flex flex-wrap gap-1.5">
-        {EXAMPLES.map((x) => (
-          <Button key={x} size="sm" variant="outline" className="h-auto min-h-7 text-left whitespace-normal" onClick={() => setText(t(`welcome.examples.${x}`))}>
-            {t(`welcome.examples.${x}`)}
-          </Button>
-        ))}
-      </div>
+      {!alone && choice && tools !== true && <p className="text-xs text-warn">{t(tools === false ? "welcome.noTools" : "welcome.toolsUnknown")}</p>}
+      {/* They are about the files of the project. */}
+      {!alone && (
+        <div className="flex flex-wrap gap-1.5">
+          {EXAMPLES.map((x) => (
+            <Button key={x} size="sm" variant="outline" className="h-auto min-h-7 text-left whitespace-normal" onClick={() => setText(t(`welcome.examples.${x}`))}>
+              {t(`welcome.examples.${x}`)}
+            </Button>
+          ))}
+        </div>
+      )}
       <textarea
         value={text}
         rows={3}
@@ -341,12 +350,11 @@ export function Welcome() {
   const groups = useChatModels();
   const project = useCurrentProject();
   const loadProject = useSessions((s) => s.loadProject);
-  const started = useSessions((s) => project !== null && s.projectId === project.id && s.sessions.length > 0);
   const id = project?.id ?? null;
+  const started = useSessions((s) => s.projectId === id && s.sessions.length > 0);
+  const [alone, setAlone] = useState(false);
 
-  useEffect(() => {
-    if (id !== null) void loadProject(id);
-  }, [id, loadProject]);
+  useEffect(() => void loadProject(id), [id, loadProject]);
   // A session was already made, here or from its own screen.
   useEffect(() => {
     if (started) endWelcome();
@@ -364,10 +372,10 @@ export function Welcome() {
         </Button>
       </div>
       <ModelStep groups={groups} />
-      <ProjectStep project={project} />
+      <ProjectStep project={project} alone={alone} onAlone={() => setAlone(true)} />
       <Step n={3} icon={MessageSquarePlus} title={t("welcome.request")}>
-        {project && groups.some((g) => g.models && g.models.length > 0) ? (
-          <FirstRequest groups={groups} />
+        {(project || alone) && groups.some((g) => g.models && g.models.length > 0) ? (
+          <FirstRequest groups={groups} alone={!project} />
         ) : (
           <p className="text-muted-foreground">{t("welcome.requestLater")}</p>
         )}

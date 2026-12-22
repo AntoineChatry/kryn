@@ -19,13 +19,14 @@ function builtIn(): SlashCommand[] {
 /**
  * The commands proposed while `/name` is written at the start of the box. `run`: what an
  * action does. The templates of the project and the skills are read again each time the list
- * opens. `withSkills`: whether the agent can use them.
+ * opens. `withSkills`: whether the agent can use them. Without a project, only the skills of the
+ * user: the others are about its files.
  */
 export function useSlashCommands(
   box: RefObject<HTMLTextAreaElement | null>,
   text: string,
   setText: (text: string) => void,
-  project: number,
+  project: number | null,
   withSkills: boolean,
   run: (command: SlashCommand) => void,
 ) {
@@ -40,18 +41,20 @@ export function useSlashCommands(
   const commands = useMemo(() => {
     const text = (s: SkillInfo) => t("slash.useSkill", { name: s.name });
     const named = skills.map((s) => ({ name: s.name, description: s.description, text: text(s), from: "skill" as const }));
-    return allCommands(builtIn(), templates.templates, named);
-  }, [templates, skills]);
+    return project === null ? allCommands([], [], named) : allCommands(builtIn(), templates.templates, named);
+  }, [project, templates, skills]);
   const found = open ? matching(name, commands) : [];
   const current = Math.min(index, Math.max(found.length - 1, 0));
 
   useEffect(() => {
     if (!open) return;
     let live = true;
-    ipc.promptsList(project).then(
-      (t) => live && setTemplates(t),
-      () => {},
-    );
+    if (project !== null) {
+      ipc.promptsList(project).then(
+        (t) => live && setTemplates(t),
+        () => {},
+      );
+    }
     if (withSkills) {
       ipc.skillsList(project).then(
         (s) => live && setSkills([...s.own, ...s.project].filter((k) => k.on && !k.replaced)),
@@ -127,7 +130,7 @@ export function useSlashCommands(
             </li>
           ))}
         </ul>
-        <p className="border-t border-border px-2 pt-1 pb-0.5 text-[10px] text-muted-foreground">{t("slash.hint")}</p>
+        {project !== null && <p className="border-t border-border px-2 pt-1 pb-0.5 text-[10px] text-muted-foreground">{t("slash.hint")}</p>}
         {templates.skipped.map((s) => (
           <p key={s} className="px-2 pb-0.5 text-[10px] text-warn">
             {t("slash.skipped", { reason: translateMessage(s) })}

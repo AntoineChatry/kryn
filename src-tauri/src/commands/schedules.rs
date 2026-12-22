@@ -55,7 +55,7 @@ async fn start(app: &AppHandle, id: i64) -> Result<i64> {
     let (session, prompt) = with(app, move |s| {
         let schedule = schedules::get(&s.data, id)?;
         schedules::check_free(&s.data, id)?;
-        let session = new_session(s, schedule.project_id, schedule.provider_id, &schedule.model, schedule.agent_id)?.id;
+        let session = new_session(s, Some(schedule.project_id), schedule.provider_id, &schedule.model, schedule.agent_id)?.id;
         schedules::attach(&s.data, &schedule, session)?;
         Ok((session, schedule.prompt))
     })

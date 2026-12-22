@@ -306,18 +306,20 @@ fn approvals(data: &Db, project: i64) -> Result<BTreeMap<String, String>> {
 pub(crate) struct Chosen {
     home: Option<PathBuf>,
     enabled: Vec<String>,
-    project: PathBuf,
+    project: Option<PathBuf>,
     approvals: BTreeMap<String, String>,
 }
 
 impl Chosen {
     /// The folder of the project, never the copy of a session: an agent changes files there.
-    pub(crate) fn read(st: &Storage, project: i64) -> Result<Self> {
+    /// Without a project: those of the user.
+    pub(crate) fn read(st: &Storage, project: impl Into<Option<i64>>) -> Result<Self> {
+        let project = project.into();
         Ok(Self {
             home: st.home.clone(),
             enabled: enabled(&st.config)?,
-            project: PathBuf::from(projects::get(&st.data, project)?.path),
-            approvals: approvals(&st.data, project)?,
+            project: project.map(|p| Ok::<_, CoreError>(projects::get(&st.data, p)?.path.into())).transpose()?,
+            approvals: project.map(|p| approvals(&st.data, p)).transpose()?.unwrap_or_default(),
         })
     }
 
@@ -342,7 +344,7 @@ impl Chosen {
         for folder in FOLDERS {
             let on = self.approvals.iter().filter(|(e, _)| e.rsplit_once('/').is_some_and(|(p, _)| p == *folder));
             on.filter_map(|(f, approved)| {
-                let s = one(&self.project, f, true).ok()?;
+                let s = one(self.project.as_deref()?, f, true).ok()?;
                 let now = contents(&s).ok()?;
                 (fingerprint(&now) == *approved).then_some(Skill { approved: Some(now), ..s })
             })
@@ -372,8 +374,8 @@ impl Chosen {
     }
 }
 
-/// Whether the agents of this project have a skill to use.
-pub(crate) fn any(st: &Storage, project: i64) -> Result<bool> {
+/// Whether the agents have a skill to use in this project, or without one.
+pub(crate) fn any(st: &Storage, project: Option<i64>) -> Result<bool> {
     Ok(!Chosen::read(st, project)?.skills().is_empty())
 }
 

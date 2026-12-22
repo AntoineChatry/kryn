@@ -337,7 +337,8 @@ pub(crate) struct Runner<'a> {
     pub session_id: i64,
     /// Address of the server the results are sent to.
     pub destination: &'a str,
-    pub root: &'a Path,
+    /// `None` without a project, as `project`.
+    pub root: Option<&'a Path>,
     /// Tools of the agent, `None` for all of them.
     pub allowed: Option<&'a [String]>,
     pub servers: &'a Servers,
@@ -347,7 +348,6 @@ pub(crate) struct Runner<'a> {
     pub files: &'a Mutex<Option<Arc<outside::Copy>>>,
     /// Plan this session proposes the tasks of.
     pub plan: Option<i64>,
-    pub project_id: i64,
     pub confirmations: &'a Confirmations,
     pub cancel: &'a CancellationToken,
     /// Output so far of the command of a call.
@@ -358,7 +358,7 @@ pub(crate) struct Runner<'a> {
     pub client: &'a HttpClient,
     pub ep: &'a Endpoint,
     pub params: &'a ModelParams,
-    pub project: &'a Project,
+    pub project: Option<&'a Project>,
     pub session: &'a Session,
     pub slots: &'a Slots,
     /// Of the provider, when the turn started (see `Slots::version`).
@@ -738,7 +738,8 @@ pub(crate) async fn run(
 ) -> Result<()> {
     let db = cx.db;
     // Read for each call: the user may have just allowed a command, or the changes of files.
-    let policy = ProjectPolicy::load(db, cx.project_id, cx.root)?;
+    let place = cx.project.zip(cx.root);
+    let policy = place.map(|(p, root)| ProjectPolicy::load(db, p.id, root)).transpose()?.unwrap_or_default();
     // The agent that the user chose for this message may only read: its level does not change.
     let level = match cx.session.permission_level {
         PermissionLevel::ReadOnly => PermissionLevel::ReadOnly,
@@ -763,6 +764,10 @@ pub(crate) async fn run(
         if !tools::is_allowed(cx.allowed, spec.name) {
             return Some(format!("The agent of this session does not have the tool {}.", spec.name));
         }
+        // It was not given to the model, which may call it all the same.
+        if place.is_none() && tools::needs_project(spec.name) {
+            return Some(format!("This conversation has no project: there is no folder for {}.", spec.name));
+        }
         match decide(level, &policy, spec.risk, Target::Other) {
             Decision::Deny { reason } if spec.risk != Risk::Read => Some(reason),
             _ => None,
@@ -783,26 +788,26 @@ pub(crate) async fn run(
             .map(|c| (tools::Prepared { risk: Risk::Execute, action: tools::Action::External(c) }, None))
     } else if call.tool == ASK_AGENT.name {
         Ask::prepare(cx, &call.args).map(|a| (tools::Prepared { risk: Risk::Read, action: tools::Action::Agent(a) }, None))
-    } else if call.tool == WEB_PREVIEW.name {
-        let (page, project, args) = (cx.servers.page(), cx.project_id, call.args.clone());
-        let copy = cx.root != Path::new(&cx.project.path);
+    } else if let Some((project, root)) = place.filter(|_| call.tool == WEB_PREVIEW.name) {
+        let copy = root != Path::new(&project.path);
+        let (page, project, args) = (cx.servers.page(), project.id, call.args.clone());
         tokio::select! {
             _ = cx.cancel.cancelled() => return Ok(()),
             r = blocking(move || Look::prepare(page, project, copy, &args)) => r,
         }
         .map(|p| (tools::Prepared { risk: Risk::Read, action: tools::Action::Page(p) }, None))
     } else if call.tool == USE_SKILL.name {
-        let (chosen, args) = (Chosen::read(cx.st, cx.project_id)?, call.args.clone());
+        let (chosen, args) = (Chosen::read(cx.st, cx.project.map(|p| p.id))?, call.args.clone());
         tokio::select! {
             _ = cx.cancel.cancelled() => return Ok(()),
             r = blocking(move || Use::prepare(&chosen, &args)) => r,
         }
         .map(|u| (tools::Prepared { risk: Risk::Read, action: tools::Action::Skill(u) }, None))
-    } else {
-        let (name, args, root) = (call.tool.clone(), call.args.clone(), PathBuf::from(cx.root));
+    } else if let Some((project, root)) = place {
+        let (name, args, root) = (call.tool.clone(), call.args.clone(), PathBuf::from(root));
         // Read at each command: the user may have just approved the file.
         let env = if name == "run_command" {
-            match project_file::applied(db, cx.project_id) {
+            match project_file::applied(db, project.id) {
                 Ok(env) => env,
                 Err(e) => return finish(db, call.id, "error", &e.to_string()),
             }
@@ -819,6 +824,9 @@ pub(crate) async fn run(
                 Ok((p, diff))
             }) => r,
         }
+    } else {
+        // Those that exist were refused above.
+        Err(CoreError::InvalidInput(format!("Unknown tool “{}”.", call.tool)))
     };
     let (prepared, shown_diff) = match prepared {
         Ok(p) => p,
@@ -903,9 +911,9 @@ pub(crate) async fn run(
         return Ok(());
     }
     if answer == Some(Answer::Project)
-        && let Some(c) = action.command()
+        && let Some((project, c)) = cx.project.zip(action.command())
     {
-        allow_command(db, cx.project_id, &c.argv)?;
+        allow_command(db, project.id, &c.argv)?;
     }
     let scope = match answer {
         Some(Answer::Once) => Some("once"),
@@ -941,14 +949,17 @@ pub(crate) async fn run(
     // Not abandoned when the user stops: the history must say whether the file changed, and
     // what a command did.
     let must_end = action.must_end();
-    let watched = external.is_some_and(Offered::acts_here);
-    let before = if watched { copy_files(cx, cx.cancel.clone()).await? } else { None };
-    if watched && cx.cancel.is_cancelled() {
+    let watched = cx.root.filter(|_| external.is_some_and(Offered::acts_here));
+    let before = match watched {
+        Some(root) => copy_files(cx, root, cx.cancel.clone()).await?,
+        None => None,
+    };
+    if watched.is_some() && cx.cancel.is_cancelled() {
         // Nothing was run.
         db.conn()?.execute("UPDATE tool_calls SET started_at = NULL WHERE id = ?1", [call.id])?;
         return Ok(());
     }
-    if watched {
+    if watched.is_some() {
         db.conn()?.execute("UPDATE tool_calls SET copied = ?1 WHERE id = ?2", (before.is_some(), call.id))?;
     }
     let relocated = action.relocation().map(|r| r.files());
@@ -986,8 +997,8 @@ pub(crate) async fn run(
     }?;
     // Also after a failure: the server may have done a part of the work. Once the result is
     // safe: it must not be lost with the files.
-    if let Some(before) = before
-        && follow_files(cx, call.id, before).await.is_err()
+    if let Some((root, before)) = watched.zip(before)
+        && follow_files(cx, root, call.id, before).await.is_err()
     {
         db.conn()?.execute("UPDATE tool_calls SET copied = 0 WHERE id = ?1", [call.id])?;
     }
@@ -995,18 +1006,18 @@ pub(crate) async fn run(
 }
 
 /// Keeps what changed since `before`.
-async fn follow_files(cx: &Runner<'_>, call_id: i64, before: Arc<outside::Copy>) -> Result<()> {
-    let after = copy_files(cx, CancellationToken::new()).await?;
+async fn follow_files(cx: &Runner<'_>, root: &Path, call_id: i64, before: Arc<outside::Copy>) -> Result<()> {
+    let after = copy_files(cx, root, CancellationToken::new()).await?;
     let after = after.ok_or_else(|| CoreError::Internal("too many files".into()))?;
-    let root = cx.root.to_owned();
+    let root = root.to_owned();
     let files = blocking(move || Ok(outside::changes(&root, &before, &after))).await?;
     keep_files(&mut *cx.db.conn()?, call_id, &files)
 }
 
 /// `None`: too many files, or `stop`.
-async fn copy_files(cx: &Runner<'_>, stop: CancellationToken) -> Result<Option<Arc<outside::Copy>>> {
+async fn copy_files(cx: &Runner<'_>, root: &Path, stop: CancellationToken) -> Result<Option<Arc<outside::Copy>>> {
     let last = || cx.files.lock().unwrap_or_else(|e| e.into_inner());
-    let (root, previous) = (cx.root.to_owned(), last().clone());
+    let (root, previous) = (root.to_owned(), last().clone());
     let copy = blocking(move || Ok(outside::copy(&root, previous.as_deref(), &stop).map(Arc::new))).await?;
     last().clone_from(&copy);
     Ok(copy)

@@ -2177,7 +2177,7 @@ dependencies = [
 
 [[package]]
 name = "kryn"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "kryn-core",
@@ -2200,7 +2200,7 @@ dependencies = [
 
 [[package]]
 name = "kryn-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",

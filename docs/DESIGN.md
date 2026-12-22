@@ -219,7 +219,7 @@ Each step adds its tables with a new migration. The schema below is the target; 
 
 **Project**: `<project>/.kryn/project.toml` and `.kryn/INSTRUCTIONS.md` (instructions sent to the model and visible in the Context tab). Since 2026-12-18 `project.toml` holds the environment of the commands (conda environment, folders of PATH, variables), applied by Kryn without being sent to the model, and only once the user approved its exact content. Allowed commands stay in `data.db` (§2.4).
 
-Planned: export of a session (Markdown and JSON), deletion (session, project or all data, by deleting `data.db`), backup (`VACUUM INTO` a chosen file).
+Export of a session (Markdown and JSON): done. Deletion: session and project done, all data by deleting `data.db`. Planned: backup (`VACUUM INTO` a chosen file).
 
 **Vault** (`vault/vault.json.enc`, decided on 2026-12-16): API keys, values of the MCP servers, sign-ins. Built into Kryn, without an external password manager.
 - One file, encrypted and authenticated (XChaCha20-Poly1305, random key of 256 bits). Only symmetric encryption: no public key, which is what quantum computers threaten.
@@ -262,7 +262,7 @@ pub enum Risk { Read, Write, Execute, Critical }       // Critical: commit, push
 pub enum PermissionLevel { ReadOnly, Confirm, Edits, Autonomous }
 pub enum Decision { Allow, Ask { reason: String }, Deny { reason: String } }
 
-pub enum Target<'a> { Path(&'a Path), Secret(&'a Path), Command(&'a [String]), Other }  // already validated
+pub enum Target<'a> { Path(&'a Path), Secret(&'a Path), Move(&'a Path, &'a Path), Command(&'a [String]), … }  // already validated
 
 pub fn decide(level: PermissionLevel, policy: &ProjectPolicy, risk: Risk,
               target: Target<'_>) -> Decision;          // pure function → exhaustive tests
@@ -277,7 +277,7 @@ pub fn decide(level: PermissionLevel, policy: &ProjectPolicy, risk: Risk,
 
 - **Revised in step 2.1**: `decide` gets the target already validated rather than the raw arguments. Resolving a path reads the disk, which would have prevented it from being pure. Consequence: a path outside the project is refused before the decision, whatever the level. Writing in `.git` or `.kryn` is always *Critical*.
 - **Path validation (`paths.rs`)**: canonical resolution under the allowed root. Refused: `..` leading outside, links and junctions that leave the root, `\\?\` and UNC prefixes, reserved names (`CON`, `NUL`, `COM1`…) and ADS streams (`file:stream`).
-- **Built-in tools (MVP 2)**: `read_file`, `list_dir`, `search_code`, `write_file`, `edit_file` (replacement of an exact and unique excerpt), `run_command`, `git_diff`, `git_commit` (Critical). **Revised in step 2.6**: no `git_status`, `git_diff` without a path gives the list. Each declared tool is sent with every request.
+- **Built-in tools (MVP 2)**: `read_file`, `list_dir`, `search_code`, `write_file`, `edit_file` (replacement of an exact and unique excerpt), `run_command`, `git_diff`, `git_commit` (Critical). **Revised in step 2.6**: no `git_status`, `git_diff` without a path gives the list. Added later: `move_file`, `delete_file`, `ask_agent`, `web_preview`. Each declared tool is sent with every request.
 - **Prompt injection**: tool results and files are inserted as delimited *data*, with a system instruction. It is a **mitigation, not a protection**. The real barrier is the permission decision, which does not depend on the text of the model.
 - **Secrets**: the environment variables of agent processes are filtered (no `*_API_KEY`). Payloads of the journal never hold secrets.
 
@@ -571,14 +571,14 @@ Points raised by impact analysis:
 - **2.2**: done. Reading a secret file needs the agreement of the user at every level (once, for the session, names of the variables only, refusal). The confirmation mechanism, planned for 2.3, was therefore built here.
 - **2.3**: done (see ARCHITECTURE). Decisions: two tools (`edit_file`, `write_file`), waiting at each change, whole file, no agreement "for the session"; ReadOnly or Confirm level per session, Autonomous postponed to 3.2; versions before and after kept, undo button in 2.7; diff computed in Rust (`similar`). Deletion and renaming: not planned then, added in December 2026 (`move_file`, `delete_file`, see ARCHITECTURE).
 - **2.4**: done (see ARCHITECTURE). Decisions: no shell; agreement once or for the session, compared whole (`decide` too: allowing "cargo test" by prefix would allow `cargo test --config …`, which runs anything). The list of allowed commands per project (§5.4, §5.6) only serves the Autonomous level: postponed to 3.2, and not to be read from the `project.toml` of a cloned repository.
-- **2.5**: done (see ARCHITECTURE). Decisions: one shell, PowerShell 7 or the one of Windows; tabs not restored after a restart; one bottom panel, on all screens, shared with the commands of the agent.
+- **2.5**: done (see ARCHITECTURE). Decisions: one shell, PowerShell 7 or the one of Windows; tabs not restored after a restart (revised later: the tabs come back, never their text); one bottom panel, on all screens, shared with the commands of the agent.
 - **2.6**: done (see ARCHITECTURE). `git diff` may run `diff.external` and `textconv`: disabled. Decisions: a commit takes whole files as they are on the disk, without a staging area to manage; hooks run as in a terminal; merges, partial commits, push and pull stay in the terminal. Push and pull added on 2026-12-17: never forced, pull only when the branch can simply move forward, folder of the project only. Added on 2026-12-18: commit of chosen blocks (temporary index), merges in conflict resolved file by file (mine, theirs, corrected), and bringing commits when both sides have new ones (a merge after a question, never a rebase); rebase and cherry-pick conflicts stay in the terminal.
 - **3.1**: done (see ARCHITECTURE). Decisions: the agent is chosen when the session is created and does not change (the mock-up of §5.2 had a menu): another agent is another session, and each answer has a clear author (since 2026-12-18, `@Name` gives one message to another agent, and the answer bears its name); no generation parameters per agent, those of the model serve; presets can be changed, not deleted; "Assistant" stays as the choice without a role.
 - **3.2**: done (see ARCHITECTURE). Decisions: the copy is chosen when the session is created; Autonomous only in a copy, raised by the user session by session, never by an agent; the allowed commands are kept in `data.db`, not in a file of the project, which a cloned repository could bring; no automatic deletion of a copy.
 - **3.4**: done (see ARCHITECTURE). Decisions: the planner proposes through a tool, not a text to parse; a dependent task starts from a local commit of the work it needs, so the copies it reads never change; "done" is the end of the answer, not a check of the work; nothing goes on by itself after a restart; merging stays manual until 3.5.
 - **3.5**: done (see ARCHITECTURE). Decisions: the Reviewer gets the commits of each task and reads them with `git_diff`, without a new tool; its opinion blocks nothing, the user decides; a real merge and not a squash, so that Git knows what is already merged when a copy goes on; nothing is started if there is a conflict, rather than leaving the project in the middle of a merge; the branch that receives the work is the one of the project, chosen in the Git screen.
 - **After 3.5**: a copy moves to the commit of the work given to another task (3.4 left it where it was): going on with a task no longer conflicts with those that started from it, unless both change the same lines.
-- **4.1**: done (see ARCHITECTURE). Decisions: tools chosen one by one per agent, none for the general assistant; every call asked, the hints of the server ignored; agreement for the session on the tool and not on its arguments, which change at each call; a failed server blocks the answer instead of removing its tools silently; nothing restarts by itself.
+- **4.1**: done (see ARCHITECTURE). Decisions: tools chosen one by one per agent, none for the general assistant (revised later: the user can choose some for it); every call asked, the hints of the server ignored; agreement for the session on the tool and not on its arguments, which change at each call; a failed server blocks the answer instead of removing its tools silently; nothing restarts by itself.
 
 **MVP 3: multi-agent**: 3.1 agents CRUD + 6 presets (done); 3.2 worktrees per session (done); 3.3 parallel sessions + concurrency limit per provider (done); 3.4 plans and tasks (DAG, human approval) (done); 3.5 Reviewer on worktree diffs, comparison per agent, confirmed merge (done).
 

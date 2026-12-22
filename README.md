@@ -21,7 +21,7 @@ Kryn is an open source desktop app for Windows. You open a project folder, pick 
 Kryn works with models that run on your computer: Ollama, LM Studio, or any OpenAI-compatible server. You can also use a paid API with your own key.
 
 > [!NOTE]
-> Kryn is in early development and runs on Windows only. There is no prebuilt download yet: you build it from source. Read the [known limitations](#known-limitations) before you use it on important work.
+> Kryn is in early development and runs on Windows only. Read the [known limitations](#known-limitations) before you use it on important work.
 
 ## Why Kryn
 
@@ -127,14 +127,16 @@ Refuseless was used with a real key, tools and MCP tools included. The other pai
 
 ## Install
 
-There is no prebuilt download yet. Build the installer from source:
+Download `Kryn_<version>_x64-setup.exe` from the [latest release](https://github.com/AntoineChatry/kryn/releases/latest) and run it.
+
+The installer has no Windows certificate, so Windows SmartScreen shows a warning before it runs. After that, Kryn tells you when a new version is out.
+
+You can also build the installer from source:
 
 ```powershell
 npm install
 npm run tauri build   # installer in target/release/bundle/nsis/
 ```
-
-The installer is not signed, so Windows SmartScreen shows a warning before it runs.
 
 ### Requirements (Windows 10/11, 64-bit)
 
@@ -165,14 +167,15 @@ You can skip them, and do the same later in **Providers**, **Projects** and **Se
 
 ## Your data
 
-Everything Kryn saves stays on your computer, in `%APPDATA%\dev.kryn.app\` (`config.db`, `data.db`, `vault\`).
+Everything Kryn saves stays on your computer, in `%APPDATA%\dev.kryn.app\` (`config.db`, `data.db`, `vault\`). The key of the vault is in the Credential Manager of Windows, unless you move it. Captures of the web preview and pasted images are kept for a day in `%LOCALAPPDATA%\dev.kryn.app\captures\`.
 
-With a paid API, what the agent reads and writes is sent to that provider. With a model on your computer, it stays local.
+With a paid API, what the agent reads and writes is sent to that provider. With a model on your computer, it stays local, except with the cloud models that Ollama also offers: those run on its servers.
 
 ## Known limitations
 
 - **Windows only.** Commands, terminals and key storage are only written for Windows. Kryn was never built on macOS or Linux.
-- **No prebuilt release yet, and the installer has no Windows certificate.** Windows SmartScreen warns before running it. Updates were only tried against a local server.
+- **The installer has no Windows certificate.** Windows SmartScreen warns before running it.
+- **Updates only tried against a local server.** 0.3.0 is the first version published: no installed copy was updated from GitHub yet.
 - **Most paid APIs not tested with real keys.** Only Refuseless was used with a real key (tools and MCP tools included); the others were only tried against simulated servers.
 - **GitHub not tested with a real account.** Pull requests and issues were only tried against a simulated `gh`.
 - **In the web preview, agents only look**: they do not click or type, and get no image while the window of Kryn is minimized. The agents you made or that came with Kryn need the tool `web_preview` ticked; the assistant has it. Cookies and sign-ins are lost when it closes. It was only tried on small React, Vue and Svelte projects made with Vite.

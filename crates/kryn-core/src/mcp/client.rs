@@ -832,6 +832,16 @@ pub(crate) mod tests {
         tokio::time::timeout(Duration::from_secs(60), wait).await.unwrap_or_else(|_| panic!("{:?}", servers.status(id)))
     }
 
+    /// What a server writes for its log comes apart from its answers, in no given order.
+    async fn logged(servers: &Servers, id: i64, text: &str) {
+        let wait = async {
+            while !servers.status(id).log.contains(text) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), wait).await.unwrap_or_else(|_| panic!("no “{text}”: {:?}", servers.status(id)))
+    }
+
     fn setup() -> (tempfile::TempDir, Arc<Storage>, Servers) {
         let tmp = tempfile::tempdir().unwrap();
         let st = Arc::new(Storage::open(tmp.path()).unwrap());
@@ -854,7 +864,7 @@ pub(crate) mod tests {
         let tools = servers.ready(&wanted).await.unwrap();
         assert_eq!(tools.iter().map(|t| t.tool.name.as_str()).collect::<Vec<_>>(), ["fake__echo", "fake__read_only"]);
         assert_eq!(list(&st.config).unwrap()[0].tools.len(), 8);
-        assert!(servers.status(s.id).log.contains("fake server: works"), "{:?}", servers.status(s.id));
+        logged(&servers, s.id, "fake server: works").await;
 
         let stop = CancellationToken::new();
         assert_eq!(call(&servers, "echo", json!({"a": "é"}), &stop).await.unwrap(), r#"{"a":"é"}"#);
@@ -876,7 +886,7 @@ pub(crate) mod tests {
         });
         assert!(e.unwrap_err().to_string().starts_with("Stopped by the user"));
         assert_eq!(call(&servers, "echo", json!({}), &stop).await.unwrap(), "{}");
-        assert!(servers.status(s.id).log.contains("cancelled"));
+        logged(&servers, s.id, "cancelled").await;
 
         servers.stop(s.id);
         assert_eq!(servers.status(s.id).state, State::Stopped);

@@ -1062,7 +1062,7 @@ pub fn create_instructions(project: &Project) -> Result<String> {
 }
 
 /// `tools`: level of the session, `None` if the model cannot use tools.
-fn system_prompt(
+pub(crate) fn system_prompt(
     project: &Project,
     instr: Option<&ProjectInstructions>,
     session: &Session,

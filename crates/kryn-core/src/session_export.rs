@@ -1,8 +1,9 @@
 //! Session export (docs/DESIGN.md §4.4): Markdown to read or share, JSON to keep
 //! everything (attachment contents, metrics, parameters).
 //!
-//! The project instructions are not included: they are read from the project at each
-//! turn and may have changed since.
+//! The system prompt (with the role of the agent and the project instructions) is the one Kryn
+//! would build at the time of export: it is built at each turn, from files that may have
+//! changed since. The export says so.
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -28,6 +29,9 @@ impl ExportFormat {
     }
 }
 
+const PROMPT_NOTE: &str = "As Kryn would build it at the time of export, for a model that uses tools, with the role of the agent and \
+     the project instructions (.kryn/INSTRUCTIONS.md) as they are now. It is built at each turn: earlier turns may have had another one.";
+
 #[derive(Debug)]
 pub struct Export {
     /// Suggested file name (title made safe for Windows), with extension.
@@ -39,6 +43,9 @@ pub fn export(db: &Db, session_id: i64, format: ExportFormat, exported_at: &str)
     let session = sessions::get(db, session_id)?;
     let project = projects::get(db, session.project_id)?;
     let stored = sessions::stored(db, session_id)?;
+    // As for a model that uses tools. Unreadable instructions: the prompt without them.
+    let instr = sessions::instructions(&project).ok();
+    let prompt = sessions::system_prompt(&project, instr.as_ref(), &session, Some(session.permission_level));
 
     let content = match format {
         ExportFormat::Json => {
@@ -70,6 +77,7 @@ pub fn export(db: &Db, session_id: i64, format: ExportFormat, exported_at: &str)
                 "exportedAt": exported_at,
                 "project": { "name": project.name, "path": project.path },
                 "session": session,
+                "systemPrompt": { "text": prompt, "builtAt": exported_at, "note": PROMPT_NOTE },
                 "messages": messages,
             });
             serde_json::to_string_pretty(&doc)? + "\n"
@@ -83,6 +91,8 @@ pub fn export(db: &Db, session_id: i64, format: ExportFormat, exported_at: &str)
             out += &format!("- Session model: {} ({})\n", session.model, session.provider_name);
             out += &format!("- Created: {}\n", short_time(&session.created_at));
             out += &format!("- Exported: {} by Kryn {VERSION}\n", short_time(exported_at));
+            let f = fence(&prompt);
+            out += &format!("\n<details><summary>System prompt</summary>\n\n_{PROMPT_NOTE}_\n\n{f}text\n{prompt}\n{f}\n\n</details>\n");
             for s in &stored {
                 out += "\n---\n\n";
                 out += &message_md(&s.msg, &s.attachments);
@@ -222,7 +232,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let st = Storage::open(&tmp.path().join("appdata")).unwrap();
         let dir = tmp.path().join("proj");
-        std::fs::create_dir(&dir).unwrap();
+        std::fs::create_dir_all(dir.join(".kryn")).unwrap();
+        std::fs::write(dir.join(".kryn/INSTRUCTIONS.md"), "Always test.\n").unwrap();
         let p = projects::add(&st.data, &dir).unwrap();
         let s = sessions::create(&st.data, p.id, 1, "Ollama", "qwen2.5:3b", None).unwrap();
         sessions::rename(&st.data, s.id, "Fix: parser <v2>?").unwrap();
@@ -274,6 +285,8 @@ mod tests {
         let md = e.content;
         assert!(md.starts_with("# Fix: parser <v2>?\n"));
         assert!(md.contains("- Exported: 2026-12-15 02:00 UTC by Kryn"));
+        assert!(md.contains("<summary>System prompt</summary>\n\n_As Kryn would build it"));
+        assert!(md.contains("Project instructions written by the user (file .kryn/INSTRUCTIONS.md):\n<project_instructions>\nAlways test.\n</project_instructions>\n```"));
         assert!(md.contains("## You · 2026-12-15 01:05 UTC"));
         // The attachment is fenced with more backticks than it contains.
         assert!(md.contains("`````\n````\ncode\n````\n`````"));
@@ -294,6 +307,8 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&e.content).unwrap();
         assert_eq!(v["format"], "kryn.session");
         assert_eq!(v["session"]["title"], "Fix: parser <v2>?");
+        assert!(v["systemPrompt"]["text"].as_str().unwrap().contains("Always test."));
+        assert_eq!(v["systemPrompt"]["builtAt"], "2026-12-15T02:00:00.000Z");
         let m = v["messages"].as_array().unwrap();
         assert_eq!(m.len(), 3);
         assert_eq!(m[0]["attachments"][0]["content"], "````\ncode\n````\n");

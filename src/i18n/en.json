@@ -193,6 +193,7 @@
     "save": "Save a backup…",
     "restore": "Restore a backup…",
     "hint": "Conversations, projects, agents and settings in one file. The API keys and the files of your projects are not in it. The file is not encrypted: keep it in a safe place.",
+    "auto": "Kryn also makes one each time its version changes, before it opens your data, in the “backups” folder of the data folder. It keeps the last 3.",
     "saved": "Backup saved: {{path}} ({{size}})",
     "ask": "Restore the backup of {{date}}?",
     "content": "Projects: {{projects}} · Sessions: {{sessions}} · Made with Kryn {{version}}",
@@ -206,7 +207,10 @@
     "before": "What was there before is in this file. Restore it to go back:",
     "beforeFiles": "The files that did not open are kept in this folder:",
     "failed": "Backup not restored",
-    "unchanged": "Your data did not change."
+    "unchanged": "Your data did not change.",
+    "unsaved": "No backup before the update",
+    "unsavedText": "Kryn was updated and your data is open, but it could not be saved first:",
+    "unsavedDo": "Save a backup in Settings › Data."
   },
   "updates": {
     "section": "Updates",
@@ -218,7 +222,7 @@
     "autoHint": "At startup and once a day, Kryn asks GitHub for the number of the last version. Nothing about you or your projects is sent. Nothing is installed without you.",
     "unsupported": "This build does not look for updates.",
     "title": "Kryn {{version}} is available",
-    "text": "You have version {{version}}. Kryn will close, install the new one, then open again. Your terminals will be closed; your sessions and settings stay.",
+    "text": "You have version {{version}}. Kryn will close, install the new one, save a backup of your data, then open again. Your terminals will be closed; your sessions and settings stay.",
     "install": "Install and restart",
     "later": "Later",
     "downloading": "Downloading…"

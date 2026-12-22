@@ -15,6 +15,8 @@ pub struct AppStatus {
     restored: Option<Restored>,
     /// Why the one asked for did not: they are as before.
     restore_error: Option<String>,
+    /// Why a new version of Kryn opened them without saving them first.
+    unsaved: Option<String>,
 }
 
 #[tauri::command]
@@ -25,6 +27,7 @@ pub fn app_status(state: State<'_, AppState>) -> AppStatus {
         storage_error: state.storage_error().map(str::to_owned),
         restored: state.restored.as_ref().ok().cloned().flatten(),
         restore_error: state.restored.as_ref().err().cloned(),
+        unsaved: state.unsaved.clone(),
     }
 }
 

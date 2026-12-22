@@ -193,6 +193,7 @@
     "save": "Enregistrer une sauvegarde…",
     "restore": "Restaurer une sauvegarde…",
     "hint": "Conversations, projets, agents et réglages dans un seul fichier. Les clés API et les fichiers de vos projets n'y sont pas. Le fichier n'est pas chiffré : gardez-le en lieu sûr.",
+    "auto": "Kryn en fait aussi une à chaque changement de version, avant d'ouvrir vos données, dans le dossier « backups » du dossier des données. Les 3 dernières sont gardées.",
     "saved": "Sauvegarde enregistrée : {{path}} ({{size}})",
     "ask": "Restaurer la sauvegarde du {{date}} ?",
     "content": "Projets : {{projects}} · Sessions : {{sessions}} · Faite avec Kryn {{version}}",
@@ -206,7 +207,10 @@
     "before": "Ce qu'il y avait avant est dans ce fichier. Restaurez-le pour revenir en arrière :",
     "beforeFiles": "Les fichiers qui ne s'ouvraient pas sont gardés dans ce dossier :",
     "failed": "Sauvegarde non restaurée",
-    "unchanged": "Vos données n'ont pas changé."
+    "unchanged": "Vos données n'ont pas changé.",
+    "unsaved": "Pas de sauvegarde avant la mise à jour",
+    "unsavedText": "Kryn a été mis à jour et vos données sont ouvertes, mais elles n'ont pas pu être sauvegardées avant :",
+    "unsavedDo": "Enregistrez une sauvegarde dans Paramètres › Données."
   },
   "updates": {
     "section": "Mises à jour",
@@ -218,7 +222,7 @@
     "autoHint": "Au démarrage puis une fois par jour, Kryn demande à GitHub le numéro de la dernière version. Rien n'est envoyé sur vous ni sur vos projets. Rien n'est installé sans vous.",
     "unsupported": "Cette compilation de Kryn ne recherche pas de mises à jour.",
     "title": "Kryn {{version}} est disponible",
-    "text": "Vous avez la version {{version}}. Kryn va se fermer, installer la nouvelle, puis se rouvrir. Vos terminaux seront fermés ; vos sessions et vos réglages restent.",
+    "text": "Vous avez la version {{version}}. Kryn va se fermer, installer la nouvelle, sauvegarder vos données, puis se rouvrir. Vos terminaux seront fermés ; vos sessions et vos réglages restent.",
     "install": "Installer et redémarrer",
     "later": "Plus tard",
     "downloading": "Téléchargement…"

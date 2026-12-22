@@ -219,7 +219,7 @@ Each step adds its tables with a new migration. The schema below is the target; 
 
 **Project**: `<project>/.kryn/project.toml` and `.kryn/INSTRUCTIONS.md` (instructions sent to the model and visible in the Context tab). Since 2026-12-18 `project.toml` holds the environment of the commands (conda environment, folders of PATH, variables), applied by Kryn without being sent to the model, and only once the user approved its exact content. Allowed commands stay in `data.db` (§2.4).
 
-Export of a session (Markdown and JSON): done. Deletion: session and project done, all data by deleting `data.db`. Backup (2026-12-22): done, `VACUUM INTO` a chosen file, with `config.db` inside, restored at the next start (see ARCHITECTURE). Without the secrets: their key stays in the Credential Manager, and a file that travels must not open them; consequence: on another computer they are entered again.
+Export of a session (Markdown and JSON): done. Deletion: session and project done, all data by deleting `data.db`. Backup (2026-12-22): done, `VACUUM INTO` a chosen file, with `config.db` inside, restored at the next start (see ARCHITECTURE). Without the secrets: their key stays in the Credential Manager, and a file that travels must not open them; consequence: on another computer they are entered again. A new version of Kryn also makes one before it opens the data (the last 3 are kept): migrations only go forward.
 
 **Vault** (`vault/vault.json.enc`, decided on 2026-12-16): API keys, values of the MCP servers, sign-ins. Built into Kryn, without an external password manager.
 - One file, encrypted and authenticated (XChaCha20-Poly1305, random key of 256 bits). Only symmetric encryption: no public key, which is what quantum computers threaten.

@@ -46,7 +46,7 @@ This document describes **what is implemented**. The target and the reasons are 
 | `src/features/settings/SettingsPage.tsx` | Language, theme, density, layout reset, updates, notifications, answers in a row of an agent, small model, estimated cost, shortcuts, vault, data folder |
 | `src/features/settings/VaultSection.tsx` | Vault: where its key is and moving it, what each secret is for (never its value), deleting one that nothing uses, new vault when the key is lost |
 | `src/features/settings/DataSection.tsx` | Data folder, saving and restoring a backup (see "Backup") |
-| `src/features/settings/RestoredDialog.tsx` | After the restart: what was restored and where what was there before is, or why nothing was |
+| `src/features/settings/RestoredDialog.tsx` | After a restart: what was restored and where what was there before is, or why nothing was; why an update could not save the data first |
 | `src/lib/settings-cache.ts` | Settings cache: synchronous reads, writes grouped by key (300 ms), errors reported |
 | `src/lib/settings.ts` | The cache connected to the IPC; `KEYS`; pending writes sent when the window closes |
 | `src/lib/shortcuts.ts` | Single list of shortcuts with their defaults, changes of the user (`useShortcutKeys`), matching and recording of keys |
@@ -154,6 +154,10 @@ These are the defaults: each one can be changed (by pressing the new keys), remo
   1. `prepare` copies the file to `restore.tmp` in the data folder, checks it, and opens it as Kryn does: an older backup is migrated there, one from a newer Kryn is refused. The user then sees its date and what it holds.
   2. `commit` saves the current data in `backups/before-restore-<date>.krynbackup`, renames the folder to `restore` and restarts Kryn. Restoring that file goes back.
   3. `apply`, at the start, before the databases are opened, moves the old files away (with their `-wal` and `-shm`) and the new ones in. It waits up to 10 s for the Kryn that is closing. If they are in use, everything is put back and the reason is shown. If Kryn is stopped in the middle, the next start goes on from there.
+- **Before an update**: the file `version` of the data folder holds the version of Kryn that had the databases last. When it is not this one, `open` first saves them in `backups/before-update-<date>-<new version>.krynbackup`, as the previous version left them, and keeps the last 3 of these files. It is done by the new version when it starts, not by the updater: an installer started by hand is covered too, and so is the update from 0.3.0, which has no backup (its data is marked `≤ 0.3.0`).
+  - The window opens after it: 1.3 s later for 200 MB of data.
+  - If it fails (disk full), Kryn starts and says why. If the databases do not open either, the next start tries again.
+  - To go back to an earlier version (after 0.3.0): install it, then restore this file. It cannot open the databases of the newer one, but it can replace them.
 - **Databases that do not open**: restoring still works. There is no backup of them to make, so their files are kept in `backups/replaced-<date>`.
 - The numbers already given (sessions, calls, providers…) are not given again after a restoration: files in `removed` and secrets are named after them.
 - On the same computer the vault is still there, and so are the keys. On another one, each provider says that its key is missing.
@@ -177,7 +181,7 @@ If the storage cannot be opened, the application still starts: `app_status.stora
 
 | Command | Input | Output |
 |---|---|---|
-| `app_status` | — | `{ version, dataDir, storageError, restored: { createdAt, before, readable } \| null, restoreError }` |
+| `app_status` | — | `{ version, dataDir, storageError, restored: { createdAt, before, readable } \| null, restoreError, unsaved }` |
 | `update_supported` | — | `bool`: this build has the public key of the updates |
 | `update_check` | — | `{ version, notes } \| null` (this version is the last one) |
 | `update_install` | `channel` (`{ received, total }`) | — (Kryn closes; only returns on an error) |
@@ -783,11 +787,12 @@ Frontend tests (vitest, 200): context used (loaded, unloaded or remote model, no
 
 Tests of the shell (`src-tauri`, 10): errors of the web preview and their places in the source files, addresses the preview accepts, files attached.
 
-Core tests (373, and two to run by hand: the load of the computer next to the Task Manager, `cargo test -p kryn-core watch -- --ignored --nocapture`, and the speed of the search):
+Core tests (376, and two to run by hand: the load of the computer next to the Task Manager, `cargo test -p kryn-core watch -- --ignored --nocapture`, and the speed of the search):
 - use of the models (missing figures, speed, period) and log (order, pages, filters, failed commands); load of the computer, busiest engine of each graphics card;
 - limit of answers at the same time: order, change of the limit while waiting, stop in the queue, a session that waits for the user lets the others answer;
 - migrations: empty database, idempotence and increment, rollback of a failure, refusal of a future version;
 - opening: two separate files, pragmas, reopening; settings and events;
+- backup: what it holds, bad, newer and older files, databases that do not open or are in use, restoration interrupted at each step, databases saved before an update, kept ones, failure;
 - projects: adding, duplicate (case ignored), missing folder or file refused, order, removal without touching the disk, journal;
 - git: porcelain v2 format, folder outside a repository, real repository, folder in a parent repository, no lock on the index, no command run from the configuration of a trapped folder;
 - Git screen: every kind of change, sub-folder of a repository, diffs (hunks, binary, encodings, lines that look like headers, size limit), history, traps in the configuration, commit of the chosen files only, of chosen blocks (stale block refused), refusal by a hook, missing identity, merge, merge in conflict (mine, theirs, corrected, deleted on one side, finish, cancel), branches;

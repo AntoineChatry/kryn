@@ -40,6 +40,8 @@ pub struct AppState {
     storage: std::result::Result<Arc<Storage>, String>,
     /// Backup that took the place of the databases at this start.
     pub restored: std::result::Result<Option<Restored>, String>,
+    /// Why a new version of Kryn opened them without saving them first.
+    pub unsaved: Option<String>,
     /// Shared HTTP client (connection pool) for model servers.
     pub http: HttpClient,
     /// Generations in progress, by session id (one at a time per session).
@@ -73,9 +75,9 @@ impl AppState {
         let restored = backup::apply(dir);
         // Half replaced, they must not be opened, nor created again.
         let blocked = if backup::unfinished(dir) { restored.as_ref().err().map(ToString::to_string) } else { None };
-        let opened = match blocked {
-            Some(e) => Err(CoreError::InvalidInput(e)),
-            None => Storage::open(dir),
+        let (opened, unsaved) = match blocked {
+            Some(e) => (Err(CoreError::InvalidInput(e)), None),
+            None => backup::open(dir),
         };
         let storage = opened.and_then(|s| {
             // What was generating when the app stopped is marked interrupted, never resumed.
@@ -87,6 +89,7 @@ impl AppState {
             data_dir: dir.to_path_buf(),
             storage: storage.map(Arc::new).map_err(|e| e.to_string()),
             restored: restored.map_err(|e| e.to_string()),
+            unsaved: unsaved.map(|e| e.to_string()),
             http: llm::http_client(),
             runs: Mutex::new(HashMap::new()),
             checks: Mutex::default(),

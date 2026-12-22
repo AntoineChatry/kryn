@@ -67,6 +67,7 @@ export function DataSection() {
               </Button>
             </div>
             <p className="text-xs text-muted-foreground">{t("backup.hint")}</p>
+            <p className="text-xs text-muted-foreground">{t("backup.auto")}</p>
             {saved && <p role="status" className="text-xs break-all select-text">{saved}</p>}
             {error && <p className="text-xs text-destructive select-text">{error}</p>}
           </div>

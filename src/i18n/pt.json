@@ -193,6 +193,7 @@
     "save": "Salvar um backup…",
     "restore": "Restaurar um backup…",
     "hint": "Conversas, projetos, agentes e configurações em um único arquivo. As chaves de API e os arquivos dos seus projetos não estão nele. O arquivo não é criptografado: guarde-o em um lugar seguro.",
+    "auto": "O Kryn também faz um sempre que muda de versão, antes de abrir seus dados, na pasta “backups” da pasta de dados. Os 3 últimos são mantidos.",
     "saved": "Backup salvo: {{path}} ({{size}})",
     "ask": "Restaurar o backup de {{date}}?",
     "content": "Projetos: {{projects}} · Sessões: {{sessions}} · Feito com o Kryn {{version}}",
@@ -206,7 +207,10 @@
     "before": "O que havia antes está neste arquivo. Restaure-o para voltar atrás:",
     "beforeFiles": "Os arquivos que não abriam estão guardados nesta pasta:",
     "failed": "Backup não restaurado",
-    "unchanged": "Seus dados não mudaram."
+    "unchanged": "Seus dados não mudaram.",
+    "unsaved": "Sem backup antes da atualização",
+    "unsavedText": "O Kryn foi atualizado e seus dados estão abertos, mas não foi possível salvá-los antes:",
+    "unsavedDo": "Salve um backup em Configurações › Dados."
   },
   "updates": {
     "section": "Atualizações",
@@ -218,7 +222,7 @@
     "autoHint": "Ao iniciar e uma vez por dia, o Kryn pede ao GitHub o número da última versão. Nada sobre você ou seus projetos é enviado. Nada é instalado sem você.",
     "unsupported": "Esta compilação do Kryn não procura atualizações.",
     "title": "O Kryn {{version}} está disponível",
-    "text": "Você tem a versão {{version}}. O Kryn vai fechar, instalar a nova e abrir de novo. Seus terminais serão fechados; suas sessões e configurações permanecem.",
+    "text": "Você tem a versão {{version}}. O Kryn vai fechar, instalar a nova, fazer um backup dos seus dados e abrir de novo. Seus terminais serão fechados; suas sessões e configurações permanecem.",
     "install": "Instalar e reiniciar",
     "later": "Mais tarde",
     "downloading": "Baixando…"

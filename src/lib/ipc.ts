@@ -73,6 +73,8 @@ export interface AppStatus {
   restored: Restored | null;
   /** Why the one asked for did not. */
   restoreError: string | null;
+  /** Why a new version of Kryn opened the data without saving it first. */
+  unsaved: string | null;
 }
 
 export interface Restored {

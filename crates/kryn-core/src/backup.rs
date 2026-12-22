@@ -4,6 +4,8 @@
 //!   secret is in it: the databases only hold references to the vault.
 //! - Databases cannot be replaced while they are open. A backup is first made ready in a folder
 //!   of its own (`prepare`, `commit`), then takes their place at the next start (`apply`).
+//! - A new version of Kryn saves the databases before it opens them (`open`): it may change their
+//!   format, which the previous one could not read any more.
 //!
 //! Calls are blocking: run them on a blocking thread from async code.
 
@@ -28,8 +30,15 @@ const READY: &str = "restore";
 /// In `READY`: the files it replaces.
 const REPLACED: &str = "replaced";
 const PLAN: &str = "plan.json";
-/// What was there before each restoration. Never emptied by Kryn.
+/// What was there before each restoration, never deleted by Kryn, and before the last updates.
 const BACKUPS: &str = "backups";
+const BEFORE_UPDATE: &str = "before-update-";
+/// Said in Settings (`backup.auto`).
+const UPDATES_KEPT: usize = 3;
+/// The version of Kryn that had the databases last.
+const LAST: &str = "version";
+/// It wrote no `LAST`.
+const UNKNOWN: &str = "≤ 0.3.0";
 /// A database and what SQLite keeps next to it.
 const PARTS: [&str; 3] = ["", "-wal", "-shm"];
 /// The Kryn that restarts may still be closing.
@@ -77,17 +86,22 @@ pub fn now(format: &str) -> Result<String> {
 
 /// Saves everything in one file, replaced only once the new one is complete and checked.
 pub fn save(st: &Storage, to: &Path) -> Result<()> {
+    write(st.data.path(), st.config.path(), crate::VERSION, to)
+}
+
+/// `version`: the Kryn these databases come from.
+fn write(data: &Path, config: &Path, version: &str, to: &Path) -> Result<()> {
     let folder = to.parent().ok_or_else(|| bad("Choose a file."))?;
     let temp = |dir: &Path| tempfile::Builder::new().prefix(TEMP_PREFIX).suffix(".tmp").tempfile_in(dir);
-    let config = temp(st.config.path().parent().unwrap_or(folder))?;
-    copy(&st.config, config.path())?;
+    let settings = temp(config.parent().unwrap_or(folder))?;
+    copy(config, settings.path())?;
     let file = temp(folder)?;
-    copy(&st.data, file.path())?;
+    copy(data, file.path())?;
     let c = Connection::open(file.path())?;
     c.execute_batch("CREATE TABLE kryn_backup (format INTEGER NOT NULL, version TEXT NOT NULL, created_at TEXT NOT NULL, config BLOB NOT NULL);")?;
     c.execute(
         "INSERT INTO kryn_backup VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?3)",
-        (FORMAT, crate::VERSION, std::fs::read(config.path())?),
+        (FORMAT, version, std::fs::read(settings.path())?),
     )?;
     check(&c)?;
     c.close().map_err(|(_, e)| e)?;
@@ -98,8 +112,9 @@ pub fn save(st: &Storage, to: &Path) -> Result<()> {
 
 /// Copy of a database, without what was deleted from it. From a connection of its own: Kryn goes
 /// on working meanwhile.
-fn copy(db: &Db, to: &Path) -> Result<()> {
-    let c = Connection::open(db.path())?;
+fn copy(db: &Path, to: &Path) -> Result<()> {
+    // Never created here: an empty one is no copy.
+    let c = Connection::open_with_flags(db, OpenFlags::default() & !OpenFlags::SQLITE_OPEN_CREATE)?;
     c.busy_timeout(Duration::from_secs(5))?;
     c.execute("VACUUM INTO ?1", [to.to_str().ok_or_else(|| bad("Unsupported path."))?])?;
     Ok(())
@@ -115,6 +130,51 @@ fn clear(dir: &Path) -> Result<()> {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
         _ => Ok(()),
     }
+}
+
+/// Opens the databases at startup. If another version of Kryn had them last, they are first saved
+/// as it left them. Also gives why they were opened without being saved.
+pub fn open(dir: &Path) -> (Result<Storage>, Option<CoreError>) {
+    open_as(dir, crate::VERSION)
+}
+
+fn open_as(dir: &Path, version: &str) -> (Result<Storage>, Option<CoreError>) {
+    let last = std::fs::read_to_string(dir.join(LAST)).ok();
+    if last.as_deref() == Some(version) {
+        return (Storage::open(dir), None);
+    }
+    let saved = if dir.join(DATA_FILE).exists() { before_update(dir, last.as_deref().unwrap_or(UNKNOWN), version) } else { Ok(()) };
+    let opened = Storage::open(dir);
+    // Neither saved nor opened: the next start tries again. Saved but not opened: once is enough,
+    // or the starts that fail would push out the older ones.
+    if (saved.is_ok() || opened.is_ok())
+        && let Err(e) = std::fs::write(dir.join(LAST), version)
+    {
+        eprintln!("the version of Kryn could not be noted: {e}");
+    }
+    let unsaved = saved.err().filter(|_| opened.is_ok());
+    (opened, unsaved)
+}
+
+fn before_update(dir: &Path, from: &str, to: &str) -> Result<()> {
+    let folder = dir.join(BACKUPS);
+    std::fs::create_dir_all(&folder)?;
+    let file = folder.join(format!("{BEFORE_UPDATE}{}-{to}.{EXTENSION}", now("%Y-%m-%d-%H%M%S")?));
+    write(&dir.join(DATA_FILE), &dir.join(CONFIG_FILE), from, &file)?;
+    // Their names are in the order of their dates. The new one stays, even if the clock went back.
+    let mut others: Vec<PathBuf> = std::fs::read_dir(&folder)?
+        .filter_map(|f| f.ok().map(|f| f.path()))
+        .filter(|p| p.extension().is_some_and(|e| e == EXTENSION))
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(BEFORE_UPDATE)))
+        .filter(|p| *p != file)
+        .collect();
+    others.sort();
+    for old in others.iter().rev().skip(UPDATES_KEPT - 1) {
+        if let Err(e) = std::fs::remove_file(old) {
+            eprintln!("an old backup could not be deleted: {e}");
+        }
+    }
+    Ok(())
 }
 
 /// Checks a backup and makes it ready in `dir`, the data folder. Nothing is replaced yet.
@@ -398,7 +458,7 @@ mod tests {
         std::fs::write(&file, "text, not a database at all").unwrap();
         refused("not a backup");
         std::fs::remove_file(&file).unwrap();
-        copy(&st.data, &file).unwrap();
+        copy(st.data.path(), &file).unwrap();
         refused("not a backup");
 
         let change = |sql: &str| {
@@ -446,6 +506,110 @@ mod tests {
         let c = Connection::open(dir.path().join(DRAFT).join(DATA_FILE)).unwrap();
         assert_eq!(migrate::user_version(&c).unwrap() as usize, DATA_MIGRATIONS.len());
         assert_eq!(files(&dir.path().join(DRAFT)), [CONFIG_FILE, DATA_FILE, PLAN]);
+    }
+
+    /// The backup of `dir` made before an update, when there is only one.
+    fn made(dir: &Path) -> PathBuf {
+        let [name] = &files(&dir.join(BACKUPS))[..] else { panic!("{:?}", files(&dir.join(BACKUPS))) };
+        assert!(name.starts_with(BEFORE_UPDATE), "{name}");
+        dir.join(BACKUPS).join(name)
+    }
+
+    #[test]
+    fn a_new_version_saves_the_data_before_opening_it() {
+        use crate::storage::{migrate, CONFIG_MIGRATIONS, DATA_MIGRATIONS};
+        let dir = tempfile::tempdir().unwrap();
+        // First start: nothing to save.
+        let (st, unsaved) = open_as(dir.path(), "1.0.0");
+        assert!(st.is_ok() && unsaved.is_none() && !dir.path().join(BACKUPS).exists());
+        drop(st);
+        // Databases of an older format, as the previous version left them.
+        for f in files(dir.path()) {
+            std::fs::remove_file(dir.path().join(f)).unwrap();
+        }
+        migrate::migrate(&mut Connection::open(dir.path().join(CONFIG_FILE)).unwrap(), "config", &CONFIG_MIGRATIONS[..5]).unwrap();
+        let mut c = Connection::open(dir.path().join(DATA_FILE)).unwrap();
+        migrate::migrate(&mut c, "data", &DATA_MIGRATIONS[..5]).unwrap();
+        c.execute("INSERT INTO projects (id, path, name) VALUES (1, 'C:\\p', 'old')", []).unwrap();
+        drop(c);
+        std::fs::write(dir.path().join(LAST), "1.0.0").unwrap();
+
+        let (st, unsaved) = open_as(dir.path(), "1.1.0");
+        let st = st.unwrap();
+        assert!(unsaved.is_none());
+        let file = made(dir.path());
+        assert!(file.to_str().unwrap().ends_with("-1.1.0.krynbackup"));
+        let version = |path: &Path| migrate::user_version(&Connection::open(path).unwrap()).unwrap() as usize;
+        assert_eq!((version(&file), version(st.data.path())), (5, DATA_MIGRATIONS.len()));
+        let info = prepare(dir.path(), Some(&st), &file).unwrap();
+        assert_eq!((info.version.as_str(), info.projects), ("1.0.0", 1));
+        drop(st);
+        // The same version again: nothing more.
+        assert!(open_as(dir.path(), "1.1.0").0.is_ok());
+        assert_eq!(made(dir.path()), file);
+    }
+
+    #[test]
+    fn the_last_backups_before_an_update_are_kept() {
+        let (dir, st) = kryn("me", 1);
+        drop(st);
+        let folder = dir.path().join(BACKUPS);
+        std::fs::create_dir(&folder).unwrap();
+        for name in ["before-update-2026-01-01-000000-9.0.0", "before-update-2026-01-03-000000-0.1.0", "before-update-2026-01-02-000000-0.2.0", "before-restore-2025-01-01-000000", "mine"] {
+            std::fs::write(folder.join(format!("{name}.{EXTENSION}")), "").unwrap();
+        }
+        std::fs::write(folder.join("before-update-notes.txt"), "").unwrap();
+        // A Kryn that did not note its version.
+        assert!(open_as(dir.path(), "1.0.0").1.is_none());
+        let left = files(&folder);
+        assert!(left.len() == 6 && !left.iter().any(|f| f.contains("2026-01-01")), "{left:?}");
+        let new = left.iter().find(|f| f.ends_with("-1.0.0.krynbackup")).unwrap();
+        assert_eq!(prepare(dir.path(), None, &folder.join(new)).unwrap().version, UNKNOWN);
+
+        // The clock went back: the new one is not taken for the oldest.
+        for year in ["2098", "2099"] {
+            std::fs::write(folder.join(format!("before-update-{year}-01-01-000000-1.0.0.{EXTENSION}")), "").unwrap();
+        }
+        assert!(open_as(dir.path(), "1.1.0").1.is_none());
+        let left: Vec<String> = files(&folder).into_iter().filter(|f| f.starts_with(BEFORE_UPDATE) && f.ends_with(EXTENSION)).collect();
+        assert!(left.len() == 3 && left[0].ends_with("-1.1.0.krynbackup") && left[1].contains("2098"), "{left:?}");
+    }
+
+    #[test]
+    fn data_that_cannot_be_saved_is_opened_and_said() {
+        let (dir, st) = kryn("me", 1);
+        drop(st);
+        let last = || std::fs::read_to_string(dir.path().join(LAST)).ok();
+        // A file where the folder should be.
+        std::fs::write(dir.path().join(BACKUPS), "").unwrap();
+        let (st, unsaved) = open_as(dir.path(), "1.0.0");
+        assert_eq!(titles(&st.unwrap()).len(), 1);
+        assert!(unsaved.is_some() && last().as_deref() == Some("1.0.0"));
+
+        // Neither saved nor opened: only the second is said, and the next start tries again.
+        std::fs::remove_file(dir.path().join(BACKUPS)).unwrap();
+        let whole = std::fs::read(dir.path().join(DATA_FILE)).unwrap();
+        std::fs::write(dir.path().join(DATA_FILE), "broken").unwrap();
+        let (st, unsaved) = open_as(dir.path(), "1.1.0");
+        assert!(st.is_err() && unsaved.is_none() && last().as_deref() == Some("1.0.0"));
+        assert!(files(&dir.path().join(BACKUPS)).is_empty());
+        std::fs::write(dir.path().join(DATA_FILE), whole).unwrap();
+        assert!(open_as(dir.path(), "1.1.0").1.is_none());
+        made(dir.path());
+
+        // Saved but not opened (made by a newer Kryn): saved once, not at each start.
+        Connection::open(dir.path().join(DATA_FILE)).unwrap().pragma_update(None, "user_version", 999).unwrap();
+        let before = dir.path().join("b.krynbackup");
+        std::fs::rename(made(dir.path()), &before).unwrap();
+        for _ in 0..2 {
+            assert!(open_as(dir.path(), "1.0.0").0.is_err());
+            made(dir.path());
+        }
+        // The way back to the earlier version: what was saved before the update.
+        prepare(dir.path(), None, &before).unwrap();
+        commit(dir.path(), None).unwrap();
+        assert!(!apply_within(dir.path(), NOW).unwrap().unwrap().readable);
+        assert_eq!(titles(&open_as(dir.path(), "1.0.0").0.unwrap()).len(), 1);
     }
 
     #[test]

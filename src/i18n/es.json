@@ -193,6 +193,7 @@
     "save": "Guardar una copia…",
     "restore": "Restaurar una copia…",
     "hint": "Conversaciones, proyectos, agentes y ajustes en un solo archivo. Las claves API y los archivos de sus proyectos no están incluidos. El archivo no está cifrado: guárdelo en un lugar seguro.",
+    "auto": "Kryn también hace una cada vez que cambia de versión, antes de abrir sus datos, en la carpeta «backups» de la carpeta de datos. Se conservan las 3 últimas.",
     "saved": "Copia guardada: {{path}} ({{size}})",
     "ask": "¿Restaurar la copia del {{date}}?",
     "content": "Proyectos: {{projects}} · Sesiones: {{sessions}} · Hecha con Kryn {{version}}",
@@ -206,7 +207,10 @@
     "before": "Lo que había antes está en este archivo. Restáurelo para volver atrás:",
     "beforeFiles": "Los archivos que no se abrían se conservan en esta carpeta:",
     "failed": "Copia no restaurada",
-    "unchanged": "Sus datos no han cambiado."
+    "unchanged": "Sus datos no han cambiado.",
+    "unsaved": "Sin copia antes de la actualización",
+    "unsavedText": "Kryn se ha actualizado y sus datos están abiertos, pero no se pudo hacer una copia antes:",
+    "unsavedDo": "Guarde una copia en Ajustes › Datos."
   },
   "updates": {
     "section": "Actualizaciones",
@@ -218,7 +222,7 @@
     "autoHint": "Al iniciar y una vez al día, Kryn pide a GitHub el número de la última versión. No se envía nada sobre ti ni tus proyectos. No se instala nada sin ti.",
     "unsupported": "Esta compilación de Kryn no busca actualizaciones.",
     "title": "Kryn {{version}} está disponible",
-    "text": "Tienes la versión {{version}}. Kryn se cerrará, instalará la nueva y volverá a abrirse. Tus terminales se cerrarán; tus sesiones y ajustes se conservan.",
+    "text": "Tienes la versión {{version}}. Kryn se cerrará, instalará la nueva, hará una copia de tus datos y volverá a abrirse. Tus terminales se cerrarán; tus sesiones y ajustes se conservan.",
     "install": "Instalar y reiniciar",
     "later": "Más tarde",
     "downloading": "Descargando…"

@@ -171,7 +171,7 @@ pub fn run() {
             commands::attachments::attachments_clipboard,
             commands::attachments::attachments_image,
             commands::sessions::project_instructions,
-            commands::sessions::project_instructions_edit,
+            commands::sessions::project_instructions_create,
             commands::schedules::schedules_list,
             commands::schedules::schedules_save,
             commands::schedules::schedules_set_paused,

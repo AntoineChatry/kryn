@@ -1323,8 +1323,8 @@ export const ipc = {
 
   projectInstructions: (projectId: number) =>
     invoke<ProjectInstructions>("project_instructions", { projectId }),
-  projectInstructionsEdit: (projectId: number) =>
-    invoke<ProjectInstructions>("project_instructions_edit", { projectId }),
+  /** Creates the file if it is missing. Returns its path from the folder of the project. */
+  projectInstructionsCreate: (projectId: number) => invoke<string>("project_instructions_create", { projectId }),
   /** Opens a terminal in the folder of a project (`null`: folder of the user). */
   /** `sessionId`: opens it in the copy of this session. `shell`: `null` for PowerShell, 7 if installed. */
   terminalOpen: (

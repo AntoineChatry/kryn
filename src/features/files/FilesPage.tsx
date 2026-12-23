@@ -14,16 +14,10 @@ import { fileKey, isWithin, useDrafts } from "@/stores/drafts";
 import { useCurrentProject } from "@/stores/projects";
 import { FileDialog, type Asked, type Kind } from "./FileDialogs";
 import { FileView } from "./FileView";
+import { foldersOf, keepShown, shownIn, type Kept } from "./shown";
 
 /** Most files shown by a search. */
 const MAX_FOUND = 100;
-
-interface Kept {
-  open: ReadonlySet<string>;
-  file: string | null;
-}
-/** The folders open and the file shown in each place, while another screen is shown. */
-const kept = new Map<string, Kept>();
 
 export function FilesPage() {
   const project = useCurrentProject();
@@ -36,8 +30,7 @@ export function FilesPage() {
 }
 
 function Files({ place }: { place: GitPlace }) {
-  const id = `${place.project} ${place.session}`;
-  const [{ open, file }, setState] = useState<Kept>(() => kept.get(id) ?? { open: new Set(), file: null });
+  const [{ open, file }, setState] = useState<Kept>(() => shownIn(place));
   /** Incremented to read everything again. */
   const [epoch, setEpoch] = useState(0);
   const [search, setSearch] = useState("");
@@ -52,7 +45,7 @@ function Files({ place }: { place: GitPlace }) {
   const change = (next: (before: Kept) => Kept) =>
     setState((before) => {
       const after = next(before);
-      kept.set(id, after);
+      keepShown(place, after);
       return after;
     });
   const toggle = (path: string) =>
@@ -184,13 +177,6 @@ const takes = (next: RefObject<string | null>, path: string) => (row: HTMLElemen
   next.current = null;
   if (document.activeElement === document.body) row.focus();
 };
-
-/** The folders that lead to `path`. */
-function foldersOf(path: string): string[] {
-  const all = [];
-  for (let at = path.indexOf("/"); at !== -1; at = path.indexOf("/", at + 1)) all.push(path.slice(0, at));
-  return all;
-}
 
 /** Arrows, Home and End, as in the Explorer. Enter and Space press the row. */
 function moveInTree(e: KeyboardEvent<HTMLElement>) {

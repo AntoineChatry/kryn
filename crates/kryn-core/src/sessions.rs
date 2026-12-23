@@ -1257,8 +1257,8 @@ pub fn instructions(project: &Project) -> Result<ProjectInstructions> {
 }
 
 /// Creates `.kryn/INSTRUCTIONS.md` with a short template if it does not exist.
-/// Never overwrites. Returns the file path.
-pub fn create_instructions(project: &Project) -> Result<String> {
+/// Never overwrites. Returns its path from the folder of the project.
+pub fn create_instructions(project: &Project) -> Result<&'static str> {
     let path = Path::new(&project.path).join(INSTRUCTIONS_PATH);
     if !path.exists() {
         std::fs::create_dir_all(path.parent().expect("has parent"))?;
@@ -1268,7 +1268,7 @@ pub fn create_instructions(project: &Project) -> Result<String> {
         let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
         std::io::Write::write_all(&mut f, template.as_bytes())?;
     }
-    Ok(path.display().to_string())
+    Ok(INSTRUCTIONS_PATH)
 }
 
 /// `tools`: level of the session, `None` if the model cannot use tools.
@@ -2418,8 +2418,8 @@ mod tests {
         let i = instructions(&e.project).unwrap();
         assert!(!i.exists && i.content.is_none());
         let p = create_instructions(&e.project).unwrap();
-        assert!(p.ends_with("INSTRUCTIONS.md"));
-        std::fs::write(&p, "Always answer in idiomatic Rust.").unwrap();
+        assert!(crate::files::read(Path::new(&e.project.path), p, false).is_ok());
+        std::fs::write(Path::new(&e.project.path).join(p), "Always answer in idiomatic Rust.").unwrap();
         create_instructions(&e.project).unwrap(); // must not overwrite
         let i = instructions(&e.project).unwrap();
         assert_eq!(i.content.as_deref(), Some("Always answer in idiomatic Rust."));

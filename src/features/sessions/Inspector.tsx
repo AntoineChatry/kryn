@@ -1,6 +1,7 @@
 import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { editFile } from "@/features/files/shown";
 import { useRequest } from "@/features/git/files";
 import { MergeDialog } from "@/features/git/MergeDialog";
 import { agentName } from "@/features/agents/identity";
@@ -84,6 +85,14 @@ function ContextTab({ session }: { session: Session }) {
     ipc.projectInstructions(project.id).then(setInstr, (e) => setError(errorMessage(e)));
   }, [project]);
   useEffect(load, [load]);
+  // In the folder of the project, even if the session works in a copy: it is the one given to the model.
+  const edit = async (project: number) => {
+    try {
+      await editFile({ project, session: null }, await ipc.projectInstructionsCreate(project));
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  };
 
   const info = models && !models.loading && "data" in models ? models.data.find((m) => m.id === session.model) : undefined;
   const loaded = runtime?.loaded?.find((m) => m.id === session.model);
@@ -103,11 +112,7 @@ function ContextTab({ session }: { session: Session }) {
                 <RefreshCw />
               </Button>
               {project && (
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={() => ipc.projectInstructionsEdit(project.id).then(setInstr, (e) => setError(errorMessage(e)))}
-                >
+                <Button size="xs" variant="outline" onClick={() => void edit(project.id)}>
                   {instr?.exists ? t("common.open") : t("common.create")}
                 </Button>
               )}

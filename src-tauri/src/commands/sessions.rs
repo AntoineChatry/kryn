@@ -447,22 +447,9 @@ pub async fn project_instructions(state: State<'_, AppState>, project_id: i64) -
     with_storage(&state, move |s| sessions::instructions(&projects::get(&s.data, project_id)?)).await
 }
 
-/// Creates `.kryn/INSTRUCTIONS.md` if missing (never overwrites) and opens it in
-/// the default editor.
+/// Creates `.kryn/INSTRUCTIONS.md` if missing (never overwrites). Returns its path from the
+/// folder of the project.
 #[tauri::command]
-pub async fn project_instructions_edit(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    project_id: i64,
-) -> Result<ProjectInstructions> {
-    let (path, instr) = with_storage(&state, move |s| {
-        let project = projects::get(&s.data, project_id)?;
-        let path = sessions::create_instructions(&project)?;
-        Ok((path, sessions::instructions(&project)?))
-    })
-    .await?;
-    app.opener()
-        .open_path(&path, None::<&str>)
-        .map_err(|e| CoreError::Internal(format!("could not open {path}: {e}")))?;
-    Ok(instr)
+pub async fn project_instructions_create(state: State<'_, AppState>, project_id: i64) -> Result<&'static str> {
+    with_storage(&state, move |s| sessions::create_instructions(&projects::get(&s.data, project_id)?)).await
 }

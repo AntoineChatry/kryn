@@ -46,8 +46,10 @@ export const KEYS = {
   /** Web preview: width in pixels, last address of each project ({ [id]: url }). */
   previewWidth: "ui.preview.width",
   previewUrls: "ui.preview.urls",
-  /** Terminals opened again after a restart ({ projects, active }, see stores/terminals.ts). */
+  /** Terminals opened again after a restart ({ projects, active, shells }, see stores/terminals.ts). */
   terminalTabs: "ui.terminal.tabs",
+  /** Shell chosen last for a new terminal. Absent: PowerShell. */
+  terminalShell: "ui.terminal.shell",
   /** Model preselected for new sessions ({ providerId, model }). Not a UI setting. */
   defaultModel: "models.default",
   /** Small model for side work ({ providerId, model, titles, commits }), read by the Rust side. Absent: none. */

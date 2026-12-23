@@ -621,7 +621,7 @@
     "needsModifier": "Use Ctrl ou Alt, ou uma tecla de F1 a F12.",
     "reserved": "{{keys}} é reservado para editar texto.",
     "taken": "Já usado por “{{action}}”.",
-    "hint": "Esc cancela. Em um terminal, só o atalho dos terminais funciona: as outras teclas vão para o shell."
+    "hint": "Esc cancela. Em um terminal, só o atalho dos terminais e Ctrl+Shift+F (pesquisa) funcionam: as outras teclas vão para o shell."
   },
   "smallModel": {
     "title": "Modelo pequeno",
@@ -1565,12 +1565,18 @@
     "copy": "cópia da sessão {{id}}",
     "name": "Terminal {{number}}",
     "new": "Novo terminal",
+    "choose": "Novo terminal com outro shell",
     "close": "Fechar o terminal e seus programas",
     "show": "Mostrar o terminal",
     "hide": "Ocultar o terminal",
     "toggle": "Mostrar ou ocultar o terminal",
     "home": "Sua pasta de usuário",
-    "ended": "encerrado com o código {{code}}"
+    "ended": "encerrado com o código {{code}}",
+    "search": "Pesquisar no terminal",
+    "noMatch": "nenhum resultado",
+    "above": "Resultado acima (Enter)",
+    "below": "Resultado abaixo (Shift+Enter)",
+    "closeSearch": "Fechar a pesquisa (Esc)"
   },
   "merge": {
     "title": "Mesclar em {{branch}}?",

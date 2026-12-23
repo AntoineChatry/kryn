@@ -93,7 +93,7 @@ Each session has a level:
 - The agent can look at the changes and propose a commit. You always confirm it.
 - Comments on the lines of a diff in the Git screen, given to a session in its message box: you read the message before sending it.
 - Pull requests and issues of GitHub, through its command line (`gh`) and the account you signed in there: open ones, description, checks, changed files, comments and reviews; creation of a pull request from the current branch, after a question; and a button that puts an issue or a pull request in the message box of a session. Kryn never sees your token. Merging, reviewing and commenting stay on GitHub.
-- Your own PowerShell terminals in tabs, opened in the project folder and opened again at the next start (never their text). The agent has no access to them.
+- Your own terminals in tabs (PowerShell, cmd or Git Bash), opened in the project folder and opened again at the next start (never their text), with a search in their text. The agent has no access to them.
 
 ### Web preview
 
@@ -200,7 +200,7 @@ We have no Linux computer to build Kryn and try it on, so help is welcome. Nothi
 1. **Programs.** Outside Windows, `crates/kryn-core/src/process.rs` refuses to start any: no commands, no project check, no commits, no `gh`, no local MCP servers. `tools/command.rs` only looks for `.exe`, `.cmd` and the like.
 2. **Keys.** `secrets/keychain.rs` only knows the Credential Manager of Windows: it needs the keyring of the system.
 3. **Files.** A changed file would lose its permissions (`tools/write.rs`), and some names that are valid on Linux are refused (`paths.rs`).
-4. **Terminals.** `terminal.rs` only knows PowerShell: it needs a Linux pseudo-terminal and the shell of the user.
+4. **Terminals.** `terminal.rs` only knows the shells of Windows: it needs a Linux pseudo-terminal and the shell of the user.
 5. **Tests.** 11 test modules only run on Windows.
 6. **Web preview.** It needs another way to show the page under Wayland, to capture it and to read the errors of its console. It can stay hidden at first.
 7. **Smaller parts.** Files pasted from the clipboard, and the graphics cards of the Monitoring screen.

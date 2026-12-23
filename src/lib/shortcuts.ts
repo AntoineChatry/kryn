@@ -93,6 +93,8 @@ export function findShortcut(e: KeyboardEvent, o: Overrides): ShortcutDef | unde
 const MODIFIERS = new Set(["Control", "Shift", "Alt", "Meta", "AltGraph", "OS"]);
 /** Kept for editing text. */
 const EDITING = new Set(["c", "v", "x", "a", "z", "y", "s"]);
+/** Kept for the search in the terminal that has the keyboard. */
+export const TERMINAL_SEARCH: Binding = { ctrl: true, alt: false, shift: true, key: "f", code: "KeyF" };
 
 export type Recorded =
   | { kind: "wait" }
@@ -108,6 +110,7 @@ export function record(e: KeyboardEvent, id: string, o: Overrides): Recorded {
   if (!binding.ctrl && !binding.alt && !/^F\d{1,2}$/.test(e.code)) return { kind: "error", error: t("shortcuts.needsModifier") };
   if (binding.ctrl && !binding.alt && EDITING.has(binding.key))
     return { kind: "error", error: t("shortcuts.reserved", { keys: bindingLabel(binding) }) };
+  if (sameKeys(binding, TERMINAL_SEARCH)) return { kind: "error", error: t("shortcuts.taken", { action: t("terminals.search") }) };
   const taken = SHORTCUTS.find((s) => {
     const b = bindingOf(s, o);
     return s.id !== id && b !== null && sameKeys(b, binding);
@@ -169,6 +172,9 @@ export const isToggleTerminal = (e: KeyboardEvent) => {
   const b = bindingOf(terminalDef, useShortcutKeys.getState().overrides);
   return b !== null && matches(b, e);
 };
+
+/** Also caught inside a terminal, after `isToggleTerminal`, which may have had these keys before. */
+export const isTerminalSearch = (e: KeyboardEvent) => matches(TERMINAL_SEARCH, e);
 
 /** " (Ctrl+…)" for a title, or nothing when the action has no shortcut. */
 export function useShortcutHint(id: string): string {

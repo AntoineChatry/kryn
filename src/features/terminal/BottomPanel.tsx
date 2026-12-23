@@ -1,11 +1,20 @@
-import { Plus, SquareChevronRight, SquareTerminal, X } from "lucide-react";
+import { ChevronDown, Plus, Search, SquareChevronRight, SquareTerminal, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { AgentTerminal, useCommands } from "@/features/sessions/AgentTerminal";
 import { t } from "@/i18n";
+import { bindingLabel, TERMINAL_SEARCH } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { useSessions } from "@/stores/sessions";
-import { AGENT_TAB, type TerminalTab, useTerminals } from "@/stores/terminals";
+import { AGENT_TAB, SHELL_NAMES, type TerminalTab, useTerminals } from "@/stores/terminals";
 import { useUi } from "@/stores/ui";
+import { SearchBar } from "./SearchBar";
 
 /** Session whose commands can be shown: the one on screen, if its agent ran something. */
 export function useAgentSession(): number | null {
@@ -36,7 +45,13 @@ function UserTerminal({ tab }: { tab: TerminalTab }) {
       terminal.detach();
     };
   }, [tab.terminal]);
-  return <div ref={host} className="h-full min-h-0 overflow-hidden px-2 py-1" />;
+  return (
+    <div className="relative h-full">
+      {/* Isolated: otherwise the layers of xterm.js would cover the search. */}
+      <div ref={host} className="isolate h-full min-h-0 overflow-hidden px-2 py-1" />
+      <SearchBar terminal={tab.terminal} />
+    </div>
+  );
 }
 
 function Tab({ active, onSelect, onClose, title, children }: {
@@ -73,9 +88,12 @@ function Tab({ active, onSelect, onClose, title, children }: {
   );
 }
 
+const tabName = ({ key, shell }: TerminalTab) =>
+  shell === "cmd" || shell === "bash" ? `${SHELL_NAMES[shell]} ${key}` : t("terminals.name", { number: key });
+
 /** Commands of the agent (read-only) and terminals of the user, on every screen. */
 export function BottomPanel() {
-  const { tabs, active, select, add, close, setOpen } = useTerminals();
+  const { tabs, active, shells, shell, select, add, addWith, close, setOpen } = useTerminals();
   const agent = useAgentSession();
   // The tab of the agent depends on the session on screen: another one takes its place.
   const shown = active === AGENT_TAB && agent !== null ? null : (tabs.find((x) => x.key === active) ?? (agent === null ? tabs.at(-1) : null));
@@ -104,7 +122,7 @@ export function BottomPanel() {
             >
               <SquareChevronRight className="size-4" />
               <span className={cn("max-w-40 truncate", x.ended && "line-through")}>
-                {t("terminals.name", { number: x.key })}
+                {tabName(x)}
                 {x.project && <span className="text-muted-foreground"> · {x.project}</span>}
                 {x.session !== null && (
                   <span className="text-muted-foreground"> · {t("terminals.copy", { id: x.session })}</span>
@@ -113,12 +131,43 @@ export function BottomPanel() {
             </Tab>
           ))}
         </div>
-        <button type="button" title={t("terminals.new")} onClick={add} className="mx-1 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground">
+        <button type="button" title={t("terminals.new")} onClick={add} className="ml-1 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground">
           <Plus className="size-4" />
         </button>
-        <button type="button" title={t("terminals.hide")} onClick={() => setOpen(false)} className="mr-1 ml-auto rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground">
-          <X className="size-4" />
-        </button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button type="button" title={t("terminals.choose")} disabled={shells.length === 0} className="mr-1 rounded px-0.5 py-1 text-muted-foreground hover:bg-accent hover:text-foreground">
+              <ChevronDown className="size-3" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            className="w-auto"
+            onCloseAutoFocus={(e) => {
+              // Otherwise the button would take the keyboard from the new terminal.
+              if (!shown) return;
+              e.preventDefault();
+              shown.terminal.focus();
+            }}
+          >
+            <DropdownMenuRadioGroup value={shell ?? ""}>
+              {shells.map((x) => (
+                <DropdownMenuRadioItem key={x} value={x} onSelect={() => addWith(x)}>
+                  {SHELL_NAMES[x]}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <div className="mr-1 ml-auto flex shrink-0 items-center">
+          {shown && (
+            <button type="button" title={`${t("terminals.search")} (${bindingLabel(TERMINAL_SEARCH)})`} onClick={() => shown.terminal.search.open()} className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground">
+              <Search className="size-4" />
+            </button>
+          )}
+          <button type="button" title={t("terminals.hide")} onClick={() => setOpen(false)} className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground">
+            <X className="size-4" />
+          </button>
+        </div>
       </div>
       <div className="min-h-0 flex-1">
         {shown ? <UserTerminal key={shown.key} tab={shown} /> : agent !== null && <AgentTerminal sessionId={agent} />}

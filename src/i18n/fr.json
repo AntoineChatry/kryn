@@ -621,7 +621,7 @@
     "needsModifier": "Utilisez Ctrl ou Alt, ou une touche F1 à F12.",
     "reserved": "{{keys}} sert à éditer le texte.",
     "taken": "Déjà pris par « {{action}} ».",
-    "hint": "Échap annule. Dans un terminal, seul le raccourci des terminaux fonctionne : les autres touches vont au shell."
+    "hint": "Échap annule. Dans un terminal, seuls le raccourci des terminaux et Ctrl+Shift+F (recherche) fonctionnent : les autres touches vont au shell."
   },
   "smallModel": {
     "title": "Petit modèle",
@@ -1565,12 +1565,18 @@
     "copy": "copie de la session {{id}}",
     "name": "Terminal {{number}}",
     "new": "Nouveau terminal",
+    "choose": "Nouveau terminal avec un autre shell",
     "close": "Fermer le terminal et ses programmes",
     "show": "Afficher le terminal",
     "hide": "Masquer le terminal",
     "toggle": "Afficher ou masquer le terminal",
     "home": "Votre dossier utilisateur",
-    "ended": "terminé avec le code {{code}}"
+    "ended": "terminé avec le code {{code}}",
+    "search": "Rechercher dans le terminal",
+    "noMatch": "aucun résultat",
+    "above": "Résultat au-dessus (Entrée)",
+    "below": "Résultat en dessous (Maj+Entrée)",
+    "closeSearch": "Fermer la recherche (Échap)"
   },
   "merge": {
     "title": "Fusionner dans {{branch}} ?",

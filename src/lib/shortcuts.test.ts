@@ -31,6 +31,7 @@ it("records only shortcuts that do not get in the way", () => {
   // Taken by another action, but not by itself.
   expect(record(key("b", "KeyB"), "go.git", {}).kind).toBe("error");
   expect(record(key("b", "KeyB"), "toggleSidebar", {}).kind).toBe("ok");
+  expect(record(key("F", "KeyF", { ctrlKey: true, shiftKey: true }), "go.git", {}).kind).toBe("error");
   // Free again once removed from the other one.
   expect(record(key("b", "KeyB"), "go.git", { toggleSidebar: null }).kind).toBe("ok");
   expect(record(key("F2", "F2", {}), "go.git", {})).toEqual({

@@ -621,7 +621,7 @@
     "needsModifier": "Use Ctrl o Alt, o una tecla de F1 a F12.",
     "reserved": "{{keys}} se reserva para editar texto.",
     "taken": "Ya lo usa «{{action}}».",
-    "hint": "Escape cancela. En un terminal, solo funciona el atajo de los terminales: las demás teclas van al shell."
+    "hint": "Escape cancela. En un terminal, solo funcionan el atajo de los terminales y Ctrl+Shift+F (búsqueda): las demás teclas van al shell."
   },
   "smallModel": {
     "title": "Modelo pequeño",
@@ -1565,12 +1565,18 @@
     "copy": "copia de la sesión {{id}}",
     "name": "Terminal {{number}}",
     "new": "Nueva terminal",
+    "choose": "Nueva terminal con otro shell",
     "close": "Cerrar la terminal y sus programas",
     "show": "Mostrar la terminal",
     "hide": "Ocultar la terminal",
     "toggle": "Mostrar u ocultar la terminal",
     "home": "Tu carpeta de usuario",
-    "ended": "terminada con el código {{code}}"
+    "ended": "terminada con el código {{code}}",
+    "search": "Buscar en la terminal",
+    "noMatch": "sin resultados",
+    "above": "Resultado de arriba (Enter)",
+    "below": "Resultado de abajo (Shift+Enter)",
+    "closeSearch": "Cerrar la búsqueda (Escape)"
   },
   "merge": {
     "title": "¿Fusionar en {{branch}}?",

@@ -5,6 +5,7 @@
 //! terminal, or with Kryn.
 
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -16,6 +17,19 @@ use crate::error::{CoreError, Result};
 /// Bytes sent and not yet displayed. Beyond, reading stops, and the program that writes
 /// waits: otherwise a long output would fill the memory and Ctrl+C would come too late.
 const MAX_UNSEEN: usize = 256 * 1024;
+
+/// Shells a terminal can be opened with.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Shell {
+    /// PowerShell 7.
+    Pwsh,
+    /// The one of Windows.
+    PowerShell,
+    Cmd,
+    /// The one of Git, not of WSL.
+    Bash,
+}
 
 #[derive(Debug, PartialEq)]
 pub enum Event {
@@ -99,13 +113,19 @@ impl Terminals {
         self.lock().open.get(&id).cloned().ok_or_else(|| CoreError::NotFound("This terminal is closed.".into()))
     }
 
-    /// Starts the shell of the user in `cwd`. `on_event` is called from a thread of the terminal.
-    pub fn open(&self, cwd: &Path, size: Size, on_event: impl Fn(Event) + Send + 'static) -> Result<Opened> {
+    /// Starts `shell` in `cwd` (`None`: PowerShell). `on_event` is called from a thread of the terminal.
+    pub fn open(
+        &self,
+        cwd: &Path,
+        shell: Option<Shell>,
+        size: Size,
+        on_event: impl Fn(Event) + Send + 'static,
+    ) -> Result<Opened> {
         if !cwd.is_dir() {
             return Err(CoreError::NotFound(format!("Folder not found: {}", cwd.display())));
         }
-        let (shell, args) = shell()?;
-        let (console, process, input, mut output) = imp::start(&shell, args, cwd, size.clamped())
+        let (program, args) = program(shell)?;
+        let (console, process, input, mut output) = imp::start(&program, args, cwd, size.clamped())
             .map_err(|e| CoreError::Internal(format!("could not start the terminal: {e}")))?;
         let terminal =
             Arc::new(Terminal { console, input: Mutex::new(input), flow: Mutex::default(), moved: Condvar::new() });
@@ -171,18 +191,71 @@ impl Terminals {
     }
 }
 
-/// PowerShell 7 if installed, otherwise the one of Windows.
-fn shell() -> Result<(PathBuf, &'static str)> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let system = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| r"C:\Windows".into());
-    std::env::split_paths(&path)
-        // Never the current folder, which may be a cloned project.
-        .filter(|d| d.is_absolute())
-        .map(|d| d.join("pwsh.exe"))
-        .chain([system.join(r"System32\WindowsPowerShell\v1.0\powershell.exe")])
+/// The installed shells.
+pub fn shells() -> Vec<Shell> {
+    [Shell::Pwsh, Shell::PowerShell, Shell::Cmd, Shell::Bash].into_iter().filter(|s| s.find().is_some()).collect()
+}
+
+/// Program of `shell` and its arguments. `None`: PowerShell 7 if installed, otherwise the one of Windows.
+fn program(shell: Option<Shell>) -> Result<(PathBuf, &'static str)> {
+    match shell {
+        Some(s) => s.find().ok_or_else(|| CoreError::NotFound(format!("This shell is not installed: {}", s.name()))),
+        None => Shell::Pwsh
+            .find()
+            .or_else(|| Shell::PowerShell.find())
+            .ok_or_else(|| CoreError::NotFound("PowerShell was not found.".into())),
+    }
+}
+
+impl Shell {
+    fn name(self) -> &'static str {
+        match self {
+            Shell::Pwsh => "PowerShell 7",
+            Shell::PowerShell => "Windows PowerShell",
+            Shell::Cmd => "cmd",
+            Shell::Bash => "Git Bash",
+        }
+    }
+
+    /// Its program and arguments, if it is installed.
+    fn find(self) -> Option<(PathBuf, &'static str)> {
+        let folder = |variable: &str| std::env::var_os(variable).map(PathBuf::from);
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let system = folder("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()).join("System32");
+        let (program, args) = match self {
+            Shell::Pwsh => (folders(&path).map(|d| d.join("pwsh.exe")).find(|p| p.is_file())?, "-NoLogo"),
+            Shell::PowerShell => (system.join(r"WindowsPowerShell\v1.0\powershell.exe"), "-NoLogo"),
+            Shell::Cmd => (system.join("cmd.exe"), ""),
+            Shell::Bash => {
+                let machine = folder("ProgramFiles").map(|d| d.join("Git"));
+                let user = folder("LocalAppData").map(|d| d.join(r"Programs\Git"));
+                (git_bash(&path, machine.into_iter().chain(user))?, "--login -i")
+            }
+        };
+        program.is_file().then_some((program, args))
+    }
+}
+
+/// Folders of `PATH`. Never the current folder, which may be a cloned project.
+fn folders(path: &OsStr) -> impl Iterator<Item = PathBuf> + '_ {
+    std::env::split_paths(path).filter(|d| d.is_absolute())
+}
+
+/// The `bash.exe` of the Git whose `git.exe` is in `path`, otherwise that of a folder of `installed`.
+/// Never the `bash.exe` of `path`, which may be the one of WSL.
+fn git_bash(path: &OsStr, installed: impl Iterator<Item = PathBuf>) -> Option<PathBuf> {
+    let named = |d: &Path, name: &str| d.file_name().is_some_and(|n| n.eq_ignore_ascii_case(name));
+    folders(path)
+        .filter(|d| (named(d, "cmd") || named(d, "bin")) && d.join("git.exe").is_file())
+        .filter_map(|d| {
+            let parent = d.parent()?;
+            // `<Git>\mingw64\bin`
+            let git = if named(parent, "mingw64") { parent.parent()? } else { parent };
+            Some(git.to_path_buf())
+        })
+        .chain(installed.filter(|d| d.is_absolute()))
+        .map(|git| git.join(r"bin\bash.exe"))
         .find(|p| p.is_file())
-        .map(|p| (p, "-NoLogo"))
-        .ok_or_else(|| CoreError::NotFound("PowerShell was not found.".into()))
 }
 
 #[cfg(windows)]
@@ -397,8 +470,12 @@ mod tests {
     const SIZE: Size = Size { cols: 100, rows: 30 };
 
     fn open(all: &Terminals, cwd: &Path) -> (u32, Receiver<Event>) {
+        open_with(all, cwd, None)
+    }
+
+    fn open_with(all: &Terminals, cwd: &Path, shell: Option<Shell>) -> (u32, Receiver<Event>) {
         let (send, events) = channel();
-        let o = all.open(cwd, SIZE, move |e| drop(send.send(e))).unwrap();
+        let o = all.open(cwd, shell, SIZE, move |e| drop(send.send(e))).unwrap();
         assert!(o.windows_build >= 17763, "{o:?}");
         (o.id, events)
     }
@@ -453,25 +530,110 @@ mod tests {
     }
 
     #[test]
-    fn closing_ends_the_shell_and_its_programs() {
+    fn each_installed_shell_runs_what_is_typed_in_the_folder() {
         let dir = tempfile::tempdir().unwrap();
-        let all = Terminals::default();
-        let (id, events) = open(&all, dir.path());
-        all.write(id, "ping -n 100 127.0.0.1 > out.txt; 'never'\r").unwrap();
-        let out = dir.path().join("out.txt");
-        let start = Instant::now();
-        while !out.is_file() {
-            assert!(start.elapsed() < Duration::from_secs(20));
-            std::thread::sleep(Duration::from_millis(50));
+        std::fs::write(dir.path().join("marker.txt"), "").unwrap();
+        let installed = shells();
+        assert!(installed.contains(&Shell::PowerShell) && installed.contains(&Shell::Cmd), "{installed:?}");
+        for shell in [Shell::Pwsh, Shell::PowerShell, Shell::Cmd, Shell::Bash] {
+            let all = Terminals::default();
+            if !installed.contains(&shell) {
+                eprintln!("not tried, not installed: {}", shell.name());
+                let r = all.open(dir.path(), Some(shell), SIZE, |_| {});
+                assert!(matches!(r, Err(CoreError::NotFound(m)) if m.contains(shell.name())));
+                continue;
+            }
+            let (id, events) = open_with(&all, dir.path(), Some(shell));
+            // The result is not in the text typed, which is displayed too.
+            let list = match shell {
+                Shell::Pwsh | Shell::PowerShell => "Get-ChildItem *.txt | % { '[' + $_.BaseName + ']' + $PSVersionTable.PSVersion.Major }",
+                Shell::Cmd => "for %f in (*.txt) do @echo [%~nf]%CMDEXTVERSION%",
+                Shell::Bash => "for f in *.txt; do echo \"[${f%.txt}]$MSYSTEM\"; done",
+            };
+            let expected = match shell {
+                Shell::Pwsh => "[marker]7",
+                Shell::PowerShell => "[marker]5",
+                Shell::Cmd => "[marker]2",
+                // Git Bash: there is no such variable in WSL.
+                Shell::Bash => "[marker]MINGW64",
+            };
+            all.write(id, &format!("{list}\r")).unwrap();
+            read_until(&all, id, &events, |t| t.contains(expected));
+
+            all.write(id, "ping -n 100 127.0.0.1\r").unwrap();
+            read_until(&all, id, &events, |t| t.contains("TTL="));
+            all.write(id, "\x03").unwrap();
+            let prompt = match shell {
+                Shell::Pwsh | Shell::PowerShell => "PS ",
+                Shell::Cmd => ">",
+                Shell::Bash => "$ ",
+            };
+            read_until(&all, id, &events, |t| t.rsplit("TTL=").next().unwrap().contains(prompt));
+            all.write(id, "exit 7\r").unwrap();
+            assert_eq!(exit_code(&events), 7, "{shell:?}");
         }
-        all.close(id);
-        exit_code(&events);
-        assert!(matches!(all.write(id, "x"), Err(CoreError::NotFound(_))));
-        // Nobody uses the file any more.
-        let start = Instant::now();
-        while std::fs::remove_file(&out).is_err() {
-            assert!(start.elapsed() < Duration::from_secs(10), "still written");
-            std::thread::sleep(Duration::from_millis(50));
+    }
+
+    #[test]
+    fn git_bash_is_the_one_of_git() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |path: &str| {
+            let f = dir.path().join(path);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, "").unwrap();
+        };
+        let found = |path: &[&str], installed: &str| {
+            let path = std::env::join_paths(path.iter().map(|p| dir.path().join(p))).unwrap();
+            let bash = git_bash(&path, [dir.path().join(installed)].into_iter())?;
+            Some(bash.strip_prefix(dir.path()).unwrap().to_str().unwrap().replace('\\', "/"))
+        };
+        // WSL, and a Git without Bash.
+        for f in ["System32/bash.exe", "WindowsApps/bash.exe", "MinGit/cmd/git.exe"] {
+            file(f);
+        }
+        let wsl = ["System32", "WindowsApps", "MinGit/cmd"];
+        assert_eq!(found(&wsl, "Git"), None);
+        for f in ["Git/cmd/git.exe", "Git/bin/git.exe", "Git/mingw64/bin/git.exe", "Git/bin/bash.exe", "Default/bin/bash.exe"] {
+            file(f);
+        }
+        assert_eq!(found(&wsl, "Default").as_deref(), Some("Default/bin/bash.exe"));
+        for d in ["Git/cmd", "Git/bin", "Git/mingw64/bin"] {
+            let path = [&wsl[..], &[d]].concat();
+            assert_eq!(found(&path, "Default").as_deref(), Some("Git/bin/bash.exe"), "{d}");
+        }
+        // A `git.exe` alone in a folder says nothing about the folders around it.
+        file("tools/git.exe");
+        file("bin/bash.exe");
+        assert_eq!(found(&["tools"], "none"), None);
+        // Relative: would depend on the current folder. This one exists from the folder of the tests.
+        assert!(Path::new("src").is_dir());
+        assert_eq!(folders(OsStr::new(r"src;.;;\src")).count(), 0);
+        assert_eq!(git_bash(OsStr::new(r"cmd;bin"), [PathBuf::from("Git")].into_iter()), None);
+    }
+
+    #[test]
+    fn closing_ends_the_shell_and_its_programs() {
+        for shell in shells() {
+            let dir = tempfile::tempdir().unwrap();
+            let all = Terminals::default();
+            let (id, events) = open_with(&all, dir.path(), Some(shell));
+            all.write(id, "ping -n 100 127.0.0.1 > out.txt\r").unwrap();
+            let out = dir.path().join("out.txt");
+            let start = Instant::now();
+            // Until the program writes: it is not attached to the console from its first instant.
+            while !std::fs::metadata(&out).is_ok_and(|m| m.len() > 0) {
+                assert!(start.elapsed() < Duration::from_secs(20), "{shell:?}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            all.close(id);
+            exit_code(&events);
+            assert!(matches!(all.write(id, "x"), Err(CoreError::NotFound(_))));
+            // Nobody uses the file any more.
+            let start = Instant::now();
+            while std::fs::remove_file(&out).is_err() {
+                assert!(start.elapsed() < Duration::from_secs(10), "still written ({shell:?})");
+                std::thread::sleep(Duration::from_millis(50));
+            }
         }
     }
 
@@ -505,7 +667,7 @@ mod tests {
 
     #[test]
     fn a_missing_folder_is_refused() {
-        let r = Terminals::default().open(Path::new(r"C:\does\not\exist"), SIZE, |_| {});
+        let r = Terminals::default().open(Path::new(r"C:\does\not\exist"), None, SIZE, |_| {});
         assert!(matches!(r, Err(CoreError::NotFound(_))));
     }
 }

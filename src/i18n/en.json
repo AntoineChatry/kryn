@@ -620,7 +620,7 @@
     "needsModifier": "Use Ctrl or Alt, or a key F1 to F12.",
     "reserved": "{{keys}} is kept for editing text.",
     "taken": "Already taken by “{{action}}”.",
-    "hint": "Escape cancels. In a terminal, only the shortcut of the terminals works: the other keys go to the shell."
+    "hint": "Escape cancels. In a terminal, only the shortcut of the terminals and Ctrl+Shift+F (search) work: the other keys go to the shell."
   },
   "smallModel": {
     "title": "Small model",
@@ -1564,12 +1564,18 @@
     "copy": "copy of session {{id}}",
     "name": "Terminal {{number}}",
     "new": "New terminal",
+    "choose": "New terminal with another shell",
     "close": "Close the terminal and its programs",
     "show": "Show the terminal",
     "hide": "Hide the terminal",
     "toggle": "Show or hide the terminal",
     "home": "Your user folder",
-    "ended": "ended with code {{code}}"
+    "ended": "ended with code {{code}}",
+    "search": "Search in the terminal",
+    "noMatch": "no result",
+    "above": "Match above (Enter)",
+    "below": "Match below (Shift+Enter)",
+    "closeSearch": "Close the search (Escape)"
   },
   "merge": {
     "title": "Merge into {{branch}}?",

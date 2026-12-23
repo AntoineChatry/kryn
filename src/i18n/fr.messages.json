@@ -64,6 +64,7 @@
   "Folder not found: {}": "Dossier introuvable : {}",
   "This terminal is closed.": "Ce terminal est fermé.",
   "PowerShell was not found.": "PowerShell est introuvable.",
+  "This shell is not installed: {}": "Ce shell n'est pas installé : {}",
   "Not a folder: {}": "Ce n'est pas un dossier : {}",
   "Project {id} not found.": "Projet {id} introuvable.",
   "Empty path.": "Chemin vide.",

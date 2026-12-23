@@ -223,6 +223,7 @@ pub fn run() {
             commands::github::github_issues,
             commands::github::github_issue,
             commands::terminals::terminal_open,
+            commands::terminals::terminal_shells,
             commands::terminals::terminal_write,
             commands::terminals::terminal_resize,
             commands::terminals::terminal_seen,

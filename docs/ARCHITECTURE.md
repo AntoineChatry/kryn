@@ -35,6 +35,7 @@ This document describes **what is implemented**. The target and the reasons are 
 | `src/features/sessions/ToolCallView.tsx`, `DiffView.tsx` | A tool call: state, arguments, result, question to the user; diff of a proposed change |
 | `src/features/terminal/BottomPanel.tsx`, `src/stores/terminals.ts` | Bottom panel, on every screen: tab of the agent commands (Sessions screen) and one tab per terminal of the user |
 | `src/features/terminal/terminal.ts`, `src/lib/batch.ts` | One terminal (xterm.js) and its link with the shell, kept outside React so that changing tab or screen loses nothing; calls sent one at a time, in order |
+| `src/features/terminal/search.ts`, `SearchBar.tsx` | Search in one terminal (`@xterm/addon-search`): its state belongs to the terminal, its bar is drawn over it |
 | `src/features/sessions/AgentTerminal.tsx` | Tab "Agent commands", read-only: what the agent ran in the session and its output, live. It appears with the first command; a button in the header of the session shows or hides it |
 | `src/features/sessions/Inspector.tsx`, `WorkTabs.tsx` | Tabs of the session: Context (project instructions, maximum and loaded context), Files (attached, read and changed by the agent), Changes (diffs, undo), Tools (tools offered, what is allowed for the session), Details (model, provider, duration, tokens, throughput and its source, VRAM), which says when the server does not give a value |
 | `src/features/sessions/ModelPicker.tsx`, `useChatModels.ts` | Model picker grouped by provider turned on (chat or unknown models, loaded models marked) |
@@ -82,7 +83,7 @@ Top bar: current project and branch (or "No project open"), title of the view, r
 | First steps | `config.db` → `ui.welcome` (`true`: to be done, `false`: over; written at the first startup) |
 | Current project | `config.db` → `ui.currentProject` (id; ignored at startup if the project is gone) |
 | Last open width of the sidebar | `config.db` → `ui.sidebar.width` (px): the library only remembers the size before collapsing in memory |
-| Bottom panel | `config.db` → `ui.terminal.open`, `ui.terminal.height` (px), `ui.terminal.tabs` (project of each terminal, tab on screen) |
+| Bottom panel | `config.db` → `ui.terminal.open`, `ui.terminal.height` (px), `ui.terminal.tabs` (project and shell of each terminal, tab on screen), `ui.terminal.shell` (the one chosen last; absent: PowerShell) |
 | Captures of the web preview, images pasted | `%LOCALAPPDATA%\dev.kryn.app\captures\`, removed after a day, at startup or at the next capture |
 | Web preview | `config.db` → `ui.preview.width` (px), `ui.preview.urls` (`{ [project id]: last address }`); closed at startup |
 | Size, position, maximised state of the window | `.window-state.json` in the data folder (official plugin `tauri-plugin-window-state`, saved on close) |
@@ -122,9 +123,9 @@ At startup, nothing waits for the settings: the window is created hidden (`tauri
 
 ### Shortcuts
 
-`Ctrl+\`` (the key left of `1`, `Ctrl+²` on a French keyboard): show or hide the bottom panel · `Ctrl+B`: show or hide the sidebar · `Ctrl+K`: search the conversations · `Ctrl+1`: Dashboard · `Ctrl+2`: Projects · `Ctrl+3`: Sessions · `Ctrl+4`: Git · `Ctrl+5`: Agents · `Ctrl+6`: Providers · `Ctrl+7`: Plans · `Ctrl+8`: MCP servers · `Ctrl+9`: Monitoring · `Ctrl+0`: Logs · `Ctrl+,`: Settings. While typing in a terminal, only the first one is for Kryn.
+`Ctrl+\`` (the key left of `1`, `Ctrl+²` on a French keyboard): show or hide the bottom panel · `Ctrl+B`: show or hide the sidebar · `Ctrl+K`: search the conversations · `Ctrl+1`: Dashboard · `Ctrl+2`: Projects · `Ctrl+3`: Sessions · `Ctrl+4`: Git · `Ctrl+5`: Agents · `Ctrl+6`: Providers · `Ctrl+7`: Plans · `Ctrl+8`: MCP servers · `Ctrl+9`: Monitoring · `Ctrl+0`: Logs · `Ctrl+,`: Settings. While typing in a terminal, only the first one is for Kryn, and `Ctrl+Shift+F`: search in this terminal.
 
-These are the defaults: each one can be changed (by pressing the new keys), removed or put back in Settings. Only the changes are saved (`ui.shortcuts`, by id of action). A letter is found by what the keyboard writes, another key also by its place (the digits on a French keyboard, the keypad). Refused: a shortcut without Ctrl or Alt (except F1 to F12), Ctrl+C/V/X/A/Z/Y (editing of text), and one taken by another action. The titles of the buttons show the current shortcut.
+These are the defaults: each one can be changed (by pressing the new keys), removed or put back in Settings. Only the changes are saved (`ui.shortcuts`, by id of action). A letter is found by what the keyboard writes, another key also by its place (the digits on a French keyboard, the keypad). Refused: a shortcut without Ctrl or Alt (except F1 to F12), Ctrl+C/V/X/A/Z/Y (editing of text), Ctrl+Shift+F (search in a terminal, which cannot be changed), and one taken by another action. The titles of the buttons show the current shortcut.
 
 ## Crates
 
@@ -336,7 +337,8 @@ If the storage cannot be opened, the application still starts: `app_status.stora
 | `attachments_image` | `data` (base64) | `AttachmentMeta` of an image pasted, made a file in `captures` |
 | `project_instructions` | `projectId` | `{ path, exists, content, truncated }` |
 | `project_instructions_edit` | `projectId` | same; creates `.kryn/INSTRUCTIONS.md` from a template if missing (**never overwrites**), then opens it in the default editor |
-| `terminal_open` | `projectId \| null, size {cols, rows}, channel` | `{ id, windowsBuild }`; the output arrives on the channel as bytes, then `{ exitCode }` |
+| `terminal_shells` | — | the installed ones among `"pwsh"`, `"powershell"`, `"cmd"`, `"bash"`, in this order |
+| `terminal_open` | `projectId \| null, sessionId \| null, shell \| null, size {cols, rows}, channel` | `{ id, windowsBuild }`; the output arrives on the channel as bytes, then `{ exitCode }` |
 | `terminal_write`, `terminal_resize` | `id, text` / `id, size` | — |
 | `terminal_seen` | `id, bytes` | — (this much output was displayed, see "Terminals") |
 | `terminal_close`, `terminal_close_all` | `id` / — | — (ends the shell and the programs of its console) |
@@ -740,14 +742,16 @@ RUST_LOG = "debug"
 
 ## Terminals
 
-`terminal.rs`: one Windows pseudo console (ConPTY) per tab, with PowerShell 7 (`pwsh.exe` in `PATH`), otherwise the PowerShell of Windows.
+`terminal.rs`: one Windows pseudo console (ConPTY) per tab, with PowerShell 7 (`pwsh.exe` in `PATH`), otherwise the PowerShell of Windows, or the shell chosen by the user.
 
 - **Separate from the agent**: no tool reads or writes in them. They have the rights and the whole environment of the user, secret variables included, like any terminal.
+- **Shells**: the arrow next to "+" lists the installed ones (PowerShell 7, Windows PowerShell, cmd, Git Bash). The one chosen is kept for the next terminals; if it is no longer installed at the next start, "+" opens PowerShell again. A tab whose own shell is missing says so, and never starts another one. The command that prepares a copy is always typed in the default shell. Git Bash is `bin\bash.exe` of the Git whose `git.exe` is in `PATH`, otherwise of `%ProgramFiles%\Git` or `%LocalAppData%\Programs\Git`: never the `bash.exe` of `PATH`, which may be the one of WSL. The relative folders of `PATH` are ignored, as they depend on the current folder.
 - **Folder**: that of the current project, otherwise that of the user. The interface gives the id of a project, not a path.
-- **End**: `exit` closes the tab; another exit code keeps it, to read the last messages. Closing the tab, reloading the interface, closing Kryn or a crash of it ends the shell and the programs of its console. A program with its own window goes on.
-- **After a restart** of Kryn, the tabs come back in order, each with a new shell in the folder of its project. A shell only starts when its tab is displayed, and does not take the keyboard at startup. What a terminal displayed is not stored, as it may hold secrets: neither the text, nor the programs, nor the folder reached with `cd` come back. A tab whose project was removed does not come back.
+- **End**: `exit` closes the tab; another exit code keeps it, to read the last messages (in cmd and Git Bash, `exit` alone gives the code of the last command). Closing the tab, reloading the interface, closing Kryn or a crash of it ends the shell and the programs of its console. A program with its own window goes on.
+- **After a restart** of Kryn, the tabs come back in order, each with a new process of its shell in the folder of its project. A shell only starts when its tab is displayed, and does not take the keyboard at startup. What a terminal displayed is not stored, as it may hold secrets: neither the text, nor the programs, nor the folder reached with `cd` come back. A tab whose project was removed does not come back.
 - **Long outputs**: reading stops at 256 KB not displayed yet (`terminal_seen` tells what was). The program then waits, memory does not grow, and Ctrl+C acts at once.
 - **Ctrl+C**: Windows passes "ignore Ctrl+C" from a program to those it starts. This state is removed before starting a shell, otherwise nothing could be stopped when Kryn was itself started by such a program.
+- **Search**: Ctrl+Shift+F in the terminal, or the magnifier of the panel. It ignores the case, starts from the end and goes up (Enter), or down (Shift+Enter). The text searched is not stored. The matches are "decorations" of xterm.js, a proposed API: `allowProposedApi` is on for them. The add-on stops at a number of matches counted from the top (`highlightLimit`), beyond which it gives neither the total nor the place of the current one: "1000+" is shown, and only the first 1,001 are highlighted, with the current one. It counts again 200 ms after the last output: during a longer output "…" takes the place of the number. The current match is also selected (it is what the add-on does): Ctrl+C still goes to the program, unless the user selected something with the mouse.
 - **Copy and paste**: Ctrl+C copies if text is selected, otherwise it goes to the program; Ctrl+V pastes. Links hidden behind a text only open if they are http(s).
 
 ## Scheduled tasks
@@ -831,11 +835,11 @@ It asks for the password, builds, signs, and writes `latest.json` next to the in
 
 `npm run check` = TypeScript check + `vitest run` + `cargo clippy -D warnings` + `cargo test`.
 
-Frontend tests (vitest, 216): texts not saved (what is typed during a save, failed save, deleted session, file or folder renamed or deleted), indentation found in a text; context used (loaded, unloaded or remote model, nothing counted, beginning left out, failed answer); entries of the log, older ones kept, digits of a French keyboard, curve cut where nothing was measured; plans (state, changes of a draft, blocked tasks, removal of a task, files changed by several tasks, work that comes with another); calls sent in order, one at a time; keys typed while a terminal starts; commands shown with their arguments clearly separated, exit code; translations (see "Languages", no key twice in a file); messages written while the agent works, once stored; what stays on the disk when a conversation starts again; summary of tool arguments; parameter form (empty fields, decimal comma, integers, `num_ctx` for Ollama only, round trip); durations; settings cache (loading by prefix, grouped writes, immediate sending, deletion of a pending write, errors reported); output of a check given to the agent and its message; event labels, relative time, git summary, sizes and contexts; application of deltas (UTF-16 positions, gap detected, input not modified).
+Frontend tests (vitest, 227): texts not saved (what is typed during a save, failed save, deleted session, file or folder renamed or deleted), indentation found in a text; context used (loaded, unloaded or remote model, nothing counted, beginning left out, failed answer); entries of the log, older ones kept, digits of a French keyboard, curve cut where nothing was measured; plans (state, changes of a draft, blocked tasks, removal of a task, files changed by several tasks, work that comes with another); calls sent in order, one at a time; keys typed while a terminal starts, shell of each terminal kept after a restart, search in a terminal (with the real xterm.js and add-on, without a page: order, number beyond the limit and during an output, closing), Ctrl+C with a match selected; commands shown with their arguments clearly separated, exit code; translations (see "Languages", no key twice in a file); messages written while the agent works, once stored; what stays on the disk when a conversation starts again; summary of tool arguments; parameter form (empty fields, decimal comma, integers, `num_ctx` for Ollama only, round trip); durations; settings cache (loading by prefix, grouped writes, immediate sending, deletion of a pending write, errors reported); output of a check given to the agent and its message; event labels, relative time, git summary, sizes and contexts; application of deltas (UTF-16 positions, gap detected, input not modified).
 
 Tests of the shell (`src-tauri`, 10): errors of the web preview and their places in the source files, addresses the preview accepts, files attached.
 
-Core tests (394, and three to run by hand: the load of the computer next to the Task Manager, `cargo test -p kryn-core watch -- --ignored --nocapture`, the speed of the search, and the question of Windows about a file too large for the Recycle Bin, `cargo test -p kryn-core recycle -- --ignored`):
+Core tests (396, and three to run by hand: the load of the computer next to the Task Manager, `cargo test -p kryn-core watch -- --ignored --nocapture`, the speed of the search, and the question of Windows about a file too large for the Recycle Bin, `cargo test -p kryn-core recycle -- --ignored`):
 - use of the models (missing figures, speed, period) and log (order, pages, filters, failed commands); load of the computer, busiest engine of each graphics card;
 - limit of answers at the same time: order, change of the limit while waiting, stop in the queue, a session that waits for the user lets the others answer;
 - migrations: empty database, idempotence and increment, rollback of a failure, refusal of a future version;
@@ -869,7 +873,7 @@ Core tests (394, and three to run by hand: the load of the computer next to the 
 - remote MCP servers (local HTTP server of the tests): tools, headers, address refused, redirections, signing in, tokens kept with their server then forgotten, errors without the address;
 - files changed by an MCP server: what is kept or only listed, put back all together or not at all, the model is told;
 - model of each type of task: order, provider deleted, tasks of a plan;
-- terminals (real shells): typing, accents, size, exit code, closing with the running programs, endless output paused then stopped by Ctrl+C;
+- terminals (real shells, each one installed: folder, command, Ctrl+C, exit code, closing with the running programs): typing, accents, size, how Git Bash is found, endless output paused then stopped by Ctrl+C;
 - secret files: names recognised and not recognised, masking without any value;
 - confirmations: each answer, memory limited to the file and the session, impossible choice refused, double answer, stop while waiting;
 - tool calls: real recorded streams assembled, cut arguments, format of each API, complete loop, stop after 25 answers or the number chosen, stop by the user, failure of a database write.
@@ -882,7 +886,7 @@ Each step is also checked **in the running application**, driven with real keybo
 - Scheduled tasks: only while Kryn is open and the computer awake; always in the project folder, never in a copy; no attached file.
 - Check of the project: two sessions without a copy of the same project can run it at the same time in the same folder. A program ignored by Git (a `.venv`) is missing in a copy: give its full path. A program not found gives a message written for the model, in English.
 - Nothing can be typed in the commands of the agent: a program that asks a question gets no answer. Run it in a terminal instead.
-- Terminals: PowerShell only (type `cmd` or `bash` to get another one); after a restart the tabs come back empty, in the folder of their project; the environment is that of Kryn when it started; no search, no clickable plain addresses. Pasting several lines runs them at once, without a warning.
+- Terminals: no other shells than PowerShell, cmd and Git Bash; a program that a shell is starting at the very moment its tab is closed may go on; after a restart the tabs come back empty, in the folder of their project; the environment is that of Kryn when it started; no clickable plain addresses. Pasting several lines runs them at once, without a warning.
 - A command has the rights of the user, network included. Only processes it starts itself are stopped: not what it asks a service to run (Docker, WSL, scheduled tasks).
 - The output of a command in progress is not stored: it is lost if Kryn stops suddenly. Programs that write neither UTF-8 nor the OEM code page show wrong accents.
 - MCP servers: those of this computer have the rights of the user, network included, and are not isolated. They do not know the project nor the copy of a session. Kryn only shows and puts back the files of the folder of the session: not what they change elsewhere, nor what a remote server does. A file that someone else changes during a call is listed with the others. A server still working after its answer is not seen. Signing in was only tried with a simulated server, and the renewal of a token by the SDK was not; a server that uses the older SSE transport does not work. Prompts and resources are only chosen by the user: no agent reaches them.

@@ -1066,6 +1066,9 @@ export interface TerminalSize {
   rows: number;
 }
 
+/** PowerShell 7, the PowerShell of Windows, cmd, Git Bash. */
+export type Shell = "pwsh" | "powershell" | "cmd" | "bash";
+
 /** Output of a terminal, as bytes, then its end. */
 export type TerminalMessage = ArrayBuffer | { exitCode: number };
 
@@ -1319,19 +1322,23 @@ export const ipc = {
   projectInstructionsEdit: (projectId: number) =>
     invoke<ProjectInstructions>("project_instructions_edit", { projectId }),
   /** Opens a terminal in the folder of a project (`null`: folder of the user). */
-  /** `sessionId`: opens it in the copy of this session. */
+  /** `sessionId`: opens it in the copy of this session. `shell`: `null` for PowerShell, 7 if installed. */
   terminalOpen: (
     projectId: number | null,
     sessionId: number | null,
+    shell: Shell | null,
     size: TerminalSize,
     onMessage: (m: TerminalMessage) => void,
   ) =>
     invoke<{ id: number; windowsBuild: number }>("terminal_open", {
       projectId,
       sessionId,
+      shell,
       size,
       channel: new Channel(onMessage),
     }),
+  /** The installed ones. */
+  terminalShells: () => invoke<Shell[]>("terminal_shells"),
   terminalWrite: (id: number, text: string) => invoke<void>("terminal_write", { id, text }),
   terminalResize: (id: number, size: TerminalSize) => invoke<void>("terminal_resize", { id, size }),
   /** This much output was displayed: the backend waits for it before sending more. */

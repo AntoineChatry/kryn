@@ -3,9 +3,10 @@ import { Terminal as Xterm, type ITheme } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { t } from "@/i18n";
 import { batch } from "@/lib/batch";
-import { errorMessage, ipc } from "@/lib/ipc";
-import { isToggleTerminal } from "@/lib/shortcuts";
+import { errorMessage, ipc, type Shell } from "@/lib/ipc";
+import { isTerminalSearch, isToggleTerminal } from "@/lib/shortcuts";
 import { currentTheme, onTheme, type Theme } from "@/lib/theme";
+import { TerminalSearch } from "./search";
 
 const FONT = '"JetBrains Mono Variable", monospace';
 
@@ -71,6 +72,9 @@ const PALETTES: Record<Theme, ITheme> = {
   },
 };
 
+/** Behind the matches of a search: the 16 colours have to be read on it. */
+const MATCHES: Record<Theme, string> = { night: "#4a3a08", graphite: "#4a3a08", light: "#ffe58f" };
+
 /**
  * Whether the user clicked or typed since the interface started. `navigator.userActivation`
  * does not tell: WebView2 says yes from the start.
@@ -88,14 +92,19 @@ export class Terminal {
   private readonly element = document.createElement("div");
   private readonly xterm: Xterm;
   private readonly fit = new FitAddon();
+  readonly search: TerminalSearch;
   private readonly stopTheme: () => void;
   /** `null` before the shell starts and after it has ended. */
   private id: number | null = null;
   private state: "new" | "started" | "ended" | "closed" = "new";
 
-  /** `copy`: opens it in the copy of a session and types `command` in it. */
+  /**
+   * `shell`: `null` for the default one. `copy`: opens it in the copy of a session and types
+   * `command` in it.
+   */
   constructor(
     private readonly projectId: number | null,
+    private readonly shell: Shell | null,
     private readonly onExit: (code: number) => void,
     private readonly copy: { session: number; command: string } | null = null,
   ) {
@@ -106,11 +115,21 @@ export class Terminal {
       cursorBlink: true,
       scrollback: 5000,
       theme: PALETTES[currentTheme()],
+      // Asked by xterm.js for what the search highlights ("decorations").
+      allowProposedApi: true,
       // Links hidden behind a text (OSC 8): http(s) only, checked by the backend.
       linkHandler: { activate: (_, url) => void ipc.openExternal(url).catch(() => {}) },
     });
     this.xterm.loadAddon(this.fit);
-    this.stopTheme = onTheme((theme) => (this.xterm.options.theme = PALETTES[theme]));
+    this.search = new TerminalSearch(this.xterm, () => {
+      const theme = currentTheme();
+      return { match: MATCHES[theme], current: PALETTES[theme].foreground! };
+    });
+    this.element.addEventListener("pointerdown", () => this.search.leaveSelection());
+    this.stopTheme = onTheme((theme) => {
+      this.xterm.options.theme = PALETTES[theme];
+      this.search.refresh();
+    });
     this.xterm.attachCustomKeyEventHandler((e) => this.isForShell(e));
   }
 
@@ -138,6 +157,11 @@ export class Terminal {
   focus() {
     // A terminal opened again at startup does not take the keyboard by itself.
     if (used) this.xterm.focus();
+  }
+
+  closeSearch() {
+    this.search.close();
+    this.focus();
   }
 
   resize() {
@@ -181,7 +205,7 @@ export class Terminal {
     });
     const size = { cols: this.xterm.cols, rows: this.xterm.rows };
     try {
-      const opened = await ipc.terminalOpen(this.projectId, this.copy?.session ?? null, size, (m) => {
+      const opened = await ipc.terminalOpen(this.projectId, this.copy?.session ?? null, this.shell, size, (m) => {
         if (this.isClosed()) return;
         if (m instanceof ArrayBuffer) {
           this.xterm.write(new Uint8Array(m), () => {
@@ -227,10 +251,16 @@ export class Terminal {
   /** Copy and paste are left to the browser, the rest goes to the shell. */
   private isForShell(e: KeyboardEvent) {
     if (isToggleTerminal(e)) return false;
+    if (isTerminalSearch(e)) {
+      e.preventDefault();
+      if (e.type === "keydown") this.search.open();
+      return false;
+    }
     if (e.ctrlKey && !e.altKey && !e.shiftKey) {
       const key = e.key.toLowerCase();
       if (key === "v") return false;
-      if (key === "c" && this.xterm.hasSelection()) {
+      // The match selected by a search does not keep Ctrl+C from stopping a program.
+      if (key === "c" && this.xterm.hasSelection() && !this.search.hasMatchSelected()) {
         // Once copied, the next Ctrl+C stops the program.
         if (e.type === "keydown") setTimeout(() => this.xterm.clearSelection());
         return false;

@@ -64,6 +64,7 @@
   "Folder not found: {}": "Carpeta no encontrada: {}",
   "This terminal is closed.": "Esta terminal está cerrada.",
   "PowerShell was not found.": "No se encontró PowerShell.",
+  "This shell is not installed: {}": "Este shell no está instalado: {}",
   "Not a folder: {}": "No es una carpeta: {}",
   "Project {id} not found.": "Proyecto {id} no encontrado.",
   "Empty path.": "Ruta vacía.",

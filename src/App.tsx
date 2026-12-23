@@ -67,6 +67,7 @@ export default function App() {
         await useMcp.getState().load();
         await useSchedules.getState().refresh();
       }
+      void useTerminals.getState().loadShells();
       // Without storage, or a failure before the theme was read.
       if (useUi.getState().theme === null) useUi.getState().setTheme("system");
       setReady(true);

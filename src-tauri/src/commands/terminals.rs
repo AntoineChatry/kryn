@@ -1,4 +1,4 @@
-use kryn_core::terminal::{Event, Opened, Size, Terminals};
+use kryn_core::terminal::{self, Event, Opened, Shell, Size, Terminals};
 use kryn_core::{projects, sessions, CoreError, Result};
 use serde_json::json;
 use std::sync::Arc;
@@ -27,6 +27,7 @@ pub async fn terminal_open(
     project_id: Option<i64>,
     // Opens it in the copy of this session instead of the folder of the project.
     session_id: Option<i64>,
+    shell: Option<Shell>,
     size: Size,
     channel: Channel<InvokeResponseBody>,
 ) -> Result<Opened> {
@@ -41,7 +42,7 @@ pub async fn terminal_open(
         (None, None) => app.path().home_dir().map_err(|e| CoreError::Internal(format!("no home folder: {e}")))?,
     };
     off_thread(&state, move |t| {
-        t.open(&cwd, size, move |e| {
+        t.open(&cwd, shell, size, move |e| {
             let _ = channel.send(match e {
                 Event::Output(bytes) => InvokeResponseBody::Raw(bytes),
                 Event::Exit(code) => InvokeResponseBody::Json(json!({ "exitCode": code }).to_string()),
@@ -49,6 +50,12 @@ pub async fn terminal_open(
         })
     })
     .await
+}
+
+/// The installed shells, for `terminal_open`.
+#[tauri::command]
+pub async fn terminal_shells(state: State<'_, AppState>) -> Result<Vec<Shell>> {
+    off_thread(&state, |_| Ok(terminal::shells())).await
 }
 
 #[tauri::command]

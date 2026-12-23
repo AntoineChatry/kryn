@@ -218,8 +218,8 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
     if (givenBack === undefined) return;
     const back = takeGivenBack(session.id);
     if (!back) return;
-    setText((cur) => (cur.trim() ? `${back.text}\n\n${cur}` : back.text));
-    setAttachments((cur) => [...back.attachments, ...cur]);
+    setText((cur) => (cur.trim() && back.text.trim() ? `${back.text}\n\n${cur}` : back.text || cur));
+    setAttachments((cur) => [...back.attachments, ...cur.filter((a) => !back.attachments.some((b) => b.path === a.path))]);
   }, [givenBack, session.id, takeGivenBack]);
 
   const submit = async () => {
@@ -243,7 +243,11 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
     if (!text.trim() && attachments.length === 0) return;
     if (await send(session.id, message, attachments)) {
       // What was written or attached meanwhile stays.
-      const restText = (cur: string) => (cur.startsWith(text) ? cur.slice(text.length) : cur);
+      const restText = (cur: string) => {
+        if (cur.startsWith(text)) return cur.slice(text.length);
+        // A text given back meanwhile is before it.
+        return cur.endsWith(`\n\n${text}`) ? cur.slice(0, -text.length - 2) : cur;
+      };
       const restFiles = (cur: AttachmentMeta[]) => cur.filter((a) => !attachments.includes(a));
       setText(restText);
       setAttachments(restFiles);

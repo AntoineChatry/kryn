@@ -1,6 +1,7 @@
 import { t } from "@/i18n";
 import { errorMessage, ipc } from "@/lib/ipc";
 import { type Draft, useSessions } from "./sessions";
+import { useUi } from "./ui";
 
 /** What the end of Kryn may lose: WebView2 closes without `beforeunload`. Less than it takes to reach the close button. */
 const DELAY_MS = 150;
@@ -11,6 +12,8 @@ const boxes = new Map<number, Draft>();
 /** Sessions whose box is not written yet. */
 const due = new Map<number, ReturnType<typeof setTimeout>>();
 let writing = Promise.resolve();
+/** Before that, a box may look empty while `data.db` has a text for it. */
+let loaded = false;
 
 export const unsent = (id: number): Draft => boxes.get(id) ?? EMPTY;
 
@@ -18,6 +21,15 @@ export const unsent = (id: number): Draft => boxes.get(id) ?? EMPTY;
 export async function loadUnsent() {
   for (const { sessionId, text, attachments } of await ipc.unsentList())
     if (!boxes.has(sessionId)) boxes.set(sessionId, { text, attachments });
+  loaded = true;
+}
+
+/** They could not be read at startup: given back to their boxes, some of which are shown by now. */
+async function loadLate() {
+  const stored = await ipc.unsentList();
+  loaded = true;
+  for (const { sessionId, text, attachments } of stored) useSessions.getState().giveBack(sessionId, text, attachments);
+  useUi.getState().setUnsentError(null);
 }
 
 /** Written a little later, even if the box is no longer shown by then. */
@@ -38,10 +50,11 @@ export function saveUnsent(id: number): Promise<void> {
   due.delete(id);
   // One at a time: an older text must not take the place of a newer one.
   writing = writing.then(async () => {
-    const box = unsent(id);
-    const back = useSessions.getState().givenBack[id] ?? EMPTY;
-    const text = [back.text, box.text].filter((x) => x.trim()).join("\n\n");
     try {
+      if (!loaded) await loadLate();
+      const box = unsent(id);
+      const back = useSessions.getState().givenBack[id] ?? EMPTY;
+      const text = [back.text, box.text].filter((x) => x.trim()).join("\n\n");
       await ipc.unsentKeep(id, text, [...back.attachments, ...box.attachments]);
     } catch (e) {
       useSessions.setState({ error: { sessionId: id, text: t("chat.notKept", { error: errorMessage(e) }) } });

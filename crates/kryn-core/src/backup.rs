@@ -125,11 +125,14 @@ fn check(c: &Connection) -> Result<()> {
     if found == "ok" { Ok(()) } else { Err(CoreError::InvalidInput(format!("The file is damaged: {found}"))) }
 }
 
+/// The plan goes first: a folder half deleted must not be taken for a restoration to finish.
 fn clear(dir: &Path) -> Result<()> {
-    match std::fs::remove_dir_all(dir) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+    let gone = |removed: std::io::Result<()>| match removed {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
-    }
+    };
+    gone(std::fs::remove_file(dir.join(PLAN)))?;
+    Ok(gone(std::fs::remove_dir_all(dir))?)
 }
 
 /// Opens the databases at startup. If another version of Kryn had them last, they are first saved
@@ -285,8 +288,12 @@ pub fn commit(dir: &Path, current: Option<&Storage>) -> Result<()> {
     });
     write_plan(&draft, &plan)?;
     let ready = dir.join(READY);
-    // Left by a restoration that did not end: the only copy of what it replaced, maybe.
     let old = ready.join(REPLACED);
+    // `swap` ends with this file: a restoration that did not go so far is undone.
+    if unfinished(dir) && ready.join(CONFIG_FILE).exists() {
+        put_back(dir, &ready, &old)?;
+    }
+    // Left by one that replaced everything: the only copy of what was there, maybe.
     if std::fs::read_dir(&old).is_ok_and(|mut files| files.next().is_some()) {
         std::fs::create_dir_all(dir.join(BACKUPS))?;
         std::fs::rename(&old, dir.join(BACKUPS).join(format!("replaced-{}-earlier", plan.stamp)))?;
@@ -599,6 +606,73 @@ mod tests {
         let earlier = folders.iter().find(|f| f.ends_with("-earlier")).unwrap();
         assert_eq!(std::fs::read(dir.path().join(BACKUPS).join(earlier).join(DATA_FILE)).unwrap(), b"damaged");
         assert!(folders.len() == 2 && restored.before.join(DATA_FILE).exists());
+    }
+
+    /// Another backup chosen while a restoration is half done, `config.db` still being held.
+    #[cfg(windows)]
+    #[test]
+    fn a_half_done_restoration_is_undone_before_another() {
+        let (dir, st) = kryn("mine", 3);
+        let file = dir.path().join("b.krynbackup");
+        save(&kryn("other", 1).1, &file).unwrap();
+        prepare(dir.path(), Some(&st), &file).unwrap();
+        commit(dir.path(), Some(&st)).unwrap();
+        let Storage { config, data, .. } = st;
+        drop(data);
+        let (ready, old) = (dir.path().join(READY), dir.path().join(READY).join(REPLACED));
+        std::fs::create_dir(&old).unwrap();
+        std::fs::rename(dir.path().join(DATA_FILE), old.join(DATA_FILE)).unwrap();
+        std::fs::rename(ready.join(DATA_FILE), dir.path().join(DATA_FILE)).unwrap();
+
+        prepare(dir.path(), None, &file).unwrap();
+        commit(dir.path(), None).unwrap();
+        let count = || -> i64 { Connection::open(dir.path().join(DATA_FILE)).unwrap().query_row("SELECT count(*) FROM sessions", [], |r| r.get(0)).unwrap() };
+        // Already, so that a stop from here on loses nothing.
+        assert_eq!(count(), 3);
+        assert!(apply_within(dir.path(), NOW).is_err());
+        assert_eq!((count(), unfinished(dir.path())), (3, false));
+        drop(config);
+        assert_eq!(name(&Storage::open(dir.path()).unwrap()), "mine");
+    }
+
+    /// A file of the folder is held: half of it must not be taken for a restoration to finish.
+    #[cfg(windows)]
+    #[test]
+    fn a_restoration_half_deleted_is_not_applied() {
+        use std::os::windows::fs::OpenOptionsExt;
+        for held in [DATA_FILE, CONFIG_FILE, PLAN] {
+            let (dir, st) = kryn("mine", 3);
+            let file = dir.path().join("b.krynbackup");
+            save(&kryn("other", 1).1, &file).unwrap();
+            prepare(dir.path(), Some(&st), &file).unwrap();
+            commit(dir.path(), Some(&st)).unwrap();
+            prepare(dir.path(), Some(&st), &file).unwrap();
+            let hold = File::options().read(true).share_mode(0).open(dir.path().join(READY).join(held)).unwrap();
+            assert!(commit(dir.path(), Some(&st)).is_err());
+            drop((hold, st));
+            // The plan itself is held: nothing is deleted, and the first choice stays whole.
+            let whole = held == PLAN;
+            assert_eq!(apply_within(dir.path(), NOW).unwrap().is_some(), whole, "{held}");
+            let st = Storage::open(dir.path()).unwrap();
+            assert_eq!((name(&st).as_str(), titles(&st).len()), if whole { ("other", 1) } else { ("mine", 3) }, "{held}");
+        }
+    }
+
+    /// What is left of a folder half deleted says nothing about the databases.
+    #[test]
+    fn the_databases_stay_when_the_rest_of_a_restoration_is_cleared() {
+        for left in [DATA_FILE, CONFIG_FILE] {
+            let (dir, st) = kryn("mine", 3);
+            let file = dir.path().join("b.krynbackup");
+            save(&kryn("other", 1).1, &file).unwrap();
+            drop(st);
+            std::fs::create_dir(dir.path().join(READY)).unwrap();
+            std::fs::write(dir.path().join(READY).join(left), "rest").unwrap();
+            prepare(dir.path(), None, &file).unwrap();
+            commit(dir.path(), None).unwrap();
+            let st = Storage::open(dir.path()).unwrap();
+            assert_eq!((name(&st).as_str(), titles(&st).len()), ("mine", 3), "{left}");
+        }
     }
 
     #[test]

@@ -3,11 +3,11 @@ import type { AttachmentMeta } from "@/lib/ipc";
 
 /** What `data.db` has, as `unsent_keep` writes it. */
 const db = new Map<number, { text: string; attachments: AttachmentMeta[] }>();
-const { keep, send } = vi.hoisted(() => ({ keep: vi.fn(), send: vi.fn() }));
+const { keep, list, send } = vi.hoisted(() => ({ keep: vi.fn(), list: vi.fn(), send: vi.fn() }));
 vi.mock("@/lib/ipc", () => ({
   ipc: {
     unsentKeep: keep,
-    unsentList: async () => [...db].map(([sessionId, box]) => ({ sessionId, ...box })),
+    unsentList: list,
     sessionsSend: send,
     sessionsList: async () => [],
     sessionsTell: async () => true,
@@ -34,6 +34,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   db.clear();
   send.mockReset().mockResolvedValue(undefined);
+  list.mockReset().mockImplementation(async () => [...db].map(([sessionId, box]) => ({ sessionId, ...box })));
   keep.mockReset().mockImplementation(async (id: number, text: string, attachments: AttachmentMeta[]) => {
     if (text.trim() || attachments.length > 0) db.set(id, { text, attachments });
     else db.delete(id);
@@ -136,4 +137,35 @@ test("says that a text could not be kept", async () => {
   kryn.keepUnsent(1, write("xy"));
   await vi.advanceTimersByTimeAsync(500);
   expect(db.get(1)?.text).toBe("xy");
+});
+
+test("texts not read at startup are not replaced by what is written then", async () => {
+  db.set(1, write("old", [file("a.txt")]));
+  db.set(2, write("other"));
+  list.mockRejectedValueOnce("busy").mockRejectedValueOnce("busy");
+  await expect(start()).rejects.toBe("busy");
+  const { useSessions } = await import("./sessions");
+  const { useUi } = await import("./ui");
+  const { keepUnsent, unsent } = await import("./unsent");
+  useUi.getState().setUnsentError("busy");
+
+  // Still not readable: nothing is written, and it is said.
+  keepUnsent(1, write("n"));
+  await vi.advanceTimersByTimeAsync(500);
+  expect(keep).not.toHaveBeenCalled();
+  expect(useSessions.getState().error).toEqual({ sessionId: 1, text: "chat.notKept" });
+
+  // Readable again: both are kept, and the box gets the old one.
+  keepUnsent(1, write("new"));
+  await vi.advanceTimersByTimeAsync(500);
+  expect(db.get(1)).toEqual(write("old\n\nnew", [file("a.txt")]));
+  expect(db.get(2)).toEqual(write("other"));
+  expect(useUi.getState().unsentError).toBeNull();
+  expect(useSessions.getState().takeGivenBack(1)).toEqual(write("old", [file("a.txt")]));
+  expect(unsent(1).text).toBe("new");
+  // Once.
+  keepUnsent(1, write("old\n\nnew!", [file("a.txt")]));
+  await vi.advanceTimersByTimeAsync(500);
+  expect(db.get(1)?.text).toBe("old\n\nnew!");
+  expect(list).toHaveBeenCalledTimes(3);
 });

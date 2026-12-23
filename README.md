@@ -47,7 +47,8 @@ Kryn works with models that run on your computer: Ollama, LM Studio, or any Open
 - Diagrams written in Mermaid syntax are drawn in the answers, by Kryn itself, without the Mermaid library: flowcharts, sequence, class, state and entity diagrams, pies, mindmaps, timelines and Gantt charts; the other types, and what Kryn does not read, stay as code.
 - Write `@` and a few letters of a name in a message to attach a file of the project, or to point to a folder.
 - Markdown answers, attached text files and images (chosen, dropped on the conversation, or pasted, a screenshot for example), and export to Markdown or JSON, with the system prompt the agent got.
-- Project instructions in `.kryn/INSTRUCTIONS.md`, given to the agent.
+- What you write in a message box and have not sent is kept for each session, also after a restart.
+- Project instructions in `.kryn/INSTRUCTIONS.md`, given to the agent. A button of the session opens them in Kryn, where you edit them.
 - A gauge next to your message shows how full the context of the model is. Near the limit, old tool results are left out to make room.
 - Generation settings per model, a default model, and a model for each type of task (planning, code, review...).
 - An optional small model writes the titles of the sessions and proposes commit messages.
@@ -134,6 +135,8 @@ Refuseless was used with a real key, tools and MCP tools included. The other pai
 ## Install
 
 Download `Kryn_<version>_x64-setup.exe` from the [latest release](https://github.com/AntoineChatry/kryn/releases/latest) and run it.
+
+This page describes the current code: some features come after 0.3.0 and will be in the next release.
 
 The installer has no Windows certificate, so Windows SmartScreen shows a warning before it runs. Windows Defender may also block Kryn at its first run: see the [known limitations](#known-limitations). After that, Kryn tells you when a new version is out.
 

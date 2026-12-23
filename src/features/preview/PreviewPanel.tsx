@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { openSession } from "@/features/sessions/ActiveSessions";
 import { t } from "@/i18n";
 import { sessionTitle } from "@/lib/format";
+import { useArrangement } from "@/lib/arrangement";
 import { errorMessage, ipc, type AttachmentMeta, type PreviewPlace, type PreviewState } from "@/lib/ipc";
 import { captureMessage, elementMessage, errorsMessage, readElement, webAddress } from "@/lib/preview-text";
 import { cn } from "@/lib/utils";
@@ -43,6 +44,7 @@ function give(sessionId: number, text: string, attachments?: AttachmentMeta[]) {
 function Preview({ project }: { project: number }) {
   const url = usePreview((s) => s.urls[project]);
   const { width, setWidth, visit, visits, setOpen } = usePreview();
+  const menuSide = useArrangement((s) => s.menuSide);
   /** Where the page goes. */
   const hole = useRef<HTMLDivElement>(null);
   const placed = useRef("");
@@ -92,6 +94,11 @@ function Preview({ project }: { project: number }) {
     if (!url) return;
     const size = new ResizeObserver(place);
     size.observe(hole.current!);
+    // It can move without changing size: then one of these does.
+    for (const id of ["sidebar", "view", "preview"]) {
+      const panel = document.getElementById(id);
+      if (panel) size.observe(panel);
+    }
     const above = new MutationObserver(place);
     above.observe(document.body, { childList: true });
     window.addEventListener("resize", place);
@@ -100,7 +107,7 @@ function Preview({ project }: { project: number }) {
       above.disconnect();
       window.removeEventListener("resize", place);
     };
-  }, [url, place]);
+  }, [url, place, menuSide]);
 
   useEffect(() => {
     if (!url) return;

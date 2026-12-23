@@ -1,6 +1,6 @@
 import { AlarmClock, AlarmClockOff, Archive, ArchiveRestore, ChevronRight, Columns2, GitBranch, MessageSquarePlus, Pin, PinOff, Square, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
-import { Group, Panel, Separator, type Layout } from "react-resizable-panels";
+import { useEffect, useLayoutEffect, useState } from "react";
+import { Group, Panel, Separator, usePanelRef, type Layout } from "react-resizable-panels";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -20,10 +20,11 @@ import { relativeTime, sessionTitle } from "@/lib/format";
 import { UnsavedTexts } from "@/features/files/UnsavedTexts";
 import { useRequest } from "@/features/git/files";
 import { ipc, type Agent, type Session, type Worktree, type WorktreeState } from "@/lib/ipc";
+import { useArrangement } from "@/lib/arrangement";
 import { KEYS, settings } from "@/lib/settings";
 import { SNOOZE_CHOICES, snoozeTime } from "@/lib/snooze";
 import { cn } from "@/lib/utils";
-import { usePreview } from "@/stores/preview";
+import { useCrowded } from "@/stores/preview";
 import { useCurrentProject, useProjects } from "@/stores/projects";
 import { type LastModel, useSessions } from "@/stores/sessions";
 import { useAgents } from "@/stores/agents";
@@ -374,7 +375,23 @@ export function SessionsPage() {
     setView_(v);
   };
   const [creating, setCreating] = useState(false);
-  const noInspector = usePreview((s) => s.open && s.narrow);
+  const { listSide, inspectorSide, inspector: wanted } = useArrangement();
+  const noInspector = useCrowded() || !wanted;
+  const listRef = usePanelRef();
+  const inspectorRef = usePanelRef();
+  const [oldLayout] = useState(() =>
+    settings.get<number | null>(KEYS.sessionsWidth, null) === null ? settings.get<Layout | undefined>(KEYS.workspaceLayout, undefined) : undefined,
+  );
+  // With other columns or in another order, the library goes back to older sizes.
+  useLayoutEffect(() => {
+    const list = settings.get<number | null>(KEYS.sessionsWidth, null);
+    const details = settings.get<number | null>(KEYS.inspectorWidth, null);
+    // Once the library has laid the panels out again, before the screen is drawn.
+    queueMicrotask(() => {
+      if (list !== null) listRef.current?.resize(list);
+      if (details !== null) inspectorRef.current?.resize(details);
+    });
+  }, [noInspector, listSide, inspectorSide, listRef, inspectorRef]);
   const selected = sessions.find((s) => s.id === selectedId) ?? null;
   const shown =
     view === "grid"
@@ -388,19 +405,42 @@ export function SessionsPage() {
   }, [project?.id, loadProject]);
   useEffect(() => setCreating(false), [selectedId]);
 
+  const separator = <Separator className="w-px bg-border transition-colors data-[separator]:hover:bg-primary/60" />;
+  const list = (
+    <>
+      {listSide === "right" && separator}
+      <Panel id="sessions" panelRef={listRef} defaultSize={settings.get(KEYS.sessionsWidth, 230)} minSize={170} maxSize={380} groupResizeBehavior="preserve-pixel-size">
+        <SessionList view={view} onView={changeView} onNew={() => setCreating(true)} />
+      </Panel>
+      {listSide === "left" && separator}
+    </>
+  );
+  const inspector = !noInspector && (
+    <>
+      {inspectorSide === "right" && separator}
+      <Panel id="inspector" panelRef={inspectorRef} defaultSize={settings.get(KEYS.inspectorWidth, 300)} minSize={220} maxSize={560} groupResizeBehavior="preserve-pixel-size">
+        <Inspector session={creating ? null : selected} />
+      </Panel>
+      {inspectorSide === "left" && separator}
+    </>
+  );
+
   return (
     <Group
       id="workspace"
       className="h-full"
-      defaultLayout={settings.get<Layout | undefined>(KEYS.workspaceLayout, undefined)}
-      onLayoutChanged={(layout, meta) => {
-        if (!noInspector) settings.set(KEYS.workspaceLayout, meta.requestedLayout ?? layout);
+      defaultLayout={oldLayout}
+      onLayoutChanged={(_, meta) => {
+        if (!meta.isUserInteraction) return;
+        // The sizes on screen are still the old ones here.
+        requestAnimationFrame(() => {
+          if (listRef.current) settings.set(KEYS.sessionsWidth, Math.round(listRef.current.getSize().inPixels));
+          if (inspectorRef.current) settings.set(KEYS.inspectorWidth, Math.round(inspectorRef.current.getSize().inPixels));
+        });
       }}
     >
-      <Panel id="sessions" defaultSize={230} minSize={170} maxSize={380} groupResizeBehavior="preserve-pixel-size">
-        <SessionList view={view} onView={changeView} onNew={() => setCreating(true)} />
-      </Panel>
-      <Separator className="w-px bg-border transition-colors data-[separator]:hover:bg-primary/60" />
+      {listSide === "left" && list}
+      {inspectorSide === "left" && inspector}
       <Panel id="conversation" minSize={380}>
         {creating || !selected ? (
           <NewSession onCancel={selected ? () => setCreating(false) : undefined} />
@@ -433,14 +473,8 @@ export function SessionsPage() {
           </div>
         )}
       </Panel>
-      {!noInspector && (
-        <>
-          <Separator className="w-px bg-border transition-colors data-[separator]:hover:bg-primary/60" />
-          <Panel id="inspector" defaultSize={300} minSize={220} maxSize={560} groupResizeBehavior="preserve-pixel-size">
-            <Inspector session={creating ? null : selected} />
-          </Panel>
-        </>
-      )}
+      {inspectorSide === "right" && inspector}
+      {listSide === "right" && list}
     </Group>
   );
 }

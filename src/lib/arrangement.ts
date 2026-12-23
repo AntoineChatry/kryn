@@ -8,10 +8,11 @@ export const MENU = ["dashboard", "projects", "sessions", "plans", "schedules", 
 /** Blocks of the Dashboard. */
 export const BLOCKS = ["sessions", "plans", "projects", "servers", "activity"] as const;
 /** Buttons of the top bar. */
-export const BUTTONS = ["run", "search", "sidebar", "terminal", "preview", "settings"] as const;
+export const BUTTONS = ["run", "search", "sidebar", "terminal", "preview", "inspector", "settings"] as const;
 /** Bottom of the menu. */
 export const FOOTER = ["servers", "project"] as const;
 
+export type Side = "left" | "right";
 export type MenuView = (typeof MENU)[number];
 export type Block = (typeof BLOCKS)[number];
 export type TopButton = (typeof BUTTONS)[number];
@@ -26,6 +27,14 @@ export interface Arrangement {
   footerHidden: Footer[];
   /** Screen shown when Kryn starts. */
   start: MenuView;
+  menuSide: Side;
+  /** `right`: beside the page, if there is room (`TERMINAL_ROOM`). */
+  terminalSide: "bottom" | "right";
+  previewSide: Side;
+  /** Sessions screen: the list, and the details of the session. */
+  listSide: Side;
+  inspectorSide: Side;
+  inspector: boolean;
 }
 
 export const DEFAULTS: Arrangement = {
@@ -36,6 +45,12 @@ export const DEFAULTS: Arrangement = {
   buttonsHidden: [],
   footerHidden: [],
   start: "dashboard",
+  menuSide: "left",
+  terminalSide: "bottom",
+  previewSide: "right",
+  listSide: "left",
+  inspectorSide: "right",
+  inspector: true,
 };
 
 const known = <T extends string>(all: readonly T[], saved: unknown): T[] =>
@@ -60,6 +75,12 @@ export function readArrangement(v: unknown): Arrangement {
     buttonsHidden: known(BUTTONS, o.buttonsHidden),
     footerHidden: known(FOOTER, o.footerHidden),
     start: MENU.find((x) => x === o.start) ?? DEFAULTS.start,
+    menuSide: o.menuSide === "right" ? "right" : "left",
+    terminalSide: o.terminalSide === "right" ? "right" : "bottom",
+    previewSide: o.previewSide === "left" ? "left" : "right",
+    listSide: o.listSide === "right" ? "right" : "left",
+    inspectorSide: o.inspectorSide === "left" ? "left" : "right",
+    inspector: o.inspector !== false,
   };
 }
 
@@ -76,6 +97,14 @@ export function isHalf(block: Block, shown: Block[]): boolean {
   const i = shown.indexOf(block);
   return half(block) && (half(shown[i - 1]) || half(shown[i + 1]));
 }
+
+/** Smallest widths, in pixels: the terminal, the web preview, and a page beside them. */
+export const TERMINAL_MIN = 320;
+export const PREVIEW_MIN = 320;
+const PAGE_MIN = 550;
+
+/** The terminal goes beside the page only if everything fits in `width`; under it otherwise. */
+export const terminalFits = (width: number, preview: boolean) => width >= PAGE_MIN + TERMINAL_MIN + (preview ? PREVIEW_MIN : 0) + 2;
 
 export const isDefault = (a: Arrangement) => JSON.stringify(a) === JSON.stringify(DEFAULTS);
 

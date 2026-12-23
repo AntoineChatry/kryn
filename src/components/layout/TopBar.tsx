@@ -1,4 +1,4 @@
-import { GitBranch, Globe, PanelBottom, PanelLeft, Search, Settings } from "lucide-react";
+import { GitBranch, Globe, Info, PanelBottom, PanelLeft, PanelRight, Search, Settings } from "lucide-react";
 import { StatusPill } from "@/components/ui/status-pill";
 import { useSearch } from "@/features/sessions/SearchDialog";
 import { RunMenu } from "@/features/terminal/RunMenu";
@@ -7,7 +7,7 @@ import { translateMessage } from "@/i18n/messages";
 import { useArrangement, type TopButton } from "@/lib/arrangement";
 import { useShortcutHint } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
-import { usePreview } from "@/stores/preview";
+import { useCrowded, usePreview } from "@/stores/preview";
 import { useCurrentProject, useProjects } from "@/stores/projects";
 import { useUpdates } from "@/stores/updates";
 import { useUi } from "@/stores/ui";
@@ -29,12 +29,18 @@ export function TopBar({ onToggleSidebar, panelShown, onTogglePanel }: {
   const searchHint = useShortcutHint("search");
   const settingsHint = useShortcutHint("go.settings");
   const previewHint = useShortcutHint("togglePreview");
-  const hidden = useArrangement((s) => s.buttonsHidden);
+  const inspectorHint = useShortcutHint("toggleInspector");
+  const { buttonsHidden: hidden, menuSide, terminalSide, inspector, change } = useArrangement();
+  const crowded = useCrowded();
+  const MenuIcon = menuSide === "left" ? PanelLeft : PanelRight;
+  const TerminalIcon = terminalSide === "right" && menuSide === "left" ? PanelRight : PanelBottom;
   const has = (b: TopButton) => !hidden.includes(b);
   // Collapsed, the menu has no button of its own to come back.
   const sidebarButton = has("sidebar") || sidebarCollapsed;
+  // The details of the session are only on its screen, and need room.
+  const inspectorButton = has("inspector") && view === "sessions" && !crowded;
   const first = (project !== null && has("run")) || has("search");
-  const middle = sidebarButton || has("terminal") || has("preview");
+  const middle = sidebarButton || has("terminal") || has("preview") || inspectorButton;
   const git = useProjects((s) => (project ? s.git[project.id] : undefined));
   const branch =
     git && !git.loading && "status" in git && git.status.state === "repo"
@@ -110,7 +116,7 @@ export function TopBar({ onToggleSidebar, panelShown, onTogglePanel }: {
             title={(sidebarCollapsed ? t("sidebar.show") : t("sidebar.hide")) + sidebarHint}
             className={cn(iconButton, !sidebarCollapsed && "text-foreground")}
           >
-            <PanelLeft className="size-4" strokeWidth={1.75} />
+            <MenuIcon className="size-4" strokeWidth={1.75} />
           </button>
         )}
         {has("terminal") && (
@@ -121,7 +127,7 @@ export function TopBar({ onToggleSidebar, panelShown, onTogglePanel }: {
             title={`${panelShown ? t("terminals.hide") : t("terminals.show")}${terminalHint}`}
             className={cn(iconButton, panelShown && "text-foreground")}
           >
-            <PanelBottom className="size-4" strokeWidth={1.75} />
+            <TerminalIcon className="size-4" strokeWidth={1.75} />
           </button>
         )}
         {has("preview") && (
@@ -133,6 +139,17 @@ export function TopBar({ onToggleSidebar, panelShown, onTogglePanel }: {
             className={cn(iconButton, preview.open && "text-foreground")}
           >
             <Globe className="size-4" strokeWidth={1.75} />
+          </button>
+        )}
+        {inspectorButton && (
+          <button
+            type="button"
+            onClick={() => change({ inspector: !inspector })}
+            aria-pressed={inspector}
+            title={(inspector ? t("inspector.hide") : t("inspector.show")) + inspectorHint}
+            className={cn(iconButton, inspector && "text-foreground")}
+          >
+            <Info className="size-4" strokeWidth={1.75} />
           </button>
         )}
         {(first || middle) && has("settings") && <div className="mx-1 h-4 w-px bg-border" />}

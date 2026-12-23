@@ -4,7 +4,7 @@ import { SectionCard } from "@/components/layout/SectionCard";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { t } from "@/i18n";
-import { BUTTONS, FOOTER, isDefault, moved, useArrangement, type Block, type Footer, type MenuView, type TopButton } from "@/lib/arrangement";
+import { BUTTONS, FOOTER, isDefault, moved, useArrangement, type Block, type Footer, type MenuView, type Side, type TopButton } from "@/lib/arrangement";
 import { cn } from "@/lib/utils";
 
 const BLOCK_LABEL: Record<Block, () => string> = {
@@ -20,6 +20,7 @@ const BUTTON_LABEL: Record<TopButton, () => string> = {
   sidebar: () => t("sidebar.toggle"),
   terminal: () => t("terminals.toggle"),
   preview: () => t("preview.toggle"),
+  inspector: () => t("inspector.toggle"),
   settings: () => t("topbar.settings"),
 };
 const FOOTER_LABEL: Record<Footer, () => string> = {
@@ -123,7 +124,33 @@ function Part({ title, hint, children }: { title: string; hint?: string; childre
   );
 }
 
-/** What is shown of the menu, the top bar and the Dashboard, and in which order. */
+const placeName = (p: Side | "bottom" | "hidden") => t(`arrangement.place.${p}`);
+
+/** Where a panel goes. */
+function Place<T extends Side | "bottom" | "hidden">({ label, value, places, onChange }: { label: string; value: T; places: readonly T[]; onChange(place: T): void }) {
+  return (
+    <div className="flex items-center gap-4">
+      <span className="w-[200px] shrink-0">{label}</span>
+      <div role="group" aria-label={label} className="inline-flex rounded-md border border-border p-0.5">
+        {places.map((p) => (
+          <button
+            key={p}
+            type="button"
+            aria-pressed={p === value}
+            onClick={() => onChange(p)}
+            className={cn("rounded-sm px-3 py-1 text-xs", p === value ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground")}
+          >
+            {placeName(p)}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const SIDES = ["left", "right"] as const;
+
+/** Where the panels are, what is shown of the menu, the top bar and the Dashboard, and in which order. */
 export function ArrangementSection() {
   const a = useArrangement();
   const { change } = a;
@@ -148,6 +175,20 @@ export function ArrangementSection() {
             ))}
           </select>
         </div>
+        <Part title={t("arrangement.panels")} hint={t("arrangement.panelsHint")}>
+          <div className="flex flex-col gap-1.5 py-1">
+            <Place label={t("arrangement.menu")} value={a.menuSide} places={SIDES} onChange={(menuSide) => change({ menuSide })} />
+            <Place label={t("arrangement.terminal")} value={a.terminalSide} places={["bottom", "right"] as const} onChange={(terminalSide) => change({ terminalSide })} />
+            <Place label={t("preview.title")} value={a.previewSide} places={SIDES} onChange={(previewSide) => change({ previewSide })} />
+            <Place label={t("arrangement.list")} value={a.listSide} places={SIDES} onChange={(listSide) => change({ listSide })} />
+            <Place
+              label={t("arrangement.inspector")}
+              value={a.inspector ? a.inspectorSide : "hidden"}
+              places={["left", "right", "hidden"] as const}
+              onChange={(p) => change(p === "hidden" ? { inspector: false } : { inspector: true, inspectorSide: p })}
+            />
+          </div>
+        </Part>
         <div className="grid grid-cols-2 gap-x-8">
           <Part title={t("arrangement.menu")} hint={t("arrangement.menuHint")}>
             <Items items={a.menu} hidden={a.menuHidden} label={screen} onMove={(menu) => change({ menu })} onHidden={(menuHidden) => change({ menuHidden })} />

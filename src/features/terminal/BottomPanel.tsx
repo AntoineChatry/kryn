@@ -35,6 +35,9 @@ export function usePanelShown(): boolean {
   return open && (tabs.length > 0 || agent !== null);
 }
 
+/** Terminal taken off the screen in this very update, and whether it had the keyboard: the panel may only be moving. */
+let leaving: { terminal: TerminalTab["terminal"]; focused: boolean } | null = null;
+
 function UserTerminal({ tab }: { tab: TerminalTab }) {
   const host = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -42,11 +45,14 @@ function UserTerminal({ tab }: { tab: TerminalTab }) {
     if (!el) return;
     const { terminal } = tab;
     void terminal.attach(el);
-    terminal.focus();
+    // A panel that moves must not take the keyboard from what the user is typing in.
+    if (leaving?.terminal !== terminal || leaving.focused) terminal.focus();
     const observer = new ResizeObserver(() => terminal.resize());
     observer.observe(el);
     return () => {
       observer.disconnect();
+      leaving = { terminal, focused: el.contains(document.activeElement) };
+      queueMicrotask(() => (leaving = null));
       terminal.detach();
     };
   }, [tab.terminal]);

@@ -81,8 +81,11 @@ export function SettingsPage() {
     await settings.remove(KEYS.mainLayout);
     await settings.remove(KEYS.sidebarWidth);
     await settings.remove(KEYS.workspaceLayout);
+    await settings.remove(KEYS.sessionsWidth);
+    await settings.remove(KEYS.inspectorWidth);
     await settings.remove(KEYS.terminalOpen);
     await settings.remove(KEYS.terminalHeight);
+    await settings.remove(KEYS.terminalWidth);
     useTerminals.setState({ open: true });
     bumpLayout();
   };

@@ -628,6 +628,17 @@
     "confirm": "Eliminar la copia"
   },
   "arrangement": {
+    "panels": "Paneles",
+    "panelsHint": "El terminal pasa debajo de la página cuando no hay suficiente espacio al lado. Los detalles de la sesión no se muestran cuando falta espacio.",
+    "terminal": "Terminal",
+    "list": "Lista de sesiones",
+    "inspector": "Detalles de la sesión",
+    "place": {
+      "left": "Izquierda",
+      "right": "Derecha",
+      "bottom": "Abajo",
+      "hidden": "Ocultos"
+    },
     "title": "Personalización",
     "intro": "Desactive lo que no usa y arrastre el tirador para cambiar el orden. No se elimina nada: todo vuelve con su interruptor.",
     "start": "Pantalla al iniciar",
@@ -1477,6 +1488,9 @@
     "undone": "deshecho"
   },
   "inspector": {
+    "show": "Mostrar los detalles de la sesión",
+    "hide": "Ocultar los detalles de la sesión",
+    "toggle": "Mostrar / ocultar los detalles de la sesión",
     "copy": "Copia del proyecto",
     "copyBranch": "Rama",
     "copyFolder": "Carpeta",

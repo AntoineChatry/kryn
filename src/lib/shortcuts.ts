@@ -4,7 +4,7 @@ import { t } from "@/i18n";
 import { KEYS, settings } from "@/lib/settings";
 import type { View } from "@/stores/ui";
 
-export type ShortcutAction = { type: "toggleSidebar" } | { type: "toggleTerminal" } | { type: "togglePreview" } | { type: "search" } | { type: "go"; view: View };
+export type ShortcutAction = { type: "toggleSidebar" } | { type: "toggleTerminal" } | { type: "togglePreview" } | { type: "toggleInspector" } | { type: "search" } | { type: "go"; view: View };
 
 /** Keys of a shortcut, as pressed. */
 export interface Binding {
@@ -54,6 +54,7 @@ export const SHORTCUTS: ShortcutDef[] = [
   { id: "go.schedules", action: { type: "go", view: "schedules" }, default: null },
   { id: "go.files", action: { type: "go", view: "files" }, default: null },
   { id: "togglePreview", action: { type: "togglePreview" }, default: null },
+  { id: "toggleInspector", action: { type: "toggleInspector" }, default: null },
   { id: "go.skills", action: { type: "go", view: "skills" }, default: null },
   { id: "go.settings", action: { type: "go", view: "settings" }, default: ctrl(",", "Comma") },
 ];
@@ -185,7 +186,7 @@ export function useShortcutHint(id: string): string {
 }
 
 export const describeShortcut = (a: ShortcutAction) =>
-  a.type === "go" ? t(`nav.${a.view}`) : a.type === "toggleTerminal" ? t("terminals.toggle") : a.type === "togglePreview" ? t("preview.toggle") : a.type === "search" ? t("search.title") : t("sidebar.toggle");
+  a.type === "go" ? t(`nav.${a.view}`) : a.type === "toggleTerminal" ? t("terminals.toggle") : a.type === "togglePreview" ? t("preview.toggle") : a.type === "toggleInspector" ? t("inspector.toggle") : a.type === "search" ? t("search.title") : t("sidebar.toggle");
 
 export function useShortcuts(run: (a: ShortcutAction) => void) {
   useEffect(() => {

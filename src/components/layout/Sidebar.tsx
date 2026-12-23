@@ -14,6 +14,7 @@ import {
   ListTodo,
   MessagesSquare,
   PanelLeftClose,
+  PanelRightClose,
   ScrollText,
   Server,
   Settings,
@@ -162,7 +163,8 @@ export function Sidebar({ onToggle }: { onToggle(): void }) {
   const { view, setView, sidebarCollapsed: collapsed, status } = useUi();
   const sidebarHint = useShortcutHint("toggleSidebar");
   const missed = useSchedules((s) => s.schedules?.some((x) => x.missedAt !== null) ?? false);
-  const { menu, menuHidden, footerHidden } = useArrangement();
+  const { menu, menuHidden, footerHidden, menuSide } = useArrangement();
+  const CloseIcon = menuSide === "left" ? PanelLeftClose : PanelRightClose;
   const awaiting = useAwaiting(menuHidden.includes("dashboard"));
   const alert: Partial<Record<View, string>> = {};
   if (missed) alert.schedules = t("schedules.oneMissed");
@@ -217,7 +219,7 @@ export function Sidebar({ onToggle }: { onToggle(): void }) {
               title={t("sidebar.collapse") + sidebarHint}
               className="rounded-md p-1 text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
             >
-              <PanelLeftClose className="size-4" strokeWidth={1.75} />
+              <CloseIcon className="size-4" strokeWidth={1.75} />
             </button>
           </>
         )}

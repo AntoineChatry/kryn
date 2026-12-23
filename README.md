@@ -118,7 +118,7 @@ Each session has a level:
 
 - In English, French, Spanish and Brazilian Portuguese.
 - Themes: night, graphite, light, or that of Windows.
-- Your own layout: hide and reorder the screens of the menu and the blocks of the Dashboard, hide the buttons of the top bar, choose the screen at startup.
+- Your own layout: hide and reorder the screens of the menu and the blocks of the Dashboard, hide the buttons of the top bar, choose the screen at startup and the side of each panel (menu, terminal, web preview, list and details of the sessions).
 - Keyboard shortcuts, which you can change in Settings.
 - Windows notifications when an answer ends, fails or waits for you, while Kryn is not in front.
 

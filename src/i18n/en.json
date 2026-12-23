@@ -627,6 +627,17 @@
     "confirm": "Delete the copy"
   },
   "arrangement": {
+    "panels": "Panels",
+    "panelsHint": "The terminal goes under the page when there is not enough room beside it. The details of the session are left out when there is no room for them.",
+    "terminal": "Terminal",
+    "list": "List of the sessions",
+    "inspector": "Details of the session",
+    "place": {
+      "left": "Left",
+      "right": "Right",
+      "bottom": "Bottom",
+      "hidden": "Hidden"
+    },
     "title": "Customization",
     "intro": "Turn off what you do not use, and drag the handle to change the order. Nothing is deleted: everything comes back with its switch.",
     "start": "Screen at startup",
@@ -1476,6 +1487,9 @@
     "undone": "undone"
   },
   "inspector": {
+    "show": "Show the details of the session",
+    "hide": "Hide the details of the session",
+    "toggle": "Show / hide the details of the session",
     "copy": "Copy of the project",
     "copyBranch": "Branch",
     "copyFolder": "Folder",

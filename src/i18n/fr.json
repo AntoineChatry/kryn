@@ -628,6 +628,17 @@
     "confirm": "Supprimer la copie"
   },
   "arrangement": {
+    "panels": "Panneaux",
+    "panelsHint": "Le terminal passe sous la page quand il n'y a pas assez de place à côté. Les détails de la session ne s'affichent pas quand la place manque.",
+    "terminal": "Terminal",
+    "list": "Liste des sessions",
+    "inspector": "Détails de la session",
+    "place": {
+      "left": "À gauche",
+      "right": "À droite",
+      "bottom": "En bas",
+      "hidden": "Masqués"
+    },
     "title": "Personnalisation",
     "intro": "Désactivez ce que vous n'utilisez pas, et faites glisser la poignée pour changer l'ordre. Rien n'est supprimé : tout revient avec son interrupteur.",
     "start": "Écran au démarrage",
@@ -1477,6 +1488,9 @@
     "undone": "annulée"
   },
   "inspector": {
+    "show": "Afficher les détails de la session",
+    "hide": "Masquer les détails de la session",
+    "toggle": "Afficher / masquer les détails de la session",
     "copy": "Copie du projet",
     "copyBranch": "Branche",
     "copyFolder": "Dossier",

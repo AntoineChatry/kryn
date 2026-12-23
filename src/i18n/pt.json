@@ -628,6 +628,17 @@
     "confirm": "Excluir a cópia"
   },
   "arrangement": {
+    "panels": "Painéis",
+    "panelsHint": "O terminal vai para baixo da página quando não há espaço suficiente ao lado. Os detalhes da sessão não aparecem quando falta espaço.",
+    "terminal": "Terminal",
+    "list": "Lista de sessões",
+    "inspector": "Detalhes da sessão",
+    "place": {
+      "left": "À esquerda",
+      "right": "À direita",
+      "bottom": "Embaixo",
+      "hidden": "Ocultos"
+    },
     "title": "Personalização",
     "intro": "Desative o que você não usa e arraste a alça para mudar a ordem. Nada é excluído: tudo volta com o seu botão.",
     "start": "Tela ao iniciar",
@@ -1477,6 +1488,9 @@
     "undone": "desfeita"
   },
   "inspector": {
+    "show": "Mostrar os detalhes da sessão",
+    "hide": "Ocultar os detalhes da sessão",
+    "toggle": "Mostrar / ocultar os detalhes da sessão",
     "copy": "Cópia do projeto",
     "copyBranch": "Branch",
     "copyFolder": "Pasta",

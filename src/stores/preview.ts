@@ -13,6 +13,8 @@ interface PreviewStore {
   width: PreviewWidth;
   /** What is left beside the page is not wide enough for the three columns of the sessions. */
   narrow: boolean;
+  /** The terminal is beside the page. */
+  beside: boolean;
   /** Last address asked by the user in each project. */
   urls: Record<string, string>;
   /** Changes each time an address is asked, maybe the same one. */
@@ -35,6 +37,7 @@ export const usePreview = create<PreviewStore>((set, get) => ({
   open: false,
   width: null,
   narrow: false,
+  beside: false,
   urls: {},
   visits: 0,
   load: () => set({ urls: stored() }),
@@ -46,3 +49,6 @@ export const usePreview = create<PreviewStore>((set, get) => ({
     if (kept !== null) settings.set(KEYS.previewUrls, { ...stored(), [project]: kept });
   },
 }));
+
+/** No room for the details of a session, because of what is beside the page. */
+export const useCrowded = () => usePreview((s) => s.narrow && (s.open || s.beside));

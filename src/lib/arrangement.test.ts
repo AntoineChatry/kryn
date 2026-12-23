@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { BLOCKS, DEFAULTS, inOrder, isDefault, isHalf, MENU, moved, readArrangement } from "./arrangement";
+import { BLOCKS, DEFAULTS, inOrder, isDefault, isHalf, MENU, moved, readArrangement, terminalFits } from "./arrangement";
 
 it("keeps the order saved and puts a new screen after its usual neighbour", () => {
   expect(inOrder(["a", "b", "c", "d"], ["d", "b", "a"])).toEqual(["d", "b", "c", "a"]);
@@ -8,10 +8,15 @@ it("keeps the order saved and puts a new screen after its usual neighbour", () =
 });
 
 it("reads only what it knows", () => {
-  for (const v of [null, "x", 3, [], { menu: "x", menuHidden: 1, start: "settings" }]) expect(isDefault(readArrangement(v))).toBe(true);
+  for (const v of [null, "x", 3, [], { menu: "x", menuHidden: 1, start: "settings", menuSide: "top", terminalSide: "left", inspector: 0 }]) expect(isDefault(readArrangement(v))).toBe(true);
   const a = readArrangement({ menuHidden: ["logs", "settings", "gone"], blocksHidden: ["plans"], start: "sessions", other: 1 });
   expect(a).toEqual({ ...DEFAULTS, menuHidden: ["logs"], blocksHidden: ["plans"], start: "sessions" });
   expect(MENU).not.toContain("settings");
+});
+
+it("puts the terminal beside the page only where it fits", () => {
+  expect(readArrangement({ terminalSide: "right", inspector: false, menuSide: "right" })).toEqual({ ...DEFAULTS, terminalSide: "right", inspector: false, menuSide: "right" });
+  expect([terminalFits(871, false), terminalFits(872, false), terminalFits(872, true), terminalFits(1192, true)]).toEqual([false, true, false, true]);
 });
 
 it("moves an item", () => {

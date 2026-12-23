@@ -40,11 +40,16 @@ export const KEYS = {
   lastModel: "ui.lastModel",
   /** Proportions of the Sessions workspace panels (list, conversation, inspector). */
   workspaceLayout: "ui.layout.workspace",
+  /** Widths in pixels of the list and of the details. They replace `workspaceLayout`, read until the first change. */
+  sessionsWidth: "ui.sessions.width",
+  inspectorWidth: "ui.inspector.width",
   /** Sessions screen: one session or several side by side ("focus" | "grid"). */
   sessionsView: "ui.sessions.view",
   /** Bottom panel (terminals and commands of the agent): shown or not, height in pixels. */
   terminalOpen: "ui.terminal.open",
   terminalHeight: "ui.terminal.height",
+  /** Its width in pixels when it is beside the page. */
+  terminalWidth: "ui.terminal.width",
   /** Web preview: width in pixels, last address of each project ({ [id]: url }). */
   previewWidth: "ui.preview.width",
   previewUrls: "ui.preview.urls",

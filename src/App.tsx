@@ -19,6 +19,7 @@ import { RUNTIME_REFRESH_MS, useProviders } from "@/stores/providers";
 import { useSchedules } from "@/stores/schedules";
 import { useSessions } from "@/stores/sessions";
 import { useTerminals } from "@/stores/terminals";
+import { loadUnsent } from "@/stores/unsent";
 import { watchUpdates } from "@/stores/updates";
 import { useUi, type Density } from "@/stores/ui";
 
@@ -59,6 +60,7 @@ export default function App() {
         usePreview.getState().load();
         useShortcutKeys.getState().load();
         useTerminals.setState({ open: settings.get(KEYS.terminalOpen, true) });
+        await loadUnsent();
         await useProjects.getState().load();
         useTerminals.getState().restore();
         await useProviders.getState().load();

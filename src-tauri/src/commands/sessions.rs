@@ -5,8 +5,9 @@ use kryn_core::git::worktree::WorktreeState;
 use kryn_core::llm::Endpoint;
 use kryn_core::mcp::offers;
 use kryn_core::sessions::{
-    self, CancellationToken, LeftBehind, Message, ProjectInstructions, Session, SessionEvent,
+    self, AttachmentMeta, CancellationToken, LeftBehind, Message, ProjectInstructions, Session, SessionEvent,
 };
+use kryn_core::sessions::unsent::{self, Unsent};
 use kryn_core::model_params::{self, ModelParams};
 use kryn_core::search;
 use kryn_core::session_export::{self, ExportFormat};
@@ -428,6 +429,17 @@ pub async fn send(app: &AppHandle, id: i64, text: String, attachments: Vec<Strin
         }
     });
     Ok(())
+}
+
+/// What is written in the message boxes and not sent, all sessions.
+#[tauri::command]
+pub async fn unsent_list(state: State<'_, AppState>) -> Result<Vec<Unsent>> {
+    with_storage(&state, |s| unsent::list(&s.data)).await
+}
+
+#[tauri::command]
+pub async fn unsent_keep(state: State<'_, AppState>, session: i64, text: String, attachments: Vec<AttachmentMeta>) -> Result<()> {
+    with_storage(&state, move |s| unsent::keep(&s.data, session, &text, &attachments)).await
 }
 
 #[tauri::command]

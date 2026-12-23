@@ -1291,6 +1291,7 @@
     "attach": "Attach",
     "attachHint": "Attach text files (256 KB each at most) or PNG, JPEG, GIF, WebP images (5 MB at most, 5 per message). Files can also be dropped on the conversation, or pasted in the message.",
     "drop": "Drop the files to attach them to this conversation.",
+    "notKept": "What is written here could not be kept for the next start of Kryn: {{error}}",
     "agent": "{{name}}",
     "agentNoTools": "{{name}} (no tools)",
     "agentToolsHint": "Tools of this agent: {{tools}}. You are asked before a file with secrets is read (.env, keys…).",

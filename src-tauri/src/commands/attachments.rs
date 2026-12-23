@@ -6,11 +6,13 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use base64::Engine;
-use kryn_core::sessions::{self, AttachmentMeta};
+use kryn_core::sessions::{self, unsent, AttachmentMeta};
 use kryn_core::{CoreError, Result};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
+
+use crate::state::AppState;
 
 /// An image is read again when its message is sent, and `data.db` has it from then on.
 const KEPT: Duration = Duration::from_secs(24 * 3600);
@@ -91,12 +93,18 @@ fn folder(app: &AppHandle) -> Result<PathBuf> {
     Ok(dir.join("captures"))
 }
 
-/// Removes the images of the days before.
-fn tidy(dir: &Path) {
+/// Files that messages not sent yet still need.
+fn needed(app: &AppHandle) -> Result<Vec<PathBuf>> {
+    let all = unsent::list(&app.state::<AppState>().storage()?.data)?;
+    Ok(all.into_iter().flat_map(|u| u.attachments).map(|a| a.path.into()).collect())
+}
+
+/// Removes the images of the days before, but those still needed.
+fn tidy(dir: &Path, needed: &[PathBuf]) {
     let now = SystemTime::now();
     for file in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let age = file.metadata().and_then(|m| m.modified()).ok().and_then(|t| now.duration_since(t).ok());
-        if age.is_some_and(|a| a > KEPT) {
+        if age.is_some_and(|a| a > KEPT) && !needed.contains(&file.path()) {
             let _ = std::fs::remove_file(file.path());
         }
     }
@@ -104,9 +112,12 @@ fn tidy(dir: &Path) {
 
 /// At startup.
 pub fn init(app: &AppHandle) {
-    if let Ok(dir) = folder(app) {
-        tauri::async_runtime::spawn_blocking(move || tidy(&dir));
-    }
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let (Ok(dir), Ok(needed)) = (folder(&app), needed(&app)) {
+            tidy(&dir, &needed);
+        }
+    });
 }
 
 /// Writes again the images of a message that is started again, whose files are gone.
@@ -123,12 +134,13 @@ pub fn restore(app: &AppHandle, images: Vec<(PathBuf, Vec<u8>)>) -> Result<()> {
 /// Makes a file of this image (PNG or JPEG).
 pub async fn keep(app: &AppHandle, name: &'static str, image: Vec<u8>) -> Result<AttachmentMeta> {
     let dir = folder(app)?;
-    blocking(move || write(&dir, name, &image)).await?
+    let app = app.clone();
+    blocking(move || write(&dir, name, &image, &needed(&app)?)).await?
 }
 
-fn write(dir: &Path, name: &str, image: &[u8]) -> Result<AttachmentMeta> {
+fn write(dir: &Path, name: &str, image: &[u8], needed: &[PathBuf]) -> Result<AttachmentMeta> {
     std::fs::create_dir_all(dir)?;
-    tidy(dir);
+    tidy(dir, needed);
     let id = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
     let extension = if image.starts_with(&[0xFF, 0xD8]) { "jpg" } else { "png" };
     let path = dir.join(format!("{name}-{id}.{extension}"));
@@ -212,7 +224,7 @@ mod tests {
     fn images_are_kept_for_a_day() {
         let dir = folder();
         let png = [0x89, b'P', b'N', b'G', 1, 2];
-        let first = write(&dir, "page", &png).unwrap();
+        let first = write(&dir, "page", &png, &[]).unwrap();
         assert_eq!((first.mime.as_deref(), first.size), (Some("image/png"), 6));
         let age = |hours: u64| {
             let file = std::fs::File::options().write(true).open(&first.path).unwrap();
@@ -220,17 +232,20 @@ mod tests {
         };
         age(23);
         std::thread::sleep(Duration::from_millis(5));
-        let second = write(&dir, "page", &png).unwrap();
+        let second = write(&dir, "page", &png, &[]).unwrap();
         assert!(Path::new(&first.path).exists() && first.path != second.path);
         age(25);
-        let jpeg = write(&dir, "pasted", &[0xFF, 0xD8, 0xFF, 1]).unwrap();
+        // A message not sent yet has it.
+        tidy(&dir, &[PathBuf::from(&first.path)]);
+        assert!(Path::new(&first.path).exists());
+        let jpeg = write(&dir, "pasted", &[0xFF, 0xD8, 0xFF, 1], &[]).unwrap();
         assert!(jpeg.name.starts_with("pasted-") && jpeg.name.ends_with(".jpg"));
         assert!(!Path::new(&first.path).exists() && Path::new(&second.path).exists());
         // Not an image, or too heavy: refused, and nothing left behind.
         let mut heavy = png.to_vec();
         heavy.resize(sessions::MAX_IMAGE_BYTES as usize + 1, 0);
         for no in [&b""[..], b"text", &heavy] {
-            assert!(write(&dir, "pasted", no).is_err());
+            assert!(write(&dir, "pasted", no, &[]).is_err());
         }
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         std::fs::remove_dir_all(&dir).unwrap();

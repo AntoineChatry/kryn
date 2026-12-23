@@ -49,6 +49,7 @@ use crate::tool_calls::{self, Confirmations, Runner, ToolCallRecord};
 use crate::tools::{self, ToolInfo, ToolSpec};
 
 pub mod side;
+pub mod unsent;
 
 pub const DEFAULT_TITLE: &str = "New session";
 pub const DELTA_BATCH: Duration = Duration::from_millis(30);
@@ -129,7 +130,7 @@ pub struct Attachment {
 }
 
 /// What the UI gets about an attachment (not the content).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AttachmentMeta {
     pub name: String,
     pub path: String,

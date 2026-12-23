@@ -146,6 +146,8 @@ pub fn run() {
             commands::sessions::sessions_cancel,
             commands::sessions::sessions_tell,
             commands::sessions::sessions_send,
+            commands::sessions::unsent_list,
+            commands::sessions::unsent_keep,
             commands::side::side_ask,
             commands::side::side_stop,
             commands::side::side_uses,

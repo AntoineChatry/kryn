@@ -25,8 +25,9 @@ import { useAgents } from "@/stores/agents";
 import { useCosts } from "@/stores/costs";
 import { useProviders } from "@/stores/providers";
 import { useCurrentProject } from "@/stores/projects";
-import { type Draft, useSessions } from "@/stores/sessions";
+import { useSessions } from "@/stores/sessions";
 import { AGENT_TAB, useTerminals } from "@/stores/terminals";
+import { keepUnsent, saveUnsent, unsent } from "@/stores/unsent";
 import { useCommands } from "./AgentTerminal";
 import { ContextGauge } from "./ContextGauge";
 import { GiveProject } from "./GiveProject";
@@ -161,15 +162,12 @@ export function MessageView({ m, session, onRestarted }: { m: Message; session: 
   );
 }
 
-/** Messages not sent yet, by session: kept while another view is shown. */
-const drafts = new Map<number, Draft>();
-
 function Composer({ session, compact }: { session: Session; compact: boolean }) {
   const project = useCurrentProject();
   const { send, cancel, setPermissionLevel } = useSessions();
-  const [text, setText] = useState(() => drafts.get(session.id)?.text ?? "");
-  const [attachments, setAttachments] = useState(() => drafts.get(session.id)?.attachments ?? []);
-  useEffect(() => void drafts.set(session.id, { text, attachments }), [session.id, text, attachments]);
+  const [text, setText] = useState(() => unsent(session.id).text);
+  const [attachments, setAttachments] = useState(() => unsent(session.id).attachments);
+  useEffect(() => keepUnsent(session.id, { text, attachments }), [session.id, text, attachments]);
   const [notice, setNotice] = useState<string | null>(null);
   const [editingCheck, setEditingCheck] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -249,9 +247,10 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
       const restFiles = (cur: AttachmentMeta[]) => cur.filter((a) => !attachments.includes(a));
       setText(restText);
       setAttachments(restFiles);
-      // Another view may be shown by now.
-      const draft = drafts.get(session.id);
-      if (draft) drafts.set(session.id, { text: restText(draft.text), attachments: restFiles(draft.attachments) });
+      // Another view may be shown by now. Written at once: a restart must not bring it back.
+      const box = unsent(session.id);
+      keepUnsent(session.id, { text: restText(box.text), attachments: restFiles(box.attachments) });
+      void saveUnsent(session.id);
       setNotice(null);
     }
   };
@@ -505,10 +504,10 @@ export function Conversation({ session, panel }: { session: Session; panel?: { o
   const [composer, setComposer] = useState(0);
   const restarted = (m: Message) => {
     // What was being written stays, after the message given back.
-    const draft = drafts.get(session.id) ?? { text: "", attachments: [] };
-    drafts.set(session.id, {
-      text: draft.text.trim() ? `${m.content}\n\n${draft.text}` : m.content,
-      attachments: [...m.attachments, ...draft.attachments.filter((a) => !m.attachments.some((b) => b.path === a.path))],
+    const box = unsent(session.id);
+    keepUnsent(session.id, {
+      text: box.text.trim() ? `${m.content}\n\n${box.text}` : m.content,
+      attachments: [...m.attachments, ...box.attachments.filter((a) => !m.attachments.some((b) => b.path === a.path))],
     });
     setComposer((n) => n + 1);
   };

@@ -172,7 +172,7 @@ You can skip them, and do the same later in **Providers**, **Projects** and **Se
 
 ## Your data
 
-Everything Kryn saves stays on your computer, in `%APPDATA%\dev.kryn.app\` (`config.db`, `data.db`, `vault\`). The key of the vault is in the Credential Manager of Windows, unless you move it. Captures of the web preview and pasted images are kept for a day in `%LOCALAPPDATA%\dev.kryn.app\captures\`.
+Everything Kryn saves stays on your computer, in `%APPDATA%\dev.kryn.app\` (`config.db`, `data.db`, `vault\`). The key of the vault is in the Credential Manager of Windows, unless you move it. Captures of the web preview and pasted images are kept for a day, or as long as a message not sent yet has them, in `%LOCALAPPDATA%\dev.kryn.app\captures\`.
 
 **Settings › Data** saves your conversations, projects, agents and settings in one file, and restores it, also on another computer. The API keys are not in it, and it is not encrypted. By itself, Kryn only makes a backup before a restoration and when its version changes (the last 3 are kept), in the `backups` folder: copy one elsewhere from time to time.
 

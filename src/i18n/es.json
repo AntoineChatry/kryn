@@ -1292,6 +1292,7 @@
     "attach": "Adjuntar",
     "attachHint": "Adjuntar archivos de texto (256 KB como máximo cada uno) o imágenes PNG, JPEG, GIF, WebP (5 MB como máximo, 5 por mensaje). También puede soltar archivos sobre la conversación, o pegarlos en el mensaje.",
     "drop": "Suelte los archivos para adjuntarlos a esta conversación.",
+    "notKept": "No se pudo conservar lo escrito aquí para el próximo inicio de Kryn: {{error}}",
     "agent": "{{name}}",
     "agentNoTools": "{{name}} (sin herramientas)",
     "agentToolsHint": "Herramientas de este agente: {{tools}}. Se te pregunta antes de leer un archivo con secretos (.env, claves…).",

@@ -1292,6 +1292,7 @@
     "attach": "Joindre",
     "attachHint": "Joindre des fichiers texte (256 Ko max chacun) ou des images PNG, JPEG, GIF, WebP (5 Mo max, 5 par message). Vous pouvez aussi déposer des fichiers sur la conversation, ou les coller dans le message.",
     "drop": "Déposez les fichiers pour les joindre à cette conversation.",
+    "notKept": "Ce qui est écrit ici n'a pas pu être gardé pour le prochain démarrage de Kryn : {{error}}",
     "agent": "{{name}}",
     "agentNoTools": "{{name}} (sans outils)",
     "agentToolsHint": "Outils de cet agent : {{tools}}. Vous êtes consulté avant la lecture d'un fichier contenant des secrets (.env, clés…).",

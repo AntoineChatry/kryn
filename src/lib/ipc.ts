@@ -1237,6 +1237,10 @@ export const ipc = {
   /** Returns once the turn has started; the answer arrives as `kryn://session` events. */
   sessionsSend: (id: number, text: string, attachments: string[], agentId: number | null) =>
     invoke<void>("sessions_send", { id, text, attachments, agentId }),
+  /** What is written in the message boxes and not sent, all sessions. */
+  unsentList: () => invoke<{ sessionId: number; text: string; attachments: AttachmentMeta[] }[]>("unsent_list"),
+  /** An empty box is forgotten. */
+  unsentKeep: (session: number, text: string, attachments: AttachmentMeta[]) => invoke<void>("unsent_keep", { session, text, attachments }),
   filesList: (place: GitPlace) => invoke<ProjectFiles>("files_list", { ...place }),
   /** `path`: from the root, "." for the root. */
   filesFolder: (place: GitPlace, path: string) => invoke<ProjectFolder>("files_folder", { ...place, path }),

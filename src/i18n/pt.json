@@ -1292,6 +1292,7 @@
     "attach": "Anexar",
     "attachHint": "Anexar arquivos de texto (no máximo 256 KB cada) ou imagens PNG, JPEG, GIF, WebP (no máximo 5 MB, 5 por mensagem). Também é possível soltar arquivos sobre a conversa, ou colá-los na mensagem.",
     "drop": "Solte os arquivos para anexá-los a esta conversa.",
+    "notKept": "Não foi possível guardar o que está escrito aqui para a próxima abertura do Kryn: {{error}}",
     "agent": "{{name}}",
     "agentNoTools": "{{name}} (sem ferramentas)",
     "agentToolsHint": "Ferramentas deste agente: {{tools}}. Você é consultado antes da leitura de um arquivo com segredos (.env, chaves…).",

@@ -68,6 +68,7 @@ Kryn works with models that run on your computer: Ollama, LM Studio, or any Open
 - A `.kryn/project.toml` file sets the environment of the commands (a conda environment, folders of PATH, variables). It applies once you approve its content, and again after each change.
 - Skills: folders of instructions (`SKILL.md`, the format of Claude Code) that an agent loads only when the work matches. Yours work in every project, and you turn them on one by one. Those of a project are used once you approved them, and again after each change of their files.
 - The agent reads a public web page (documentation, an issue...) at an address you give or that it found. Kryn shows you the whole address first, and you agree once or for this site in the session. It sends no cookie nor account, and refuses the addresses of your local network.
+- The agent searches the web, without an account or a key, if you turn it on for it. Kryn shows you the search first, and you agree once or for the session. It uses the free service of [Parallel](https://parallel.ai), which may keep the searches and train AI models with them. If you prefer the search of an MCP server, leave it off: nothing is sent to Parallel.
 - MCP servers (Model Context Protocol), local or remote: you choose which of their tools each agent may use, and you approve each call. Their prompts and resources can be put in your messages.
 
 ### Permission levels
@@ -180,7 +181,7 @@ Everything Kryn saves stays on your computer, in `%APPDATA%\dev.kryn.app\` (`con
 
 **Settings › Data** saves your conversations, projects, agents and settings in one file, and restores it, also on another computer. The API keys are not in it, and it is not encrypted. By itself, Kryn only makes a backup before a restoration and when its version changes (the last 3 are kept), in the `backups` folder: copy one elsewhere from time to time.
 
-With a paid API, what the agent reads and writes is sent to that provider. With a model on your computer, it stays local, except with the cloud models that Ollama also offers: those run on its servers.
+With a paid API, what the agent reads and writes is sent to that provider. With a model on your computer, it stays local, except with the cloud models that Ollama also offers: those run on its servers. The web searches and addresses you allow also leave it.
 
 ## Known limitations
 
@@ -191,7 +192,8 @@ With a paid API, what the agent reads and writes is sent to that provider. With 
 - **Most paid APIs not tested with real keys.** Only Refuseless was used with a real key (tools and MCP tools included); the others were only tried against simulated servers.
 - **GitHub not tested with a real account.** Pull requests and issues were only tried against a simulated `gh`.
 - **In the web preview, agents only look**: they do not click or type, and get no image while the window of Kryn is minimized. The agents you made or that came with Kryn need the tool `web_preview` ticked; the assistant has it. Cookies and sign-ins are lost when it closes. It was only tried on small React, Vue and Svelte projects made with Vite.
-- **Web pages are only read**: no search, no sign-in, and no text for the pages built by scripts. The agents you made or that came with Kryn need the tool `read_web_page` ticked; the assistant has it.
+- **The web search depends on a free service** (Parallel): its limit is not published, and it may change or stop. Tick `search_web` in Agents to use it, also for the assistant. The Researcher that came with Kryn is told that it has no internet access: change its instructions too.
+- **Web pages are only read**: no sign-in, and no text for the pages built by scripts. The agents you made or that came with Kryn need the tool `read_web_page` ticked; the assistant has it.
 - **External agents are paused.** Kryn does not run other agent programs for now.
 - **No subscriptions.** Only API keys work.
 - **No sandbox.** Approvals let you stop an action before it runs. They do not isolate the agent: a command you allow runs with your rights.

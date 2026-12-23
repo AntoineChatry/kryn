@@ -117,7 +117,7 @@ export function ToolsTab({ session }: { session: Session }) {
   const allowed = new Map(
     calls
       .filter((c) => c.scope === "session" && c.target !== null)
-      // For the pages of the web, it is their site.
+      // For the pages and the searches of the web, it is their site.
       .map((c) => [`${c.tool} ${parsePage(c)?.site ?? c.target} ${c.destination}`, c]),
   );
 

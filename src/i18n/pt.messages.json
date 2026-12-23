@@ -35,6 +35,8 @@
   "This agent works with another model server.": "Este agente trabalha com outro servidor de modelos.",
   "The page may show personal data.": "A página pode mostrar dados pessoais.",
   "The address is sent to its site, with all that it holds.": "O endereço é enviado ao site dele, com tudo o que contém.",
+  "The search is sent to an outside service.": "A busca é enviada a um serviço externo.",
+  "This conversation holds a secret file, which the search may repeat. Kryn asks each time.": "Esta conversa contém um arquivo secreto, que a busca pode repetir. O Kryn pergunta a cada vez.",
   "This conversation holds a secret file, which the address may repeat. Kryn asks each time.": "Esta conversa contém um arquivo secreto, que o endereço pode repetir. O Kryn pergunta a cada vez.",
   "No page of this project is open in the web preview: the user must open one.": "Nenhuma página deste projeto está aberta na prévia web: o usuário deve abrir uma.",
   "The page is now on another site than the one the user was asked about: call the tool again.": "A página está agora em outro site, diferente do que foi perguntado ao usuário: chame a ferramenta de novo.",

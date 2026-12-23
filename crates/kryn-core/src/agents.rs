@@ -435,11 +435,12 @@ pub fn delete(db: &Db, id: i64) -> Result<()> {
     Ok(())
 }
 
-/// Setting with the tools of MCP servers given to the sessions without agent.
+/// Setting with the tools of MCP servers given to the sessions without agent, and `search_web`.
 const ASSISTANT_TOOLS: &str = "agents.assistantMcpTools";
 
 /// Tools of MCP servers chosen for the general assistant (sessions without agent). It has
-/// all the tools of Kryn; these come on top, for the sessions created afterwards. A value
+/// all the tools of Kryn but `search_web`, which is chosen here too: another search may be
+/// preferred. These come on top, for the sessions created afterwards. A value
 /// that cannot be read gives none, rather than blocking the creation of sessions.
 pub fn assistant_tools(db: &Db) -> Result<Vec<String>> {
     Ok(settings::get(db, ASSISTANT_TOOLS)?.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default())
@@ -448,7 +449,7 @@ pub fn assistant_tools(db: &Db) -> Result<Vec<String>> {
 pub fn set_assistant_tools(db: &Db, tools: &[String]) -> Result<Vec<String>> {
     let servers = mcp::list(db)?;
     if let Some(unknown) =
-        tools.iter().find(|t| !mcp::is_external(t) || !servers.iter().any(|s| mcp::server_of(t) == Some(&s.name)))
+        tools.iter().find(|t| *t != tools::SEARCH_WEB.name && (!mcp::is_external(t) || !servers.iter().any(|s| mcp::server_of(t) == Some(&s.name))))
     {
         return Err(CoreError::InvalidInput(format!("Unknown tool: {unknown}.")));
     }

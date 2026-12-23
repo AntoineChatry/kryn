@@ -20,7 +20,7 @@ import { agentModel } from "@/lib/agent-model";
 import { errorMessage, ipc, type Agent, type AgentSpec } from "@/lib/ipc";
 import { KEYS, settings } from "@/lib/settings";
 import { cn } from "@/lib/utils";
-import { ASK_AGENT, isExternal, visibleLines, visibleText } from "@/lib/tool-calls";
+import { ASK_AGENT, isExternal, SEARCH_WEB, visibleLines, visibleText } from "@/lib/tool-calls";
 import { useAgents } from "@/stores/agents";
 import { useMcp } from "@/stores/mcp";
 import { agentColor, agentDescription, AgentTile, roleColor, ROLES } from "./identity";
@@ -391,7 +391,7 @@ function AgentForm({
   );
 }
 
-/** Sessions without agent: all the tools of Kryn, and the MCP tools chosen here. */
+/** Sessions without agent: the tools of Kryn, and the search of the web and the MCP tools if chosen here. */
 function AssistantCard() {
   const servers = useMcp((s) => s.servers);
   const [saved, setSaved] = useState<string[] | null>(null);
@@ -409,13 +409,15 @@ function AssistantCard() {
     );
   }, []);
   const dirty = saved !== null && JSON.stringify([...tools].sort()) !== JSON.stringify(saved);
-  const submit = async () => {
+  // Saved at once, unlike the tools of the servers being ticked.
+  const search = saved?.includes(SEARCH_WEB) ?? false;
+  const save = async (next: string[], then: (saved: string[]) => string[]) => {
     setBusy(true);
     try {
       // Those of a server deleted meanwhile are no longer shown, so cannot be unticked.
-      const t = await ipc.agentsSetAssistantTools(tools.filter((n) => servers.some((s) => n.startsWith(`${s.name}__`))));
+      const t = await ipc.agentsSetAssistantTools(next.filter((n) => n === SEARCH_WEB || servers.some((s) => n.startsWith(`${s.name}__`))));
       setSaved(t);
-      setTools(t);
+      setTools(then(t));
       setError(null);
     } catch (e) {
       setError(errorMessage(e));
@@ -442,6 +444,24 @@ function AssistantCard() {
             <span className="text-xs text-muted-foreground">{t("agents.assistantAsksHint")}</span>
           </span>
         </label>
+        <label className="flex items-baseline gap-2">
+          <input
+            type="checkbox"
+            checked={search}
+            disabled={saved === null || busy}
+            onChange={(e) => {
+              const change = (l: string[]) => (e.target.checked ? [...l, SEARCH_WEB].sort() : l.filter((n) => n !== SEARCH_WEB));
+              void save(change(saved ?? []), () => change(tools));
+            }}
+            className="translate-y-0.5 accent-primary"
+          />
+          <span className="flex flex-col">
+            {t("agents.assistantSearch")}
+            <span className="text-xs text-muted-foreground">
+              {t("inspector.toolInfo.search_web")} {t("agents.assistantSavedHint")}
+            </span>
+          </span>
+        </label>
         <p className="text-muted-foreground">{t("agents.assistantText")}</p>
         {servers.length === 0 ? (
           <p className="text-xs text-muted-foreground">{t("agents.assistantNoServer")}</p>
@@ -455,7 +475,7 @@ function AssistantCard() {
         {error && <p className="text-xs whitespace-pre-wrap text-destructive select-text">{translateMessage(error)}</p>}
         {servers.length > 0 && (
           <div className="flex items-center gap-2">
-            <Button type="button" size="sm" onClick={() => void submit()} disabled={busy || !dirty}>
+            <Button type="button" size="sm" onClick={() => void save(tools, (t) => t)} disabled={busy || !dirty}>
               {t("common.save")}
             </Button>
             {dirty && (

@@ -18,6 +18,7 @@ pub use search::{list_files, ProjectFiles};
 pub(crate) use search::walker;
 pub(crate) mod text_edit;
 mod web_page;
+mod web_search;
 pub(crate) mod write;
 
 use std::borrow::Cow;
@@ -40,6 +41,7 @@ use crate::web_preview::{Look, WEB_PREVIEW};
 pub(crate) use command::chosen_program;
 pub use command::{installed_program, RunCommand};
 pub(crate) use web_page::{ReadPage, READ_WEB_PAGE};
+pub(crate) use web_search::{SearchWeb, SEARCH_WEB};
 
 pub struct ToolSpec {
     pub name: &'static str,
@@ -50,21 +52,17 @@ pub struct ToolSpec {
     pub parameters: fn() -> Value,
 }
 
-pub const SPECS: &[ToolSpec] = &[fs::LIST_DIR, fs::READ_FILE, search::SEARCH_CODE, write::EDIT_FILE, write::WRITE_FILE, relocate::MOVE_FILE, relocate::DELETE_FILE, command::RUN_COMMAND, git::GIT_DIFF, git::GIT_COMMIT, ASK_AGENT, WEB_PREVIEW, READ_WEB_PAGE, USE_SKILL];
+pub const SPECS: &[ToolSpec] = &[fs::LIST_DIR, fs::READ_FILE, search::SEARCH_CODE, write::EDIT_FILE, write::WRITE_FILE, relocate::MOVE_FILE, relocate::DELETE_FILE, command::RUN_COMMAND, git::GIT_DIFF, git::GIT_COMMIT, ASK_AGENT, WEB_PREVIEW, READ_WEB_PAGE, SEARCH_WEB, USE_SKILL];
 
 /// Whether this tool needs the folder of a project.
 pub fn needs_project(name: &str) -> bool {
-    ![USE_SKILL.name, READ_WEB_PAGE.name].contains(&name)
+    ![USE_SKILL.name, READ_WEB_PAGE.name, SEARCH_WEB.name].contains(&name)
 }
 
 /// Tools worth declaring for a project: each one takes room in every request.
 /// `root`: `None` for a conversation without a project.
-/// `allowed`: the tools of the agent, `None` for all of them.
-pub fn offered<'a>(
-    root: Option<&Path>,
-    level: PermissionLevel,
-    allowed: Option<&'a [String]>,
-) -> impl Iterator<Item = &'static ToolSpec> + use<'a> {
+/// `has`: whether the agent has this tool.
+pub fn offered<F: Fn(&str) -> bool>(root: Option<&Path>, level: PermissionLevel, has: F) -> impl Iterator<Item = &'static ToolSpec> + use<F> {
     let repository = root.is_some_and(|r| r.ancestors().any(|d| d.join(".git").exists()));
     let project = root.is_some();
     SPECS
@@ -72,11 +70,7 @@ pub fn offered<'a>(
         .filter(move |s| project || !needs_project(s.name))
         .filter(move |s| repository || !matches!(s.name, "git_diff" | "git_commit"))
         .filter(move |s| level != PermissionLevel::ReadOnly || s.risk == Risk::Read)
-        .filter(move |s| is_allowed(allowed, s.name))
-}
-
-pub fn is_allowed(allowed: Option<&[String]>, name: &str) -> bool {
-    allowed.is_none_or(|a| a.iter().any(|t| t == name))
+        .filter(move |s| has(s.name))
 }
 
 /// Every tool of Kryn an agent can have, for the user.
@@ -139,6 +133,8 @@ pub enum Action {
     /// A page of the web. Not from `prepare` either: it needs no folder.
     Web(ReadPage),
     /// Not from `prepare` either.
+    Search(SearchWeb),
+    /// Not from `prepare` either.
     Skill(Use),
 }
 
@@ -168,6 +164,7 @@ impl Action {
             Self::Agent(_) => Target::Other,
             Self::Page(_) => Target::Page,
             Self::Web(_) => Target::Web,
+            Self::Search(_) => Target::Search,
             Self::Skill(_) => Target::Other,
         }
     }
@@ -189,6 +186,7 @@ impl Action {
             Self::Agent(a) => Some(a.target()),
             Self::Page(p) => Some(p.target()),
             Self::Web(w) => Some(w.target()),
+            Self::Search(s) => Some(s.target()),
             _ => None,
         }
     }
@@ -197,6 +195,7 @@ impl Action {
     pub(crate) fn site(&self) -> Option<String> {
         match self {
             Self::Web(w) => Some(w.site()),
+            Self::Search(s) => Some(s.site()),
             _ => None,
         }
     }
@@ -244,6 +243,7 @@ impl Action {
             Self::Agent(_) => Err(CoreError::Internal("an agent is not run here".into())),
             Self::Page(p) => p.execute().map(|(text, _)| text),
             Self::Web(w) => w.execute(stop),
+            Self::Search(s) => s.execute(stop),
             Self::Skill(s) => s.execute(),
         }
     }
@@ -316,8 +316,8 @@ mod tests {
     fn schemas_match_implementations() {
         let (_tmp, repo) = crate::git::tests::repo();
         crate::git::tests::write(&repo, "Cargo.toml", "x");
-        // Those are prepared by `delegation`, `web_preview`, `web_page` and `skills`.
-        for s in SPECS.iter().filter(|s| ![ASK_AGENT.name, WEB_PREVIEW.name, READ_WEB_PAGE.name, USE_SKILL.name].contains(&s.name)) {
+        // Those are prepared by `delegation`, `web_preview`, `web_page`, `web_search` and `skills`.
+        for s in SPECS.iter().filter(|s| ![ASK_AGENT.name, WEB_PREVIEW.name, READ_WEB_PAGE.name, SEARCH_WEB.name, USE_SKILL.name].contains(&s.name)) {
             let schema = (s.parameters)();
             assert_eq!(schema["additionalProperties"], false, "{}", s.name);
             let props = schema["properties"].as_object().unwrap();

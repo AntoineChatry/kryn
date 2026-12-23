@@ -12,7 +12,6 @@ use crate::projects;
 use crate::sessions::{self, Message};
 use crate::skills::{self, USE_SKILL};
 use crate::storage::Storage;
-use crate::tools;
 use crate::{Result, VERSION};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,7 +48,7 @@ pub fn export(st: &Storage, session_id: i64, format: ExportFormat, exported_at: 
     // As for a model that uses tools. Unreadable instructions: the prompt without them.
     let instr = project.as_ref().and_then(|p| sessions::instructions(p).ok());
     let mut prompt = sessions::system_prompt(project.as_ref(), instr.as_ref(), &session, Some(session.permission_level));
-    if tools::is_allowed(session.agent.as_ref().map(|a| a.tools.as_slice()), USE_SKILL.name) && skills::any(st, session.project_id)? {
+    if session.has_tool(USE_SKILL.name) && skills::any(st, session.project_id)? {
         prompt.push_str(skills::NOTE);
     }
 

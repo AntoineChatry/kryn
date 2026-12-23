@@ -7,7 +7,7 @@ import { translateMessage } from "@/i18n/messages";
 import { Rich } from "@/i18n/Rich";
 import { formatElapsed } from "@/lib/format";
 import { errorMessage, ipc, type Session, type ToolAnswer, type ToolCall } from "@/lib/ipc";
-import { changedPaths, commandLine, exitCode, hasDiff, isAsk, isChange, isCommand, isExternal, parseCommand, parseCommit, parseExternal, parseMove, parsePage, summarizeArgs, visibleLines, visibleText } from "@/lib/tool-calls";
+import { changedPaths, commandLine, exitCode, hasDiff, isAsk, isChange, isCommand, isExternal, parseCommand, parseCommit, parseExternal, parseMove, pageText, parsePage, type PageTarget, summarizeArgs, visibleLines, visibleText } from "@/lib/tool-calls";
 import { FileChanges, FileName } from "@/features/git/files";
 import { useSessions } from "@/stores/sessions";
 import { AskConfirmation, AskedAgent } from "./AskedAgent";
@@ -25,8 +25,14 @@ export const TOOL_TONE: Record<ToolCall["status"], StatusTone> = {
   interrupted: "warn",
 };
 
-/** The usual reason, which the text of the question already says (`permissions.rs`). */
-const WEB = "The address is sent to its site, with all that it holds.";
+/** The usual reasons, which the text of the question already says (`permissions.rs`). */
+const WEB = ["The address is sent to its site, with all that it holds.", "The search is sent to an outside service."];
+/** Keys of the texts of the question. */
+const PAGE_TEXTS = {
+  page: { question: "tools.pageQuestion", consequence: "tools.pageConsequence", session: "tools.allowPageSession", hint: "tools.allowPageSessionHint" },
+  web: { question: "tools.webQuestion", consequence: "tools.webConsequence", session: "tools.allowPageSession", hint: "tools.allowWebSessionHint" },
+  search: { question: "tools.searchQuestion", consequence: "tools.searchConsequence", session: "tools.allowSearchSession", hint: "tools.allowSearchSessionHint" },
+} as const;
 
 export function useAnswer(call: ToolCall) {
   const [busy, setBusy] = useState(false);
@@ -302,11 +308,13 @@ function ExternalConfirmation({ call, session }: { call: ToolCall; session: Sess
   );
 }
 
-/** The question asked before an agent looks at the page of the web preview, or reads one of the web. */
-function PageConfirmation({ call, page: { site, address } }: { call: ToolCall; page: { site: string; address?: string } }) {
+/** The question asked before an agent looks at the page of the web preview, reads one of the web or searches it. */
+function PageConfirmation({ call, page: { site, address, query } }: { call: ToolCall; page: PageTarget }) {
   const { busy, error, answer } = useAnswer(call);
-  // Only once at a time: the address may repeat a secret file.
-  const eachTime = address !== undefined && call.reason !== null && call.reason !== WEB;
+  const sent = address ?? query;
+  const texts = PAGE_TEXTS[query !== undefined ? "search" : address !== undefined ? "web" : "page"];
+  // Only once at a time: what is sent may repeat a secret file.
+  const eachTime = sent !== undefined && call.reason !== null && !WEB.includes(call.reason);
   const [ready, setReady] = useState(false);
   const box = useRef<HTMLDivElement>(null);
 
@@ -322,14 +330,14 @@ function PageConfirmation({ call, page: { site, address } }: { call: ToolCall; p
       <div className="flex items-center gap-2 font-medium">
         <Globe className="size-4 shrink-0 text-warn" />
         <span className="min-w-0 break-all select-text">
-          <Rich text={t(address === undefined ? "tools.pageQuestion" : "tools.webQuestion")} parts={{ site: <span className="font-mono">{visibleText(site)}</span> }} />
+          <Rich text={t(texts.question)} parts={{ site: <span className="font-mono">{visibleText(site)}</span> }} />
         </span>
       </div>
-      {address !== undefined && (
-        <div className="max-h-40 overflow-auto rounded-md bg-accent/40 p-2 font-mono break-all select-text">{visibleText(address)}</div>
+      {sent !== undefined && (
+        <div className="max-h-40 overflow-auto rounded-md bg-accent/40 p-2 font-mono break-all select-text">{visibleText(sent)}</div>
       )}
       <p className="text-muted-foreground">
-        {t(address === undefined ? "tools.pageConsequence" : "tools.webConsequence", { destination: call.destination ?? "?" })}
+        <Rich text={t(texts.consequence, { destination: call.destination ?? "?" })} parts={{ site: <span className="font-mono">{visibleText(site)}</span> }} />
       </p>
       {eachTime && <p className="text-warn">{translateMessage(call.reason ?? "")}</p>}
       <div className="flex flex-wrap gap-1.5">
@@ -342,9 +350,9 @@ function PageConfirmation({ call, page: { site, address } }: { call: ToolCall; p
             variant="outline"
             disabled={busy || !ready}
             onClick={() => answer("session")}
-            title={t(address === undefined ? "tools.allowPageSessionHint" : "tools.allowWebSessionHint")}
+            title={t(texts.hint)}
           >
-            {t("tools.allowPageSession")}
+            {t(texts.session)}
           </Button>
         )}
         <Button size="xs" variant="destructive" disabled={busy} onClick={() => answer("deny")}>
@@ -498,7 +506,7 @@ export function ToolCallView({ call, session }: { call: ToolCall; session: Sessi
   if (isAsk(call)) return <AskedAgent call={call} session={session} />;
   const command = parseCommand(call);
   const code = exitCode(call);
-  const summary = command ? commandLine(command) : change && call.target ? changedPaths(call).join(" → ") : (page?.address ?? page?.site ?? summarizeArgs(call.args));
+  const summary = command ? commandLine(command) : change && call.target ? changedPaths(call).join(" → ") : page ? pageText(page) : summarizeArgs(call.args);
   return (
     <details className="rounded-md border border-border text-xs" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary className="flex cursor-default flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1.5">

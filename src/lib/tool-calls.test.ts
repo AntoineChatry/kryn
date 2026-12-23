@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { commandLine, exitCode, hasDiff, parseCommand, parseExternal, parsePage, summarizeArgs, visibleText, sessionFiles } from "./tool-calls";
+import { commandLine, exitCode, hasDiff, parseCommand, pageText, parseExternal, parsePage, summarizeArgs, visibleText, sessionFiles } from "./tool-calls";
 
 describe("parseExternal", () => {
   it("only reads the calls to MCP servers", () => {
@@ -14,6 +14,8 @@ describe("parsePage", () => {
     expect(parsePage({ tool: "web_preview", target: '{"site":"http://localhost:5173"}' })).toEqual({ site: "http://localhost:5173" });
     expect(parsePage({ tool: "read_web_page", target: '{"address":"https://a.example/b?c=1","site":"https://a.example"}' })?.address).toBe("https://a.example/b?c=1");
     expect(parsePage({ tool: "read_web_page", target: null })).toBeNull();
+    const search = parsePage({ tool: "search_web", target: '{"query":"rust","site":"https://mcp.parallel.ai"}' });
+    expect(search && [search.site, pageText(search)]).toEqual(["https://mcp.parallel.ai", "rust"]);
     expect(parsePage({ tool: "read_file", target: "{}" })).toBeNull();
   });
 });

@@ -61,9 +61,9 @@ export function parseExternal(call: { tool: string; target: string | null }): { 
   return isExternal(call.tool) && call.target !== null ? (JSON.parse(call.target) as { server: string; at?: string | null; tool: string }) : null;
 }
 
-/** Site that the agent looks at in the web preview; `null`: another tool, or the call was invalid. */
-export function parsePage(call: { tool: string; target: string | null }): string | null {
-  return call.tool === "web_preview" && call.target !== null ? (JSON.parse(call.target) as { site: string }).site : null;
+/** Page that the agent looks at in the web preview, or reads on the web at its `address`; `null`: another tool, or the call was invalid. */
+export function parsePage(call: { tool: string; target: string | null }): { site: string; address?: string } | null {
+  return ["web_preview", "read_web_page"].includes(call.tool) && call.target !== null ? (JSON.parse(call.target) as { site: string; address?: string }) : null;
 }
 
 /** Whether the agent of the session can load skills, once some are on. */

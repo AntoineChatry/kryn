@@ -724,7 +724,7 @@ export interface ToolCall {
 }
 
 export interface ToolInfo {
-  name: "list_dir" | "read_file" | "search_code" | "edit_file" | "write_file" | "move_file" | "delete_file" | "run_command" | "git_diff" | "git_commit" | "ask_agent" | "web_preview" | "use_skill" | "propose_plan";
+  name: "list_dir" | "read_file" | "search_code" | "edit_file" | "write_file" | "move_file" | "delete_file" | "run_command" | "git_diff" | "git_commit" | "ask_agent" | "web_preview" | "read_web_page" | "use_skill" | "propose_plan";
   risk: "read" | "write" | "execute" | "critical";
   description: null;
 }

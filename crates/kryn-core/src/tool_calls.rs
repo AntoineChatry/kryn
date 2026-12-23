@@ -33,6 +33,7 @@ use crate::slots::Slots;
 use crate::storage::{Db, Storage};
 use crate::tools;
 use crate::tools::outside;
+use crate::tools::{ReadPage, READ_WEB_PAGE};
 use crate::web_preview::{Look, WEB_PREVIEW};
 
 /// The user's answer to a call that needs a confirmation.
@@ -505,7 +506,8 @@ impl ToolCallRecord {
 
     /// The user agreed to send the content of this file to the server of then.
     fn is_agreed_content(&self) -> bool {
-        !self.is_ask() && self.risk.as_deref() == Some("read") && matches!(self.scope.as_deref(), Some("once" | "session"))
+        // A page of the web is the same for everyone: the agreement is about its address.
+        !self.is_ask() && self.tool != READ_WEB_PAGE.name && self.risk.as_deref() == Some("read") && matches!(self.scope.as_deref(), Some("once" | "session"))
     }
 
     /// Whether an answer written after this call may repeat what another server must not get.
@@ -713,13 +715,13 @@ pub(crate) fn finish(db: &Db, id: i64, status: &str, result: &str) -> Result<()>
 }
 
 /// Whether the user allowed this tool on this target, with this server, for the rest of
-/// the session.
+/// the session. For a page of the web, `target` is its site.
 fn allowed_for_session(conn: &Connection, cx: &Runner<'_>, tool: &str, target: &str) -> Result<bool> {
     Ok(conn.query_row(
         // In this conversation, or in those of the agents of the same session. `o`: the call of the session that led to it.
         "SELECT EXISTS (SELECT 1 FROM tool_calls t JOIN sessions s ON s.id = t.session_id LEFT JOIN tool_calls o ON o.id = s.root_call
                         WHERE COALESCE(s.root_id, s.id) = (SELECT COALESCE(root_id, id) FROM sessions WHERE id = ?1)
-                        AND t.tool = ?2 AND t.target = ?3 AND t.destination = ?4
+                        AND t.tool = ?2 AND CASE t.tool WHEN 'read_web_page' THEN t.target ->> 'site' ELSE t.target END = ?3 AND t.destination = ?4
                         AND t.decision = 'allow' AND t.decided_by = 'user' AND t.scope = 'session'
                         AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.id IN (t.message_id, o.message_id) AND m.left_at IS NOT NULL))",
         (cx.session_id, tool, target, cx.destination),
@@ -796,6 +798,8 @@ pub(crate) async fn run(
             r = blocking(move || Look::prepare(page, project, copy, &args)) => r,
         }
         .map(|p| (tools::Prepared { risk: Risk::Read, action: tools::Action::Page(p) }, None))
+    } else if call.tool == READ_WEB_PAGE.name {
+        ReadPage::prepare(&call.args).map(|p| (tools::Prepared { risk: Risk::Read, action: tools::Action::Web(p) }, None))
     } else if call.tool == USE_SKILL.name {
         let (chosen, args) = (Chosen::read(cx.st, cx.project.map(|p| p.id))?, call.args.clone());
         tokio::select! {
@@ -844,11 +848,17 @@ pub(crate) async fn run(
     // What the user allowed for the session did not include it.
     let repeats = match &action {
         tools::Action::Agent(ask) if ask.elsewhere() => ask.may_repeat(cx)?,
+        tools::Action::Web(_) => delegation::knows_secret(db, cx.session_id)?,
         _ => false,
     };
     if repeats {
-        decision = Decision::Ask {
-            reason: "The task may repeat the output of a command or a secret file, which the server of this agent did not get. Kryn asks each time.".into(),
+        decision = match &action {
+            tools::Action::Web(_) => Decision::Ask {
+                reason: "This conversation holds a secret file, which the address may repeat. Kryn asks each time.".into(),
+            },
+            _ => Decision::Ask {
+                reason: "The task may repeat the output of a command or a secret file, which the server of this agent did not get. Kryn asks each time.".into(),
+            },
         };
     }
     db.conn()?.execute(
@@ -869,7 +879,7 @@ pub(crate) async fn run(
         Decision::Ask { reason } => {
             let rememberable = matches!(risk, Risk::Read | Risk::Execute) && target_name.is_some() && !repeats;
             let known = match &target_name {
-                Some(t) if rememberable => allowed_for_session(&*db.conn()?, cx, &call.tool, t)?,
+                Some(t) if rememberable => allowed_for_session(&*db.conn()?, cx, &call.tool, &action.site().unwrap_or_else(|| t.clone()))?,
                 _ => false,
             };
             let (answer, note) = if known {

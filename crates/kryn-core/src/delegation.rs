@@ -260,6 +260,18 @@ fn holds_secret(db: &Db, session: i64, destination: &str) -> Result<bool> {
     Ok(false)
 }
 
+/// Whether what this conversation writes may repeat a secret file: read here, or in one of those
+/// that asked for it.
+pub(crate) fn knows_secret(db: &Db, session: i64) -> Result<bool> {
+    let above = sessions::asked_by(db, session)?;
+    for id in std::iter::once(session).chain(above.into_iter().map(|(id, _)| id)) {
+        if holds_secret(db, id, "")? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Same, for one call.
 pub(crate) fn gave_secret(db: &Db, c: &ToolCallRecord, destination: &str) -> Result<bool> {
     Ok(c.holds_secret(destination)

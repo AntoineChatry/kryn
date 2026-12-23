@@ -305,7 +305,7 @@ function AgentForm({
                 }
                 className="translate-y-0.5 accent-primary"
               />
-              <span className="w-28 shrink-0 font-mono text-xs">{tool.name}</span>
+              <span className="w-32 shrink-0 font-mono text-xs">{tool.name}</span>
               <span className="text-xs text-muted-foreground">{t(`inspector.toolInfo.${tool.name}`)}</span>
             </label>
           ))}

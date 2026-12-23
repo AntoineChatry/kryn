@@ -41,6 +41,9 @@ sha2 = "0.11"
 chacha20poly1305 = "0.11"
 # Images given to the models (attachments): base64 in the requests.
 base64 = "0.22"
+dom_query = "0.30"
+encoding_rs = "0.8"
+html5ever = "0.40"
 # Monitoring: processor and memory of the computer.
 sysinfo = { version = "0.38", default-features = false, features = ["system"] }
 # .kryn/project.toml of the projects.

@@ -117,7 +117,8 @@ export function ToolsTab({ session }: { session: Session }) {
   const allowed = new Map(
     calls
       .filter((c) => c.scope === "session" && c.target !== null)
-      .map((c) => [`${c.tool} ${c.target} ${c.destination}`, c]),
+      // For the pages of the web, it is their site.
+      .map((c) => [`${c.tool} ${parsePage(c)?.site ?? c.target} ${c.destination}`, c]),
   );
 
   return (
@@ -159,7 +160,7 @@ export function ToolsTab({ session }: { session: Session }) {
               const external = parseExternal(c);
               return (
                 <li key={key} className="min-w-0">
-                  <div className="font-mono break-all select-text">{command ? commandLine(command) : visibleText(external ? `${external.server} · ${external.tool}` : (parsePage(c) ?? c.target ?? ""))}</div>
+                  <div className="font-mono break-all select-text">{command ? commandLine(command) : visibleText(external ? `${external.server} · ${external.tool}` : (parsePage(c)?.site ?? c.target ?? ""))}</div>
                   <div className="text-[11px] break-all text-muted-foreground">{t("inspector.allowedFor", { tool: c.tool, destination: c.destination ?? "?" })}</div>
                 </li>
               );

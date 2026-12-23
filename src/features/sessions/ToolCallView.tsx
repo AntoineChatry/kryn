@@ -25,6 +25,9 @@ export const TOOL_TONE: Record<ToolCall["status"], StatusTone> = {
   interrupted: "warn",
 };
 
+/** The usual reason, which the text of the question already says (`permissions.rs`). */
+const WEB = "The address is sent to its site, with all that it holds.";
+
 export function useAnswer(call: ToolCall) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -299,9 +302,11 @@ function ExternalConfirmation({ call, session }: { call: ToolCall; session: Sess
   );
 }
 
-/** The question asked before an agent looks at the page of the web preview. */
-function PageConfirmation({ call, site }: { call: ToolCall; site: string }) {
+/** The question asked before an agent looks at the page of the web preview, or reads one of the web. */
+function PageConfirmation({ call, page: { site, address } }: { call: ToolCall; page: { site: string; address?: string } }) {
   const { busy, error, answer } = useAnswer(call);
+  // Only once at a time: the address may repeat a secret file.
+  const eachTime = address !== undefined && call.reason !== null && call.reason !== WEB;
   const [ready, setReady] = useState(false);
   const box = useRef<HTMLDivElement>(null);
 
@@ -317,17 +322,31 @@ function PageConfirmation({ call, site }: { call: ToolCall; site: string }) {
       <div className="flex items-center gap-2 font-medium">
         <Globe className="size-4 shrink-0 text-warn" />
         <span className="min-w-0 break-all select-text">
-          <Rich text={t("tools.pageQuestion")} parts={{ site: <span className="font-mono">{visibleText(site)}</span> }} />
+          <Rich text={t(address === undefined ? "tools.pageQuestion" : "tools.webQuestion")} parts={{ site: <span className="font-mono">{visibleText(site)}</span> }} />
         </span>
       </div>
-      <p className="text-muted-foreground">{t("tools.pageConsequence", { destination: call.destination ?? "?" })}</p>
+      {address !== undefined && (
+        <div className="max-h-40 overflow-auto rounded-md bg-accent/40 p-2 font-mono break-all select-text">{visibleText(address)}</div>
+      )}
+      <p className="text-muted-foreground">
+        {t(address === undefined ? "tools.pageConsequence" : "tools.webConsequence", { destination: call.destination ?? "?" })}
+      </p>
+      {eachTime && <p className="text-warn">{translateMessage(call.reason ?? "")}</p>}
       <div className="flex flex-wrap gap-1.5">
         <Button size="xs" disabled={busy || !ready} onClick={() => answer("once")}>
           {t("tools.allowOnce")}
         </Button>
-        <Button size="xs" variant="outline" disabled={busy || !ready} onClick={() => answer("session")} title={t("tools.allowPageSessionHint")}>
-          {t("tools.allowPageSession")}
-        </Button>
+        {!eachTime && (
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={busy || !ready}
+            onClick={() => answer("session")}
+            title={t(address === undefined ? "tools.allowPageSessionHint" : "tools.allowWebSessionHint")}
+          >
+            {t("tools.allowPageSession")}
+          </Button>
+        )}
         <Button size="xs" variant="destructive" disabled={busy} onClick={() => answer("deny")}>
           {t("tools.refuse")}
         </Button>
@@ -472,14 +491,14 @@ export function ToolCallView({ call, session }: { call: ToolCall; session: Sessi
     if (isAsk(call)) return <AskConfirmation call={call} />;
     if (change) return <ChangeConfirmation call={call} session={session} />;
     if (isExternal(call.tool)) return <ExternalConfirmation call={call} session={session} />;
-    if (page !== null) return <PageConfirmation call={call} site={page} />;
+    if (page !== null) return <PageConfirmation call={call} page={page} />;
     if (parseCommit(call) && session.projectId !== null) return <CommitConfirmation call={call} session={session} project={session.projectId} />;
     return isCommand(call) ? <CommandConfirmation call={call} session={session} /> : <ReadConfirmation call={call} />;
   }
   if (isAsk(call)) return <AskedAgent call={call} session={session} />;
   const command = parseCommand(call);
   const code = exitCode(call);
-  const summary = command ? commandLine(command) : change && call.target ? changedPaths(call).join(" → ") : (page ?? summarizeArgs(call.args));
+  const summary = command ? commandLine(command) : change && call.target ? changedPaths(call).join(" → ") : (page?.address ?? page?.site ?? summarizeArgs(call.args));
   return (
     <details className="rounded-md border border-border text-xs" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary className="flex cursor-default flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1.5">

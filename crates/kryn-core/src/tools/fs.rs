@@ -86,7 +86,7 @@ impl ListDir {
 }
 
 /// Read at once at most. Local models often have a context of a few thousand tokens.
-const MAX_READ_LINES: usize = 400;
+pub(super) const MAX_READ_LINES: usize = 400;
 const MAX_READ_BYTES: usize = 24 * 1024;
 /// Larger files are refused: they are not source code.
 const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
@@ -163,45 +163,48 @@ impl ReadFile {
             .filter(|t| !t.contains('\0'))
             .ok_or_else(|| CoreError::InvalidInput(format!("“{name}” is not a UTF-8 text file.")))?;
         let text = if masked { mask_env(&text) } else { text };
-        let total = text.lines().count();
-        if total == 0 {
+        if text.lines().next().is_none() {
             return Ok(format!("{name} (empty file)"));
         }
-        if self.start > total {
-            return Err(CoreError::InvalidInput(format!(
-                "“{name}” only has {total} lines: start_line {} is too large.",
-                self.start
-            )));
-        }
-        let mut body = String::new();
-        let mut last = self.start - 1;
-        let mut cut = false;
-        for line in text.trim_start_matches('\u{feff}').lines().skip(self.start - 1).take(self.count) {
-            if body.len() + line.len() > MAX_READ_BYTES {
-                if body.is_empty() {
-                    // A single huge line (minified file): its beginning only.
-                    body.push_str(&line[..line.floor_char_boundary(MAX_READ_BYTES)]);
-                    last += 1;
-                    cut = true;
-                }
-                break;
-            }
-            body.push_str(line);
-            body.push('\n');
-            last += 1;
-        }
-        let mut head = format!("{name}, lines {}-{last} of {total}", self.start);
-        if cut {
-            head.push_str(&format!(", line {last} cut after {} KB", MAX_READ_BYTES / 1024));
-        }
-        if last < total {
-            head.push_str(&format!(" (next: start_line {})", last + 1));
-        }
+        let (mut head, body) = excerpt(&name, &text, self.start, self.count)?;
         if masked {
             head.push_str(", values hidden by the user");
         }
-        Ok(format!("{head}\n{}", body.trim_end_matches('\n')))
+        Ok(format!("{head}\n{body}"))
     }
+}
+
+/// The lines asked of a text, within the limits, and before them which ones they are.
+pub(super) fn excerpt(name: &str, text: &str, start: usize, count: usize) -> Result<(String, String)> {
+    let total = text.lines().count();
+    if start > total {
+        return Err(CoreError::InvalidInput(format!("“{name}” only has {total} lines: start_line {start} is too large.")));
+    }
+    let mut body = String::new();
+    let mut last = start - 1;
+    let mut cut = false;
+    for line in text.trim_start_matches('\u{feff}').lines().skip(start - 1).take(count) {
+        if body.len() + line.len() > MAX_READ_BYTES {
+            if body.is_empty() {
+                // A single huge line (minified file): its beginning only.
+                body.push_str(&line[..line.floor_char_boundary(MAX_READ_BYTES)]);
+                last += 1;
+                cut = true;
+            }
+            break;
+        }
+        body.push_str(line);
+        body.push('\n');
+        last += 1;
+    }
+    let mut head = format!("{name}, lines {start}-{last} of {total}");
+    if cut {
+        head.push_str(&format!(", line {last} cut after {} KB", MAX_READ_BYTES / 1024));
+    }
+    if last < total {
+        head.push_str(&format!(" (next: start_line {})", last + 1));
+    }
+    Ok((head, body.trim_end_matches('\n').to_owned()))
 }
 
 #[cfg(test)]

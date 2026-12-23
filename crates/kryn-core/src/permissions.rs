@@ -136,6 +136,8 @@ pub enum Target<'a> {
     Elsewhere,
     /// The page of the web preview.
     Page,
+    /// A page of the web.
+    Web,
     Other,
 }
 
@@ -181,6 +183,7 @@ pub fn decide(level: PermissionLevel, policy: &ProjectPolicy, risk: Risk, target
         }
         (_, Risk::Read) if target == Target::Elsewhere => ask("This agent works with another model server."),
         (_, Risk::Read) if target == Target::Page => ask("The page may show personal data."),
+        (_, Risk::Read) if target == Target::Web => ask("The address is sent to its site, with all that it holds."),
         (_, Risk::Read) => Decision::Allow,
         (ReadOnly, _) => Decision::Deny { reason: "The session is read-only.".into() },
         (_, Risk::Write) if matches!(target, Target::Secret(_)) => {
@@ -266,6 +269,7 @@ mod tests {
             (Risk::Read, ko, [Allow, Allow, Allow, Allow]),
             (Risk::Read, o, [Allow, Allow, Allow, Allow]),
             (Risk::Read, Target::Elsewhere, [Ask, Ask, Ask, Ask]),
+            (Risk::Read, Target::Web, [Ask, Ask, Ask, Ask]),
             (Risk::Read, env, [Ask, Ask, Ask, Ask]),
             (Risk::Read, git_config, [Ask, Ask, Ask, Ask]),
             (Risk::Write, env, [Deny, Ask, Ask, Ask]),

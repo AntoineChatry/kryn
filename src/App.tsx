@@ -36,8 +36,9 @@ export default function App() {
   useEffect(() => {
     setLanguage(systemLanguage());
     (async () => {
-      // After a reload of the interface, the terminals it had are lost.
+      // After a reload of the interface, the terminals and the texts it had are lost.
       await ipc.terminalCloseAll();
+      await ipc.filesUnsaved(false);
       await ipc.previewClose();
       const status = await ipc.appStatus();
       useUi.getState().setStatus(status);

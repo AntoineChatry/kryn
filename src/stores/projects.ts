@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { errorMessage, ipc, type GitStatus, type Project } from "@/lib/ipc";
 import { KEYS, settings } from "@/lib/settings";
+import { useDrafts } from "./drafts";
 
 type GitEntry = { loading: true } | { loading: false; status: GitStatus } | { loading: false; error: string };
 
@@ -57,6 +58,7 @@ export const useProjects = create<ProjectsState>((set, get) => {
     async remove(id) {
       try {
         await ipc.projectsRemove(id);
+        useDrafts.getState().forget((place) => place.project === id);
         if (get().currentId === id) {
           set({ currentId: null });
           await settings.remove(KEYS.currentProject);

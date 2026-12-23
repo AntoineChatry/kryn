@@ -92,7 +92,7 @@ export function findShortcut(e: KeyboardEvent, o: Overrides): ShortcutDef | unde
 
 const MODIFIERS = new Set(["Control", "Shift", "Alt", "Meta", "AltGraph", "OS"]);
 /** Kept for editing text. */
-const EDITING = new Set(["c", "v", "x", "a", "z", "y"]);
+const EDITING = new Set(["c", "v", "x", "a", "z", "y", "s"]);
 
 export type Recorded =
   | { kind: "wait" }

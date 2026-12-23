@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
@@ -68,6 +69,8 @@ pub struct AppState {
     pub monitor: Arc<Mutex<Monitor>>,
     /// Held while tasks of plans start or stop.
     pub plans: tauri::async_runtime::Mutex<()>,
+    /// Texts of the Files screen are not saved: only the interface has them.
+    pub unsaved_files: AtomicBool,
 }
 
 impl AppState {
@@ -103,6 +106,7 @@ impl AppState {
             terminals: Arc::default(),
             monitor: Arc::default(),
             plans: tauri::async_runtime::Mutex::new(()),
+            unsaved_files: AtomicBool::new(false),
         }
     }
 
@@ -127,6 +131,14 @@ impl AppState {
     /// No session nor check at work: Kryn may close by itself.
     pub fn idle(&self) -> Result<bool> {
         Ok(self.runs()?.is_empty() && self.checks()?.is_empty())
+    }
+
+    /// To call before Kryn closes by itself.
+    pub fn check_files_saved(&self) -> Result<()> {
+        if self.unsaved_files.load(Ordering::Relaxed) {
+            return Err(CoreError::InvalidInput("Files are not saved: save them in the Files screen, or discard their changes.".into()));
+        }
+        Ok(())
     }
 
     pub fn remote_runtime(&self) -> Result<MutexGuard<'_, RemoteRuntime>> {

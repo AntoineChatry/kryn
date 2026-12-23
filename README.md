@@ -88,7 +88,7 @@ Each session has a level:
 
 ### Files, Git and terminals
 
-- A Files screen: the tree of the project, search by name, and the text of each file with its colours (reading only).
+- A Files screen: the tree of the project, search by name, and the text of each file with its colours. You can edit it there (undo, find and replace), and Kryn asks before it replaces a file that changed on the disk meanwhile.
 - A Git screen: changes, history, branches (create, switch), commit of the files or blocks of changes you choose, merge conflicts resolved file by file, and sending to or bringing from the server (never forced, a merge only after a question).
 - The agent can look at the changes and propose a commit. You always confirm it.
 - Comments on the lines of a diff in the Git screen, given to a session in its message box: you read the message before sending it.
@@ -179,7 +179,7 @@ With a paid API, what the agent reads and writes is sent to that provider. With 
 
 ## Known limitations
 
-- **Windows only.** Commands, terminals and key storage are only written for Windows. Kryn was never built on macOS or Linux.
+- **Windows only.** Commands, terminals and key storage are only written for Windows. Kryn was never built on macOS or Linux: [help is welcome](#help-wanted-a-linux-version) for Linux.
 - **The installer has no Windows certificate.** Windows SmartScreen warns before running it.
 - **Windows Defender may block Kryn 0.3.0.** On our own computer, it quarantined `kryn.exe` at the first run as `Trojan:Win32/Bearfoos.A!ml`, a verdict of its machine learning. We believe it is a false positive and sent the file to Microsoft, which has not answered yet. If you would rather not take the risk, wait for the answer or build Kryn from source.
 - **Updates only tried against a local server.** 0.3.0 is the first version published: no installed copy was updated from GitHub yet.
@@ -192,6 +192,21 @@ With a paid API, what the agent reads and writes is sent to that provider. With 
 - Windows 10 no longer gets security fixes for consumers. WebView2 is still updated until at least October 2028.
 
 The full list is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Help wanted: a Linux version
+
+We have no Linux computer to build Kryn and try it on, so help is welcome. Nothing was compiled there yet. This is what we know is missing, from reading the code:
+
+1. **Programs.** Outside Windows, `crates/kryn-core/src/process.rs` refuses to start any: no commands, no project check, no commits, no `gh`, no local MCP servers. `tools/command.rs` only looks for `.exe`, `.cmd` and the like.
+2. **Keys.** `secrets/keychain.rs` only knows the Credential Manager of Windows: it needs the keyring of the system.
+3. **Files.** A changed file would lose its permissions (`tools/write.rs`), and some names that are valid on Linux are refused (`paths.rs`).
+4. **Terminals.** `terminal.rs` only knows PowerShell: it needs a Linux pseudo-terminal and the shell of the user.
+5. **Tests.** 11 test modules only run on Windows.
+6. **Web preview.** It needs another way to show the page under Wayland, to capture it and to read the errors of its console. It can stay hidden at first.
+7. **Smaller parts.** Files pasted from the clipboard, and the graphics cards of the Monitoring screen.
+8. **Package.** An AppImage, and its entry in `latest.json` for the updates.
+
+The first step is to compile it and open the window. Open an issue to say what you start on, or what stops you.
 
 ## Documentation
 

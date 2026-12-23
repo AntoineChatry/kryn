@@ -264,7 +264,7 @@ pub(super) fn changed(name: &str) -> CoreError {
 }
 
 /// Content of the file, `None` if it does not exist.
-pub(super) fn read_current(file: &ProjectPath) -> Result<Option<Vec<u8>>> {
+pub(crate) fn read_current(file: &ProjectPath) -> Result<Option<Vec<u8>>> {
     match std::fs::read(&file.abs) {
         Ok(b) => Ok(Some(b)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -277,7 +277,7 @@ pub(super) fn read_current(file: &ProjectPath) -> Result<Option<Vec<u8>>> {
 /// The content goes to a temporary file that then takes the place of the target: the file
 /// is never half written, and another name of the same file (hard link) is not changed.
 /// The permissions set on the file itself are lost, those of its folder apply.
-fn replace(file: &ProjectPath, before: Option<&[u8]>, after: &[u8]) -> Result<()> {
+pub(crate) fn replace(file: &ProjectPath, before: Option<&[u8]>, after: &[u8]) -> Result<()> {
     let check = || {
         if read_current(file)?.as_deref() == before {
             return Ok(());

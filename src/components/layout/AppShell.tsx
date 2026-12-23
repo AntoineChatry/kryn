@@ -2,6 +2,7 @@ import { useCallback } from "react";
 import { Group, Panel, Separator, usePanelRef, type Layout } from "react-resizable-panels";
 import { DashboardPage } from "@/features/dashboard/DashboardPage";
 import { FilesPage } from "@/features/files/FilesPage";
+import { UnsavedDialog } from "@/features/files/UnsavedDialog";
 import { GitPage } from "@/features/git/GitPage";
 import { PreviewPanel } from "@/features/preview/PreviewPanel";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
@@ -102,6 +103,7 @@ export function AppShell() {
           <SearchDialog />
           <UpdateDialog />
           <RestoredDialog />
+          <UnsavedDialog />
           <TopBar onToggleSidebar={toggleSidebar} panelShown={panelShown} onTogglePanel={togglePanel} />
           <Group id="content-rows" orientation="vertical" className="min-h-0 flex-1">
             <Panel id="page" minSize={240}>

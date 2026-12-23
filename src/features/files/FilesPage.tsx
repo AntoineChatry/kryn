@@ -5,14 +5,13 @@ import { Input } from "@/components/ui/input";
 import { Hint, useRequest } from "@/features/git/files";
 import { Places } from "@/features/git/Places";
 import { t } from "@/i18n";
-import { formatBytes } from "@/lib/format";
 import { ipc, type GitPlace } from "@/lib/ipc";
-import { languageOf } from "@/lib/language";
 import { filesNamed } from "@/lib/mention";
-import { visibleLines, visibleText } from "@/lib/tool-calls";
+import { visibleText } from "@/lib/tool-calls";
 import { cn } from "@/lib/utils";
+import { fileKey, useDrafts } from "@/stores/drafts";
 import { useCurrentProject } from "@/stores/projects";
-import { CodeView } from "./CodeView";
+import { FileView } from "./FileView";
 
 /** Most files shown by a search. */
 const MAX_FOUND = 100;
@@ -106,6 +105,10 @@ function moveInTree(e: KeyboardEvent<HTMLElement>) {
 
 const row = "flex h-6 w-full items-center gap-1.5 pr-2 text-left outline-none hover:bg-accent/60 focus-visible:bg-accent";
 
+function Unsaved() {
+  return <span role="img" aria-label={t("files.unsaved")} title={t("files.unsaved")} className="ml-auto size-1.5 shrink-0 rounded-full bg-warn" />;
+}
+
 function Level({
   path,
   depth,
@@ -123,6 +126,7 @@ function Level({
 }) {
   const { place, epoch, open, file, onToggle, onShow } = tree;
   const { data, error } = useRequest(() => ipc.filesFolder(place, path || "."), [place, path, epoch]);
+  const unsaved = useDrafts((s) => s.unsaved);
   const indent = { paddingLeft: depth * 14 - 6 };
   if (error) return <p className="py-1 pr-2 text-destructive select-text" style={indent}>{error}</p>;
   if (!data) return null;
@@ -148,6 +152,7 @@ function Level({
               <ChevronRight className={cn("size-3 shrink-0 text-muted-foreground transition-transform", expanded && "rotate-90", !e.folder && "invisible")} />
               <Icon className={cn("size-3.5 shrink-0", e.folder ? "text-primary/80" : e.secret ? "text-warn" : "text-muted-foreground", e.ignored && "opacity-60")} />
               <span className="truncate">{visibleText(e.name)}</span>
+              {unsaved.has(fileKey(place, at)) && <Unsaved />}
             </button>
             {expanded && <Level {...tree} path={at} depth={depth + 1} />}
           </div>
@@ -162,6 +167,7 @@ function Level({
 /** The files whose path holds what is searched. */
 function Found({ place, epoch, part, file, onShow }: { place: GitPlace; epoch: number; part: string; file: string | null; onShow: (path: string) => void }) {
   const { data, error } = useRequest(() => ipc.filesList(place), [place, epoch]);
+  const unsaved = useDrafts((s) => s.unsaved);
   const found = useMemo(() => (data ? filesNamed(data.files, part, MAX_FOUND) : []), [data, part]);
   if (error) return <p className="px-2 py-1 text-destructive select-text">{error}</p>;
   if (!data) return <p className="px-2 py-1 text-muted-foreground">{t("chat.filesReading")}</p>;
@@ -174,6 +180,7 @@ function Found({ place, epoch, part, file, onShow }: { place: GitPlace; epoch: n
             <FileText className="size-3.5 shrink-0 text-muted-foreground" />
             <span className="max-w-[70%] shrink-0 truncate">{visibleText(name)}</span>
             <span className="min-w-0 truncate text-[10px] text-muted-foreground">{visibleText(f.slice(0, -name.length - 1))}</span>
+            {unsaved.has(fileKey(place, f)) && <Unsaved />}
           </button>
         );
       })}
@@ -183,45 +190,6 @@ function Found({ place, epoch, part, file, onShow }: { place: GitPlace; epoch: n
         {data.cut && <span className="text-warn">{t("chat.filesCut", { n: data.files.length })} </span>}
         {t("files.searchHint")}
       </p>
-    </>
-  );
-}
-
-function FileView({ place, path, epoch }: { place: GitPlace; path: string; epoch: number }) {
-  const [reveal, setReveal] = useState(false);
-  const { data, error } = useRequest(() => ipc.filesRead(place, path, reveal), [place, path, epoch, reveal]);
-  const text = useMemo(() => (data?.kind === "text" ? visibleLines(data.text) : ""), [data]);
-  const name = path.slice(path.lastIndexOf("/") + 1);
-  return (
-    <>
-      <div className="flex h-11 shrink-0 items-center gap-3 border-b border-border px-3 text-xs">
-        <p className="min-w-0 flex-1 truncate font-mono select-text" title={path}>
-          <span className="text-muted-foreground">{visibleText(path.slice(0, -name.length))}</span>
-          <span className="font-medium">{visibleText(name)}</span>
-        </p>
-        {data?.kind === "text" && !data.cut && <span className="shrink-0 text-muted-foreground">{t("files.lines", { count: text.split("\n").length })}</span>}
-        {data && data.kind !== "secret" && <span className="shrink-0 text-muted-foreground">{formatBytes(data.size)}</span>}
-      </div>
-      {error ? (
-        <Hint>{error}</Hint>
-      ) : data?.kind === "binary" ? (
-        <Hint>{t("files.binary")}</Hint>
-      ) : data?.kind === "secret" ? (
-        <div className="flex flex-col items-start gap-2 p-3 text-xs text-muted-foreground">
-          <p>{t("files.secretText")}</p>
-          <Button size="sm" variant="outline" onClick={() => setReveal(true)}>
-            {t("files.reveal")}
-          </Button>
-        </div>
-      ) : (
-        data && (
-          <>
-            {data.cut && <p className="border-b border-border px-3 py-1.5 text-xs text-warn">{t("files.textCut")}</p>}
-            {!data.utf8 && <p className="border-b border-border px-3 py-1.5 text-xs text-warn">{t("files.notUtf8")}</p>}
-            <CodeView text={text} language={languageOf(path)} />
-          </>
-        )
-      )}
     </>
   );
 }

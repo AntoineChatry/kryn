@@ -1047,9 +1047,12 @@ export interface ProjectFolder {
   cut: boolean;
 }
 
-/** `cut`: only the beginning. `utf8`: false if some characters could not be read. */
+/**
+ * `cut`: only the beginning. `utf8`: false if some characters could not be read. `version`: to
+ * replace this text, `null` if it cannot be edited.
+ */
 export type ProjectFile =
-  | { kind: "text"; text: string; size: number; cut: boolean; utf8: boolean }
+  | { kind: "text"; text: string; size: number; cut: boolean; utf8: boolean; version: string | null }
   | { kind: "binary"; size: number }
   | { kind: "secret" };
 
@@ -1236,6 +1239,13 @@ export const ipc = {
   filesFolder: (place: GitPlace, path: string) => invoke<ProjectFolder>("files_folder", { ...place, path }),
   /** `reveal`: even if the file may hold secrets. */
   filesRead: (place: GitPlace, path: string, reveal: boolean) => invoke<ProjectFile>("files_read", { ...place, path, reveal }),
+  /** Returns the new version. Refused if the file is no longer that of `version`; `null`: if there is one. */
+  filesWrite: (place: GitPlace, path: string, text: string, version: string | null) =>
+    invoke<string>("files_write", { ...place, path, text, version }),
+  /** The window then asks before it closes (`kryn://unsaved`), and Kryn does not restart by itself. */
+  filesUnsaved: (unsaved: boolean) => invoke<void>("files_unsaved", { unsaved }),
+  /** Closes Kryn without asking. */
+  filesQuit: () => invoke<void>("files_quit"),
   sessionsSetPermissionLevel: (id: number, level: PermissionLevel) =>
     invoke<Session>("sessions_set_permission_level", { id, level }),
   /** Only for a conversation without a project, and for good. */

@@ -26,6 +26,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .on_window_event(commands::files::on_window_event)
         .setup(|app| {
             // %APPDATA%\<identifier>\ on Windows.
             let dir = app.path().app_data_dir()?;
@@ -155,6 +156,9 @@ pub fn run() {
             commands::files::files_list,
             commands::files::files_folder,
             commands::files::files_read,
+            commands::files::files_write,
+            commands::files::files_unsaved,
+            commands::files::files_quit,
             commands::sessions::sessions_set_permission_level,
             commands::sessions::sessions_give_project,
             commands::attachments::attachments_pick,

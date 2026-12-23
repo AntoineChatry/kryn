@@ -7,6 +7,7 @@ import { KEYS, settings } from "@/lib/settings";
 import { useAgents } from "./agents";
 import { applyDelta, upsertMessage } from "./session-messages";
 import { closePanel, openPanel } from "./session-panels";
+import { useDrafts } from "./drafts";
 import { useSide } from "./side";
 
 export interface LastModel {
@@ -257,6 +258,7 @@ export const useSessions = create<SessionsState>((set, get) => {
       try {
         await ipc.sessionsDelete(id, loseChanges);
         useSide.getState().forget(id);
+        useDrafts.getState().forget((place) => place.session === id);
         set((s) => {
           const { [id]: _gone, ...messages } = s.messages;
           return { sessions: s.sessions.filter((x) => x.id !== id), messages, panels: s.panels.filter((x) => x !== id) };

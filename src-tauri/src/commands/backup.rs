@@ -59,6 +59,7 @@ pub async fn backup_restore(app: AppHandle, state: State<'_, AppState>) -> Resul
     if !state.idle()? {
         return Err(CoreError::InvalidInput("Sessions are working: wait for them or stop them before restoring a backup.".into()));
     }
+    state.check_files_saved()?;
     let (st, dir) = (state.storage().ok(), state.data_dir.clone());
     blocking(move || backup::commit(&dir, st.as_deref())).await?;
     app.request_restart();

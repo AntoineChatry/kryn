@@ -1,5 +1,5 @@
-//! Files of a project shown to the user, who can change their text (Files screen). Nothing read
-//! here is given to a model.
+//! Files of a project shown to the user, who can change their text, create, rename and delete them
+//! (Files screen). Nothing read here is given to a model.
 
 use std::collections::HashSet;
 use std::io::Read;
@@ -12,7 +12,9 @@ use similar::{Algorithm, DiffOp};
 use crate::error::{CoreError, Result};
 use crate::git::worktree;
 use crate::paths::{self, ProjectPath};
+use crate::recycle::{recycle, Recycled};
 use crate::sensitive::is_sensitive;
+use crate::tools::relocate::rename_new;
 use crate::tools::text_edit::{main_ending, with_ending};
 use crate::tools::walker;
 use crate::tools::write::{read_current, replace};
@@ -29,6 +31,8 @@ pub struct Entry {
     pub ignored: bool,
     /// Its name is that of a file which usually holds secrets.
     pub secret: bool,
+    /// To a file or a folder which is somewhere else.
+    pub link: bool,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -93,12 +97,14 @@ pub fn folder(root: &Path, path: &str) -> Result<Folder> {
             cut = true;
             break;
         }
-        let folder = e.file_type().is_ok_and(|t| if t.is_symlink() { e.path().is_dir() } else { t.is_dir() });
+        let link = e.file_type().is_ok_and(|t| t.is_symlink());
+        let folder = if link { e.path().is_dir() } else { e.file_type().is_ok_and(|t| t.is_dir()) };
         entries.push(Entry {
             folder,
             // Git ignores what the folder of the copies holds, not the folder.
             ignored: !kept.contains(&e.path()) || name == worktree::FOLDER,
             secret: !folder && is_sensitive(&dir.rel.join(&name)),
+            link,
             name,
         });
     }
@@ -169,6 +175,107 @@ pub fn write(root: &Path, path: &str, text: &str, version: Option<&str>) -> Resu
     }
 }
 
+/// What Git and Kryn manage: the folder of Git, and the copies made for the sessions.
+fn check_ours(at: &ProjectPath, path: &str) -> Result<()> {
+    let names: Vec<_> = at.rel.components().map(|c| c.as_os_str()).collect();
+    let copy = names.iter().position(|n| n.eq_ignore_ascii_case(worktree::FOLDER)).is_some_and(|i| i + 2 >= names.len());
+    if copy || names.iter().any(|n| n.eq_ignore_ascii_case(".git")) {
+        return Err(CoreError::InvalidInput(format!("“{path}” is managed by Git or by Kryn: it is not changed here.")));
+    }
+    Ok(())
+}
+
+/// The folder of `path`, which `resolve` reads, with its name added: a link is not followed.
+fn at(path: &str, resolve: impl FnOnce(&str) -> Result<ProjectPath>) -> Result<Option<ProjectPath>> {
+    let p = Path::new(path);
+    let Some(name) = p.file_name() else { return Ok(None) };
+    let folder = p.parent().map(Path::to_string_lossy).filter(|f| !f.is_empty()).unwrap_or(".".into());
+    let ProjectPath { mut abs, mut rel } = resolve(&folder)?;
+    abs.push(name);
+    rel.push(name);
+    Ok(Some(ProjectPath { abs, rel }))
+}
+
+/// Something that is there, itself if it is a link.
+fn existing(root: &Path, path: &str) -> Result<ProjectPath> {
+    let found = at(path, |folder| resolve(root, folder))?.filter(|f| std::fs::symlink_metadata(&f.abs).is_ok());
+    let found = found.ok_or_else(|| CoreError::NotFound(format!("“{path}” is no longer there, or leads outside the project.")))?;
+    check_ours(&found, path)?;
+    Ok(found)
+}
+
+/// A path typed by the user, with the case they typed even if something has this name.
+fn typed(root: &Path, path: &str) -> Result<ProjectPath> {
+    let refused = || {
+        CoreError::InvalidInput(format!("“{path}” cannot be used: it leads outside the project or into a file, or a name has a character that Windows refuses (< > : | ? * …), ends with a dot or a space, or is reserved (CON, NUL…)."))
+    };
+    let allowed = |p: &str| paths::resolve_for_write(root, p).map_err(|_| refused());
+    allowed(path)?;
+    let to = at(path, allowed)?.ok_or_else(refused)?;
+    check_ours(&to, path)?;
+    Ok(to)
+}
+
+fn already(path: &str) -> CoreError {
+    CoreError::InvalidInput(format!("“{path}” already exists: nothing was changed."))
+}
+
+/// Creates an empty file or a folder, and the folders that lead to it. Returns its path.
+pub fn create(root: &Path, path: &str, folder: bool) -> Result<String> {
+    let to = typed(root, path)?;
+    let failed = |e: std::io::Error| {
+        // For a folder in the way of a file, Windows only says that access is denied.
+        if std::fs::symlink_metadata(&to.abs).is_ok() {
+            return already(path);
+        }
+        CoreError::InvalidInput(format!("“{path}” cannot be created: {e}"))
+    };
+    if let Some(parent) = to.abs.parent() {
+        std::fs::create_dir_all(parent).map_err(failed)?;
+    }
+    if folder { std::fs::create_dir(&to.abs) } else { std::fs::File::create_new(&to.abs).map(drop) }.map_err(failed)?;
+    Ok(to.display())
+}
+
+/// Renames or moves a file, a folder or a link, without replacing anything. Returns its path.
+pub fn rename(root: &Path, from: &str, to: &str) -> Result<String> {
+    let old = existing(root, from)?;
+    let new = typed(root, to)?;
+    if new.rel.components().count() > old.rel.components().count() && paths::starts_with_ignore_case(&new.rel, &old.rel) {
+        return Err(CoreError::InvalidInput(format!("“{from}” cannot be moved into itself.")));
+    }
+    let failed = |e: std::io::Error| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => already(to),
+        _ => CoreError::InvalidInput(format!("“{from}” cannot be renamed: {e}")),
+    };
+    if let Some(parent) = new.abs.parent() {
+        std::fs::create_dir_all(parent).map_err(failed)?;
+    }
+    rename_new(&old.abs, &new.abs).map_err(failed)?;
+    Ok(new.display())
+}
+
+/// Moves a file or a folder to the Recycle Bin. A link is removed, not what it leads to.
+/// `owner`: see `recycle`.
+pub fn delete(root: &Path, path: &str, owner: isize) -> Result<Recycled> {
+    let old = existing(root, path)?;
+    if std::fs::symlink_metadata(&old.abs).is_ok_and(|m| m.is_symlink()) {
+        return std::fs::remove_dir(&old.abs)
+            .or_else(|_| std::fs::remove_file(&old.abs))
+            .map(|()| Recycled::Deleted)
+            .map_err(|e| CoreError::InvalidInput(format!("“{path}” cannot be deleted: {e}")));
+    }
+    // The Shell drops a dot at the end of a name: it would take another file.
+    if !paths::can_be_created(&old.rel) {
+        return Err(CoreError::InvalidInput(format!("“{path}” has a name that Windows handles badly: rename it before you delete it.")));
+    }
+    match recycle(&crate::projects::strip_verbatim(old.abs), owner) {
+        Ok(Recycled::NoBin) => Err(CoreError::InvalidInput(format!("There is no Recycle Bin for “{path}”: delete it in the Explorer."))),
+        Ok(done) => Ok(done),
+        Err(_) => Err(CoreError::InvalidInput(format!("“{path}” cannot be deleted: a program uses it, or Windows does not allow it."))),
+    }
+}
+
 /// `new` with the byte order mark of `old`, and the ending each of its lines had there.
 fn with_endings_of(old: &str, new: &str) -> String {
     let bom = if old.starts_with('\u{feff}') { "\u{feff}" } else { "" };
@@ -200,6 +307,8 @@ fn with_endings_of(old: &str, new: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     #[test]
@@ -261,6 +370,99 @@ mod tests {
             assert!(read(&root, p, true).is_err() && folder(&root, p).is_err(), "{p}");
         }
         assert!(read(&root, "src", false).is_err());
+    }
+
+    #[test]
+    fn creates_renames_and_deletes_without_replacing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("proj");
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join(".kryn-wt/s1/src")).unwrap();
+        let text = |p: &str| std::fs::read_to_string(root.join(p)).unwrap();
+        let names = |p: &str| {
+            let mut all: Vec<_> = std::fs::read_dir(root.join(p)).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+            all.sort();
+            all
+        };
+        fn refused<T: std::fmt::Debug>(r: Result<T>, why: &str) {
+            let e = r.unwrap_err().to_string();
+            assert!(e.contains(why), "{e}");
+        }
+
+        assert_eq!(create(&root, "src\\lib/a.ts", false).unwrap(), "src/lib/a.ts");
+        assert_eq!(create(&root, "docs/", true).unwrap(), "docs");
+        std::fs::write(root.join("src/lib/a.ts"), "a").unwrap();
+        refused(create(&root, "src/lib/A.ts", false), "already exists");
+        refused(create(&root, "docs", true), "already exists");
+        refused(create(&root, "docs", false), "already exists");
+        assert_eq!(text("src/lib/a.ts"), "a");
+        for p in ["../out.txt", "a?.txt", "nul.txt", "end.", "", "..", "src/lib/a.ts/b.ts", "in\u{200b}visible.ts"] {
+            refused(create(&root, p, false), "cannot be used");
+        }
+        for p in [".git/hooks/x", ".GIT/x", ".kryn-wt", ".kryn-wt/s2"] {
+            refused(create(&root, p, true), "managed by Git or by Kryn");
+        }
+        assert_eq!(names("."), [".git", ".kryn-wt", "docs", "src"]);
+
+        // Only the case changes, then the folder.
+        assert_eq!(rename(&root, "src/lib/a.ts", "src/lib/A.ts").unwrap(), "src/lib/A.ts");
+        assert_eq!(names("src/lib"), ["A.ts"]);
+        assert_eq!(rename(&root, "src/lib/A.ts", "new/deep/b.ts").unwrap(), "new/deep/b.ts");
+        assert_eq!((names("src/lib").len(), text("new/deep/b.ts").as_str()), (0, "a"));
+        assert_eq!(rename(&root, "new", "src/new").unwrap(), "src/new");
+        assert_eq!(text("src/new/deep/b.ts"), "a");
+        std::fs::write(root.join("docs/b.ts"), "other").unwrap();
+        refused(rename(&root, "docs/b.ts", "src/new/deep/b.ts"), "already exists");
+        refused(rename(&root, "docs", "src"), "already exists");
+        refused(rename(&root, "src", "src/new/src"), "into itself");
+        refused(rename(&root, "src", "SRC/x"), "into itself");
+        refused(rename(&root, "missing", "x"), "no longer there");
+        refused(rename(&root, ".kryn-wt/s1", "x"), "managed by");
+        refused(rename(&root, ".git", "x"), "managed by");
+        refused(rename(&root, "docs", "../docs"), "cannot be used");
+        assert_eq!((text("src/new/deep/b.ts").as_str(), text("docs/b.ts").as_str()), ("a", "other"));
+        assert_eq!((names("."), names("src")), (vec![".git".into(), ".kryn-wt".into(), "docs".into(), "src".into()], vec!["lib".to_owned(), "new".into()]));
+        // Inside a copy, everything is allowed.
+        assert_eq!(rename(&root, ".kryn-wt/s1/src", ".kryn-wt/s1/lib").unwrap(), ".kryn-wt/s1/lib");
+
+        for p in ["", ".", "src/.."] {
+            refused(delete(&root, p, 0), "no longer there");
+        }
+        refused(delete(&root, "../proj", 0), "no longer there");
+        refused(delete(&root, ".git", 0), "managed by");
+        refused(delete(&root, ".kryn-wt", 0), "managed by");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn deletes_what_was_asked_and_nothing_else() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (root, out) = (tmp.path().join("proj"), tmp.path().join("out"));
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::create_dir(&out).unwrap();
+        std::fs::write(out.join("kept.txt"), "kept").unwrap();
+
+        // A junction, which needs no right, to a folder outside the project.
+        let link = root.join("link");
+        let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&out).output().unwrap();
+        assert!(made.status.success(), "{made:?}");
+        assert!(folder(&root, ".").unwrap().entries.iter().any(|e| e.name == "link" && e.link && e.folder));
+        assert_eq!(rename(&root, "link", "src/link").unwrap(), "src/link");
+        assert!(delete(&root, "src/link/kept.txt", 0).unwrap_err().to_string().contains("no longer there"));
+        assert_eq!(delete(&root, "src/link", 0).unwrap(), Recycled::Deleted);
+        assert_eq!(std::fs::read_to_string(out.join("kept.txt")).unwrap(), "kept");
+        assert_eq!(std::fs::read_dir(root.join("src")).unwrap().count(), 0);
+
+        // For the Shell, "a." is "a".
+        let dot = PathBuf::from(format!(r"\\?\{}", root.join("a").display()) + ".");
+        std::fs::write(&dot, "dot").unwrap();
+        std::fs::write(root.join("a"), "no dot").unwrap();
+        assert!(delete(&root, "a.", 0).unwrap_err().to_string().contains("handles badly"));
+        assert!(rename(&root, "a.", "b").is_ok());
+        let Recycled::Moved(moved) = delete(&root, "b", 0).unwrap() else { panic!() };
+        assert_eq!(std::fs::read_to_string(&moved).unwrap(), "dot");
+        crate::recycle::empty(&moved);
+        assert_eq!(std::fs::read_to_string(root.join("a")).unwrap(), "no dot");
     }
 
     #[test]

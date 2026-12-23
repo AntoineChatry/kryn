@@ -37,6 +37,31 @@ it("knows what is not saved, and says it once", () => {
   expect(told).toEqual([true, false, true, false]);
 });
 
+it("follows a file or its folder to another path, and forgets it once deleted", async () => {
+  type("x");
+  const saving = drafts().save(file, "v1");
+  drafts().moved(place, "a.rs", "src/b.rs");
+  const moved = fileKey(place, "src/b.rs");
+  expect(drafts().byFile).toMatchObject({ [moved]: { path: "src/b.rs", version: "v1" } });
+  expect([...drafts().unsaved]).toEqual([moved]);
+  // The window kept asking before it closes.
+  expect(told).toEqual([true]);
+  written[0].end("v2");
+  await saving;
+  expect(drafts().byFile[moved].version).toBe("v2");
+
+  type("y", moved);
+  drafts().start({ project: 2, session: null }, "src/b.rs", EditorState.create({ doc: "" }), "v1");
+  drafts().start(place, "src2/c.rs", EditorState.create({ doc: "" }), "v1");
+  drafts().moved(place, "src", "lib/new");
+  drafts().moved(place, "lib/new", "lib/new");
+  const paths = () => Object.values(drafts().byFile).map((d) => `${d.place.project} ${d.path}`);
+  expect(paths().sort()).toEqual(["1 lib/new/b.rs", "1 src2/c.rs", "2 src/b.rs"]);
+  drafts().moved(place, "lib", null);
+  expect(paths().sort()).toEqual(["1 src2/c.rs", "2 src/b.rs"]);
+  expect(drafts().unsaved.size).toBe(0);
+});
+
 it("keeps what is typed while it saves", async () => {
   type("x");
   const saved = drafts().save(file, "v1");

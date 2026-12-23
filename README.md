@@ -88,7 +88,7 @@ Each session has a level:
 
 ### Files, Git and terminals
 
-- A Files screen: the tree of the project, search by name, and the text of each file with its colours. You can edit it there (undo, find and replace), and Kryn asks before it replaces a file that changed on the disk meanwhile.
+- A Files screen: the tree of the project, search by name, and the text of each file with its colours. You can edit it there (undo, find and replace), and Kryn asks before it replaces a file that changed on the disk meanwhile. You can also create, rename, move and delete files and folders: what you delete goes to the Recycle Bin.
 - A Git screen: changes, history, branches (create, switch), commit of the files or blocks of changes you choose, merge conflicts resolved file by file, and sending to or bringing from the server (never forced, a merge only after a question).
 - The agent can look at the changes and propose a commit. You always confirm it.
 - Comments on the lines of a diff in the Git screen, given to a session in its message box: you read the message before sending it.

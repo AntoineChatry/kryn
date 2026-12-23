@@ -1042,7 +1042,7 @@ export interface ProjectFiles {
 
 export interface ProjectFolder {
   /** Folders first. `ignored`: by Git, or an installed package. */
-  entries: { name: string; folder: boolean; ignored: boolean; secret: boolean }[];
+  entries: { name: string; folder: boolean; ignored: boolean; secret: boolean; link: boolean }[];
   /** There are more. */
   cut: boolean;
 }
@@ -1242,6 +1242,12 @@ export const ipc = {
   /** Returns the new version. Refused if the file is no longer that of `version`; `null`: if there is one. */
   filesWrite: (place: GitPlace, path: string, text: string, version: string | null) =>
     invoke<string>("files_write", { ...place, path, text, version }),
+  /** Creates it empty, with the folders that lead to it. Returns its path. */
+  filesCreate: (place: GitPlace, path: string, folder: boolean) => invoke<string>("files_create", { ...place, path, folder }),
+  /** Nothing is replaced. Returns the new path. */
+  filesRename: (place: GitPlace, from: string, to: string) => invoke<string>("files_rename", { ...place, from, to }),
+  /** To the Recycle Bin. False if the user said no when Windows asked whether to lose it for good. */
+  filesDelete: (place: GitPlace, path: string) => invoke<boolean>("files_delete", { ...place, path }),
   /** The window then asks before it closes (`kryn://unsaved`), and Kryn does not restart by itself. */
   filesUnsaved: (unsaved: boolean) => invoke<void>("files_unsaved", { unsaved }),
   /** Closes Kryn without asking. */

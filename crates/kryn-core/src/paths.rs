@@ -174,7 +174,7 @@ pub fn resolve_for_write(root: &Path, input: &str) -> Result<ProjectPath> {
     Ok(ProjectPath { abs, rel })
 }
 
-fn starts_with_ignore_case(path: &Path, root: &Path) -> bool {
+pub(crate) fn starts_with_ignore_case(path: &Path, root: &Path) -> bool {
     let mut p = path.components();
     root.components().all(|r| {
         p.next().is_some_and(|c| {

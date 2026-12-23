@@ -1,6 +1,7 @@
-import { ChevronRight, FileText, Folder, FolderOpen, KeyRound, RefreshCw } from "lucide-react";
-import { useMemo, useState, type KeyboardEvent } from "react";
+import { ChevronRight, FilePlus, FileText, Folder, FolderOpen, FolderPlus, KeyRound, Pencil, RefreshCw, Trash2 } from "lucide-react";
+import { useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { Button } from "@/components/ui/button";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { Input } from "@/components/ui/input";
 import { Hint, useRequest } from "@/features/git/files";
 import { Places } from "@/features/git/Places";
@@ -9,8 +10,9 @@ import { ipc, type GitPlace } from "@/lib/ipc";
 import { filesNamed } from "@/lib/mention";
 import { visibleText } from "@/lib/tool-calls";
 import { cn } from "@/lib/utils";
-import { fileKey, useDrafts } from "@/stores/drafts";
+import { fileKey, isWithin, useDrafts } from "@/stores/drafts";
 import { useCurrentProject } from "@/stores/projects";
+import { FileDialog, type Asked, type Kind } from "./FileDialogs";
 import { FileView } from "./FileView";
 
 /** Most files shown by a search. */
@@ -39,21 +41,61 @@ function Files({ place }: { place: GitPlace }) {
   /** Incremented to read everything again. */
   const [epoch, setEpoch] = useState(0);
   const [search, setSearch] = useState("");
-  const change = (next: Kept) => {
-    kept.set(id, next);
-    setState(next);
-  };
-  const toggle = (path: string) => {
-    const next = new Set(open);
-    if (!next.delete(path)) next.add(path);
-    change({ open: next, file });
-  };
+  const [asked, setAsked] = useState<Asked | null>(null);
+  /** The row under the menu, `null` beside the rows. */
+  const [pointed, setPointed] = useState<Row | null>(null);
+  const tree = useRef<HTMLDivElement>(null);
+  /** Where the keyboard goes once the dialog is closed, after a change. */
+  const landing = useRef<string | null>(null);
+  /** The row that takes the keyboard as soon as it is there, when the tree is read again. */
+  const next = useRef<string | null>(null);
+  const change = (next: (before: Kept) => Kept) =>
+    setState((before) => {
+      const after = next(before);
+      kept.set(id, after);
+      return after;
+    });
+  const toggle = (path: string) =>
+    change(({ open, file }) => {
+      const next = new Set(open);
+      if (!next.delete(path)) next.add(path);
+      return { open: next, file };
+    });
   /** Also opens its folders, for a file found by its name. */
   const show = (path: string) => {
-    const next = new Set(open);
-    for (let at = path.indexOf("/"); at !== -1; at = path.indexOf("/", at + 1)) next.add(path.slice(0, at));
-    change({ open: next, file: path });
+    change(({ open }) => ({ open: new Set([...open, ...foldersOf(path)]), file: path }));
     setEpoch((e) => e + 1);
+  };
+  const rows = () => [...(tree.current?.querySelectorAll<HTMLElement>("[role=treeitem]") ?? [])];
+  const done = (from: string | null, to: string | null) => {
+    landing.current = to ?? rowAfter(rows().map((r) => r.dataset.path!), from!);
+    if (from !== null) {
+      const now = (path: string) => (!isWithin(path, from) ? path : to === null ? null : to + path.slice(from.length));
+      useDrafts.getState().moved(place, from, to);
+      change(({ open, file }) => ({ open: new Set([...open].map(now).filter((p) => p !== null)), file: file && now(file) }));
+    } else if (to !== null && asked?.what === "file") return show(to);
+    // Where it is now.
+    if (to !== null) change(({ open, file }) => ({ open: new Set([...open, ...foldersOf(to)]), file }));
+    setEpoch((e) => e + 1);
+  };
+  const create = (what: "file" | "folder", beside: Row | null) => {
+    const folder = !beside ? "" : beside.kind === "folder" ? `${beside.path}/` : beside.path.slice(0, beside.path.lastIndexOf("/") + 1);
+    setAsked({ what, path: folder });
+  };
+  const shown: Row | null = file === null ? null : { path: file, kind: "file" };
+  const focus = () => {
+    const path = landing.current ?? asked?.path.replace(/\/$/, "");
+    const row = rows().find((r) => r.dataset.path === path);
+    if (row || landing.current === null) (row ?? rows()[0])?.focus();
+    else next.current = landing.current;
+    landing.current = null;
+  };
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
+    const row = rowOf(e.target);
+    if (row && (e.key === "F2" || e.key === "Delete")) {
+      e.preventDefault();
+      setAsked({ what: e.key === "F2" ? "rename" : "delete", ...row });
+    } else moveInTree(e);
   };
   const part = search.trim().toLowerCase().replaceAll("\\", "/");
   return (
@@ -61,23 +103,93 @@ function Files({ place }: { place: GitPlace }) {
       <section className="flex w-[300px] shrink-0 flex-col border-r border-border">
         <div className="flex shrink-0 items-center gap-1 border-b border-border p-2">
           <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t("files.search")} aria-label={t("files.search")} className="h-7 text-xs md:text-xs" />
+          <Button size="icon-sm" variant="ghost" title={t("files.newFile")} aria-label={t("files.newFile")} onClick={() => create("file", shown)}>
+            <FilePlus />
+          </Button>
+          <Button size="icon-sm" variant="ghost" title={t("files.newFolder")} aria-label={t("files.newFolder")} onClick={() => create("folder", shown)}>
+            <FolderPlus />
+          </Button>
           <Button size="icon-sm" variant="ghost" title={t("files.refresh")} aria-label={t("files.refresh")} onClick={() => setEpoch((e) => e + 1)}>
             <RefreshCw />
           </Button>
         </div>
-        <div role="tree" aria-label={t("nav.files")} onKeyDown={moveInTree} className="min-h-0 flex-1 overflow-auto py-1 text-xs">
-          {part ? (
-            <Found place={place} epoch={epoch} part={part} file={file} onShow={show} />
-          ) : (
-            <Level place={place} epoch={epoch} path="" depth={1} open={open} file={file} onToggle={toggle} onShow={show} />
-          )}
-        </div>
+        <ContextMenu>
+          <ContextMenuTrigger asChild>
+            <div
+              ref={tree}
+              role="tree"
+              aria-label={t("nav.files")}
+              onKeyDown={onKeyDown}
+              onContextMenu={(e) => setPointed(rowOf(e.target))}
+              className="min-h-0 flex-1 overflow-auto py-1 text-xs"
+            >
+              {part ? (
+                <Found place={place} epoch={epoch} part={part} file={file} next={next} onShow={show} />
+              ) : (
+                <Level place={place} epoch={epoch} path="" depth={1} open={open} file={file} next={next} onToggle={toggle} onShow={show} />
+              )}
+            </div>
+          </ContextMenuTrigger>
+          {/* The dialog takes the keyboard. */}
+          <ContextMenuContent onCloseAutoFocus={(e) => asked && e.preventDefault()}>
+            <ContextMenuItem onSelect={() => create("file", pointed)}>
+              <FilePlus /> {t("files.newFile")}
+            </ContextMenuItem>
+            <ContextMenuItem onSelect={() => create("folder", pointed)}>
+              <FolderPlus /> {t("files.newFolder")}
+            </ContextMenuItem>
+            {pointed && (
+              <>
+                <ContextMenuSeparator />
+                <ContextMenuItem onSelect={() => setAsked({ what: "rename", ...pointed })}>
+                  <Pencil /> <span className="flex-1">{t("files.renameOrMove")}</span>
+                  <span className="ml-4 text-xs text-muted-foreground">F2</span>
+                </ContextMenuItem>
+                <ContextMenuItem variant="destructive" onSelect={() => setAsked({ what: "delete", ...pointed })}>
+                  <Trash2 /> <span className="flex-1">{t("common.delete")}</span>
+                  <span className="ml-4 text-xs text-muted-foreground">{t("files.deleteKey")}</span>
+                </ContextMenuItem>
+              </>
+            )}
+          </ContextMenuContent>
+        </ContextMenu>
       </section>
       <section className="flex min-w-0 flex-1 flex-col">
         {file === null ? <Hint>{t("files.select")}</Hint> : <FileView key={file} place={place} path={file} epoch={epoch} />}
       </section>
+      {asked && <FileDialog place={place} asked={asked} onDone={done} onClose={() => setAsked(null)} onFocus={focus} />}
     </div>
   );
+}
+
+interface Row {
+  path: string;
+  kind: Kind;
+}
+
+function rowOf(target: EventTarget): Row | null {
+  const row = (target as HTMLElement).closest<HTMLElement>("[role=treeitem]");
+  return row && { path: row.dataset.path!, kind: row.dataset.kind as Kind };
+}
+
+/** The row that follows `from` and what is in it, or the one before if it is the last. */
+function rowAfter(paths: string[], from: string): string | null {
+  const at = paths.indexOf(from);
+  return paths.slice(at + 1).find((p) => !isWithin(p, from)) ?? paths[at - 1] ?? null;
+}
+
+/** Gives the keyboard to the row of `path` if it is the one awaited, unless something else took it meanwhile. */
+const takes = (next: RefObject<string | null>, path: string) => (row: HTMLElement | null) => {
+  if (!row || next.current !== path) return;
+  next.current = null;
+  if (document.activeElement === document.body) row.focus();
+};
+
+/** The folders that lead to `path`. */
+function foldersOf(path: string): string[] {
+  const all = [];
+  for (let at = path.indexOf("/"); at !== -1; at = path.indexOf("/", at + 1)) all.push(path.slice(0, at));
+  return all;
 }
 
 /** Arrows, Home and End, as in the Explorer. Enter and Space press the row. */
@@ -121,10 +233,11 @@ function Level({
   depth: number;
   open: ReadonlySet<string>;
   file: string | null;
+  next: RefObject<string | null>;
   onToggle: (path: string) => void;
   onShow: (path: string) => void;
 }) {
-  const { place, epoch, open, file, onToggle, onShow } = tree;
+  const { place, epoch, open, file, next, onToggle, onShow } = tree;
   const { data, error } = useRequest(() => ipc.filesFolder(place, path || "."), [place, path, epoch]);
   const unsaved = useDrafts((s) => s.unsaved);
   const indent = { paddingLeft: depth * 14 - 6 };
@@ -139,8 +252,11 @@ function Level({
         return (
           <div key={e.name} role="none">
             <button
+              ref={takes(next, at)}
               type="button"
               role="treeitem"
+              data-path={at}
+              data-kind={e.link ? "link" : e.folder ? "folder" : "file"}
               aria-level={depth}
               aria-expanded={expanded}
               aria-selected={at === file}
@@ -165,7 +281,7 @@ function Level({
 }
 
 /** The files whose path holds what is searched. */
-function Found({ place, epoch, part, file, onShow }: { place: GitPlace; epoch: number; part: string; file: string | null; onShow: (path: string) => void }) {
+function Found({ place, epoch, part, file, next, onShow }: { place: GitPlace; epoch: number; part: string; file: string | null; next: RefObject<string | null>; onShow: (path: string) => void }) {
   const { data, error } = useRequest(() => ipc.filesList(place), [place, epoch]);
   const unsaved = useDrafts((s) => s.unsaved);
   const found = useMemo(() => (data ? filesNamed(data.files, part, MAX_FOUND) : []), [data, part]);
@@ -176,7 +292,7 @@ function Found({ place, epoch, part, file, onShow }: { place: GitPlace; epoch: n
       {found.map((f) => {
         const name = f.slice(f.lastIndexOf("/") + 1);
         return (
-          <button key={f} type="button" role="treeitem" aria-level={1} aria-selected={f === file} title={f} onClick={() => onShow(f)} className={cn(row, "pl-2", f === file && "bg-primary/10")}>
+          <button key={f} ref={takes(next, f)} type="button" role="treeitem" data-path={f} data-kind="file" aria-level={1} aria-selected={f === file} title={f} onClick={() => onShow(f)} className={cn(row, "pl-2", f === file && "bg-primary/10")}>
             <FileText className="size-3.5 shrink-0 text-muted-foreground" />
             <span className="max-w-[70%] shrink-0 truncate">{visibleText(name)}</span>
             <span className="min-w-0 truncate text-[10px] text-muted-foreground">{visibleText(f.slice(0, -name.length - 1))}</span>

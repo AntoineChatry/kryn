@@ -23,6 +23,7 @@ pub mod project_file;
 pub mod projects;
 pub mod prompts;
 pub mod providers;
+pub mod recycle;
 pub mod routing;
 pub mod schedules;
 pub mod search;

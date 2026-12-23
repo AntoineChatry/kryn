@@ -18,6 +18,9 @@ export interface Draft {
 
 export const fileKey = (place: GitPlace, path: string) => `${place.project} ${place.session ?? ""} ${path}`;
 
+/** Whether the file `at` is `file`, or in this folder. Both are paths or keys. */
+export const isWithin = (at: string, file: string) => at === file || at.startsWith(`${file}/`);
+
 let lastId = 0;
 
 /** Kept until Kryn closes, never stored. */
@@ -30,6 +33,8 @@ export const useDrafts = create<{
   drop(file: string): void;
   /** `version`: that of the file to replace, `null` if there must be none. */
   save(file: string, version: string | null): Promise<void>;
+  /** A file or a folder has another path, or was deleted (`null`). */
+  moved(place: GitPlace, from: string, to: string | null): void;
   /** The session or the project was deleted: another one may take its number. */
   forget(gone: (place: GitPlace) => boolean): void;
 }>((set, get) => {
@@ -51,11 +56,19 @@ export const useDrafts = create<{
     },
     drop: (file) => put(file, null),
     async save(file, version) {
-      const { place, path, state } = get().byFile[file];
+      const { place, path, id, state } = get().byFile[file];
       const written = await ipc.filesWrite(place, path, state.doc.toString(), version);
-      // What was typed meanwhile is not saved.
-      const draft = get().byFile[file];
-      if (draft) put(file, { ...draft, saved: state.doc, version: written });
+      // What was typed meanwhile is not saved, and the file may have another path.
+      const now = Object.entries(get().byFile).find(([, d]) => d.id === id);
+      if (now) put(now[0], { ...now[1], saved: state.doc, version: written });
+    },
+    moved(place, from, to) {
+      for (const [file, draft] of Object.entries(get().byFile)) {
+        if (!isWithin(file, fileKey(place, from))) continue;
+        const path = to === null ? null : to + draft.path.slice(from.length);
+        if (path !== null) put(fileKey(place, path), { ...draft, path });
+        if (path !== draft.path) put(file, null);
+      }
     },
     forget(gone) {
       for (const [file, draft] of Object.entries(get().byFile)) if (gone(draft.place)) put(file, null);

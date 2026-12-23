@@ -43,6 +43,10 @@ export function describeEvent(ev: Pick<EventRecord, "kind" | "payload">): string
       const check = p.check as { command?: unknown } | null | undefined;
       return typeof check?.command === "string" ? t("events.checkSet", { command: check.command }) : t("events.checkRemoved");
     }
+    case "project.commands_set": {
+      const commands = Array.isArray(p.commands) ? p.commands.filter((c) => typeof c === "string") : [];
+      return commands.length > 0 ? t("events.commandsSet", { commands: commands.join(", ") }) : t("events.commandsRemoved");
+    }
     default:
       return ev.kind;
   }

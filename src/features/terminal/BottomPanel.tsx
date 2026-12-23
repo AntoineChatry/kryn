@@ -1,4 +1,4 @@
-import { ChevronDown, Plus, Search, SquareChevronRight, SquareTerminal, X } from "lucide-react";
+import { ChevronDown, Globe, Play, Plus, Search, SquareChevronRight, SquareTerminal, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import {
   DropdownMenu,
@@ -10,7 +10,11 @@ import {
 import { AgentTerminal, useCommands } from "@/features/sessions/AgentTerminal";
 import { t } from "@/i18n";
 import { bindingLabel, TERMINAL_SEARCH } from "@/lib/shortcuts";
+import { visibleText } from "@/lib/tool-calls";
+import { withoutToken } from "./address";
 import { cn } from "@/lib/utils";
+import { usePreview } from "@/stores/preview";
+import { useProjects } from "@/stores/projects";
 import { useSessions } from "@/stores/sessions";
 import { AGENT_TAB, SHELL_NAMES, type TerminalTab, useTerminals } from "@/stores/terminals";
 import { useUi } from "@/stores/ui";
@@ -88,13 +92,14 @@ function Tab({ active, onSelect, onClose, title, children }: {
   );
 }
 
-const tabName = ({ key, shell }: TerminalTab) =>
-  shell === "cmd" || shell === "bash" ? `${SHELL_NAMES[shell]} ${key}` : t("terminals.name", { number: key });
+const tabName = ({ key, shell, command }: TerminalTab) =>
+  command !== null ? visibleText(command) : shell === "cmd" || shell === "bash" ? `${SHELL_NAMES[shell]} ${key}` : t("terminals.name", { number: key });
 
 /** Commands of the agent (read-only) and terminals of the user, on every screen. */
 export function BottomPanel() {
   const { tabs, active, shells, shell, select, add, addWith, close, setOpen } = useTerminals();
   const agent = useAgentSession();
+  const currentId = useProjects((s) => s.currentId);
   // The tab of the agent depends on the session on screen: another one takes its place.
   const shown = active === AGENT_TAB && agent !== null ? null : (tabs.find((x) => x.key === active) ?? (agent === null ? tabs.at(-1) : null));
   const replacement = active === AGENT_TAB ? shown?.key : undefined;
@@ -116,11 +121,11 @@ export function BottomPanel() {
             <Tab
               key={x.key}
               active={x === shown}
-              title={x.project ?? t("terminals.home")}
+              title={x.command !== null ? `${visibleText(x.command)}\n${x.project}` : (x.project ?? t("terminals.home"))}
               onSelect={() => select(x.key)}
               onClose={() => close(x.key)}
             >
-              <SquareChevronRight className="size-4" />
+              {x.command !== null ? <Play className={cn("size-3.5", !x.ended && "text-ok")} /> : <SquareChevronRight className="size-4" />}
               <span className={cn("max-w-40 truncate", x.ended && "line-through")}>
                 {tabName(x)}
                 {x.project && <span className="text-muted-foreground"> · {x.project}</span>}
@@ -159,6 +164,18 @@ export function BottomPanel() {
           </DropdownMenuContent>
         </DropdownMenu>
         <div className="mr-1 ml-auto flex shrink-0 items-center">
+          {/* The preview is that of the current project. */}
+          {shown?.address && shown.projectId !== null && shown.projectId === currentId && (
+            <button
+              type="button"
+              title={t("run.openHint", { address: withoutToken(shown.address) })}
+              onClick={() => usePreview.getState().visit(shown.projectId!, shown.address!, withoutToken(shown.address!))}
+              className="mr-1 flex max-w-72 items-center gap-1 rounded bg-primary/15 px-2 py-0.5 text-foreground hover:bg-primary/25"
+            >
+              <Globe className="size-3.5 shrink-0" />
+              <span className="truncate">{t("run.open", { address: withoutToken(shown.address).replace(/^https?:\/\//, "").replace(/\/$/, "") })}</span>
+            </button>
+          )}
           {shown && (
             <button type="button" title={`${t("terminals.search")} (${bindingLabel(TERMINAL_SEARCH)})`} onClick={() => shown.terminal.search.open()} className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground">
               <Search className="size-4" />

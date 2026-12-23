@@ -95,10 +95,11 @@ Each session has a level:
 - Comments on the lines of a diff in the Git screen, given to a session in its message box: you read the message before sending it.
 - Pull requests and issues of GitHub, through its command line (`gh`) and the account you signed in there: open ones, description, checks, changed files, comments and reviews; creation of a pull request from the current branch, after a question; and a button that puts an issue or a pull request in the message box of a session. Kryn never sees your token. Merging, reviewing and commenting stay on GitHub.
 - Your own terminals in tabs (PowerShell, cmd or Git Bash), opened in the project folder and opened again at the next start (never their text), with a search in their text. Ctrl+click opens the addresses they display. The agent has no access to them.
+- Launch the commands of your project (`npm run dev`, `cargo run`, or your own) in one click, each in a tab. When a server writes its address, one more click opens it in the web preview.
 
 ### Web preview
 
-- See the page of your development server beside any screen: type its address or just its port. You start the server yourself, in a terminal of Kryn for example.
+- See the page of your development server beside any screen: type its address or just its port. You start the server yourself, with the Play button of the top bar for example.
 - Back, forward, reload, and tablet or phone width.
 - Choose an element with the mouse: its selector, HTML and main styles go to the message box of the session, with its source file or its components when the development build gives them. You read the message before sending it.
 - Give the session a capture of the page as it is shown (for a model that reads images), or the errors of its console, with their place in your source files when the server gives source maps. Nothing of it leaves before you send the message.

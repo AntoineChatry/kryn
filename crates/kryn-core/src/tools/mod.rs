@@ -37,6 +37,7 @@ use crate::sensitive::{is_env_file, is_sensitive};
 use crate::skills::{Use, USE_SKILL};
 use crate::web_preview::{Look, WEB_PREVIEW};
 
+pub(crate) use command::chosen_program;
 pub use command::{installed_program, RunCommand};
 pub(crate) use web_page::{ReadPage, READ_WEB_PAGE};
 

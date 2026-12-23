@@ -4,7 +4,9 @@ import { AGENT_TAB, useTerminals } from "./terminals";
 
 const fake = vi.hoisted(() => ({
   stored: {} as Record<string, unknown>,
-  exits: [] as ((code: number) => void)[],
+  exits: [] as ((code: number | null) => void)[],
+  launched: [] as ({ session: number | null; command: string; onAddress(url: string): void } | null)[],
+  closed: 0,
   /** Shell given to each terminal. */
   shells: [] as (string | null)[],
   installed: async () => ["powershell", "cmd", "bash"],
@@ -12,11 +14,14 @@ const fake = vi.hoisted(() => ({
 
 vi.mock("@/features/terminal/terminal", () => ({
   Terminal: class {
-    constructor(_projectId: number | null, shell: string | null, onExit: (code: number) => void) {
+    constructor(_projectId: number | null, shell: string | null, onExit: (code: number | null) => void, _copy: unknown, launched = null) {
       fake.shells.push(shell);
       fake.exits.push(onExit);
+      fake.launched.push(launched);
     }
-    close() {}
+    close() {
+      fake.closed++;
+    }
   },
 }));
 vi.mock("@/lib/settings", () => ({
@@ -48,6 +53,8 @@ beforeEach(() => {
   fake.stored = {};
   fake.exits = [];
   fake.shells = [];
+  fake.launched = [];
+  fake.closed = 0;
   fake.installed = async () => ["powershell", "cmd", "bash"];
   useProjects.setState({ projects: [project(1), project(2)], currentId: 1 });
 });
@@ -159,4 +166,40 @@ it("reads the tabs of the version without shells, and leaves out what is not one
     expect(terminals().tabs.map((x) => x.shell)).toEqual([null, null]);
     expect(terminals().shell).toBeNull();
   }
+});
+
+it("launches a command once at a time, and again in the same tab once it has ended", () => {
+  const p = project(1);
+  terminals().add();
+  terminals().run(p, null, "npm run dev");
+  const key = terminals().active;
+  const tab = () => terminals().tabs.find((x) => x.key === key)!;
+  expect(fake.launched[1]).toMatchObject({ session: null, command: "npm run dev" });
+  fake.launched[1]!.onAddress("http://localhost:5173/");
+  expect(tab()).toMatchObject({ command: "npm run dev", address: "http://localhost:5173/", ended: false });
+
+  // Running: only shown.
+  terminals().select(terminals().tabs[0].key);
+  terminals().run(p, null, "npm run dev");
+  expect([terminals().active, terminals().tabs.length, fake.launched.length]).toEqual([key, 2, 2]);
+  // Another folder, or another command: another tab.
+  terminals().run(p, 7, "npm run dev");
+  terminals().run(p, null, "cargo run");
+  expect(terminals().tabs).toHaveLength(4);
+
+  // Its tab stays, even without an error.
+  fake.exits[1](0);
+  expect(tab()).toMatchObject({ ended: true, address: null });
+  terminals().run(p, null, "npm run dev");
+  expect([terminals().active, terminals().tabs.length, fake.closed]).toEqual([key, 4, 1]);
+  expect(tab().ended).toBe(false);
+  // What the first one still says does not change the new one.
+  fake.exits[1](1);
+  expect(tab().ended).toBe(false);
+  fake.exits.at(-1)!(null);
+  expect(tab().ended).toBe(true);
+
+  // Never launched by the start of Kryn.
+  restart();
+  expect(terminals().tabs.map((x) => x.command)).toEqual([null]);
 });

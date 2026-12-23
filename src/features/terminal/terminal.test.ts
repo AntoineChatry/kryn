@@ -5,6 +5,8 @@ import { Terminal } from "./terminal";
 const fake = vi.hoisted(() => ({
   type: (_text: string) => {},
   opened: (_terminal: { id: number; windowsBuild: number }) => {},
+  refused: (_why: string) => {},
+  asked: [] as unknown[],
   written: [] as [number, string][],
   key: (_e: KeyboardEvent) => true as boolean,
   /** The user presses the mouse in the terminal. */
@@ -66,6 +68,7 @@ vi.mock("@xterm/xterm", () => ({
     onWriteParsed() {}
     open() {}
     focus() {}
+    write() {}
     onResize() {}
     onData(listener: (text: string) => void) {
       fake.type = listener;
@@ -75,7 +78,13 @@ vi.mock("@xterm/xterm", () => ({
 vi.mock("@/lib/ipc", () => ({
   errorMessage: String,
   ipc: {
-    terminalOpen: () => new Promise((resolve) => (fake.opened = resolve)),
+    terminalOpen: (...args: unknown[]) => {
+      fake.asked = args;
+      return new Promise((resolve, reject) => {
+        fake.opened = resolve;
+        fake.refused = reject;
+      });
+    },
     terminalWrite: async (id: number, text: string) => fake.written.push([id, text]),
     openExternal: async (url: string) => fake.openedLinks.push(url),
   },
@@ -119,6 +128,20 @@ it("keeps what is typed while the shell starts, and sends it first", async () =>
     [7, "dir"],
     [7, "\r"],
   ]);
+});
+
+it("starts a command of the project, tells its address, and its end when it could not start", async () => {
+  const [exits, addresses] = [vi.fn(), vi.fn()];
+  const launched = { session: 4, command: "npm run dev", onAddress: addresses };
+  void new Terminal(2, null, exits, null, launched).attach({ append() {} } as unknown as HTMLElement);
+  await settled();
+  expect(fake.asked.slice(0, 4)).toEqual([2, 4, null, "npm run dev"]);
+  const say = fake.asked[5] as (m: ArrayBuffer) => void;
+  say(new TextEncoder().encode("Local: http://localhost:5173/ \r\n").buffer as ArrayBuffer);
+  expect(addresses.mock.calls).toEqual([["http://localhost:5173/"]]);
+  fake.refused("not found");
+  await settled();
+  expect(exits.mock.calls).toEqual([[null]]);
 });
 
 const press = (key: string, shiftKey = false) => {

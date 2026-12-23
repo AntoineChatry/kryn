@@ -300,6 +300,8 @@
     "checkFailed": "Check failed: {{command}}",
     "checkSet": "Check command of the project: {{command}}",
     "checkRemoved": "Check command of the project removed",
+    "commandsSet": "Commands of the project: {{commands}}",
+    "commandsRemoved": "Commands of the project removed",
     "sessionRestarted": "Conversation started again ({{count}} messages left)"
   },
   "git": {
@@ -1565,6 +1567,17 @@
     "notLoaded": "Model not loaded at the moment.",
     "noGpu": "No server reports GPU usage.",
     "copyBring": "Merge into the project…"
+  },
+  "run": {
+    "title": "Commands of the project",
+    "hint": "One per line: a program and its arguments, without a shell. The Play button of the top bar launches them in a terminal, with those Kryn finds in the folder (scripts of package.json, cargo run…).",
+    "none": "No command found in this folder.",
+    "running": "Already running: shows its terminal",
+    "environment": "The environment of .kryn/project.toml will not be applied: approve the file in Projects.",
+    "inCopy": "In the copy of session {{id}}",
+    "edit": "Edit the commands…",
+    "open": "Open {{address}}",
+    "openHint": "Open {{address}} in the web preview"
   },
   "terminals": {
     "copy": "copy of session {{id}}",

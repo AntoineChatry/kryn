@@ -1,5 +1,5 @@
 use kryn_core::terminal::{self, Event, Opened, Shell, Size, Terminals};
-use kryn_core::{projects, sessions, CoreError, Result};
+use kryn_core::{project_file, projects, run_commands, sessions, CoreError, Result};
 use serde_json::json;
 use std::sync::Arc;
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -21,6 +21,7 @@ async fn off_thread<T: Send + 'static>(
 /// Opens a terminal in the folder of a project, in the copy of a session, or in the folder of
 /// the user. The output arrives on `channel` as bytes, then `{ exitCode }` once it has ended.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn terminal_open(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -28,6 +29,8 @@ pub async fn terminal_open(
     // Opens it in the copy of this session instead of the folder of the project.
     session_id: Option<i64>,
     shell: Option<Shell>,
+    // Started instead of the shell, with the environment of the project.
+    command: Option<String>,
     size: Size,
     channel: Channel<InvokeResponseBody>,
 ) -> Result<Opened> {
@@ -41,13 +44,21 @@ pub async fn terminal_open(
         (Some(id), None) => with_storage(&state, move |s| projects::get(&s.data, id)).await?.path.into(),
         (None, None) => app.path().home_dir().map_err(|e| CoreError::Internal(format!("no home folder: {e}")))?,
     };
+    let env = match (project_id, &command) {
+        (Some(id), Some(_)) => with_storage(&state, move |s| project_file::applied(&s.data, id)).await?,
+        _ => Default::default(),
+    };
     off_thread(&state, move |t| {
-        t.open(&cwd, shell, size, move |e| {
+        let on_event = move |e| {
             let _ = channel.send(match e {
                 Event::Output(bytes) => InvokeResponseBody::Raw(bytes),
                 Event::Exit(code) => InvokeResponseBody::Json(json!({ "exitCode": code }).to_string()),
             });
-        })
+        };
+        match command {
+            Some(c) => t.start(&cwd, &run_commands::launch(&c, &cwd, &env)?, size, on_event),
+            None => t.open(&cwd, shell, size, on_event),
+        }
     })
     .await
 }

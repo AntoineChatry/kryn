@@ -1,6 +1,7 @@
 import { GitBranch, Globe, PanelBottom, PanelLeft, Search, Settings } from "lucide-react";
 import { StatusPill } from "@/components/ui/status-pill";
 import { useSearch } from "@/features/sessions/SearchDialog";
+import { RunMenu } from "@/features/terminal/RunMenu";
 import { t } from "@/i18n";
 import { useShortcutHint } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
@@ -79,6 +80,7 @@ export function TopBar({ onToggleSidebar, panelShown, onTogglePanel }: {
             {t("updates.see", { version: update.version })}
           </button>
         )}
+        {project && <RunMenu key={project.id} project={project} className={iconButton} />}
         <button
           type="button"
           onClick={() => useSearch.getState().setOpen(true)}

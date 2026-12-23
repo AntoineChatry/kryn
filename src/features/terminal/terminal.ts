@@ -2,10 +2,12 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal as Xterm, type ITheme } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { t } from "@/i18n";
+import { translateMessage } from "@/i18n/messages";
 import { batch } from "@/lib/batch";
 import { errorMessage, ipc, type Shell } from "@/lib/ipc";
 import { isTerminalSearch, isToggleTerminal } from "@/lib/shortcuts";
 import { currentTheme, onTheme, type Theme } from "@/lib/theme";
+import { AddressReader } from "./address";
 import { openLinks } from "./links";
 import { TerminalSearch } from "./search";
 
@@ -85,6 +87,15 @@ for (const type of ["pointerdown", "keydown"]) {
   window.addEventListener(type, () => (used = true), { once: true, capture: true });
 }
 
+/** What a terminal runs in the project instead of a shell. */
+export interface Launched {
+  /** In the copy of this session. */
+  session: number | null;
+  command: string;
+  /** It wrote the address of its server. */
+  onAddress(url: string): void;
+}
+
 /**
  * One terminal: the display and its link with the shell. It lives outside React, so that
  * changing tab or screen keeps its content.
@@ -106,8 +117,10 @@ export class Terminal {
   constructor(
     private readonly projectId: number | null,
     private readonly shell: Shell | null,
-    private readonly onExit: (code: number) => void,
+    /** `null`: a command that could not start. */
+    private readonly onExit: (code: number | null) => void,
     private readonly copy: { session: number; command: string } | null = null,
+    private readonly launched: Launched | null = null,
   ) {
     this.element.className = "h-full w-full";
     this.xterm = new Xterm({
@@ -204,10 +217,15 @@ export class Terminal {
       else type(text);
     });
     const size = { cols: this.xterm.cols, rows: this.xterm.rows };
+    const { launched } = this;
+    const addresses = launched && new AddressReader();
     try {
-      const opened = await ipc.terminalOpen(this.projectId, this.copy?.session ?? null, this.shell, size, (m) => {
+      const session = (launched ?? this.copy)?.session ?? null;
+      const opened = await ipc.terminalOpen(this.projectId, session, this.shell, launched?.command ?? null, size, (m) => {
         if (this.isClosed()) return;
         if (m instanceof ArrayBuffer) {
+          const address = addresses?.read(new Uint8Array(m));
+          if (address) launched?.onAddress(address);
           this.xterm.write(new Uint8Array(m), () => {
             // The first output may come before the id.
             if (this.id === null) early += m.byteLength;
@@ -230,7 +248,12 @@ export class Terminal {
       if (early > 0) seen(early);
       if (typed) type(typed);
     } catch (e) {
-      if (!this.isClosed()) this.notice(errorMessage(e));
+      if (this.isClosed()) return;
+      this.notice(translateMessage(errorMessage(e)));
+      if (launched) {
+        this.state = "ended";
+        this.onExit(null);
+      }
       return;
     }
     const resize = batch<{ cols: number; rows: number }>(

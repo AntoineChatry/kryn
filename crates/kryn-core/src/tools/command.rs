@@ -138,6 +138,16 @@ fn find_program(root: &Path, program: &str, path: &OsStr) -> Result<PathBuf> {
         })
 }
 
+/// Same, or by its full path anywhere on the computer: chosen by the user.
+pub(crate) fn chosen_program(root: &Path, program: &str, env: &Applied) -> Result<PathBuf> {
+    if Path::new(program).is_absolute() {
+        return candidates(Path::new(program))
+            .find(|p| std::fs::symlink_metadata(p).is_ok_and(|m| !m.is_dir()))
+            .ok_or_else(|| bad(format!("Program “{program}” not found.")));
+    }
+    find_program(root, program, &env.environment.search_path())
+}
+
 /// Commands always confirmed, even after an agreement for the session: shells, which run
 /// any text, deletions, what Git cannot undo, and what names a file with secrets.
 ///
@@ -182,10 +192,8 @@ impl RunCommand {
         if !cwd.abs.is_dir() {
             return Err(bad(format!("“{}” is not a folder.", cwd.display())));
         }
-        let program = if anywhere && Path::new(&a.program).is_absolute() {
-            candidates(Path::new(&a.program))
-                .find(|p| std::fs::symlink_metadata(p).is_ok_and(|m| !m.is_dir()))
-                .ok_or_else(|| bad(format!("Program “{}” not found.", a.program)))?
+        let program = if anywhere {
+            chosen_program(root, &a.program, env)?
         } else {
             find_program(root, &a.program, &env.environment.search_path())?
         };

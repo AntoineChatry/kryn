@@ -42,12 +42,11 @@ function give(sessionId: number, text: string, attachments?: AttachmentMeta[]) {
 
 function Preview({ project }: { project: number }) {
   const url = usePreview((s) => s.urls[project]);
-  const { width, setWidth, setUrl, setOpen } = usePreview();
+  const { width, setWidth, visit, visits, setOpen } = usePreview();
   /** Where the page goes. */
   const hole = useRef<HTMLDivElement>(null);
   const placed = useRef("");
   const [state, setState] = useState<PreviewState | null>(null);
-  const [opened, setOpened] = useState(0);
   const [typed, setTyped] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
@@ -76,15 +75,17 @@ function Preview({ project }: { project: number }) {
     run(() => ipc.previewPlace(to));
   }, [measure, run]);
 
-  // `opened`: the same address asked again.
+  // `visits`: the same address asked again.
   useEffect(() => {
     if (!url) return;
+    setTyped(null);
+    setPicking(false);
     setError(null);
     setState(null);
     run(() => ipc.previewOpen(project, url, measure()));
     placed.current = "";
     place();
-  }, [project, url, opened, measure, place, run]);
+  }, [project, url, visits, measure, place, run]);
   useEffect(() => () => void inOrder(ipc.previewClose).catch(() => undefined), []);
 
   useEffect(() => {
@@ -112,7 +113,7 @@ function Preview({ project }: { project: number }) {
       left = true;
       window.clearInterval(timer);
     };
-  }, [url, opened]);
+  }, [url, visits]);
 
   const targetId = target?.id ?? null;
   useEffect(() => {
@@ -140,10 +141,8 @@ function Preview({ project }: { project: number }) {
   const go = () => {
     const address = webAddress(typed ?? url ?? "");
     if (!address) return setError(t("preview.badAddress"));
-    setTyped(null);
-    setPicking(false);
-    setUrl(project, address);
-    setOpened((n) => n + 1);
+    // Not typed: the same address again, maybe with a token that is not stored.
+    visit(project, address, typed === null ? null : address);
   };
   const shown = state?.url ?? url ?? "";
   const errors = state?.errors ?? 0;

@@ -15,11 +15,20 @@ interface PreviewStore {
   narrow: boolean;
   /** Last address asked by the user in each project. */
   urls: Record<string, string>;
+  /** Changes each time an address is asked, maybe the same one. */
+  visits: number;
   load(): void;
   setOpen(open: boolean): void;
   setWidth(width: PreviewWidth): void;
   setRoom(pixels: number): void;
-  setUrl(project: number, url: string): void;
+  /** Opens this address in the preview of a project. `kept`: what is stored of it, `null` to change nothing. */
+  visit(project: number, url: string, kept?: string | null): void;
+}
+
+function stored(): Record<string, string> {
+  const read = settings.get<unknown>(KEYS.previewUrls, null);
+  const entries = typeof read === "object" && read !== null ? Object.entries(read) : [];
+  return Object.fromEntries(entries.filter((e): e is [string, string] => typeof e[1] === "string"));
 }
 
 export const usePreview = create<PreviewStore>((set, get) => ({
@@ -27,17 +36,13 @@ export const usePreview = create<PreviewStore>((set, get) => ({
   width: null,
   narrow: false,
   urls: {},
-  load() {
-    const read = settings.get<unknown>(KEYS.previewUrls, null);
-    const entries = typeof read === "object" && read !== null ? Object.entries(read) : [];
-    set({ urls: Object.fromEntries(entries.filter((e): e is [string, string] => typeof e[1] === "string")) });
-  },
+  visits: 0,
+  load: () => set({ urls: stored() }),
   setOpen: (open) => set({ open }),
   setWidth: (width) => set({ width }),
   setRoom: (pixels) => set({ narrow: pixels < SESSIONS_MIN }),
-  setUrl(project, url) {
-    const urls = { ...get().urls, [project]: url };
-    set({ urls });
-    settings.set(KEYS.previewUrls, urls);
+  visit(project, url, kept = url) {
+    set({ urls: { ...get().urls, [project]: url }, visits: get().visits + 1, open: true });
+    if (kept !== null) settings.set(KEYS.previewUrls, { ...stored(), [project]: kept });
   },
 }));

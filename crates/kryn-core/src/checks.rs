@@ -120,25 +120,39 @@ pub fn set(db: &Db, project: i64, check: Option<Check>) -> Result<Option<Check>>
     Ok(check)
 }
 
+/// Bytes read of a file that describes a project.
+const MAX_FILE: u64 = 1024 * 1024;
+
+/// Text of a file of `dir`, read each time a menu opens: a bigger one counts as missing.
+pub(crate) fn small_file(dir: &Path, name: &str) -> Option<String> {
+    let file = dir.join(name);
+    std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() <= MAX_FILE).then(|| std::fs::read_to_string(file).ok())?
+}
+
+/// Scripts of the `package.json` of `dir`. An invalid file has none.
+pub(crate) fn package_scripts(dir: &Path) -> serde_json::Map<String, serde_json::Value> {
+    let text = small_file(dir, "package.json").unwrap_or_default();
+    let file = serde_json::from_str::<serde_json::Value>(&text).unwrap_or_default();
+    file.get("scripts").and_then(|s| s.as_object()).cloned().unwrap_or_default()
+}
+
+/// The program that runs them.
+pub(crate) fn package_manager(dir: &Path) -> &'static str {
+    [("pnpm-lock.yaml", "pnpm"), ("yarn.lock", "yarn"), ("bun.lock", "bun"), ("bun.lockb", "bun")]
+        .iter()
+        .find(|(lock, _)| dir.join(lock).is_file())
+        .map_or("npm", |(_, m)| m)
+}
+
 /// A usual command for the kind of project in `dir`, to propose to the user.
 pub fn suggest(dir: &Path) -> Option<String> {
-    if let Ok(text) = std::fs::read_to_string(dir.join("package.json")) {
-        // An invalid file does not stop the other suggestions.
-        let scripts = serde_json::from_str::<serde_json::Value>(&text)
-            .ok()
-            .and_then(|v| v.get("scripts").cloned())
-            .unwrap_or_default();
-        let manager = [("pnpm-lock.yaml", "pnpm"), ("yarn.lock", "yarn"), ("bun.lock", "bun"), ("bun.lockb", "bun")]
-            .iter()
-            .find(|(lock, _)| dir.join(lock).is_file())
-            .map_or("npm", |(_, m)| m);
-        let script = ["check", "test"].into_iter().find(|name| {
-            // What `npm init` writes when there are no tests.
-            scripts.get(name).and_then(|s| s.as_str()).is_some_and(|s| !s.contains("no test specified"))
-        });
-        if let Some(script) = script {
-            return Some(format!("{manager} run {script}"));
-        }
+    let scripts = package_scripts(dir);
+    let script = ["check", "test"].into_iter().find(|name| {
+        // What `npm init` writes when there are no tests.
+        scripts.get(*name).and_then(|s| s.as_str()).is_some_and(|s| !s.contains("no test specified"))
+    });
+    if let Some(script) = script {
+        return Some(format!("{} run {script}", package_manager(dir)));
     }
     if dir.join("Cargo.toml").is_file() {
         return Some("cargo test".into());

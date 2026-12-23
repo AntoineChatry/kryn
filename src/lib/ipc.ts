@@ -164,6 +164,15 @@ export interface Project {
   setupCommand: string | null;
 }
 
+/** What can be launched in a terminal of the project. */
+export interface RunCommands {
+  /** Written by the user. */
+  own: string[];
+  found: { command: string; script: string | null }[];
+  /** Why the environment of `.kryn/project.toml` will not be applied. */
+  note: string | null;
+}
+
 export interface Template {
   name: string;
   description: string;
@@ -1088,6 +1097,9 @@ export const ipc = {
   projectsAdd: (path: string) => invoke<Project>("projects_add", { path }),
   projectsRemove: (id: number) => invoke<void>("projects_remove", { id }),
   projectsMarkOpened: (id: number) => invoke<Project>("projects_mark_opened", { id }),
+  /** `session`: those of its copy of the project, if it has one. */
+  runCommands: (project: number, session: number | null) => invoke<RunCommands>("run_commands", { project, session }),
+  runCommandsSet: (project: number, commands: string[]) => invoke<string[]>("run_commands_set", { project, commands }),
   projectsSetSetup: (id: number, command: string | null) => invoke<Project>("projects_set_setup", { id, command }),
   projectsOpenFolder: (id: number) => invoke<void>("projects_open_folder", { id }),
   projectsGitStatus: (id: number) => invoke<GitStatus>("projects_git_status", { id }),
@@ -1326,11 +1338,12 @@ export const ipc = {
   /** Creates the file if it is missing. Returns its path from the folder of the project. */
   projectInstructionsCreate: (projectId: number) => invoke<string>("project_instructions_create", { projectId }),
   /** Opens a terminal in the folder of a project (`null`: folder of the user). */
-  /** `sessionId`: opens it in the copy of this session. `shell`: `null` for PowerShell, 7 if installed. */
+  /** `sessionId`: opens it in the copy of this session. `shell`: `null` for PowerShell, 7 if installed. `command`: started instead of the shell. */
   terminalOpen: (
     projectId: number | null,
     sessionId: number | null,
     shell: Shell | null,
+    command: string | null,
     size: TerminalSize,
     onMessage: (m: TerminalMessage) => void,
   ) =>
@@ -1338,6 +1351,7 @@ export const ipc = {
       projectId,
       sessionId,
       shell,
+      command,
       size,
       channel: new Channel(onMessage),
     }),

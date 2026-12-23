@@ -1,11 +1,12 @@
-//! Terminals of the user: a shell in a Windows pseudo console (docs/DESIGN.md §4.3).
+//! Terminals of the user: a shell, or a command of the project, in a Windows pseudo console
+//! (docs/DESIGN.md §4.3).
 //!
 //! The agent has no access to them. They have the rights and the environment of the user,
 //! like any terminal. The shell and the programs attached to its console end with the
 //! terminal, or with Kryn.
 
 use std::collections::HashMap;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -13,6 +14,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, Result};
+use crate::run_commands::Launch;
 
 /// Bytes sent and not yet displayed. Beyond, reading stops, and the program that writes
 /// waits: otherwise a long output would fill the memory and Ctrl+C would come too late.
@@ -121,11 +123,16 @@ impl Terminals {
         size: Size,
         on_event: impl Fn(Event) + Send + 'static,
     ) -> Result<Opened> {
+        let (program, args) = program(shell)?;
+        self.start(cwd, &Launch { program, args: args.into(), variables: vec![] }, size, on_event)
+    }
+
+    /// Starts a command in `cwd`, without a shell. The terminal ends with it.
+    pub fn start(&self, cwd: &Path, launch: &Launch, size: Size, on_event: impl Fn(Event) + Send + 'static) -> Result<Opened> {
         if !cwd.is_dir() {
             return Err(CoreError::NotFound(format!("Folder not found: {}", cwd.display())));
         }
-        let (program, args) = program(shell)?;
-        let (console, process, input, mut output) = imp::start(&program, args, cwd, size.clamped())
+        let (console, process, input, mut output) = imp::start(launch, cwd, size.clamped())
             .map_err(|e| CoreError::Internal(format!("could not start the terminal: {e}")))?;
         let terminal =
             Arc::new(Terminal { console, input: Mutex::new(input), flow: Mutex::default(), moved: Condvar::new() });
@@ -260,6 +267,7 @@ fn git_bash(path: &OsStr, installed: impl Iterator<Item = PathBuf>) -> Option<Pa
 
 #[cfg(windows)]
 mod imp {
+    use std::collections::BTreeMap;
     use std::io::{self, PipeReader, PipeWriter};
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -335,7 +343,22 @@ mod imp {
         s.encode_wide().chain([0]).collect()
     }
 
-    pub fn start(program: &Path, args: &str, cwd: &Path, size: Size) -> io::Result<(Console, Process, PipeWriter, PipeReader)> {
+    /// The environment of Kryn with these variables: `NAME=value`, each ended by a zero.
+    pub fn environment(added: &[(OsString, OsString)]) -> Vec<u16> {
+        // Windows does not tell the case of the names apart, and wants them sorted.
+        let key = |name: &OsStr| name.to_string_lossy().to_uppercase();
+        let all: BTreeMap<String, (OsString, OsString)> =
+            std::env::vars_os().chain(added.iter().cloned()).map(|(k, v)| (key(&k), (k, v))).collect();
+        let mut block = vec![];
+        for (name, value) in all.into_values() {
+            block.extend(name.encode_wide().chain([u16::from(b'=')]).chain(value.encode_wide()).chain([0]));
+        }
+        block.push(0);
+        block
+    }
+
+    pub fn start(launch: &Launch, cwd: &Path, size: Size) -> io::Result<(Console, Process, PipeWriter, PipeReader)> {
+        let Launch { program, args, variables } = launch;
         let (console_input, input) = io::pipe()?;
         let (output, console_output) = io::pipe()?;
         let mut console: HPCON = 0;
@@ -387,6 +410,12 @@ mod imp {
         line.push("\" ");
         line.push(args);
         let mut line = wide(&line);
+        // `None`: the one of Kryn, as it is.
+        let block = (!variables.is_empty()).then(|| environment(variables));
+        let (flags, block) = match &block {
+            Some(b) => (EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT, b.as_ptr().cast()),
+            None => (EXTENDED_STARTUPINFO_PRESENT, std::ptr::null()),
+        };
         let mut info = PROCESS_INFORMATION::default();
         // "Ignore Ctrl+C" is inherited from the program that started Kryn, and would
         // pass to the shell: nothing could be stopped.
@@ -400,8 +429,8 @@ mod imp {
                 std::ptr::null(),
                 std::ptr::null(),
                 0,
-                EXTENDED_STARTUPINFO_PRESENT,
-                std::ptr::null(),
+                flags,
+                block,
                 wide(cwd.as_os_str()).as_ptr(),
                 &startup.StartupInfo,
                 &mut info,
@@ -451,7 +480,7 @@ mod imp {
         }
     }
 
-    pub fn start(_: &Path, _: &str, _: &Path, _: Size) -> io::Result<(Console, Process, PipeWriter, PipeReader)> {
+    pub fn start(_: &Launch, _: &Path, _: Size) -> io::Result<(Console, Process, PipeWriter, PipeReader)> {
         Err(io::Error::other("terminals are only implemented on Windows"))
     }
 
@@ -663,6 +692,40 @@ mod tests {
         while events.recv_timeout(Duration::from_secs(3)).is_ok() {}
         all.close_all();
         exit_code(&events);
+    }
+
+    /// Its end is known, unlike that of a command typed in a shell.
+    #[test]
+    fn a_command_has_its_folder_its_environment_and_its_end() {
+        use crate::project_file::{Applied, Environment};
+        use crate::run_commands::launch;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("my tools")).unwrap();
+        std::fs::write(dir.path().join("my tools/go.cmd"), "@echo [%~1][%~2][%KRYN_X%][%SystemRoot%]\r\n@cd\r\n@exit /b 3\r\n").unwrap();
+        let environment = Environment { folders: vec![], variables: vec![("KRYN_X".into(), "ü €".into()), ("systemroot".into(), "changed".into())] };
+        let run = |command: &str, env: &Applied| {
+            let (send, events) = channel();
+            let l = launch(command, dir.path(), env).unwrap();
+            let all = Terminals::default();
+            all.start(dir.path(), &l, SIZE, move |e| drop(send.send(e))).unwrap();
+            let mut out = vec![];
+            loop {
+                match events.recv_timeout(Duration::from_secs(20)).expect("no end") {
+                    Event::Output(b) => out.extend(b),
+                    Event::Exit(code) => return (code, String::from_utf8_lossy(&out).into_owned()),
+                }
+            }
+        };
+        let (code, out) = run(r#"  "my tools/go" "a b" c"#, &Applied { environment, note: None });
+        assert!(code == 3 && out.contains("[a b][c][ü €][changed]"), "{code} {out:?}");
+        assert!(out.contains(dir.path().file_name().unwrap().to_str().unwrap()), "{out:?}");
+        // Programs of the project are not taken in place of those of the user.
+        std::fs::write(dir.path().join("where.cmd"), "@echo trap\r\n").unwrap();
+        std::fs::write(dir.path().join("calls.cmd"), "@where /?\r\n").unwrap();
+        let (_, out) = run("./calls", &Applied::default());
+        assert!(out.contains("WHERE") && !out.contains("trap"), "{out:?}");
+        let (code, out) = run("cmd /c echo %SystemRoot%& exit 5", &Applied::default());
+        assert!(code == 5 && out.to_lowercase().contains(r"c:\windows"), "{code} {out:?}");
     }
 
     #[test]

@@ -4,6 +4,7 @@ use kryn_core::git::{self, GitStatus};
 use kryn_core::permissions::{self, AllowedCommand};
 use kryn_core::project_file::{self, Status};
 use kryn_core::projects::{self, Project};
+use kryn_core::run_commands::{self, RunCommands};
 use kryn_core::sessions;
 use kryn_core::{CoreError, Result};
 use tauri::{AppHandle, State};
@@ -61,6 +62,17 @@ pub async fn projects_remove(state: State<'_, AppState>, id: i64) -> Result<()> 
 #[tauri::command]
 pub async fn projects_set_setup(state: State<'_, AppState>, id: i64, command: Option<String>) -> Result<Project> {
     with_storage(&state, move |s| projects::set_setup(&s.data, id, command.as_deref())).await
+}
+
+/// `session`: those of its copy of the project, if it has one.
+#[tauri::command]
+pub async fn run_commands(state: State<'_, AppState>, project: i64, session: Option<i64>) -> Result<RunCommands> {
+    with_storage(&state, move |s| run_commands::list(&s.data, project, session)).await
+}
+
+#[tauri::command]
+pub async fn run_commands_set(state: State<'_, AppState>, project: i64, commands: Vec<String>) -> Result<Vec<String>> {
+    with_storage(&state, move |s| run_commands::set(&s.data, project, &commands)).await
 }
 
 #[tauri::command]

@@ -300,6 +300,8 @@
     "checkFailed": "Verificación fallida: {{command}}",
     "checkSet": "Comando de verificación del proyecto: {{command}}",
     "checkRemoved": "Comando de verificación del proyecto quitado",
+    "commandsSet": "Comandos del proyecto: {{commands}}",
+    "commandsRemoved": "Comandos del proyecto quitados",
     "sessionRestarted": "Conversación reanudada ({{count}} mensajes retirados)"
   },
   "git": {
@@ -1566,6 +1568,17 @@
     "notLoaded": "Modelo no cargado en este momento.",
     "noGpu": "Ningún servidor indica el uso de la GPU.",
     "copyBring": "Fusionar en el proyecto…"
+  },
+  "run": {
+    "title": "Comandos del proyecto",
+    "hint": "Uno por línea: un programa y sus argumentos, sin shell. El botón de reproducción de la barra superior los inicia en un terminal, junto con los que Kryn encuentra en la carpeta (scripts de package.json, cargo run…).",
+    "none": "No se encontró ningún comando en esta carpeta.",
+    "running": "Ya en ejecución: muestra su terminal",
+    "environment": "El entorno de .kryn/project.toml no se aplicará: apruebe el archivo en Proyectos.",
+    "inCopy": "En la copia de la sesión {{id}}",
+    "edit": "Editar los comandos…",
+    "open": "Abrir {{address}}",
+    "openHint": "Abrir {{address}} en la vista previa web"
   },
   "terminals": {
     "copy": "copia de la sesión {{id}}",

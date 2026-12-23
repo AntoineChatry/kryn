@@ -139,6 +139,7 @@ function ProjectDetail({ project, onRemove }: { project: Project; onRemove(): vo
         <dd>{relativeTime(project.lastOpenedAt)}</dd>
       </dl>
       <SetupCommand key={`setup-${project.id}`} project={project} />
+      <OwnCommands key={`run-${project.id}`} project={project.id} />
       <AllowedCommands key={project.id} project={project.id} />
       <ProjectFile key={`file-${project.id}`} project={project.id} />
     </SectionCard>
@@ -183,6 +184,57 @@ function SetupCommand({ project }: { project: Project }) {
         </Button>
       </div>
       <p className="text-xs text-muted-foreground">{t("projects.setupHint")}</p>
+      {failure && <p className="text-xs text-destructive select-text">{translateMessage(failure)}</p>}
+    </div>
+  );
+}
+
+/** Commands launched from the top bar, in a terminal. */
+function OwnCommands({ project }: { project: number }) {
+  const [saved, setSaved] = useState<string | null>(null);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const show = (own: string[]) => {
+    setSaved(own.join("\n"));
+    setText(own.join("\n"));
+    setFailure(null);
+  };
+  useEffect(() => {
+    let left = false;
+    ipc.runCommands(project, null).then((l) => !left && show(l.own), (e) => !left && setFailure(errorMessage(e)));
+    return () => {
+      left = true;
+    };
+  }, [project]);
+  const save = () => {
+    setBusy(true);
+    ipc
+      .runCommandsSet(project, text.split("\n"))
+      .then(show, (e) => setFailure(errorMessage(e)))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div className="space-y-1.5 border-t border-border px-3 py-3">
+      <label className="block text-muted-foreground" htmlFor={`run-${project}`}>
+        {t("run.title")}
+      </label>
+      <textarea
+        id={`run-${project}`}
+        value={text}
+        rows={Math.min(Math.max(text.split("\n").length, 2), 10)}
+        spellCheck={false}
+        disabled={saved === null}
+        placeholder={"npm run dev\ncargo run -- --port 8080"}
+        onChange={(e) => setText(e.target.value)}
+        className="w-full resize-none rounded-md border border-input bg-input/30 px-2 py-1 font-mono text-xs outline-none select-text focus:border-ring"
+      />
+      <div className="flex items-start gap-2">
+        <p className="min-w-0 flex-1 text-xs text-muted-foreground">{t("run.hint")}</p>
+        <Button size="sm" variant="outline" disabled={busy || saved === null || text === saved} onClick={save}>
+          {t("common.save")}
+        </Button>
+      </div>
       {failure && <p className="text-xs text-destructive select-text">{translateMessage(failure)}</p>}
     </div>
   );

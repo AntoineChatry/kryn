@@ -9,10 +9,14 @@ export interface TerminalTab {
   projectId: number | null;
   /** Project whose folder it was opened in. */
   project: string | null;
-  /** Session in whose copy it prepares the project. */
+  /** Session in whose copy it was opened. */
   session: number | null;
   /** `null`: the default one. */
   shell: Shell | null;
+  /** Command of the project it runs instead of a shell. */
+  command: string | null;
+  /** Of the server that this command started. */
+  address: string | null;
   terminal: Terminal;
   ended: boolean;
 }
@@ -44,6 +48,11 @@ interface TerminalsState {
   addWith(shell: Shell): void;
   /** Opens a terminal in the copy of `session` and types the command of preparation of `project` in it. */
   prepare(project: Project, session: number, command: string): void;
+  /**
+   * Launches a command of the project, in the copy of `session` if there is one. Already running,
+   * it is only shown; ended, it starts again in the same tab.
+   */
+  run(project: Project, session: number | null, command: string): void;
   /** Opens the tabs of the last time again. To call once the settings and the projects are loaded. */
   restore(): void;
   /** Looks for the installed shells. To call after `restore`: the one chosen may be gone. */
@@ -86,7 +95,16 @@ export const useTerminals = create<TerminalsState>((set, get) => {
       copy,
     );
     const session = copy?.session ?? null;
-    return { key, projectId: project?.id ?? null, project: project?.name ?? null, session, shell, terminal, ended: false };
+    return { key, projectId: project?.id ?? null, project: project?.name ?? null, session, shell, command: null, address: null, terminal, ended: false };
+  };
+
+  const launch = (key: number, project: Project, session: number | null, command: string): TerminalTab => {
+    const change = (now: Partial<TerminalTab>) =>
+      set((s) => ({ tabs: s.tabs.map((x) => (x.key === key && x.terminal === terminal ? { ...x, ...now } : x)) }));
+    // Its tab stays in every case: the user did not ask for its end. A server that ended has no address.
+    const onExit = () => change({ ended: true, address: null });
+    const terminal: Terminal = new Terminal(project.id, null, onExit, null, { session, command, onAddress: (address) => change({ address }) });
+    return { key, projectId: project.id, project: project.name, session, shell: null, command, address: null, terminal, ended: false };
   };
 
   return {
@@ -113,6 +131,21 @@ export const useTerminals = create<TerminalsState>((set, get) => {
     prepare(project, session, command) {
       const tab = newTab(project, null, { session, command });
       set((s) => ({ tabs: [...s.tabs, tab], active: tab.key }));
+      get().setOpen(true);
+    },
+
+    run(project, session, command) {
+      const there = get().tabs.find((x) => x.command === command && x.projectId === project.id && x.session === session);
+      const key = there?.key ?? ++lastKey;
+      if (!there) {
+        const tab = launch(key, project, session, command);
+        set((s) => ({ tabs: [...s.tabs, tab] }));
+      } else if (there.ended) {
+        const tab = launch(key, project, session, command);
+        set((s) => ({ tabs: s.tabs.map((x) => (x.key === key ? tab : x)) }));
+        there.terminal.close();
+      }
+      set({ active: key });
       get().setOpen(true);
     },
 
@@ -162,8 +195,9 @@ export const useTerminals = create<TerminalsState>((set, get) => {
 
 useTerminals.subscribe(({ tabs, active }, before) => {
   if (tabs === before.tabs && active === before.active) return;
-  // A copy may be gone the next time: its terminals are not opened again.
-  const kept = tabs.filter((x) => x.session === null);
+  // A copy may be gone the next time: its terminals are not opened again. Nor is a command
+  // launched without the user.
+  const kept = tabs.filter((x) => x.session === null && x.command === null);
   const i = kept.findIndex((x) => x.key === active);
   const saved: SavedTabs = {
     projects: kept.map((x) => x.projectId),

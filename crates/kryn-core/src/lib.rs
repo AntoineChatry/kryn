@@ -25,6 +25,7 @@ pub mod prompts;
 pub mod providers;
 pub mod recycle;
 pub mod routing;
+pub mod run_commands;
 pub mod schedules;
 pub mod search;
 pub mod secrets;

@@ -261,7 +261,8 @@
     "ready": "Prêt",
     "settings": "Paramètres",
     "storageError": "Stockage indisponible (Paramètres › Données permet de restaurer une sauvegarde) : {{error}}",
-    "persistError": "Échec d'enregistrement d'un réglage : {{error}}"
+    "persistError": "Échec d'enregistrement d'un réglage : {{error}}",
+    "unsentError": "Les messages que vous n'aviez pas envoyés n'ont pas pu être lus : {{error}}"
   },
   "markdown": {
     "plainText": "texte",
@@ -1298,7 +1299,7 @@
     "agentToolsHint": "Outils de cet agent : {{tools}}. Vous êtes consulté avant la lecture d'un fichier contenant des secrets (.env, clés…).",
     "agentWithoutTools": "Cet agent n'a aucun outil : il ne voit que ce que vous écrivez et les fichiers que vous joignez.",
     "toolsHint": "Le modèle peut lister les dossiers, lire les fichiers, chercher du texte, proposer des modifications et lancer des commandes dans le projet. La lecture d'un fichier de secrets (.env, clés…) vous est demandée.",
-    "noProjectHint": "Cette conversation n'a pas de projet : l'agent n'a que vos skills et les outils des serveurs MCP que vous lui avez choisis, jamais vos fichiers ni vos commandes.",
+    "noProjectHint": "Cette conversation n'a pas de projet : l'agent n'a que vos skills, les pages web publiques que vous autorisez et les outils des serveurs MCP que vous lui avez choisis, jamais vos fichiers ni vos commandes.",
     "mcpOffHint": "Les outils des serveurs MCP ne sont pas donnés à l'agent dans cette session.",
     "mcpConfirmHint": "Chaque appel à un outil d'un serveur MCP vous est d'abord montré : rien n'est envoyé sans votre accord.",
     "noToolsHint": "Aucun outil n'est proposé à ce modèle : le serveur ne le déclare pas compatible, ou vous l'avez réglé ainsi. Cela se change dans Fournisseurs, en cliquant sur le modèle.",

@@ -4,16 +4,19 @@
 //! cookie nor account goes with the request, the scripts of the page are not run, and nothing of
 //! this computer or of its network is reached, also after a redirection.
 
+use std::cell::Cell;
+use std::collections::HashMap;
 use std::fmt;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr, UdpSocket};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-use dom_query::Document;
+use dom_query::{Document, NodeId};
 use encoding_rs::{Encoding, UTF_8};
-use html5ever::tendril::TendrilSink;
-use html5ever::tree_builder::TreeBuilderOpts;
-use html5ever::ParseOpts;
+use html5ever::buffer_queue::BufferQueue;
+use html5ever::tokenizer::{Token, TokenSink, TokenSinkResult, Tokenizer};
+use html5ever::tree_builder::{TreeBuilder, TreeBuilderOpts, TreeSink};
+use html5ever::{Attribute, TokenizerResult};
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::header::{ACCEPT, CONTENT_TYPE, LOCATION};
 use reqwest::{Client, Url};
@@ -51,8 +54,21 @@ const MAX_REDIRECTIONS: usize = 5;
 const TIMEOUT: Duration = Duration::from_secs(30);
 /// An ordinary page takes a fraction of a second, but one made for it takes minutes: each element
 /// costs more the deeper it is.
-const MAX_PARSING: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 5 });
+const MAX_PARSING: Duration = Duration::from_secs(if cfg!(all(test, debug_assertions)) { 1 } else { 5 });
 const PARSED_AT_ONCE: usize = 16 * 1024;
+/// Elements and pieces of text. A few open tags are copied in each paragraph that follows: a small
+/// page could fill the memory.
+const MAX_NODES: usize = 500_000;
+/// The attributes used here or by the conversion to Markdown.
+const KEPT: &[&str] =
+    &["alt", "aria-hidden", "checked", "class", "data-lang", "data-language", "hidden", "href", "hreflang", "role", "start", "type"];
+/// But for the text of an image and an address: the language of a code may be copied in each one that follows.
+const MAX_ATTRIBUTE: usize = 100;
+/// Addresses of the links, all together: each one is written in full.
+const MAX_LINKS: usize = 2 * 1024 * 1024;
+/// Lists and quotes in each other: each level indents all its lines.
+const MAX_LEVELS: usize = 8;
+const MAX_TITLE: usize = 200;
 /// Characters under which the main part of a page is not trusted to be its text.
 const MIN_MAIN: usize = 200;
 /// Nothing to read there, or not seen by the user; and the lists of the same page in other languages.
@@ -137,12 +153,36 @@ const LOCAL: &str = "This address is on this computer or its network: only publi
 fn is_local(url: &Url) -> bool {
     let host = url.host_str().unwrap_or_default();
     match host.trim_matches(['[', ']']).parse::<IpAddr>() {
-        Ok(ip) => !is_public(ip),
+        Ok(ip) => !is_outside(ip),
         Err(_) => {
             let host = host.trim_end_matches('.');
             !host.contains('.') || [".localhost", ".local", ".internal", ".home.arpa"].iter().any(|end| host.ends_with(end))
         }
     }
+}
+
+/// Public, and not in the network of this computer: in IPv6, its machines have public addresses.
+fn is_outside(ip: IpAddr) -> bool {
+    is_public(ip)
+        && match ip {
+            IpAddr::V4(_) => true,
+            IpAddr::V6(to) => !own_address(to).is_some_and(|own| same_network(own, to)),
+        }
+}
+
+/// The address of this computer from which `to` would be reached. Nothing is sent.
+fn own_address(to: Ipv6Addr) -> Option<Ipv6Addr> {
+    let socket = UdpSocket::bind((Ipv6Addr::UNSPECIFIED, 0)).ok()?;
+    socket.connect((to, 443)).ok()?;
+    match socket.local_addr().ok()?.ip() {
+        IpAddr::V6(own) => Some(own),
+        IpAddr::V4(_) => None,
+    }
+}
+
+/// In the same block of 56 bits, the usual size of what a provider gives to a home.
+fn same_network(a: Ipv6Addr, b: Ipv6Addr) -> bool {
+    u128::from(a) >> 72 == u128::from(b) >> 72
 }
 
 fn is_public(ip: IpAddr) -> bool {
@@ -192,7 +232,7 @@ impl Resolve for PublicOnly {
             if name.as_str().ends_with(".test") {
                 return Ok(Box::new(std::iter::once(std::net::SocketAddr::from(([127, 0, 0, 1], 0)))) as Addrs);
             }
-            let found: Vec<_> = tokio::net::lookup_host((name.as_str(), 0)).await?.filter(|a| is_public(a.ip())).collect();
+            let found: Vec<_> = tokio::net::lookup_host((name.as_str(), 0)).await?.filter(|a| is_outside(a.ip())).collect();
             if found.is_empty() {
                 return Err(NotPublic.into());
             }
@@ -230,6 +270,9 @@ async fn download(first: &Url) -> Result<(Url, String, Vec<u8>)> {
             // Its address may hold anything: the user is asked about it.
             let to: String = to.as_str().chars().take(MAX_ADDRESS).collect();
             return Err(bad(format!("This page is now on another site, not read: {to}\nCall the tool again with this address if you need it.")));
+        }
+        if to.as_str().len() > MAX_ADDRESS {
+            return Err(bad(format!("Address too long (maximum {MAX_ADDRESS} characters).")));
         }
         redirections += 1;
         if redirections > MAX_REDIRECTIONS {
@@ -300,38 +343,110 @@ fn decode(options: &str, html: bool, bytes: &[u8]) -> String {
     encoding.decode(bytes).0.into_owned()
 }
 
-fn parse_html(html: &str, stop: &CancellationToken) -> Result<Document> {
-    let options = ParseOpts { tree_builder: TreeBuilderOpts { scripting_enabled: false, ..Default::default() }, ..Default::default() };
-    let mut parser = html5ever::parse_document(Document::default(), options);
-    let (start, mut rest) = (Instant::now(), html);
-    while !rest.is_empty() {
-        if start.elapsed() > MAX_PARSING || stop.is_cancelled() {
-            return Err(CoreError::InvalidInput("This page is too complex to be read.".into()));
+fn is_kept(a: &Attribute) -> bool {
+    let name = &*a.name.local;
+    KEPT.contains(&name) && (matches!(name, "alt" | "href") || a.value.len() <= MAX_ATTRIBUTE)
+}
+
+/// Builds the tree of a page, up to its limits: what comes next is dropped.
+struct Bounded<'a> {
+    builder: TreeBuilder<NodeId, Document>,
+    start: Instant,
+    stop: &'a CancellationToken,
+    over: Cell<bool>,
+}
+
+impl Bounded<'_> {
+    fn is_over(&self) -> bool {
+        if !self.over.get() {
+            let over = self.builder.sink.tree.len() > MAX_NODES || self.start.elapsed() > MAX_PARSING || self.stop.is_cancelled();
+            self.over.set(over);
         }
+        self.over.get()
+    }
+}
+
+impl TokenSink for Bounded<'_> {
+    type Handle = NodeId;
+
+    fn process_token(&self, mut token: Token, line: u64) -> TokenSinkResult<NodeId> {
+        if self.is_over() {
+            return TokenSinkResult::Continue;
+        }
+        if let Token::TagToken(tag) = &mut token {
+            tag.attrs.retain(is_kept);
+        }
+        self.builder.process_token(token, line)
+    }
+
+    fn end(&self) {
+        self.builder.end();
+    }
+
+    fn adjusted_current_node_present_but_not_in_html_namespace(&self) -> bool {
+        self.builder.adjusted_current_node_present_but_not_in_html_namespace()
+    }
+}
+
+fn parse_html(html: &str, stop: &CancellationToken) -> Result<Document> {
+    let options = TreeBuilderOpts { scripting_enabled: false, ..Default::default() };
+    let builder = TreeBuilder::new(Document::default(), options);
+    let parser = Tokenizer::new(Bounded { builder, start: Instant::now(), stop, over: Cell::new(false) }, Default::default());
+    let (input, mut rest) = (BufferQueue::default(), html);
+    // By pieces: a tag with many attributes is long to read too.
+    while !rest.is_empty() && !parser.sink.is_over() {
         let (part, next) = rest.split_at(rest.floor_char_boundary(PARSED_AT_ONCE));
-        parser.process(part.into());
+        input.push_back(part.into());
+        while !matches!(parser.feed(&input), TokenizerResult::Done) {}
         rest = next;
     }
-    Ok(parser.finish())
+    if !parser.sink.is_over() {
+        parser.end();
+    }
+    if parser.sink.is_over() {
+        return Err(CoreError::InvalidInput("This page is too complex to be read.".into()));
+    }
+    Ok(parser.sink.builder.sink.finish())
+}
+
+/// The lists and quotes beyond `MAX_LEVELS` lose their indentation, not their text.
+fn flatten(page: &Document) {
+    let mut levels: HashMap<NodeId, usize> = HashMap::new();
+    for node in page.root().descendants() {
+        let above = node.parent().and_then(|p| levels.get(&p.id).copied()).unwrap_or(0);
+        let level = above + usize::from(node.has_name("li") || node.has_name("blockquote"));
+        if level > MAX_LEVELS {
+            node.rename("div");
+        }
+        if level > 0 {
+            levels.insert(node.id, level.min(MAX_LEVELS));
+        }
+    }
 }
 
 /// Title and text of a page, as Markdown whose links have their whole address.
 fn readable(url: &Url, page: &Document) -> (Option<String>, String) {
     let title = page.select_single("title").text().split_whitespace().collect::<Vec<_>>().join(" ");
-    let base = page.select_single("base[href]").attr("href").and_then(|h| url.join(&h).ok()).unwrap_or_else(|| url.clone());
+    let title: String = title.chars().take(MAX_TITLE).collect();
+    let base = page.select_single("base[href]").attr("href").and_then(|h| url.join(&h).ok());
+    let base = base.filter(|b| b.as_str().len() <= MAX_ADDRESS).unwrap_or_else(|| url.clone());
     page.select(LEFT_OUT).remove();
+    flatten(page);
     for image in page.select("img").iter() {
         let alt = image.attr_or("alt", "");
         image.rename("span");
         image.set_text(&if alt.trim().is_empty() { String::new() } else { format!("(image: {})", alt.trim()) });
     }
+    let mut room = MAX_LINKS;
     for link in page.select("a[href]").iter() {
         let href = link.attr_or("href", "");
-        // It mostly repeats the text of the link.
-        link.remove_attr("title");
-        match base.join(&href) {
-            Ok(to) if !href.starts_with('#') && matches!(to.scheme(), "http" | "https" | "mailto") => link.set_attr("href", to.as_str()),
-            _ => link.remove_attr("href"),
+        let to = if href.starts_with('#') || href.len() > MAX_ADDRESS || room == 0 { None } else { base.join(&href).ok() };
+        match to.filter(|to| matches!(to.scheme(), "http" | "https" | "mailto") && to.as_str().len() <= MAX_ADDRESS) {
+            Some(to) => {
+                room = room.saturating_sub(to.as_str().len());
+                link.set_attr("href", to.as_str());
+            }
+            None => link.remove_attr("href"),
         }
     }
     let main = page.select_single("main, [role=main]");
@@ -385,6 +500,9 @@ mod tests {
         assert!(refused("https://user:pw@a.example/").contains("password") && refused("https://good.example@evil.example/").contains("user name"));
         assert!(refused(&format!("https://a.example/{}", "x".repeat(2000))).contains("too long"));
         assert!(ReadPage::prepare(&json!({ "url": "https://a.example", "start_line": 0 })).is_err());
+        // The machines of a home share the beginning of their addresses.
+        let same = |a: &str, b: &str| same_network(a.parse().unwrap(), b.parse().unwrap());
+        assert!(same("2a01:cb00:12:3400::1", "2a01:cb00:12:34ff:1:2:3:4") && !same("2a01:cb00:12:3400::1", "2a01:cb00:12:3500::1"));
         for good in ["https://93.184.215.14/", "http://[2606:4700:4700::1111]/", "https://172.32.0.1/", "https://100.128.0.1/", "http://[64:ff9b::808:808]/"] {
             ReadPage::prepare(&json!({ "url": good })).unwrap();
         }
@@ -484,12 +602,49 @@ let b = 2;</code></pre><img src="data:image/png;base64,AAAA" alt="A chart"><img 
             let e = read(&at(&server, "/"), 1).await.unwrap_err().to_string();
             assert!(e.contains(&format!("another site, not read: {to}\n")), "{e}");
         }
+        redirect(&server, "/far", &format!("/{}", "x".repeat(2000))).await;
+        assert!(read(&at(&server, "/far"), 1).await.unwrap_err().to_string().contains("too long"));
         redirect(&server, "/loop", "/loop").await;
         assert!(read(&at(&server, "/loop"), 1).await.unwrap_err().to_string().contains("Too many redirections"));
 
         let url = |u: &str| Url::parse(u).unwrap();
         assert!(same_site(&url("http://a.example/x"), &url("https://a.example/")));
         assert!(!same_site(&url("https://a.example/x"), &url("http://a.example/")) && !same_site(&url("http://a.example/"), &url("https://www.a.example/")));
+    }
+
+    /// Small pages that would be written in gigabytes, and what a title or an address may hold.
+    #[test]
+    fn a_page_made_to_grow() {
+        let far = format!("https://b.example/{}", "x".repeat(1_000_000));
+        let long = "y".repeat(1900);
+        let label = "z".repeat(1_000_000);
+        let pages = [
+            ("base", format!("<base href='{far}'>{}", "<a href=x>a</a> ".repeat(100_000))),
+            ("links", "<a href=/x>a</a> ".repeat(200_000)),
+            ("long link copied", format!("<p><a href='/{long}'>a</p>{}", "<p>b</p>".repeat(50_000))),
+            ("attributes copied", format!("<p><b {}>a</p>{}", (0..5000).map(|n| format!("a{n}=1 ")).collect::<String>(), "<p>b</p>".repeat(50_000))),
+            ("tags copied", format!("<p>{}a</p>{}", "<b><i><u><s><em><tt>".repeat(3), "<p>b</p>".repeat(200_000))),
+            ("language copied", format!("<p><code class='language-{label}'>a</p>{}", "<pre>b\nc</pre>".repeat(50_000))),
+            ("lists", format!("{}{}", "<ul><li>".repeat(100), "a<br>".repeat(50_000))),
+            ("quotes", format!("{}{}", "<blockquote>".repeat(100), "a<br>".repeat(50_000))),
+            ("title", format!("<title>{label}</title><p>text</p>")),
+        ];
+        let url = Url::parse("https://a.example/").unwrap();
+        for (name, page) in pages {
+            let start = Instant::now();
+            let read = text_of(&url, "text/html", page.as_bytes(), &CancellationToken::new());
+            let size = read.as_ref().map_or(0, |(title, text)| title.as_ref().map_or(0, String::len) + text.len());
+            println!("{name}: {:?}, {size} bytes from {}, {}", start.elapsed(), page.len(), read.as_ref().err().map(CoreError::to_string).unwrap_or_default());
+            assert!(size < 25_000_000 && start.elapsed() < Duration::from_secs(20), "{name}");
+            assert!(read.map_or_else(|e| e.to_string().contains("too complex"), |(title, _)| title.is_none_or(|t| t.len() == MAX_TITLE)), "{name}");
+        }
+        let text = |html: &str| text_of(&url, "text/html", html.as_bytes(), &CancellationToken::new()).unwrap().1;
+        assert_eq!(text(&format!("<base href='{far}'><a href=x>a</a> <a href='{far}'>b</a>")).trim(), "[a](https://a.example/x) b");
+        assert_eq!(text("<base href='https://b.example/c/'><a href=x>a</a>").trim(), "[a](https://b.example/c/x)");
+        assert!(text("<pre><code class=language-rust>let a;\nlet b;</code></pre>").contains("```rust\n"));
+        // The text of the levels that are too deep stays.
+        let deep = text(&format!("{}end", "<ul><li>x".repeat(12)));
+        assert!(deep.matches('x').count() == 12 && deep.contains("end"), "{deep}");
     }
 
     #[tokio::test]

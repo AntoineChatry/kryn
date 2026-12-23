@@ -6,6 +6,7 @@
 //! others in turn if it has the tool, within `MAX_DEPTH` and `MAX_ASKED`.
 
 use std::future::Future;
+use std::path::Path;
 use std::pin::Pin;
 
 use serde::Deserialize;
@@ -17,6 +18,7 @@ use crate::llm::Endpoint;
 use crate::model_params::{self, ModelParams};
 use crate::permissions::{PermissionLevel, Risk};
 use crate::providers::{self, ProviderConfig};
+use crate::sensitive::is_sensitive;
 use crate::sessions::{self, Session};
 use crate::storage::{settings, Db, Storage};
 use crate::tool_calls::{self, Runner, ToolCallRecord};
@@ -260,12 +262,13 @@ fn holds_secret(db: &Db, session: i64, destination: &str) -> Result<bool> {
     Ok(false)
 }
 
-/// Whether what this conversation writes may repeat a secret file: read here, or in one of those
-/// that asked for it.
+/// Whether what this conversation writes may repeat a secret file: read here or attached by the
+/// user, or in one of those that asked for it.
 pub(crate) fn knows_secret(db: &Db, session: i64) -> Result<bool> {
     let above = sessions::asked_by(db, session)?;
     for id in std::iter::once(session).chain(above.into_iter().map(|(id, _)| id)) {
-        if holds_secret(db, id, "")? {
+        let attached = sessions::messages(db, id)?.iter().flat_map(|m| &m.attachments).any(|a| is_sensitive(Path::new(&a.path)));
+        if attached || holds_secret(db, id, "")? {
             return Ok(true);
         }
     }

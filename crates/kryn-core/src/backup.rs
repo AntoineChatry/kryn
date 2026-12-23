@@ -159,6 +159,12 @@ fn open_as(dir: &Path, version: &str) -> (Result<Storage>, Option<CoreError>) {
 fn before_update(dir: &Path, from: &str, to: &str) -> Result<()> {
     let folder = dir.join(BACKUPS);
     std::fs::create_dir_all(&folder)?;
+    // Left by a start that was stopped, as large as the database.
+    for left in std::fs::read_dir(&folder)?.flatten() {
+        if left.file_name().to_string_lossy().starts_with(TEMP_PREFIX) {
+            let _ = std::fs::remove_file(left.path());
+        }
+    }
     let file = folder.join(format!("{BEFORE_UPDATE}{}-{to}.{EXTENSION}", now("%Y-%m-%d-%H%M%S")?));
     write(&dir.join(DATA_FILE), &dir.join(CONFIG_FILE), from, &file)?;
     // Their names are in the order of their dates. The new one stays, even if the clock went back.
@@ -214,6 +220,9 @@ fn fill(draft: &Path, current: Option<&Storage>, from: &Path) -> Result<Info> {
         keep_numbers(&current.data, &st.data)?;
         keep_numbers(&current.config, &st.config)?;
     }
+    // Their copy was being made during the backup. It has been used since, maybe: the next start
+    // would delete it, with its branch, as one that was not finished.
+    st.data.conn()?.execute("DELETE FROM sessions WHERE worktree ->> 'path' = ''", [])?;
     let count = |sql: &str| -> Result<i64> { Ok(st.data.conn()?.query_row(sql, [], |r| r.get(0))?) };
     let info = Info {
         created_at,
@@ -275,8 +284,15 @@ pub fn commit(dir: &Path, current: Option<&Storage>) -> Result<()> {
         saved.inspect_err(|e| eprintln!("no backup before the restoration: {e}")).is_ok().then_some(file)
     });
     write_plan(&draft, &plan)?;
-    clear(&dir.join(READY))?;
-    Ok(std::fs::rename(draft, dir.join(READY))?)
+    let ready = dir.join(READY);
+    // Left by a restoration that did not end: the only copy of what it replaced, maybe.
+    let old = ready.join(REPLACED);
+    if std::fs::read_dir(&old).is_ok_and(|mut files| files.next().is_some()) {
+        std::fs::create_dir_all(dir.join(BACKUPS))?;
+        std::fs::rename(&old, dir.join(BACKUPS).join(format!("replaced-{}-earlier", plan.stamp)))?;
+    }
+    clear(&ready)?;
+    Ok(std::fs::rename(draft, ready)?)
 }
 
 /// To call at startup, before the databases are opened. An error: they are as before, unless
@@ -311,7 +327,7 @@ fn apply_within(dir: &Path, wait: Duration) -> Result<Option<Restored>> {
     let before = plan.before.unwrap_or_else(|| dir.join(BACKUPS).join(format!("replaced-{}", plan.stamp)));
     if !readable && !before.exists() {
         std::fs::create_dir_all(dir.join(BACKUPS))?;
-        std::fs::rename(&old, &before)?;
+        rename_when_free(&old, &before, Instant::now() + wait)?;
     }
     let _ = clear(&ready);
     Ok(Some(Restored { created_at: plan.created_at, before, readable }))
@@ -549,6 +565,42 @@ mod tests {
         assert_eq!(made(dir.path()), file);
     }
 
+    /// The next start deletes the copies that were not finished, but this one may have been since.
+    #[test]
+    fn a_copy_being_made_during_the_backup_is_left_alone() {
+        let (dir, st) = kryn("me", 2);
+        let unfinished = |st: &Storage| -> i64 { st.data.conn().unwrap().query_row("SELECT count(*) FROM sessions WHERE worktree ->> 'path' = ''", [], |r| r.get(0)).unwrap() };
+        let plan = r#"{"path":"","top":"C:\\p\\.kryn-wt\\s1","branch":"agent/s1"}"#;
+        st.data.conn().unwrap().execute("UPDATE sessions SET worktree = ?1 WHERE id = (SELECT min(id) FROM sessions)", [plan]).unwrap();
+        assert_eq!(unfinished(&st), 1);
+        let file = dir.path().join("b.krynbackup");
+        save(&st, &file).unwrap();
+        assert_eq!(prepare(dir.path(), Some(&st), &file).unwrap().sessions, 1);
+        commit(dir.path(), Some(&st)).unwrap();
+        drop(st);
+        apply(dir.path()).unwrap().unwrap();
+        let st = Storage::open(dir.path()).unwrap();
+        assert_eq!((unfinished(&st), titles(&st).len()), (0, 1));
+    }
+
+    #[test]
+    fn what_an_unfinished_restoration_replaced_is_kept() {
+        let (dir, st) = kryn("me", 1);
+        let file = dir.path().join("b.krynbackup");
+        save(&st, &file).unwrap();
+        drop(st);
+        let old = dir.path().join(READY).join(REPLACED);
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join(DATA_FILE), "damaged").unwrap();
+        prepare(dir.path(), None, &file).unwrap();
+        commit(dir.path(), None).unwrap();
+        let restored = apply(dir.path()).unwrap().unwrap();
+        let folders = files(&dir.path().join(BACKUPS));
+        let earlier = folders.iter().find(|f| f.ends_with("-earlier")).unwrap();
+        assert_eq!(std::fs::read(dir.path().join(BACKUPS).join(earlier).join(DATA_FILE)).unwrap(), b"damaged");
+        assert!(folders.len() == 2 && restored.before.join(DATA_FILE).exists());
+    }
+
     #[test]
     fn the_last_backups_before_an_update_are_kept() {
         let (dir, st) = kryn("me", 1);
@@ -559,6 +611,8 @@ mod tests {
             std::fs::write(folder.join(format!("{name}.{EXTENSION}")), "").unwrap();
         }
         std::fs::write(folder.join("before-update-notes.txt"), "").unwrap();
+        // Of a start that was stopped.
+        std::fs::write(folder.join(format!("{TEMP_PREFIX}x.tmp")), "").unwrap();
         // A Kryn that did not note its version.
         assert!(open_as(dir.path(), "1.0.0").1.is_none());
         let left = files(&folder);

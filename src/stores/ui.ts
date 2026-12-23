@@ -22,6 +22,8 @@ interface UiState {
   sidebarCollapsed: boolean;
   /** Last failure to persist a setting; shown in the top bar. */
   persistError: string | null;
+  /** Why the messages not sent yet were not read at startup. */
+  unsentError: string | null;
   /** Bumped to remount the panel layout after a reset. */
   layoutEpoch: number;
 
@@ -34,6 +36,7 @@ interface UiState {
   setLanguage(l: Language | null): void;
   setSidebarCollapsed(c: boolean): void;
   setPersistError(e: string | null): void;
+  setUnsentError(e: string | null): void;
   bumpLayout(): void;
 }
 
@@ -47,6 +50,7 @@ export const useUi = create<UiState>((set) => ({
   language: null,
   sidebarCollapsed: false,
   persistError: null,
+  unsentError: null,
   layoutEpoch: 0,
 
   setStatus: (status) => set({ status }),
@@ -58,5 +62,6 @@ export const useUi = create<UiState>((set) => ({
   setLanguage: (language) => set({ language }),
   setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
   setPersistError: (persistError) => set({ persistError }),
+  setUnsentError: (unsentError) => set({ unsentError }),
   bumpLayout: () => set((s) => ({ layoutEpoch: s.layoutEpoch + 1 })),
 }));

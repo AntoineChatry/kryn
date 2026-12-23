@@ -17,6 +17,7 @@ import { agentColor, agentDescription, agentName, AgentTile } from "@/features/a
 import { formatDateTime, t } from "@/i18n";
 import { agentModel } from "@/lib/agent-model";
 import { relativeTime, sessionTitle } from "@/lib/format";
+import { UnsavedTexts } from "@/features/files/UnsavedTexts";
 import { useRequest } from "@/features/git/files";
 import { ipc, type Agent, type Session, type Worktree, type WorktreeState } from "@/lib/ipc";
 import { KEYS, settings } from "@/lib/settings";
@@ -342,6 +343,7 @@ function SessionList({ view, onView, onNew }: { view: View; onView(v: View): voi
               {confirm?.status === "running" && ` ${t("sessions.deleteRunning")}`}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          <UnsavedTexts of={(place) => place.session !== null && place.session === confirm?.id} />
           {confirm?.worktree && copy.data && <CopyWarning state={copy.data} copy={confirm.worktree} />}
           {confirm?.worktree && copy.error && <p className="text-xs text-destructive">{copy.error}</p>}
           <AlertDialogFooter>

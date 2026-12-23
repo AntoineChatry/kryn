@@ -261,7 +261,8 @@
     "ready": "Pronto",
     "settings": "Configurações",
     "storageError": "Armazenamento indisponível (Configurações › Dados permite restaurar um backup): {{error}}",
-    "persistError": "Não foi possível salvar uma configuração: {{error}}"
+    "persistError": "Não foi possível salvar uma configuração: {{error}}",
+    "unsentError": "Não foi possível ler as mensagens que você não tinha enviado: {{error}}"
   },
   "markdown": {
     "plainText": "texto",
@@ -1298,7 +1299,7 @@
     "agentToolsHint": "Ferramentas deste agente: {{tools}}. Você é consultado antes da leitura de um arquivo com segredos (.env, chaves…).",
     "agentWithoutTools": "Este agente não tem nenhuma ferramenta: ele só vê o que você escreve e os arquivos que você anexa.",
     "toolsHint": "O modelo pode listar pastas, ler arquivos, buscar texto, propor alterações e executar comandos no projeto. Você é consultado antes da leitura de um arquivo com segredos (.env, chaves…).",
-    "noProjectHint": "Esta conversa não tem projeto: o agente só tem as suas skills e as ferramentas dos servidores MCP que você escolheu para ele, nunca seus arquivos nem seus comandos.",
+    "noProjectHint": "Esta conversa não tem projeto: o agente só tem as suas skills, as páginas web públicas que você autorizar e as ferramentas dos servidores MCP que você escolheu para ele, nunca seus arquivos nem seus comandos.",
     "mcpOffHint": "As ferramentas dos servidores MCP não são dadas ao agente nesta sessão.",
     "mcpConfirmHint": "Cada chamada a uma ferramenta de um servidor MCP é mostrada a você primeiro: nada é enviado sem a sua aprovação.",
     "noToolsHint": "Nenhuma ferramenta é oferecida a este modelo: o servidor não o declara compatível, ou você configurou assim. Altere isso em Provedores, clicando no modelo.",

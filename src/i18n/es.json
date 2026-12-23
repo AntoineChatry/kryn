@@ -261,7 +261,8 @@
     "ready": "Listo",
     "settings": "Ajustes",
     "storageError": "Almacenamiento no disponible (Ajustes › Datos permite restaurar una copia): {{error}}",
-    "persistError": "No se pudo guardar un ajuste: {{error}}"
+    "persistError": "No se pudo guardar un ajuste: {{error}}",
+    "unsentError": "No se pudieron leer los mensajes que no habías enviado: {{error}}"
   },
   "markdown": {
     "plainText": "texto",
@@ -1298,7 +1299,7 @@
     "agentToolsHint": "Herramientas de este agente: {{tools}}. Se te pregunta antes de leer un archivo con secretos (.env, claves…).",
     "agentWithoutTools": "Este agente no tiene ninguna herramienta: solo ve lo que escribes y los archivos que adjuntas.",
     "toolsHint": "El modelo puede listar carpetas, leer archivos, buscar texto, proponer cambios y ejecutar comandos en el proyecto. Se te pregunta antes de leer un archivo con secretos (.env, claves…).",
-    "noProjectHint": "Esta conversación no tiene proyecto: el agente solo tiene tus skills y las herramientas de los servidores MCP que elegiste para él, nunca tus archivos ni tus comandos.",
+    "noProjectHint": "Esta conversación no tiene proyecto: el agente solo tiene tus skills, las páginas web públicas que autorices y las herramientas de los servidores MCP que elegiste para él, nunca tus archivos ni tus comandos.",
     "mcpOffHint": "Las herramientas de los servidores MCP no se dan al agente en esta sesión.",
     "mcpConfirmHint": "Cada llamada a una herramienta de un servidor MCP se te muestra primero: no se envía nada sin tu aprobación.",
     "noToolsHint": "No se ofrece ninguna herramienta a este modelo: el servidor no lo declara compatible, o tú lo configuraste así. Cámbialo en Proveedores, haciendo clic en el modelo.",

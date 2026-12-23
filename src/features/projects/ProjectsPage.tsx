@@ -30,6 +30,7 @@ import { Rich } from "@/i18n/Rich";
 import { gitSummary, relativeTime } from "@/lib/format";
 import { errorMessage, ipc, type Project } from "@/lib/ipc";
 import { commandLine } from "@/lib/tool-calls";
+import { UnsavedTexts } from "@/features/files/UnsavedTexts";
 import { useRequest } from "@/features/git/files";
 import { cn } from "@/lib/utils";
 import { LeftoverCopies } from "./LeftoverCopies";
@@ -398,6 +399,7 @@ export function ProjectsPage() {
               />
             </AlertDialogDescription>
           </AlertDialogHeader>
+          <UnsavedTexts of={(place) => place.project === confirmRemove?.id} />
           <AlertDialogFooter>
             <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
             <AlertDialogAction

@@ -4,6 +4,8 @@ import type { ProjectFile } from "@/lib/ipc";
 
 const { read } = vi.hoisted(() => ({ read: vi.fn() }));
 vi.mock("@/lib/ipc", () => ({ ipc: { filesRead: read, filesUnsaved: async () => undefined } }));
+const projects = vi.hoisted(() => ({ currentId: 1 }));
+vi.mock("@/stores/projects", () => ({ useProjects: { getState: () => projects } }));
 vi.mock("./Editor", () => ({ stateOf: async (_: string, doc: string) => EditorState.create({ doc }) }));
 
 const { fileKey, useDrafts } = await import("@/stores/drafts");
@@ -17,6 +19,7 @@ const draft = () => useDrafts.getState().byFile[fileKey(place, path)];
 
 beforeEach(() => {
   read.mockReset();
+  projects.currentId = 1;
   useDrafts.getState().forget(() => true);
   // The copy of a session was shown last.
   useUi.setState({ view: "sessions", gitSession: 7 });
@@ -32,6 +35,16 @@ test("a file opens in the Files screen, ready to be typed in", async () => {
   expect(useDrafts.getState().unsaved.size).toBe(0);
   expect(shownIn(place)).toEqual({ open: new Set(["src", ".kryn"]), file: path });
   expect(useUi.getState()).toMatchObject({ view: "files", gitSession: null });
+});
+
+test("a project opened meanwhile stays on screen", async () => {
+  read.mockImplementation(async () => {
+    projects.currentId = 2;
+    return text("v1");
+  });
+  await editFile(place, path);
+  expect(useUi.getState()).toMatchObject({ view: "sessions", gitSession: 7 });
+  expect(shownIn(place).file).toBe("src/a.rs");
 });
 
 test("a text not saved is not replaced, nor that of another file", async () => {

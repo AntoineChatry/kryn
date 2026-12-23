@@ -60,7 +60,7 @@ export default function App() {
         usePreview.getState().load();
         useShortcutKeys.getState().load();
         useTerminals.setState({ open: settings.get(KEYS.terminalOpen, true) });
-        await loadUnsent();
+        await loadUnsent().catch((e) => useUi.getState().setUnsentError(errorMessage(e)));
         await useProjects.getState().load();
         useTerminals.getState().restore();
         await useProviders.getState().load();

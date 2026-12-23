@@ -261,7 +261,8 @@
     "ready": "Ready",
     "settings": "Settings",
     "storageError": "Storage unavailable (Settings › Data can restore a backup): {{error}}",
-    "persistError": "A setting could not be saved: {{error}}"
+    "persistError": "A setting could not be saved: {{error}}",
+    "unsentError": "The messages you had not sent could not be read: {{error}}"
   },
   "markdown": {
     "plainText": "text",
@@ -1297,7 +1298,7 @@
     "agentToolsHint": "Tools of this agent: {{tools}}. You are asked before a file with secrets is read (.env, keys…).",
     "agentWithoutTools": "This agent has no tool: it only sees what you write and the files you attach.",
     "toolsHint": "The model can list folders, read files, search text, propose changes and run commands in the project. You are asked before a file with secrets is read (.env, keys…).",
-    "noProjectHint": "This conversation has no project: the agent only has your skills and the tools of the MCP servers you chose for it, never your files nor your commands.",
+    "noProjectHint": "This conversation has no project: the agent only has your skills, the public web pages you allow and the tools of the MCP servers you chose for it, never your files nor your commands.",
     "mcpOffHint": "The tools of the MCP servers are not given to the agent in this session.",
     "mcpConfirmHint": "Each call to a tool of an MCP server is shown to you first: nothing is sent without your agreement.",
     "noToolsHint": "No tool is offered to this model: the server does not declare it compatible, or you set it so. Change it in Providers, by clicking the model.",

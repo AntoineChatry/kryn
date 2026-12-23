@@ -1,5 +1,6 @@
 import { ipc, type GitPlace } from "@/lib/ipc";
 import { fileKey, useDrafts } from "@/stores/drafts";
+import { useProjects } from "@/stores/projects";
 import { useUi } from "@/stores/ui";
 
 export interface Kept {
@@ -20,7 +21,7 @@ export function foldersOf(path: string): string[] {
   return all;
 }
 
-/** Shows this file in the Files screen, ready to be typed in. A text being edited stays as it is. */
+/** Shows this file of the project on screen in the Files screen, ready to be typed in. A text being edited stays as it is. */
 export async function editFile(place: GitPlace, path: string) {
   const edited = () => fileKey(place, path) in useDrafts.getState().byFile;
   if (!edited()) {
@@ -32,6 +33,8 @@ export async function editFile(place: GitPlace, path: string) {
       if (!edited()) useDrafts.getState().start(place, path, state, disk.version);
     }
   }
+  // Another project was opened meanwhile: the screen would show that one.
+  if (useProjects.getState().currentId !== place.project) return;
   keepShown(place, { open: new Set([...shownIn(place).open, ...foldersOf(path)]), file: path });
   useUi.getState().setGitSession(place.session);
   useUi.getState().setView("files");

@@ -1929,14 +1929,18 @@ async fn offer(
         _ => None,
     };
     specs.retain(|s| skills.is_some() || s.name != USE_SKILL.name);
+    let external = external_tools(session).iter().any(|t| mcp::is_external(t));
+    // The assistant without a project always has this one: nobody chose it.
+    let only_web = !external && session.agent.is_none() && specs.iter().all(|s| s.name == READ_WEB_PAGE.name);
     let with_tools = match params.tools {
         // Nothing to offer: no need to ask the server.
-        _ if specs.is_empty() && !external_tools(session).iter().any(|t| mcp::is_external(t)) => false,
+        _ if specs.is_empty() && !external => false,
         Some(t) => t,
         None => tokio::select! {
             _ = cancel.cancelled() => false,
             t = llm::supports_tools(client, ep, &session.model) => match t {
                 Ok(t) => t == Some(true),
+                Err(_) if only_web => false,
                 // Going on without tools would silently change what the agent can do.
                 Err(e) => return Ok(Err(e.to_string())),
             },
@@ -3355,6 +3359,15 @@ mod tests {
         assert_eq!(asked.iter().map(|a| a.1).collect::<Vec<_>>(), [false, false, true, true], "{asked:?}");
         assert!(calls[2].reason.as_deref().unwrap().contains("holds a secret file"));
         assert_eq!((calls[2].scope.as_deref(), calls[3].scope.as_deref()), (Some("once"), Some("once")));
+
+        // The same if the user attached it.
+        let other = plain(&e).id;
+        assert!(!crate::delegation::knows_secret(db, other).unwrap());
+        let file = |name: &str| Attachment { name: name.into(), path: format!("C:\\x\\{name}"), content: "KEY=1".into(), ..Default::default() };
+        add_user_message(db, other, "x", &[file("notes.txt")]).unwrap();
+        assert!(!crate::delegation::knows_secret(db, other).unwrap());
+        add_user_message(db, other, "x", &[file("notes.txt"), file(".env")]).unwrap();
+        assert!(crate::delegation::knows_secret(db, other).unwrap());
     }
 
     /// Nothing about them until one is on; then its text is followed, unlike the other results.
@@ -4529,6 +4542,14 @@ mod tests {
         let last = messages(&e.st.data, id).unwrap().pop().unwrap();
         assert_eq!((last.status.as_str(), get(&e.st.data, id).unwrap().status.as_str()), ("error", "error"));
         assert!(last.error.unwrap().contains("/v1/models") && seen.lock().unwrap().is_empty());
+        // Without a project, there was only the one that reads the web.
+        let alone = create(&e.st.data, None, 1, "OR", "m", None).unwrap().id;
+        let ep = Endpoint { kind: ProviderKind::Openai, base_url: format!("{}/v1", c.uri()), api_key: None };
+        run_turn(&e.st, &http_client(), &ep, &ModelParams::default(), None, alone, "x", vec![], None, &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
+            .await
+            .unwrap();
+        assert_eq!(messages(&e.st.data, alone).unwrap().pop().unwrap().content, "ok");
+        assert!(seen.lock().unwrap()[0].get("tools").is_none());
         // Nor to another model of the same server.
         set_model(&e.st.data, id, 1, "OR", "m2").unwrap();
         ask(&a, Some(true)).await;

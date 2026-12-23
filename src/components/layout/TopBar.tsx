@@ -17,7 +17,7 @@ export function TopBar({ onToggleSidebar, panelShown, onTogglePanel }: {
   panelShown: boolean;
   onTogglePanel(): void;
 }) {
-  const { view, setView, status, persistError, sidebarCollapsed } = useUi();
+  const { view, setView, status, persistError, unsentError, sidebarCollapsed } = useUi();
   const project = useCurrentProject();
   const preview = usePreview();
   const update = useUpdates((s) => s.found);
@@ -36,7 +36,9 @@ export function TopBar({ onToggleSidebar, panelShown, onTogglePanel }: {
     ? t("topbar.storageError", { error: status.storageError })
     : persistError
       ? t("topbar.persistError", { error: persistError })
-      : null;
+      : unsentError
+        ? t("topbar.unsentError", { error: unsentError })
+        : null;
 
   return (
     <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-4">

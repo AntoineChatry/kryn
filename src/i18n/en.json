@@ -250,6 +250,9 @@
     "asked": "Agent asked"
   },
   "sidebar": {
+    "awaiting": "A session waits for your decision",
+    "others": "Other screens",
+    "fewer": "Fewer screens",
     "runtime": "Runtime",
     "noProvider": "No active provider",
     "online": "online",
@@ -417,6 +420,7 @@
     "current": "current"
   },
   "preview": {
+    "toggle": "Show / hide the web preview",
     "title": "Web preview",
     "show": "Show the web preview",
     "hide": "Hide the web preview",
@@ -505,6 +509,7 @@
     "confirmText": "It is created with your GitHub account and seen by everyone who can read the repository. Kryn sends no commit."
   },
   "dashboard": {
+    "noPlan": "No plan under way.",
     "plans": "Plans under way",
     "planTasks": "{{done}} of {{total}} tasks",
     "activeSessions": "Active sessions",
@@ -620,6 +625,19 @@
     "intro": "Copies of a project (folder .kryn-wt) that no session of this Kryn uses: made by another installation of Kryn, or left by a database started again. Delete only those you no longer need.",
     "remove": "Delete",
     "confirm": "Delete the copy"
+  },
+  "arrangement": {
+    "title": "Customization",
+    "intro": "Turn off what you do not use, and drag the handle to change the order. Nothing is deleted: everything comes back with its switch.",
+    "start": "Screen at startup",
+    "menu": "Menu",
+    "menuHint": "Hidden screens stay in “Other screens”, under the menu. Settings is always shown.",
+    "blocksHint": "A session that waits for your decision is shown even if its block is hidden.",
+    "buttons": "Buttons of the top bar",
+    "footer": "Bottom of the menu",
+    "move": "Move: drag, or up and down arrows",
+    "empty": "All the blocks are hidden. To show some:",
+    "reset": "Back to the original layout"
   },
   "shortcuts": {
     "change": "Change",

@@ -250,6 +250,9 @@
     "asked": "Agent sollicité"
   },
   "sidebar": {
+    "awaiting": "Une session attend votre décision",
+    "others": "Autres écrans",
+    "fewer": "Moins d'écrans",
     "runtime": "Serveurs",
     "noProvider": "Aucun fournisseur actif",
     "online": "en ligne",
@@ -417,6 +420,7 @@
     "current": "actuelle"
   },
   "preview": {
+    "toggle": "Afficher / masquer l'aperçu web",
     "title": "Aperçu web",
     "show": "Afficher l'aperçu web",
     "hide": "Masquer l'aperçu web",
@@ -505,6 +509,7 @@
     "confirmText": "Elle est créée avec votre compte GitHub et vue par toutes les personnes qui peuvent lire le dépôt. Kryn n'envoie aucun commit."
   },
   "dashboard": {
+    "noPlan": "Aucun plan en cours.",
     "plans": "Plans en cours",
     "planTasks": "{{done}} tâches sur {{total}}",
     "activeSessions": "Sessions actives",
@@ -621,6 +626,19 @@
     "intro": "Copies d'un projet (dossier .kryn-wt) qu'aucune session de ce Kryn n'utilise : faites par une autre installation de Kryn, ou laissées par une base de données repartie de zéro. Ne supprimez que celles dont vous n'avez plus besoin.",
     "remove": "Supprimer",
     "confirm": "Supprimer la copie"
+  },
+  "arrangement": {
+    "title": "Personnalisation",
+    "intro": "Désactivez ce que vous n'utilisez pas, et faites glisser la poignée pour changer l'ordre. Rien n'est supprimé : tout revient avec son interrupteur.",
+    "start": "Écran au démarrage",
+    "menu": "Menu",
+    "menuHint": "Les écrans masqués restent dans « Autres écrans », sous le menu. Paramètres est toujours affiché.",
+    "blocksHint": "Une session qui attend votre décision s'affiche même si son bloc est masqué.",
+    "buttons": "Boutons de la barre du haut",
+    "footer": "Bas du menu",
+    "move": "Déplacer : faire glisser, ou flèches haut et bas",
+    "empty": "Tous les blocs sont masqués. Pour en afficher :",
+    "reset": "Revenir à la disposition d'origine"
   },
   "shortcuts": {
     "change": "Changer",

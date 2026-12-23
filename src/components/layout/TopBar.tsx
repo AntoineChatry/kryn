@@ -4,6 +4,7 @@ import { useSearch } from "@/features/sessions/SearchDialog";
 import { RunMenu } from "@/features/terminal/RunMenu";
 import { t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
+import { useArrangement, type TopButton } from "@/lib/arrangement";
 import { useShortcutHint } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { usePreview } from "@/stores/preview";
@@ -27,6 +28,13 @@ export function TopBar({ onToggleSidebar, panelShown, onTogglePanel }: {
   const sidebarHint = useShortcutHint("toggleSidebar");
   const searchHint = useShortcutHint("search");
   const settingsHint = useShortcutHint("go.settings");
+  const previewHint = useShortcutHint("togglePreview");
+  const hidden = useArrangement((s) => s.buttonsHidden);
+  const has = (b: TopButton) => !hidden.includes(b);
+  // Collapsed, the menu has no button of its own to come back.
+  const sidebarButton = has("sidebar") || sidebarCollapsed;
+  const first = (project !== null && has("run")) || has("search");
+  const middle = sidebarButton || has("terminal") || has("preview");
   const git = useProjects((s) => (project ? s.git[project.id] : undefined));
   const branch =
     git && !git.loading && "status" in git && git.status.state === "repo"
@@ -83,51 +91,61 @@ export function TopBar({ onToggleSidebar, panelShown, onTogglePanel }: {
             {t("updates.see", { version: update.version })}
           </button>
         )}
-        {project && <RunMenu key={project.id} project={project} className={iconButton} />}
-        <button
-          type="button"
-          onClick={() => useSearch.getState().setOpen(true)}
-          title={t("search.title") + searchHint}
-          className={iconButton}
-        >
-          <Search className="size-4" strokeWidth={1.75} />
-        </button>
-        <div className="mx-1 h-4 w-px bg-border" />
-        <button
-          type="button"
-          onClick={onToggleSidebar}
-          title={(sidebarCollapsed ? t("sidebar.show") : t("sidebar.hide")) + sidebarHint}
-          className={cn(iconButton, !sidebarCollapsed && "text-foreground")}
-        >
-          <PanelLeft className="size-4" strokeWidth={1.75} />
-        </button>
-        <button
-          type="button"
-          onClick={onTogglePanel}
-          aria-pressed={panelShown}
-          title={`${panelShown ? t("terminals.hide") : t("terminals.show")}${terminalHint}`}
-          className={cn(iconButton, panelShown && "text-foreground")}
-        >
-          <PanelBottom className="size-4" strokeWidth={1.75} />
-        </button>
-        <button
-          type="button"
-          onClick={() => preview.setOpen(!preview.open)}
-          aria-pressed={preview.open}
-          title={preview.open ? t("preview.hide") : t("preview.show")}
-          className={cn(iconButton, preview.open && "text-foreground")}
-        >
-          <Globe className="size-4" strokeWidth={1.75} />
-        </button>
-        <div className="mx-1 h-4 w-px bg-border" />
-        <button
-          type="button"
-          onClick={() => setView("settings")}
-          title={t("topbar.settings") + settingsHint}
-          className={iconButton}
-        >
-          <Settings className="size-4" strokeWidth={1.75} />
-        </button>
+        {project && has("run") && <RunMenu key={project.id} project={project} className={iconButton} />}
+        {has("search") && (
+          <button
+            type="button"
+            onClick={() => useSearch.getState().setOpen(true)}
+            title={t("search.title") + searchHint}
+            className={iconButton}
+          >
+            <Search className="size-4" strokeWidth={1.75} />
+          </button>
+        )}
+        {first && middle && <div className="mx-1 h-4 w-px bg-border" />}
+        {sidebarButton && (
+          <button
+            type="button"
+            onClick={onToggleSidebar}
+            title={(sidebarCollapsed ? t("sidebar.show") : t("sidebar.hide")) + sidebarHint}
+            className={cn(iconButton, !sidebarCollapsed && "text-foreground")}
+          >
+            <PanelLeft className="size-4" strokeWidth={1.75} />
+          </button>
+        )}
+        {has("terminal") && (
+          <button
+            type="button"
+            onClick={onTogglePanel}
+            aria-pressed={panelShown}
+            title={`${panelShown ? t("terminals.hide") : t("terminals.show")}${terminalHint}`}
+            className={cn(iconButton, panelShown && "text-foreground")}
+          >
+            <PanelBottom className="size-4" strokeWidth={1.75} />
+          </button>
+        )}
+        {has("preview") && (
+          <button
+            type="button"
+            onClick={() => preview.setOpen(!preview.open)}
+            aria-pressed={preview.open}
+            title={preview.open ? t("preview.hide") + previewHint : t("preview.show") + previewHint}
+            className={cn(iconButton, preview.open && "text-foreground")}
+          >
+            <Globe className="size-4" strokeWidth={1.75} />
+          </button>
+        )}
+        {(first || middle) && has("settings") && <div className="mx-1 h-4 w-px bg-border" />}
+        {has("settings") && (
+          <button
+            type="button"
+            onClick={() => setView("settings")}
+            title={t("topbar.settings") + settingsHint}
+            className={iconButton}
+          >
+            <Settings className="size-4" strokeWidth={1.75} />
+          </button>
+        )}
       </div>
     </header>
   );

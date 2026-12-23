@@ -30,6 +30,8 @@ export const KEYS = {
   /** First steps: to be done (`true`) or over (`false`). Absent: not known yet. */
   welcome: "ui.welcome",
   mainLayout: "ui.layout.main",
+  /** What is shown of the menu, the top bar and the Dashboard (src/lib/arrangement.ts). Absent: everything. */
+  arrangement: "ui.arrangement",
   /** Last expanded sidebar width (px), restored when expanding after a restart. */
   sidebarWidth: "ui.sidebar.width",
   /** Id of the project opened last (restored at startup if it still exists). */

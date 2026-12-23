@@ -1,10 +1,11 @@
 import { Cpu, FolderGit2, History, ListTodo, RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { SectionCard } from "@/components/layout/SectionCard";
 import { Button } from "@/components/ui/button";
 import { ActiveSessions } from "@/features/sessions/ActiveSessions";
 import { formatDateTime, t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
+import { isHalf, useArrangement, type Block } from "@/lib/arrangement";
 import { describeEvent, formatBytes, formatContext, relativeTime } from "@/lib/format";
 import { errorMessage, ipc, type EventRecord, type Plan } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
@@ -16,8 +17,8 @@ import { useUi } from "@/stores/ui";
 
 // Only sections backed by real data. The load of the computer is in Monitoring.
 
-/** Nothing is shown when no plan is under way. */
-function PlansUnderWay() {
+/** Nothing is shown when no plan is under way, unless it is the only block (`alone`). */
+function PlansUnderWay({ alone }: { alone: boolean }) {
   const [plans, setPlans] = useState<Plan[]>([]);
   const tick = usePlans((s) => s.tick);
   const projects = useProjects((s) => s.projects);
@@ -36,9 +37,10 @@ function PlansUnderWay() {
     setView("plans");
   };
 
-  if (plans.length === 0) return null;
+  if (plans.length === 0 && !alone) return null;
   return (
     <SectionCard icon={ListTodo} title={t("dashboard.plans")} className="xl:col-span-2">
+      {plans.length === 0 && <p className="px-3 py-3 text-muted-foreground">{t("dashboard.noPlan")}</p>}
       <ul className="divide-y divide-border text-xs">
         {plans.map((p) => (
           <li key={p.id}>
@@ -56,7 +58,7 @@ function PlansUnderWay() {
   );
 }
 
-function LocalRuntime() {
+function LocalRuntime({ className }: { className?: string }) {
   const providers = useProviders((s) => s.providers);
   const runtime = useProviders((s) => s.runtime);
   const refresh = useProviders((s) => s.refreshRuntime);
@@ -66,6 +68,7 @@ function LocalRuntime() {
   return (
     <SectionCard
       icon={Cpu}
+      className={className}
       title={t("dashboard.localRuntime")}
       actions={
         enabled.length > 0 && (
@@ -138,12 +141,15 @@ export function DashboardPage() {
 
   const recent = projects.slice(0, 5); // list() is ordered by last opening
 
-  return (
-    <div className="grid grid-cols-1 gap-4 p-4 xl:grid-cols-2">
-      <ActiveSessions />
-      <PlansUnderWay />
-
-      <SectionCard icon={FolderGit2} title={t("dashboard.recentProjects")}>
+  const { blocks, blocksHidden } = useArrangement();
+  const shown = blocks.filter((b) => !blocksHidden.includes(b));
+  const width = (b: Block) => (isHalf(b, shown) ? undefined : "xl:col-span-2");
+  const content: Record<Block, () => ReactNode> = {
+    sessions: () => <ActiveSessions />,
+    plans: () => <PlansUnderWay alone={shown.length === 1} />,
+    servers: () => <LocalRuntime className={width("servers")} />,
+    projects: () => (
+      <SectionCard icon={FolderGit2} title={t("dashboard.recentProjects")} className={width("projects")}>
         {recent.length === 0 ? (
           <p className="px-3 py-3 text-muted-foreground">
             {t("dashboard.noProject")}{" "}
@@ -174,9 +180,8 @@ export function DashboardPage() {
           </ul>
         )}
       </SectionCard>
-
-      <LocalRuntime />
-
+    ),
+    activity: () => (
       <SectionCard icon={History} title={t("dashboard.recentActivity")} className="xl:col-span-2">
         {error && <p className="px-3 py-3 text-destructive">{error}</p>}
         {events && events.length === 0 && (
@@ -195,6 +200,24 @@ export function DashboardPage() {
           </ul>
         )}
       </SectionCard>
+    ),
+  };
+
+  return (
+    <div className="grid grid-cols-1 gap-4 p-4 xl:grid-cols-2">
+      {/* What waits for the user is always shown. */}
+      {blocksHidden.includes("sessions") && <ActiveSessions onlyAwaiting />}
+      {shown.map((b) => (
+        <Fragment key={b}>{content[b]()}</Fragment>
+      ))}
+      {shown.length === 0 && (
+        <p className="text-muted-foreground xl:col-span-2">
+          {t("arrangement.empty")}{" "}
+          <button type="button" className="text-primary hover:underline" onClick={() => setView("settings")}>
+            {t("topbar.settings")}
+          </button>
+        </p>
+      )}
     </div>
   );
 }

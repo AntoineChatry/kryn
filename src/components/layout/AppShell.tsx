@@ -63,6 +63,7 @@ export function AppShell() {
     (a: ShortcutAction) => {
       if (a.type === "toggleSidebar") toggleSidebar();
       else if (a.type === "toggleTerminal") togglePanel();
+      else if (a.type === "togglePreview") usePreview.getState().setOpen(!usePreview.getState().open);
       else if (a.type === "search") useSearch.getState().setOpen(true);
       else setView(a.view);
     },

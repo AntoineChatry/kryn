@@ -250,6 +250,9 @@
     "asked": "Agente consultado"
   },
   "sidebar": {
+    "awaiting": "Una sesión espera su decisión",
+    "others": "Otras pantallas",
+    "fewer": "Menos pantallas",
     "runtime": "Servidores",
     "noProvider": "Ningún proveedor activo",
     "online": "en línea",
@@ -417,6 +420,7 @@
     "current": "actual"
   },
   "preview": {
+    "toggle": "Mostrar / ocultar la vista previa web",
     "title": "Vista previa web",
     "show": "Mostrar la vista previa web",
     "hide": "Ocultar la vista previa web",
@@ -505,6 +509,7 @@
     "confirmText": "Se crea con su cuenta de GitHub y la ven todas las personas que pueden leer el repositorio. Kryn no envía ningún commit."
   },
   "dashboard": {
+    "noPlan": "Ningún plan en curso.",
     "plans": "Planes en curso",
     "planTasks": "{{done}} de {{total}} tareas",
     "activeSessions": "Sesiones activas",
@@ -621,6 +626,19 @@
     "intro": "Copias de un proyecto (carpeta .kryn-wt) que ninguna sesión de este Kryn usa: hechas por otra instalación de Kryn, o dejadas por una base de datos empezada de nuevo. Elimine solo las que ya no necesite.",
     "remove": "Eliminar",
     "confirm": "Eliminar la copia"
+  },
+  "arrangement": {
+    "title": "Personalización",
+    "intro": "Desactive lo que no usa y arrastre el tirador para cambiar el orden. No se elimina nada: todo vuelve con su interruptor.",
+    "start": "Pantalla al iniciar",
+    "menu": "Menú",
+    "menuHint": "Las pantallas ocultas quedan en «Otras pantallas», bajo el menú. Los ajustes siempre se muestran.",
+    "blocksHint": "Una sesión que espera su decisión se muestra aunque su bloque esté oculto.",
+    "buttons": "Botones de la barra superior",
+    "footer": "Parte inferior del menú",
+    "move": "Mover: arrastrar, o flechas arriba y abajo",
+    "empty": "Todos los bloques están ocultos. Para mostrar alguno:",
+    "reset": "Volver a la disposición original"
   },
   "shortcuts": {
     "change": "Cambiar",

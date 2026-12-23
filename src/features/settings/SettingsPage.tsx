@@ -9,6 +9,7 @@ import { THEMES, type ThemeChoice } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { useTerminals } from "@/stores/terminals";
 import { useUi, type Density } from "@/stores/ui";
+import { ArrangementSection } from "./ArrangementSection";
 import { CostSection } from "./CostSection";
 import { DataSection } from "./DataSection";
 import { ShortcutsSection } from "./ShortcutsSection";
@@ -160,6 +161,8 @@ export function SettingsPage() {
           </Button>
         </Row>
       </Section>
+
+      <ArrangementSection />
 
       <Section icon={Bot} title={t("settings.agents")}>
         <Row label={t("settings.maxRounds")}>

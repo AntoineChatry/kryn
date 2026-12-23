@@ -24,7 +24,8 @@ export function rows(active: Session[], asked: Session[]): { s: Session; asked: 
   return [...out, ...asked.filter((a) => !active.some((s) => s.id === a.rootId)).map((a) => ({ s: a, asked: true }))];
 }
 
-export function ActiveSessions() {
+/** `onlyAwaiting`: nothing unless one waits for a decision of the user. */
+export function ActiveSessions({ onlyAwaiting }: { onlyAwaiting?: boolean }) {
   const [active, setActive] = useState<Session[] | null>(null);
   /** The agents they asked that are working. */
   const [asked, setAsked] = useState<Session[]>([]);
@@ -46,6 +47,7 @@ export function ActiveSessions() {
     return () => window.clearInterval(t);
   }, [active]);
 
+  if (onlyAwaiting && !error && ![...(active ?? []), ...asked].some((s) => s.awaiting)) return null;
   return (
     <SectionCard icon={Activity} title={t("dashboard.activeSessions")} className="xl:col-span-2">
       {error && <p className="px-3 py-3 text-destructive">{error}</p>}

@@ -48,13 +48,14 @@ This document describes **what is implemented**. The target and the reasons are 
 | `src/components/Markdown.tsx`, `src/lib/highlight.ts` | Markdown (`react-markdown` + `remark-gfm`, **no raw HTML**, images not loaded, links opened in the system browser through `open_external`, http(s) only); Shiki highlighting (`shiki/core` + JavaScript regular expression engine, no WebAssembly; languages loaded on demand; no highlighting while streaming) |
 | `src/i18n/` | Translations, see "Languages" |
 | `src/lib/format.ts` | Event labels, relative time, git summary, sizes, context (k tokens) |
-| `src/features/settings/SettingsPage.tsx` | Language, theme, density, layout reset, updates, notifications, answers in a row of an agent, small model, estimated cost, shortcuts, vault, data folder |
+| `src/features/settings/SettingsPage.tsx` | Language, theme, density, layout reset, customization, updates, notifications, answers in a row of an agent, small model, estimated cost, shortcuts, vault, data folder |
 | `src/features/settings/VaultSection.tsx` | Vault: where its key is and moving it, what each secret is for (never its value), deleting one that nothing uses, new vault when the key is lost |
 | `src/features/settings/DataSection.tsx` | Data folder, saving and restoring a backup (see "Backup") |
 | `src/features/settings/RestoredDialog.tsx` | After a restart: what was restored and where what was there before is, or why nothing was; why an update could not save the data first |
 | `src/lib/settings-cache.ts` | Settings cache: synchronous reads, writes grouped by key (300 ms), errors reported |
 | `src/lib/settings.ts` | The cache connected to the IPC; `KEYS`; pending writes sent when the window closes |
 | `src/lib/shortcuts.ts` | Single list of shortcuts with their defaults, changes of the user (`useShortcutKeys`), matching and recording of keys |
+| `src/features/settings/ArrangementSection.tsx`, `src/lib/arrangement.ts` | Customization: what is shown of the menu, the top bar and the Dashboard, in which order, and the screen at startup (see "Customization") |
 | `src/stores/ui.ts` | UI state (zustand): view, density, language, sidebar, errors |
 | `src/components/ui/` | shadcn/ui components (Radix, `radix-nova` style), theme in `globals.css`; `status-pill.tsx` (DESIGN §5.0), `switch.tsx` |
 | `src/components/layout/SectionCard.tsx` | Bordered panel with an icon + title header (DESIGN §5.0) |
@@ -81,6 +82,7 @@ Top bar: current project and branch (or "No project open"), title of the view, r
 | Notifications | `config.db` → `ui.notifications` (`false` when turned off; absent: on) |
 | Small model | `config.db` → `models.small` (`{ providerId, model, titles, commits }`; absent: none) |
 | Shortcuts | `config.db` → `ui.shortcuts` (`{ [action]: { ctrl, alt, shift, key, code } | null }`, only the changed ones; `null`: none) |
+| Customization | `config.db` → `ui.arrangement` (`{ menu, menuHidden, blocks, blocksHidden, buttonsHidden, footerHidden, start }`; absent: everything, in the usual order) |
 | Language | `config.db` → `ui.language` (absent: that of the system) |
 | Panel proportions | `config.db` → `ui.layout.main` (`{ panelId: % }`, `requestedLayout` of the library) |
 | First steps | `config.db` → `ui.welcome` (`true`: to be done, `false`: over; written at the first startup) |
@@ -149,6 +151,16 @@ These are the defaults: each one can be changed (by pressing the new keys), remo
   - a database newer than the build is **refused** (`schema_too_new`);
   - append-only: never change a published migration.
 - Concurrency: one connection per database behind a `Mutex`. Tauri commands use it through `state::with_storage`, which runs on `spawn_blocking`.
+
+### Customization
+
+Settings › Customization, `src/lib/arrangement.ts`. One setting, `ui.arrangement`: the order and the hidden ones of the menu and of the blocks of the Dashboard, the hidden buttons of the top bar and parts of the bottom of the menu, the screen at startup. Absent when nothing is changed.
+
+- Hiding only tidies up: nothing is turned off. A hidden screen stays under "Other screens" and keeps its shortcut; it is in the menu while it is shown. The web preview has a shortcut too, without keys until the user gives some.
+- What needs the user is shown even if hidden: a scheduled task that was missed, a session that waits for a decision (on the Dashboard, which comes back in the menu with a dot if it is hidden), the errors of the top bar. Settings cannot be taken out of the menu. The button that shows the menu comes back while it is collapsed.
+- A screen or a block added by a later version takes its place after its usual neighbour. Unknown names are ignored.
+- The first steps of a new user are shown before the screen chosen for the startup.
+- Items are moved with pointer events: the drag and drop of the browser is not available, the window keeps it for files.
 
 ### Backup
 
@@ -887,7 +899,7 @@ It asks for the password, builds, signs, and writes `latest.json` next to the in
 
 `npm run check` = TypeScript check + `vitest run` + `cargo clippy -D warnings` + `cargo test`.
 
-Frontend tests (vitest, 250): messages not sent (found again, not read at startup, written while the user types and in order, sent, refused, given back to a session that is not shown); texts not saved (what is typed during a save, failed save, deleted session, file or folder renamed or deleted, file opened from another screen), indentation found in a text; context used (loaded, unloaded or remote model, nothing counted, beginning left out, failed answer); entries of the log, older ones kept, digits of a French keyboard, curve cut where nothing was measured; plans (state, changes of a draft, blocked tasks, removal of a task, files changed by several tasks, work that comes with another); calls sent in order, one at a time; keys typed while a terminal starts, shell of each terminal kept after a restart, several lines pasted, search in a terminal (with the real xterm.js and add-on, without a page: order, number beyond the limit and during an output, closing), Ctrl+C with a match selected, addresses opened with Ctrl+click only, links read again once another text is displayed; commands shown with their arguments clearly separated, exit code; translations (see "Languages", no key twice in a file); messages written while the agent works, once stored; what stays on the disk when a conversation starts again; summary of tool arguments; parameter form (empty fields, decimal comma, integers, `num_ctx` for Ollama only, round trip); durations; settings cache (loading by prefix, grouped writes, immediate sending, deletion of a pending write, errors reported); output of a check given to the agent and its message; event labels, relative time, git summary, sizes and contexts; application of deltas (UTF-16 positions, gap detected, input not modified).
+Frontend tests (vitest, 254): customization (order, new screens, unknown names, width of the blocks); messages not sent (found again, not read at startup, written while the user types and in order, sent, refused, given back to a session that is not shown); texts not saved (what is typed during a save, failed save, deleted session, file or folder renamed or deleted, file opened from another screen), indentation found in a text; context used (loaded, unloaded or remote model, nothing counted, beginning left out, failed answer); entries of the log, older ones kept, digits of a French keyboard, curve cut where nothing was measured; plans (state, changes of a draft, blocked tasks, removal of a task, files changed by several tasks, work that comes with another); calls sent in order, one at a time; keys typed while a terminal starts, shell of each terminal kept after a restart, several lines pasted, search in a terminal (with the real xterm.js and add-on, without a page: order, number beyond the limit and during an output, closing), Ctrl+C with a match selected, addresses opened with Ctrl+click only, links read again once another text is displayed; commands shown with their arguments clearly separated, exit code; translations (see "Languages", no key twice in a file); messages written while the agent works, once stored; what stays on the disk when a conversation starts again; summary of tool arguments; parameter form (empty fields, decimal comma, integers, `num_ctx` for Ollama only, round trip); durations; settings cache (loading by prefix, grouped writes, immediate sending, deletion of a pending write, errors reported); output of a check given to the agent and its message; event labels, relative time, git summary, sizes and contexts; application of deltas (UTF-16 positions, gap detected, input not modified).
 
 Tests of the shell (`src-tauri`, 10): errors of the web preview and their places in the source files, addresses the preview accepts, files attached, images kept for a day or for a message not sent.
 

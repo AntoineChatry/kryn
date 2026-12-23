@@ -3,6 +3,8 @@ import {
   Blocks,
   Bot,
   CalendarClock,
+  ChevronDown,
+  ChevronUp,
   FolderGit2,
   FolderTree,
   GitBranch,
@@ -18,14 +20,18 @@ import {
   UsersRound,
   type LucideIcon,
 } from "lucide-react";
+import { useEffect, useState } from "react";
 import { t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
+import { useArrangement, type MenuView } from "@/lib/arrangement";
 import { formatBytes } from "@/lib/format";
+import { ipc } from "@/lib/ipc";
 import { useShortcutHint } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { useCurrentProject, useProjects } from "@/stores/projects";
 import { useProviders } from "@/stores/providers";
 import { useSchedules } from "@/stores/schedules";
+import { useSessions } from "@/stores/sessions";
 import { useUi, type View } from "@/stores/ui";
 
 interface NavItem {
@@ -35,21 +41,21 @@ interface NavItem {
 
 // Only screens that exist (docs/DESIGN.md I9). Models are managed in Providers
 // (list, parameters, default model): no separate Models screen.
-const PRIMARY: NavItem[] = [
-  { view: "dashboard", icon: LayoutDashboard },
-  { view: "projects", icon: FolderGit2 },
-  { view: "sessions", icon: MessagesSquare },
-  { view: "plans", icon: ListTodo },
-  { view: "schedules", icon: CalendarClock },
-  { view: "files", icon: FolderTree },
-  { view: "git", icon: GitCommitHorizontal },
-  { view: "agents", icon: UsersRound },
-  { view: "providers", icon: Server },
-  { view: "mcp", icon: Blocks },
-  { view: "skills", icon: GraduationCap },
-  { view: "monitoring", icon: Activity },
-  { view: "logs", icon: ScrollText },
-];
+const ICONS: Record<MenuView, LucideIcon> = {
+  dashboard: LayoutDashboard,
+  projects: FolderGit2,
+  sessions: MessagesSquare,
+  plans: ListTodo,
+  schedules: CalendarClock,
+  files: FolderTree,
+  git: GitCommitHorizontal,
+  agents: UsersRound,
+  providers: Server,
+  mcp: Blocks,
+  skills: GraduationCap,
+  monitoring: Activity,
+  logs: ScrollText,
+};
 
 /** Runtime state of the enabled providers, from runtime_status. */
 function RuntimeSection({ collapsed }: { collapsed: boolean }) {
@@ -135,12 +141,37 @@ function CurrentProjectCard({ collapsed }: { collapsed: boolean }) {
     </button>
   );
 }
-const SECONDARY: NavItem[] = [{ view: "settings", icon: Settings }];
+const SETTINGS: NavItem = { view: "settings", icon: Settings };
+
+/** A session of any project waits for a decision. Only looked for when the Dashboard, which shows it, is hidden. */
+function useAwaiting(wanted: boolean): boolean {
+  const tick = useSessions((s) => s.statusTick);
+  const [awaiting, setAwaiting] = useState(false);
+  useEffect(() => {
+    if (!wanted) return;
+    let current = true;
+    ipc.sessionsActive().then((all) => current && setAwaiting(all.some((s) => s.awaiting)), () => {});
+    return () => {
+      current = false;
+    };
+  }, [wanted, tick]);
+  return wanted && awaiting;
+}
 
 export function Sidebar({ onToggle }: { onToggle(): void }) {
   const { view, setView, sidebarCollapsed: collapsed, status } = useUi();
   const sidebarHint = useShortcutHint("toggleSidebar");
   const missed = useSchedules((s) => s.schedules?.some((x) => x.missedAt !== null) ?? false);
+  const { menu, menuHidden, footerHidden } = useArrangement();
+  const awaiting = useAwaiting(menuHidden.includes("dashboard"));
+  const alert: Partial<Record<View, string>> = {};
+  if (missed) alert.schedules = t("schedules.oneMissed");
+  if (awaiting) alert.dashboard = t("sidebar.awaiting");
+  const [othersOpen, setOthersOpen] = useState(false);
+  // A hidden screen is in the menu while it is shown, or while it has something to say.
+  const shown = menu.filter((v) => !menuHidden.includes(v) || (v === view && !othersOpen) || alert[v] !== undefined);
+  const others = menu.filter((v) => !shown.includes(v));
+  const othersLabel = t(othersOpen ? "sidebar.fewer" : "sidebar.others");
 
   const item = (it: NavItem) => {
     const active = view === it.view;
@@ -164,8 +195,8 @@ export function Sidebar({ onToggle }: { onToggle(): void }) {
           strokeWidth={1.75}
         />
         {!collapsed && <span className="truncate">{t(`nav.${it.view}`)}</span>}
-        {it.view === "schedules" && missed && (
-          <span className={cn("size-2 shrink-0 rounded-full bg-warn", !collapsed && "ml-auto")} role="img" aria-label={t("schedules.oneMissed")} title={t("schedules.oneMissed")} />
+        {alert[it.view] && (
+          <span className={cn("size-2 shrink-0 rounded-full bg-warn", !collapsed && "ml-auto")} role="img" aria-label={alert[it.view]} title={alert[it.view]} />
         )}
       </button>
     );
@@ -192,13 +223,31 @@ export function Sidebar({ onToggle }: { onToggle(): void }) {
         )}
       </div>
 
-      <div className="flex flex-col gap-0.5 px-2 pt-1">{PRIMARY.map(item)}</div>
+      <div className="flex min-h-0 flex-col gap-0.5 overflow-y-auto px-2 pt-1">
+        {shown.map((v) => item({ view: v, icon: ICONS[v] }))}
+        {others.length > 0 && (
+          <button
+            type="button"
+            aria-expanded={othersOpen}
+            title={collapsed ? othersLabel : undefined}
+            onClick={() => setOthersOpen(!othersOpen)}
+            className={cn(
+              "flex h-8 w-full shrink-0 items-center gap-3 rounded-md px-3 text-left text-[13px] text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+              collapsed && "justify-center px-0",
+            )}
+          >
+            {othersOpen ? <ChevronUp className="size-5 shrink-0" strokeWidth={1.75} /> : <ChevronDown className="size-5 shrink-0" strokeWidth={1.75} />}
+            {!collapsed && <span className="truncate">{othersLabel}</span>}
+          </button>
+        )}
+        {othersOpen && others.map((v) => item({ view: v, icon: ICONS[v] }))}
+      </div>
       <div className="mx-3 my-2 border-t border-sidebar-border" />
-      <div className="flex flex-col gap-0.5 px-2">{SECONDARY.map(item)}</div>
+      <div className="flex flex-col gap-0.5 px-2">{item(SETTINGS)}</div>
 
       <div className="mt-auto" />
-      <RuntimeSection collapsed={collapsed} />
-      <CurrentProjectCard collapsed={collapsed} />
+      {!footerHidden.includes("servers") && <RuntimeSection collapsed={collapsed} />}
+      {!footerHidden.includes("project") && <CurrentProjectCard collapsed={collapsed} />}
       <div className="px-3 pb-2.5 font-mono text-[11px] text-muted-foreground">
         {!collapsed && status && `v${status.version}`}
       </div>

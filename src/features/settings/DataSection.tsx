@@ -11,9 +11,11 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { formatDateTime, t } from "@/i18n";
+import { translateMessage } from "@/i18n/messages";
 import { formatBytes } from "@/lib/format";
-import { errorMessage, ipc, type BackupInfo } from "@/lib/ipc";
+import { errorMessage, ipc, type AutoBackup, type BackupInfo } from "@/lib/ipc";
 import { useUi } from "@/stores/ui";
 
 /** Folder of the data, and their backup in a file. */
@@ -23,6 +25,21 @@ export function DataSection() {
   const [saved, setSaved] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [found, setFound] = useState<BackupInfo | null>(null);
+  const daily = useUi((s) => s.autoBackup);
+  const [changing, setChanging] = useState(false);
+  const [dailyError, setDailyError] = useState<string | null>(null);
+
+  const change = async (action: () => Promise<AutoBackup | null>) => {
+    setChanging(true);
+    setDailyError(null);
+    try {
+      const state = await action();
+      if (state) useUi.getState().setAutoBackup(state);
+    } catch (e) {
+      setDailyError(errorMessage(e));
+    }
+    setChanging(false);
+  };
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -72,6 +89,39 @@ export function DataSection() {
             {error && <p className="text-xs text-destructive select-text">{error}</p>}
           </div>
         </div>
+        {daily && (
+          <div className={row}>
+            <span className={label}>{t("backup.daily")}</span>
+            <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5">
+              <Switch checked={daily.on} disabled={changing} label={t("backup.daily")} onChange={(on) => void change(() => ipc.backupAutoTurn(on))} />
+              <p className="text-xs text-muted-foreground">{t("backup.dailyHint")}</p>
+              {daily.on && (
+                <>
+                  <code className="font-mono text-xs break-all select-text">{daily.folder}</code>
+                  <div className="flex gap-2">
+                    <Button size="sm" variant="outline" disabled={changing} onClick={() => void change(ipc.backupAutoPick)}>
+                      {t("backup.dailyFolder")}
+                    </Button>
+                    {daily.chosen && (
+                      <Button size="sm" variant="outline" disabled={changing} onClick={() => void change(ipc.backupAutoUsualFolder)}>
+                        {t("backup.dailyUsual")}
+                      </Button>
+                    )}
+                  </div>
+                  <p className="text-xs text-muted-foreground">{t("backup.dailyWhere")}</p>
+                </>
+              )}
+              {daily.last && (
+                <p role="status" title={daily.last.path} className="text-xs">
+                  {t("backup.dailyLast", { date: formatDateTime(daily.last.at) })}
+                </p>
+              )}
+              {(dailyError ?? daily.error) && (
+                <p className="text-xs break-all text-destructive select-text">{dailyError ?? translateMessage(daily.error ?? "")}</p>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       <AlertDialog open={found !== null} onOpenChange={(open) => !open && !busy && setFound(null)}>

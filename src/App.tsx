@@ -14,7 +14,7 @@ import { usePlans } from "@/stores/plans";
 import { usePreview } from "@/stores/preview";
 import { useProjects } from "@/stores/projects";
 import { listen } from "@tauri-apps/api/event";
-import type { ScheduleEvent, SessionEvent } from "@/lib/ipc";
+import type { AutoBackup, ScheduleEvent, SessionEvent } from "@/lib/ipc";
 import { RUNTIME_REFRESH_MS, useProviders } from "@/stores/providers";
 import { useSchedules } from "@/stores/schedules";
 import { useSessions } from "@/stores/sessions";
@@ -68,6 +68,7 @@ export default function App() {
         await useAgents.getState().load();
         await useMcp.getState().load();
         await useSchedules.getState().refresh();
+        await ipc.backupAuto().catch((e) => ({ on: false, folder: "", chosen: false, last: null, error: errorMessage(e) })).then(useUi.getState().setAutoBackup);
       }
       void useTerminals.getState().loadShells();
       // Without storage, or a failure before the theme was read.
@@ -95,11 +96,13 @@ export default function App() {
       notifySchedule(e.payload);
       void useSchedules.getState().refresh();
     });
+    const offBackup = listen<AutoBackup>("kryn://backup", (e) => useUi.getState().setAutoBackup(e.payload));
     const offMcp = listen("kryn://mcp", () => void useMcp.getState().load());
     return () => {
       void off.then((f) => f());
       void offPlans.then((f) => f());
       void offMcp.then((f) => f());
+      void offBackup.then((f) => f());
       void offSchedules.then((f) => f());
     };
   }, []);

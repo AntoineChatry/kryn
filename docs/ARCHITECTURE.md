@@ -164,6 +164,11 @@ These are the defaults: each one can be changed (by pressing the new keys), remo
   - The window opens after it: 1.3 s later for 200 MB of data.
   - If it fails (disk full), Kryn starts and says why. If the databases do not open either, the next start tries again.
   - To go back to an earlier version (after 0.3.0): install it, then restore this file. It cannot open the databases of the newer one, but it can replace them.
+- **Daily backup** (off until it is turned on): `backup::save_auto`, started by `commands::backup::init` 30 s after the start, then every 15 minutes if none was made on this day in this folder, or if the last try failed. The setting `backup.auto` of `config.db` holds `{ on, folder, last: { at, path } }`.
+  - Its files are `Kryn auto <computer> <account> <date>.krynbackup`, in `backups` or in the folder chosen. Among those with this exact form of name, computer and account, the last one of each day is kept, for 7 days that have one; the others are deleted once the new one is complete. A file saved by hand or renamed is never deleted, nor those of a folder used before.
+  - A folder chosen is never created: another drive may have taken its letter. When a backup fails (drive not connected, disk full, damaged database), nothing is deleted, the top bar and Settings say why, and it is tried again 15 minutes later.
+  - Turning it on or changing the folder makes one at once, so that a folder that does not suit is known now.
+  - A restoration leaves this setting as it is on this computer, unless the current databases do not open: an older backup would turn it off, one of another computer would write in a folder of that one.
 - **Databases that do not open**: restoring still works. There is no backup of them to make, so their files are kept in `backups/replaced-<date>`. If they could not be moved there and another backup is chosen, they go to `backups/replaced-<date>-earlier`.
 - **Copies being made** when the backup was saved: their sessions, still empty, are left out when it is restored. The next start would otherwise delete the copy and its branch, used since maybe; it is then listed in Projects with the copies without a session.
 - The numbers already given (sessions, calls, providers…) are not given again after a restoration: files in `removed` and secrets are named after them.
@@ -264,6 +269,9 @@ If the storage cannot be opened, the application still starts: `app_status.stora
 | `backup_save` | `title` | `{ path, size } \| null` (native dialog; `null`: cancelled) |
 | `backup_open` | `title` | `{ createdAt, version, projects, sessions } \| null`: checks the backup chosen, replaces nothing |
 | `backup_restore` | — | — (restarts Kryn on the backup opened last; refused while a session or a check works) |
+| `backup_auto` | — | `{ on, folder, chosen, last: { at, path } \| null, error }`: the daily backup |
+| `backup_auto_turn` | `on` | the same; makes one at once when turned on |
+| `backup_auto_folder` | `title: string \| null` | the same, or `null` if cancelled (native dialog; without title: the usual folder) |
 | `vault_status` | — | `{ keyPlace: keychain \| file \| null, unfinished, keychain, error, lost, items: [{ reference, to, savedAt, usedBy }] }`, never a value. Takes in the keys saved before the vault |
 | `vault_move_key` | `to` | — |
 | `vault_remove` | `reference` | —; refused for a secret in use |
@@ -352,6 +360,8 @@ If the storage cannot be opened, the application still starts: `app_status.stora
 | `terminal_seen` | `id, bytes` | — (this much output was displayed, see "Terminals") |
 | `terminal_close`, `terminal_close_all` | `id` / — | — (ends the shell, the programs of its console and those of the project) |
 | `open_external` | `url` | — (system browser; http(s) only) |
+
+Event `kryn://backup`: what `backup_auto` gives, once Kryn made the daily backup by itself or failed to.
 
 Events `kryn://session` (`SessionEvent`, field `type`): `status {sessionId, status}`, `queued {sessionId, queued}` (a running session waits for its turn, or no longer does; not stored), `message {sessionId, message}` (message created or finished, or tool call changed; the message holds its `toolCalls`), `delta {sessionId, messageId, textOffset, text, reasoningOffset, reasoning}` (positions in UTF-16 units, those of JavaScript strings), `output {sessionId, callId, text}` (all the output kept so far of a command in progress, at most 20 KB, every 200 ms), `failed {sessionId, error}` (storage error during a turn), `unsent {sessionId, text}` (messages written meanwhile that the turn did not take, because it was stopped or failed: back in the box).
 
@@ -881,14 +891,14 @@ Frontend tests (vitest, 250): messages not sent (found again, not read at startu
 
 Tests of the shell (`src-tauri`, 10): errors of the web preview and their places in the source files, addresses the preview accepts, files attached, images kept for a day or for a message not sent.
 
-Core tests (425, and four to run by hand: the load of the computer next to the Task Manager, `cargo test -p kryn-core watch -- --ignored --nocapture`, the speed of the search, and the question of Windows about a file too large for the Recycle Bin, `cargo test -p kryn-core recycle -- --ignored`):
+Core tests (429, and four to run by hand: the load of the computer next to the Task Manager, `cargo test -p kryn-core watch -- --ignored --nocapture`, the speed of the search, and the question of Windows about a file too large for the Recycle Bin, `cargo test -p kryn-core recycle -- --ignored`):
 - use of the models (missing figures, speed, period) and log (order, pages, filters, failed commands); load of the computer, busiest engine of each graphics card;
 - pages of the web (local server): refused addresses, name that leads to this computer, redirections, other site, text kept and left out, encodings, parts, too large, not a text, page made to block, stop; agreement for a page or its site, asked again after a secret;
 - search of the web (local server): what is sent, results on their own lines, unusable ones skipped, limit reached, refusals and unreadable answers, stop; given only where it was chosen, one agreement for the session, asked each time beside a secret. One test, not run by default, asks the real service;
 - limit of answers at the same time: order, change of the limit while waiting, stop in the queue, a session that waits for the user lets the others answer;
 - migrations: empty database, idempotence and increment, rollback of a failure, refusal of a future version;
 - opening: two separate files, pragmas, reopening; settings and events;
-- backup: what it holds, bad, newer and older files, databases that do not open or are in use, restoration interrupted at each step, databases saved before an update, kept ones, failure;
+- backup: what it holds, bad, newer and older files, databases that do not open or are in use, restoration interrupted at each step, databases saved before an update, kept ones, failure; daily one: once a day, only the oldest of this computer deleted, folder not found or changed, left as it is by a restoration;
 - projects: adding, duplicate (case ignored), missing folder or file refused, order, removal without touching the disk, journal;
 - Files screen: order, ignored and secret files marked, beginning of a large file, not UTF-8, binary, paths outside refused; writing refused over another version, a deleted, read-only or too large file, line endings and byte order mark kept; creation and renaming that never replace, case alone, names refused by Windows, `.git` and the copies left alone; deletion of a link and not of its target, of a file and a folder found again in the Recycle Bin (then taken out of it), a file in use;
 - git: porcelain v2 format, folder outside a repository, real repository, folder in a parent repository, no lock on the index, no command run from the configuration of a trapped folder;

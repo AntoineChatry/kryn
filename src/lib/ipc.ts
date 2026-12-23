@@ -84,6 +84,17 @@ export interface Restored {
   readable: boolean;
 }
 
+/** Backup made once a day while Kryn is open. */
+export interface AutoBackup {
+  on: boolean;
+  folder: string;
+  /** Not the usual folder. */
+  chosen: boolean;
+  last: { at: string; path: string } | null;
+  /** Why the last one failed. */
+  error: string | null;
+}
+
 export interface BackupInfo {
   createdAt: string;
   version: string;
@@ -1155,6 +1166,12 @@ export const ipc = {
   backupOpen: () => invoke<BackupInfo | null>("backup_open", { title: t("dialogs.restoreBackup") }),
   /** Restarts Kryn on the backup opened last. */
   backupRestore: () => invoke<void>("backup_restore"),
+  backupAuto: () => invoke<AutoBackup>("backup_auto"),
+  /** Turned on, one is made at once. */
+  backupAutoTurn: (on: boolean) => invoke<AutoBackup>("backup_auto_turn", { on }),
+  /** Native folder picker. Null if cancelled. One is made at once in the new folder. */
+  backupAutoPick: () => invoke<AutoBackup | null>("backup_auto_folder", { title: t("dialogs.backupFolder") }),
+  backupAutoUsualFolder: () => invoke<AutoBackup | null>("backup_auto_folder", { title: null }),
   vaultStatus: () => invoke<VaultStatus>("vault_status"),
   vaultMoveKey: (to: KeyPlace) => invoke<void>("vault_move_key", { to }),
   vaultRemove: (reference: string) => invoke<void>("vault_remove", { reference }),

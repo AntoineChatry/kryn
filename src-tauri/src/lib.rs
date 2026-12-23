@@ -44,6 +44,7 @@ pub fn run() {
             commands::preview::init(app.handle());
             commands::schedules::init(app.handle());
             commands::updates::init(app.handle());
+            commands::backup::init(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -54,6 +55,9 @@ pub fn run() {
             commands::backup::backup_save,
             commands::backup::backup_open,
             commands::backup::backup_restore,
+            commands::backup::backup_auto,
+            commands::backup::backup_auto_turn,
+            commands::backup::backup_auto_folder,
             commands::updates::update_supported,
             commands::updates::update_check,
             commands::updates::update_install,

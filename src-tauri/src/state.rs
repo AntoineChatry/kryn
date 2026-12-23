@@ -43,6 +43,10 @@ pub struct AppState {
     pub restored: std::result::Result<Option<Restored>, String>,
     /// Why a new version of Kryn opened them without saving them first.
     pub unsaved: Option<String>,
+    /// Held while the automatic backup is made or changed.
+    pub auto_backup: tauri::async_runtime::Mutex<()>,
+    /// Why the last one failed.
+    pub auto_backup_error: Mutex<Option<String>>,
     /// Shared HTTP client (connection pool) for model servers.
     pub http: HttpClient,
     /// Generations in progress, by session id (one at a time per session).
@@ -93,6 +97,8 @@ impl AppState {
             storage: storage.map(Arc::new).map_err(|e| e.to_string()),
             restored: restored.map_err(|e| e.to_string()),
             unsaved: unsaved.map(|e| e.to_string()),
+            auto_backup: tauri::async_runtime::Mutex::new(()),
+            auto_backup_error: Mutex::default(),
             http: llm::http_client(),
             runs: Mutex::new(HashMap::new()),
             checks: Mutex::default(),

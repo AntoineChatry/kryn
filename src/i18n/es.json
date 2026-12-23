@@ -4,6 +4,7 @@
     "exportSession": "Exportar la sesión",
     "saveBackup": "Guardar una copia de seguridad",
     "restoreBackup": "Restaurar una copia de seguridad",
+    "backupFolder": "Elegir la carpeta de las copias diarias",
     "attachFiles": "Adjuntar archivos de texto o imágenes"
   },
   "app": { "startupError": "Error al iniciar: {{error}}" },
@@ -214,6 +215,12 @@
     "unchanged": "Sus datos no han cambiado.",
     "unsaved": "Sin copia antes de la actualización",
     "unsavedText": "Kryn se ha actualizado y sus datos están abiertos, pero no se pudo hacer una copia antes:",
+    "daily": "Copia diaria",
+    "dailyHint": "Una vez al día, mientras Kryn está abierto, se hace una copia sin interrumpir su trabajo. Se conserva una por día, de los 7 últimos días en que se hizo en este ordenador, y las que guarda usted mismo nunca se eliminan.",
+    "dailyFolder": "Elegir la carpeta…",
+    "dailyUsual": "Volver a la carpeta habitual",
+    "dailyWhere": "Una carpeta en otro disco también protege si falla un disco. En una carpeta sincronizada, sus conversaciones se suben a internet: el archivo no está cifrado.",
+    "dailyLast": "Última: {{date}}",
     "unsavedDo": "Guarde una copia en Ajustes › Datos."
   },
   "updates": {
@@ -262,7 +269,8 @@
     "settings": "Ajustes",
     "storageError": "Almacenamiento no disponible (Ajustes › Datos permite restaurar una copia): {{error}}",
     "persistError": "No se pudo guardar un ajuste: {{error}}",
-    "unsentError": "No se pudieron leer los mensajes que no habías enviado: {{error}}"
+    "unsentError": "No se pudieron leer los mensajes que no habías enviado: {{error}}",
+    "backupError": "La copia diaria ha fallado: {{error}}"
   },
   "markdown": {
     "plainText": "texto",

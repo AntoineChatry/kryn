@@ -379,5 +379,6 @@
   "Choose a file.": "Escolha um arquivo.",
   "Unsupported path.": "Caminho não suportado.",
   "The data of Kryn could not be replaced, another Kryn may be open: {e}": "Não foi possível substituir os dados do Kryn, talvez outro Kryn esteja aberto: {e}",
+  "The folder of the backups was not found, its drive may not be connected: {}": "A pasta dos backups não foi encontrada, o disco dela pode não estar conectado: {}",
   "Sessions are working: wait for them or stop them before restoring a backup.": "Há sessões trabalhando: espere por elas ou pare-as antes de restaurar um backup."
 }

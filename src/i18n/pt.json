@@ -4,6 +4,7 @@
     "exportSession": "Exportar a sessão",
     "saveBackup": "Salvar um backup",
     "restoreBackup": "Restaurar um backup",
+    "backupFolder": "Escolher a pasta dos backups diários",
     "attachFiles": "Anexar arquivos de texto ou imagens"
   },
   "app": { "startupError": "Erro ao iniciar: {{error}}" },
@@ -214,6 +215,12 @@
     "unchanged": "Seus dados não mudaram.",
     "unsaved": "Sem backup antes da atualização",
     "unsavedText": "O Kryn foi atualizado e seus dados estão abertos, mas não foi possível salvá-los antes:",
+    "daily": "Backup diário",
+    "dailyHint": "Uma vez por dia, enquanto o Kryn está aberto, um backup é feito sem interromper seu trabalho. É mantido um por dia, dos 7 últimos dias em que foi feito neste computador, e os que você mesmo salva nunca são excluídos.",
+    "dailyFolder": "Escolher a pasta…",
+    "dailyUsual": "Voltar à pasta habitual",
+    "dailyWhere": "Uma pasta em outro disco também protege contra a falha de um disco. Em uma pasta sincronizada, suas conversas vão para a internet: o arquivo não é criptografado.",
+    "dailyLast": "Último: {{date}}",
     "unsavedDo": "Salve um backup em Configurações › Dados."
   },
   "updates": {
@@ -262,7 +269,8 @@
     "settings": "Configurações",
     "storageError": "Armazenamento indisponível (Configurações › Dados permite restaurar um backup): {{error}}",
     "persistError": "Não foi possível salvar uma configuração: {{error}}",
-    "unsentError": "Não foi possível ler as mensagens que você não tinha enviado: {{error}}"
+    "unsentError": "Não foi possível ler as mensagens que você não tinha enviado: {{error}}",
+    "backupError": "O backup diário falhou: {{error}}"
   },
   "markdown": {
     "plainText": "texto",

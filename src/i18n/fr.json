@@ -4,6 +4,7 @@
     "exportSession": "Exporter la session",
     "saveBackup": "Enregistrer une sauvegarde",
     "restoreBackup": "Restaurer une sauvegarde",
+    "backupFolder": "Choisir le dossier des sauvegardes quotidiennes",
     "attachFiles": "Joindre des fichiers texte ou des images"
   },
   "app": { "startupError": "Erreur de démarrage : {{error}}" },
@@ -214,6 +215,12 @@
     "unchanged": "Vos données n'ont pas changé.",
     "unsaved": "Pas de sauvegarde avant la mise à jour",
     "unsavedText": "Kryn a été mis à jour et vos données sont ouvertes, mais elles n'ont pas pu être sauvegardées avant :",
+    "daily": "Sauvegarde quotidienne",
+    "dailyHint": "Une fois par jour, quand Kryn est ouvert, une sauvegarde est faite sans interrompre votre travail. Celles des 7 derniers jours où il y en a eu une sur cet ordinateur sont gardées, une par jour, et celles que vous enregistrez vous-même ne sont jamais supprimées.",
+    "dailyFolder": "Choisir le dossier…",
+    "dailyUsual": "Revenir au dossier habituel",
+    "dailyWhere": "Un dossier sur un autre disque protège aussi d'une panne de disque. Dans un dossier synchronisé, vos conversations partent en ligne : le fichier n'est pas chiffré.",
+    "dailyLast": "Dernière : {{date}}",
     "unsavedDo": "Enregistrez une sauvegarde dans Paramètres › Données."
   },
   "updates": {
@@ -262,7 +269,8 @@
     "settings": "Paramètres",
     "storageError": "Stockage indisponible (Paramètres › Données permet de restaurer une sauvegarde) : {{error}}",
     "persistError": "Échec d'enregistrement d'un réglage : {{error}}",
-    "unsentError": "Les messages que vous n'aviez pas envoyés n'ont pas pu être lus : {{error}}"
+    "unsentError": "Les messages que vous n'aviez pas envoyés n'ont pas pu être lus : {{error}}",
+    "backupError": "La sauvegarde quotidienne a échoué : {{error}}"
   },
   "markdown": {
     "plainText": "texte",

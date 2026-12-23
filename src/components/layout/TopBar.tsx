@@ -3,6 +3,7 @@ import { StatusPill } from "@/components/ui/status-pill";
 import { useSearch } from "@/features/sessions/SearchDialog";
 import { RunMenu } from "@/features/terminal/RunMenu";
 import { t } from "@/i18n";
+import { translateMessage } from "@/i18n/messages";
 import { useShortcutHint } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { usePreview } from "@/stores/preview";
@@ -18,7 +19,7 @@ export function TopBar({ onToggleSidebar, panelShown, onTogglePanel }: {
   panelShown: boolean;
   onTogglePanel(): void;
 }) {
-  const { view, setView, status, persistError, unsentError, sidebarCollapsed } = useUi();
+  const { view, setView, status, persistError, unsentError, autoBackup, sidebarCollapsed } = useUi();
   const project = useCurrentProject();
   const preview = usePreview();
   const update = useUpdates((s) => s.found);
@@ -39,7 +40,9 @@ export function TopBar({ onToggleSidebar, panelShown, onTogglePanel }: {
       ? t("topbar.persistError", { error: persistError })
       : unsentError
         ? t("topbar.unsentError", { error: unsentError })
-        : null;
+        : autoBackup?.error
+          ? t("topbar.backupError", { error: translateMessage(autoBackup.error) })
+          : null;
 
   return (
     <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-4">

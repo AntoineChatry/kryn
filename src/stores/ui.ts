@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import type { Language } from "@/i18n";
-import type { AppStatus } from "@/lib/ipc";
+import type { AppStatus, AutoBackup } from "@/lib/ipc";
 import type { ThemeChoice } from "@/lib/theme";
 
 /** Screens that actually exist. Add an entry only when its page is implemented. */
@@ -24,6 +24,8 @@ interface UiState {
   persistError: string | null;
   /** Why the messages not sent yet were not read at startup. */
   unsentError: string | null;
+  /** `null` until it is read. */
+  autoBackup: AutoBackup | null;
   /** Bumped to remount the panel layout after a reset. */
   layoutEpoch: number;
 
@@ -37,6 +39,7 @@ interface UiState {
   setSidebarCollapsed(c: boolean): void;
   setPersistError(e: string | null): void;
   setUnsentError(e: string | null): void;
+  setAutoBackup(b: AutoBackup): void;
   bumpLayout(): void;
 }
 
@@ -51,6 +54,7 @@ export const useUi = create<UiState>((set) => ({
   sidebarCollapsed: false,
   persistError: null,
   unsentError: null,
+  autoBackup: null,
   layoutEpoch: 0,
 
   setStatus: (status) => set({ status }),
@@ -63,5 +67,6 @@ export const useUi = create<UiState>((set) => ({
   setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
   setPersistError: (persistError) => set({ persistError }),
   setUnsentError: (unsentError) => set({ unsentError }),
+  setAutoBackup: (autoBackup) => set({ autoBackup }),
   bumpLayout: () => set((s) => ({ layoutEpoch: s.layoutEpoch + 1 })),
 }));

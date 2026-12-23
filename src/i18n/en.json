@@ -4,6 +4,7 @@
     "exportSession": "Export the session",
     "saveBackup": "Save a backup",
     "restoreBackup": "Restore a backup",
+    "backupFolder": "Choose the folder of the daily backups",
     "attachFiles": "Attach text files or images"
   },
   "app": { "startupError": "Startup error: {{error}}" },
@@ -214,6 +215,12 @@
     "unchanged": "Your data did not change.",
     "unsaved": "No backup before the update",
     "unsavedText": "Kryn was updated and your data is open, but it could not be saved first:",
+    "daily": "Daily backup",
+    "dailyHint": "Once a day, while Kryn is open, a backup is made without interrupting your work. One is kept for each of the last 7 days it was made on this computer, and the ones you save yourself are never deleted.",
+    "dailyFolder": "Choose the folder…",
+    "dailyUsual": "Use the usual folder",
+    "dailyWhere": "A folder on another drive also protects from a drive that fails. In a synchronized folder, your conversations go online: the file is not encrypted.",
+    "dailyLast": "Last one: {{date}}",
     "unsavedDo": "Save a backup in Settings › Data."
   },
   "updates": {
@@ -262,7 +269,8 @@
     "settings": "Settings",
     "storageError": "Storage unavailable (Settings › Data can restore a backup): {{error}}",
     "persistError": "A setting could not be saved: {{error}}",
-    "unsentError": "The messages you had not sent could not be read: {{error}}"
+    "unsentError": "The messages you had not sent could not be read: {{error}}",
+    "backupError": "The daily backup failed: {{error}}"
   },
   "markdown": {
     "plainText": "text",

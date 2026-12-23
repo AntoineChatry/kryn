@@ -6,6 +6,7 @@
 //!   of its own (`prepare`, `commit`), then takes their place at the next start (`apply`).
 //! - A new version of Kryn saves the databases before it opens them (`open`): it may change their
 //!   format, which the previous one could not read any more.
+//! - Once a day if the user asked for it (`Auto`), in a folder of their choice.
 //!
 //! Calls are blocking: run them on a blocking thread from async code.
 
@@ -19,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, Result};
 use crate::sensitive::TEMP_PREFIX;
-use crate::storage::{Db, Storage, CONFIG_FILE, DATA_FILE};
+use crate::storage::{settings, Db, Storage, CONFIG_FILE, DATA_FILE};
 
 pub const EXTENSION: &str = "krynbackup";
 const FORMAT: i64 = 1;
@@ -35,6 +36,12 @@ const BACKUPS: &str = "backups";
 const BEFORE_UPDATE: &str = "before-update-";
 /// Said in Settings (`backup.auto`).
 const UPDATES_KEPT: usize = 3;
+const AUTO: &str = "Kryn auto";
+/// Said in Settings (`backup.dailyHint`).
+const AUTO_KEPT: usize = 7;
+const AUTO_SETTING: &str = "backup.auto";
+/// In the names of the files: in the order of their dates.
+const STAMP: &str = "%Y-%m-%d-%H%M%S";
 /// The version of Kryn that had the databases last.
 const LAST: &str = "version";
 /// It wrote no `LAST`.
@@ -82,6 +89,11 @@ fn newer() -> CoreError {
 /// Current time in the format of SQLite `strftime`.
 pub fn now(format: &str) -> Result<String> {
     Ok(Connection::open_in_memory()?.query_row("SELECT strftime(?1, 'now', 'localtime')", [format], |r| r.get(0))?)
+}
+
+/// Same, as the databases keep their dates.
+fn utc() -> Result<String> {
+    Ok(Connection::open_in_memory()?.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", [], |r| r.get(0))?)
 }
 
 /// Saves everything in one file, replaced only once the new one is complete and checked.
@@ -168,22 +180,113 @@ fn before_update(dir: &Path, from: &str, to: &str) -> Result<()> {
             let _ = std::fs::remove_file(left.path());
         }
     }
-    let file = folder.join(format!("{BEFORE_UPDATE}{}-{to}.{EXTENSION}", now("%Y-%m-%d-%H%M%S")?));
+    let file = folder.join(format!("{BEFORE_UPDATE}{}-{to}.{EXTENSION}", now(STAMP)?));
     write(&dir.join(DATA_FILE), &dir.join(CONFIG_FILE), from, &file)?;
-    // Their names are in the order of their dates. The new one stays, even if the clock went back.
-    let mut others: Vec<PathBuf> = std::fs::read_dir(&folder)?
+    keep_last(&folder, &file, UPDATES_KEPT, |name| name.starts_with(BEFORE_UPDATE).then(|| name.to_string()))
+}
+
+/// Deletes the oldest backups. `group`, from a name without its extension: `None` when it is not
+/// one of ours, else what only the last one is kept of. The names are in the order of their dates.
+/// `new` stays, even if the clock went back.
+fn keep_last(folder: &Path, new: &Path, kept: usize, group: impl Fn(&str) -> Option<String>) -> Result<()> {
+    let group = |p: &Path| p.file_stem().and_then(|n| n.to_str()).and_then(&group);
+    let mut others: Vec<PathBuf> = std::fs::read_dir(folder)?
         .filter_map(|f| f.ok().map(|f| f.path()))
-        .filter(|p| p.extension().is_some_and(|e| e == EXTENSION))
-        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(BEFORE_UPDATE)))
-        .filter(|p| *p != file)
+        .filter(|p| p.extension().is_some_and(|e| e == EXTENSION) && p != new)
         .collect();
     others.sort();
-    for old in others.iter().rev().skip(UPDATES_KEPT - 1) {
-        if let Err(e) = std::fs::remove_file(old) {
+    let mut seen: Vec<String> = group(new).into_iter().collect();
+    for old in others.iter().rev() {
+        let Some(group) = group(old) else { continue };
+        if seen.len() < kept && !seen.contains(&group) {
+            seen.push(group);
+        } else if let Err(e) = std::fs::remove_file(old) {
             eprintln!("an old backup could not be deleted: {e}");
         }
     }
     Ok(())
+}
+
+/// Backup made once a day while Kryn is open. Kept in the settings.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Auto {
+    pub on: bool,
+    /// `None`: `backups`, in the data folder.
+    pub folder: Option<PathBuf>,
+    pub last: Option<LastAuto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LastAuto {
+    pub at: String,
+    pub path: PathBuf,
+}
+
+pub fn auto(st: &Storage) -> Result<Auto> {
+    Ok(settings::get(&st.config, AUTO_SETTING)?.map(serde_json::from_value).transpose()?.unwrap_or_default())
+}
+
+pub fn set_auto(st: &Storage, auto: &Auto) -> Result<()> {
+    settings::set(&st.config, AUTO_SETTING, &serde_json::to_value(auto)?)
+}
+
+pub fn auto_folder(dir: &Path, auto: &Auto) -> PathBuf {
+    auto.folder.clone().unwrap_or_else(|| dir.join(BACKUPS))
+}
+
+/// None was made today in this folder. By day and not every 24 hours: Kryn may be open a few minutes each morning.
+pub fn auto_due(st: &Storage, dir: &Path) -> Result<bool> {
+    let auto = auto(st)?;
+    let folder = auto_folder(dir, &auto);
+    let Some(last) = auto.last.filter(|_| auto.on) else { return Ok(auto.on) };
+    if last.path.parent() != Some(folder.as_path()) {
+        return Ok(true);
+    }
+    let sql = "SELECT date(?1, 'localtime') IS NOT date('now', 'localtime')";
+    Ok(Connection::open_in_memory()?.query_row(sql, [last.at], |r| r.get(0))?)
+}
+
+/// Makes the one of the day, and deletes the oldest ones of this computer.
+pub fn save_auto(st: &Storage, dir: &Path) -> Result<()> {
+    let mut auto = auto(st)?;
+    let folder = auto_folder(dir, &auto);
+    if auto.folder.is_none() {
+        std::fs::create_dir_all(&folder)?;
+    } else if !folder.is_dir() {
+        // Not created: another drive may have taken the letter of the one chosen.
+        return Err(CoreError::InvalidInput(format!("The folder of the backups was not found, its drive may not be connected: {}", folder.display())));
+    }
+    // Left by a Kryn that was closed meanwhile. Not the recent ones: they may be under way.
+    for left in std::fs::read_dir(&folder)?.chain(std::fs::read_dir(dir)?).flatten() {
+        let old = || left.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|age| age > Duration::from_secs(24 * 3600)));
+        if left.file_name().to_string_lossy().starts_with(TEMP_PREFIX) && old() {
+            let _ = std::fs::remove_file(left.path());
+        }
+    }
+    // Several computers or accounts may share a folder: each one only deletes its own.
+    let part = |name: &str| -> String { std::env::var(name).unwrap_or_default().chars().filter(|c| c.is_alphanumeric() || "-_".contains(*c)).collect() };
+    let prefix = format!("{AUTO} {} {} ", part("COMPUTERNAME"), part("USERNAME"));
+    let file = folder.join(format!("{prefix}{}.{EXTENSION}", now(STAMP)?));
+    save(st, &file)?;
+    auto.last = Some(LastAuto { at: utc()?, path: file.clone() });
+    if let Err(e) = set_auto(st, &auto) {
+        // Not noted, it would be made again and again.
+        let _ = std::fs::remove_file(&file);
+        return Err(e);
+    }
+    // One by day: those made by turning it off and on do not push out the days before. A file
+    // renamed by the user is not one of them any more.
+    let day = |name: &str| name.strip_prefix(&prefix).filter(|stamp| is_stamp(stamp)).map(|stamp| stamp[..10].to_string());
+    if let Err(e) = keep_last(&folder, &file, AUTO_KEPT, day) {
+        eprintln!("the old backups could not be listed: {e}");
+    }
+    Ok(())
+}
+
+fn is_stamp(text: &str) -> bool {
+    text.len() == 17 && text.bytes().enumerate().all(|(i, b)| if matches!(i, 4 | 7 | 10) { b == b'-' } else { b.is_ascii_digit() })
 }
 
 /// Checks a backup and makes it ready in `dir`, the data folder. Nothing is replaced yet.
@@ -222,6 +325,12 @@ fn fill(draft: &Path, current: Option<&Storage>, from: &Path) -> Result<Info> {
     if let Some(current) = current {
         keep_numbers(&current.data, &st.data)?;
         keep_numbers(&current.config, &st.config)?;
+        // It belongs to this computer: neither turned off by an older backup, nor sent to a folder
+        // of another one.
+        match settings::get(&current.config, AUTO_SETTING)? {
+            Some(auto) => settings::set(&st.config, AUTO_SETTING, &auto)?,
+            None => settings::delete(&st.config, AUTO_SETTING).map(|_| ())?,
+        }
     }
     // Their copy was being made during the backup. It has been used since, maybe: the next start
     // would delete it, with its branch, as one that was not finished.
@@ -244,7 +353,7 @@ fn fill(draft: &Path, current: Option<&Storage>, from: &Path) -> Result<Info> {
     for path in [data, config] {
         File::options().write(true).open(path)?.sync_all()?;
     }
-    write_plan(draft, &Plan { created_at: info.created_at.clone(), before: None, stamp: now("%Y-%m-%d-%H%M%S")? })?;
+    write_plan(draft, &Plan { created_at: info.created_at.clone(), before: None, stamp: now(STAMP)? })?;
     Ok(info)
 }
 
@@ -388,7 +497,6 @@ fn rename_when_free(from: &Path, to: &Path, until: Instant) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::settings;
     use serde_json::json;
 
     /// A Kryn with a setting, a project and `sessions` sessions.
@@ -701,6 +809,113 @@ mod tests {
         assert!(open_as(dir.path(), "1.1.0").1.is_none());
         let left: Vec<String> = files(&folder).into_iter().filter(|f| f.starts_with(BEFORE_UPDATE) && f.ends_with(EXTENSION)).collect();
         assert!(left.len() == 3 && left[0].ends_with("-1.1.0.krynbackup") && left[1].contains("2098"), "{left:?}");
+    }
+
+    #[test]
+    fn a_backup_is_made_once_a_day_if_asked_for() {
+        let (dir, st) = kryn("me", 2);
+        assert!(!auto_due(&st, dir.path()).unwrap());
+        set_auto(&st, &Auto { on: true, ..Auto::default() }).unwrap();
+        assert!(auto_due(&st, dir.path()).unwrap());
+        save_auto(&st, dir.path()).unwrap();
+        assert!(!auto_due(&st, dir.path()).unwrap());
+        let made = auto(&st).unwrap().last.unwrap();
+        assert_eq!(made.path.parent().unwrap(), dir.path().join(BACKUPS));
+        assert_eq!(prepare(dir.path(), Some(&st), &made.path).unwrap().sessions, 2);
+
+        // Yesterday, or a clock that went back.
+        for at in ["2020-01-01T00:00:00.000Z", "2099-01-01T00:00:00.000Z"] {
+            let last = Some(LastAuto { at: at.into(), path: made.path.clone() });
+            set_auto(&st, &Auto { on: true, folder: None, last: last.clone() }).unwrap();
+            assert!(auto_due(&st, dir.path()).unwrap());
+            set_auto(&st, &Auto { on: false, folder: None, last }).unwrap();
+            assert!(!auto_due(&st, dir.path()).unwrap());
+        }
+    }
+
+    #[test]
+    fn only_the_oldest_daily_backups_of_this_computer_are_deleted() {
+        let (dir, st) = kryn("me", 1);
+        let out = tempfile::tempdir().unwrap();
+        set_auto(&st, &Auto { on: true, folder: Some(out.path().into()), last: None }).unwrap();
+        save_auto(&st, dir.path()).unwrap();
+        let first = auto(&st).unwrap().last.unwrap().path;
+        let name = first.file_stem().unwrap().to_str().unwrap();
+        let prefix = &name[..name.len() - 17];
+        std::fs::remove_file(&first).unwrap();
+        for day in 1..=8 {
+            for hour in ["08", "09"] {
+                std::fs::write(out.path().join(format!("{prefix}2020-01-0{day}-{hour}0000.{EXTENSION}")), "").unwrap();
+            }
+        }
+        let others = [
+            format!("{prefix}2019-01-01-000000 to keep.{EXTENSION}"),
+            format!("Kryn auto other-pc 2019-01-01-000000.{EXTENSION}"),
+            format!("Kryn 2019-01-01.{EXTENSION}"),
+            format!("before-update-2019-01-01-000000-0.1.0.{EXTENSION}"),
+            format!("{prefix}2019-01-01-000000.txt"),
+            // Under way, maybe.
+            format!("{TEMP_PREFIX}new.tmp"),
+        ];
+        for name in &others {
+            std::fs::write(out.path().join(name), "").unwrap();
+        }
+        let old = out.path().join(format!("{TEMP_PREFIX}old.tmp"));
+        std::fs::write(&old, "").unwrap();
+        File::options().write(true).open(&old).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(3 * 24 * 3600)).unwrap();
+
+        save_auto(&st, dir.path()).unwrap();
+        let left = files(out.path());
+        assert!(others.iter().all(|name| left.contains(name)) && !old.exists(), "{left:?}");
+        assert_eq!(left.len(), others.len() + AUTO_KEPT, "{left:?}");
+        assert!(!left.iter().any(|f| f.contains("2020-01-01") || f.contains("2020-01-02") || f.ends_with("-080000.krynbackup")), "{left:?}");
+
+        // Made again the same day: the days before stay.
+        let days = |left: Vec<String>| left.into_iter().filter(|f| f.contains("2020-")).collect::<Vec<_>>();
+        for _ in 0..3 {
+            save_auto(&st, dir.path()).unwrap();
+        }
+        assert_eq!(days(files(out.path())), days(left));
+    }
+
+    #[test]
+    fn a_daily_backup_that_fails_deletes_nothing_and_is_made_later() {
+        let (dir, st) = kryn("me", 1);
+        let out = tempfile::tempdir().unwrap();
+        let gone = out.path().join("usb");
+        set_auto(&st, &Auto { on: true, folder: Some(gone.clone()), last: None }).unwrap();
+        let error = save_auto(&st, dir.path()).unwrap_err().to_string();
+        assert!(error.contains("was not found") && !gone.exists() && auto_due(&st, dir.path()).unwrap(), "{error}");
+        std::fs::create_dir(&gone).unwrap();
+        save_auto(&st, dir.path()).unwrap();
+        assert!(!auto_due(&st, dir.path()).unwrap() && files(&gone).len() == 1);
+
+        // Another folder, that does not suit, on the same day.
+        let other = out.path().join("other");
+        let last = auto(&st).unwrap().last;
+        set_auto(&st, &Auto { on: true, folder: Some(other.clone()), last }).unwrap();
+        assert!(save_auto(&st, dir.path()).is_err() && auto_due(&st, dir.path()).unwrap());
+
+        // Not noted: not left either.
+        std::fs::create_dir(&other).unwrap();
+        st.config.conn().unwrap().execute_batch("CREATE TRIGGER t BEFORE UPDATE ON settings BEGIN SELECT RAISE(ABORT, 'no'); END;").unwrap();
+        assert!(save_auto(&st, dir.path()).is_err() && files(&other).is_empty());
+    }
+
+    #[test]
+    fn a_restoration_leaves_the_daily_backup_of_this_computer_as_it_is() {
+        let (dir, st) = kryn("me", 1);
+        let (_other_dir, other) = kryn("other", 1);
+        let file = dir.path().join("b.krynbackup");
+        let on = Auto { on: true, folder: Some("D:\\Backups".into()), last: None };
+        let restored = |from: &Storage, current: &Storage| {
+            save(from, &file).unwrap();
+            prepare(dir.path(), Some(current), &file).unwrap();
+            auto(&Storage::open(&dir.path().join(DRAFT)).unwrap()).unwrap()
+        };
+        set_auto(&st, &on).unwrap();
+        assert_eq!(restored(&other, &st), on);
+        assert_eq!(restored(&st, &other), Auto::default());
     }
 
     #[test]

@@ -6,6 +6,7 @@ import { batch } from "@/lib/batch";
 import { errorMessage, ipc, type Shell } from "@/lib/ipc";
 import { isTerminalSearch, isToggleTerminal } from "@/lib/shortcuts";
 import { currentTheme, onTheme, type Theme } from "@/lib/theme";
+import { openLinks } from "./links";
 import { TerminalSearch } from "./search";
 
 const FONT = '"JetBrains Mono Variable", monospace';
@@ -117,10 +118,9 @@ export class Terminal {
       theme: PALETTES[currentTheme()],
       // Asked by xterm.js for what the search highlights ("decorations").
       allowProposedApi: true,
-      // Links hidden behind a text (OSC 8): http(s) only, checked by the backend.
-      linkHandler: { activate: (_, url) => void ipc.openExternal(url).catch(() => {}) },
     });
     this.xterm.loadAddon(this.fit);
+    openLinks(this.xterm, this.element);
     this.search = new TerminalSearch(this.xterm, () => {
       const theme = currentTheme();
       return { match: MATCHES[theme], current: PALETTES[theme].foreground! };

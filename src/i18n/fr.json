@@ -1576,7 +1576,8 @@
     "noMatch": "aucun résultat",
     "above": "Résultat au-dessus (Entrée)",
     "below": "Résultat en dessous (Maj+Entrée)",
-    "closeSearch": "Fermer la recherche (Échap)"
+    "closeSearch": "Fermer la recherche (Échap)",
+    "openLink": "Ctrl+clic pour ouvrir"
   },
   "merge": {
     "title": "Fusionner dans {{branch}} ?",

@@ -1576,7 +1576,8 @@
     "noMatch": "nenhum resultado",
     "above": "Resultado acima (Enter)",
     "below": "Resultado abaixo (Shift+Enter)",
-    "closeSearch": "Fechar a pesquisa (Esc)"
+    "closeSearch": "Fechar a pesquisa (Esc)",
+    "openLink": "Ctrl+clique para abrir"
   },
   "merge": {
     "title": "Mesclar em {{branch}}?",

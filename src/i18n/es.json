@@ -1576,7 +1576,8 @@
     "noMatch": "sin resultados",
     "above": "Resultado de arriba (Enter)",
     "below": "Resultado de abajo (Shift+Enter)",
-    "closeSearch": "Cerrar la búsqueda (Escape)"
+    "closeSearch": "Cerrar la búsqueda (Escape)",
+    "openLink": "Ctrl+clic para abrir"
   },
   "merge": {
     "title": "¿Fusionar en {{branch}}?",

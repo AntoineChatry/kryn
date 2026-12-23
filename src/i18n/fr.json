@@ -1596,7 +1596,11 @@
     "above": "Résultat au-dessus (Entrée)",
     "below": "Résultat en dessous (Maj+Entrée)",
     "closeSearch": "Fermer la recherche (Échap)",
-    "openLink": "Ctrl+clic pour ouvrir"
+    "openLink": "Ctrl+clic pour ouvrir",
+    "pasteTitle": "Coller {{lines}} lignes dans le terminal ?",
+    "pasteText": "Le terminal peut exécuter chaque ligne aussitôt, sans attendre Entrée.",
+    "pasteCut": "Seul le début est affiché.",
+    "paste": "Coller"
   },
   "merge": {
     "title": "Fusionner dans {{branch}} ?",

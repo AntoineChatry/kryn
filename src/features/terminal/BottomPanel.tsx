@@ -18,6 +18,7 @@ import { useProjects } from "@/stores/projects";
 import { useSessions } from "@/stores/sessions";
 import { AGENT_TAB, SHELL_NAMES, type TerminalTab, useTerminals } from "@/stores/terminals";
 import { useUi } from "@/stores/ui";
+import { PasteDialog } from "./PasteDialog";
 import { SearchBar } from "./SearchBar";
 
 /** Session whose commands can be shown: the one on screen, if its agent ran something. */
@@ -54,6 +55,7 @@ function UserTerminal({ tab }: { tab: TerminalTab }) {
       {/* Isolated: otherwise the layers of xterm.js would cover the search. */}
       <div ref={host} className="isolate h-full min-h-0 overflow-hidden px-2 py-1" />
       <SearchBar terminal={tab.terminal} />
+      <PasteDialog terminal={tab.terminal} />
     </div>
   );
 }

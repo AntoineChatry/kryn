@@ -1596,7 +1596,11 @@
     "above": "Resultado acima (Enter)",
     "below": "Resultado abaixo (Shift+Enter)",
     "closeSearch": "Fechar a pesquisa (Esc)",
-    "openLink": "Ctrl+clique para abrir"
+    "openLink": "Ctrl+clique para abrir",
+    "pasteTitle": "Colar {{lines}} linhas no terminal?",
+    "pasteText": "O terminal pode executar cada linha na hora, sem esperar o Enter.",
+    "pasteCut": "Só o começo é mostrado.",
+    "paste": "Colar"
   },
   "merge": {
     "title": "Mesclar em {{branch}}?",

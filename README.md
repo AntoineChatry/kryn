@@ -95,7 +95,7 @@ Each session has a level:
 - The agent can look at the changes and propose a commit. You always confirm it.
 - Comments on the lines of a diff in the Git screen, given to a session in its message box: you read the message before sending it.
 - Pull requests and issues of GitHub, through its command line (`gh`) and the account you signed in there: open ones, description, checks, changed files, comments and reviews; creation of a pull request from the current branch, after a question; and a button that puts an issue or a pull request in the message box of a session. Kryn never sees your token. Merging, reviewing and commenting stay on GitHub.
-- Your own terminals in tabs (PowerShell, cmd or Git Bash), opened in the project folder and opened again at the next start (never their text), with a search in their text. Ctrl+click opens the addresses they display. The agent has no access to them.
+- Your own terminals in tabs (PowerShell, cmd or Git Bash), opened in the project folder and opened again at the next start (never their text), with a search in their text. Ctrl+click opens the addresses they display. Several lines are only pasted after a question. The agent has no access to them.
 - Launch the commands of your project (`npm run dev`, `cargo run`, or your own) in one click, each in a tab. When a server writes its address, one more click opens it in the web preview.
 
 ### Web preview

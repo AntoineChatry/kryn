@@ -5,6 +5,7 @@ import { t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
 import { batch } from "@/lib/batch";
 import { errorMessage, ipc, type Shell } from "@/lib/ipc";
+import { createStore } from "zustand";
 import { isTerminalSearch, isToggleTerminal } from "@/lib/shortcuts";
 import { currentTheme, onTheme, type Theme } from "@/lib/theme";
 import { AddressReader } from "./address";
@@ -105,6 +106,8 @@ export class Terminal {
   private readonly xterm: Xterm;
   private readonly fit = new FitAddon();
   readonly search: TerminalSearch;
+  /** Text of several lines that waits for a yes. */
+  readonly pasting = createStore<string | null>(() => null);
   private readonly stopTheme: () => void;
   /** `null` before the shell starts and after it has ended. */
   private id: number | null = null;
@@ -139,6 +142,8 @@ export class Terminal {
       return { match: MATCHES[theme], current: PALETTES[theme].foreground! };
     });
     this.element.addEventListener("pointerdown", () => this.search.leaveSelection());
+    // Before xterm.js.
+    this.element.addEventListener("paste", (e) => this.onPaste(e), { capture: true });
     this.stopTheme = onTheme((theme) => {
       this.xterm.options.theme = PALETTES[theme];
       this.search.refresh();
@@ -170,6 +175,28 @@ export class Terminal {
   focus() {
     // A terminal opened again at startup does not take the keyboard by itself.
     if (used) this.xterm.focus();
+  }
+
+  /** The answer about what waits in `pasting`. */
+  answerPaste(yes: boolean) {
+    const text = this.pasting.getState();
+    this.pasting.setState(null, true);
+    if (yes && text !== null && !this.hasEnded()) this.xterm.paste(text);
+  }
+
+  /**
+   * A shell runs each line it receives, as if Enter was pressed. Bash too: it asks to be told what
+   * is pasted ("bracketed paste"), but the console of Windows 10 does not pass it on.
+   */
+  private onPaste(e: ClipboardEvent) {
+    const text = e.clipboardData?.getData("text/plain") ?? "";
+    if (this.hasEnded() || !/[\r\n]/.test(text)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    // A line copied with its end: Enter is left to the user.
+    const line = text.replace(/[\r\n]+$/, "");
+    if (/[\r\n]/.test(line)) this.pasting.setState(text, true);
+    else this.xterm.paste(line);
   }
 
   closeSearch() {

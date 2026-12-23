@@ -12,6 +12,8 @@ const fake = vi.hoisted(() => ({
   /** The user presses the mouse in the terminal. */
   press: () => {},
   move: (_e: MouseEvent) => {},
+  paste: (_e: ClipboardEvent) => {},
+  pasted: [] as string[],
   render: () => {},
   selected: "",
   /** Of the addresses hidden behind a text, and of those displayed. */
@@ -66,6 +68,7 @@ vi.mock("@xterm/xterm", () => ({
     getSelection = () => fake.selected;
     clearSelection = () => (fake.selected = "");
     onWriteParsed() {}
+    paste = (text: string) => fake.pasted.push(text);
     open() {}
     focus() {}
     write() {}
@@ -95,6 +98,7 @@ const element = {
   addEventListener(type: string, listener: () => void) {
     if (type === "pointerdown") fake.press = listener;
     if (type === "mousemove") fake.move = listener;
+    if (type === "paste") fake.paste = listener;
   },
   removeAttribute: () => (element.title = ""),
 };
@@ -174,6 +178,29 @@ it("copies with Ctrl+C what the user selected, not the match that a search selec
   // Selected again by the user, even at the same place.
   fake.press();
   expect(press("c").forShell).toBe(false);
+});
+
+it("asks before several lines are pasted", () => {
+  const terminal = new Terminal(null, null, () => {});
+  /** Whether xterm.js gets the event. */
+  const paste = (text: string) => {
+    fake.pasted = [];
+    const stop = vi.fn();
+    fake.paste({ clipboardData: { getData: () => text }, preventDefault() {}, stopPropagation: stop } as unknown as ClipboardEvent);
+    return stop.mock.calls.length === 0;
+  };
+  expect([paste("dir"), terminal.pasting.getState()]).toEqual([true, null]);
+  // One line with its end: not run.
+  expect([paste("dir\r\n"), fake.pasted, terminal.pasting.getState()]).toEqual([false, ["dir"], null]);
+
+  for (const text of ["cd a\ndir", "cd a\rdir\r", "\r\ndir"]) {
+    expect([paste(text), fake.pasted, terminal.pasting.getState()]).toEqual([false, [], text]);
+    terminal.answerPaste(false);
+    expect([fake.pasted, terminal.pasting.getState()]).toEqual([[], null]);
+    paste(text);
+    terminal.answerPaste(true);
+    expect([fake.pasted, terminal.pasting.getState()]).toEqual([[text], null]);
+  }
 });
 
 it("opens an address with Ctrl+click only, and says where it leads", () => {

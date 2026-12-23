@@ -1595,7 +1595,11 @@
     "above": "Match above (Enter)",
     "below": "Match below (Shift+Enter)",
     "closeSearch": "Close the search (Escape)",
-    "openLink": "Ctrl+click to open"
+    "openLink": "Ctrl+click to open",
+    "pasteTitle": "Paste {{lines}} lines in the terminal?",
+    "pasteText": "The terminal may run each line at once, without waiting for Enter.",
+    "pasteCut": "Only the beginning is shown.",
+    "paste": "Paste"
   },
   "merge": {
     "title": "Merge into {{branch}}?",

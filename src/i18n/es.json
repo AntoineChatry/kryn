@@ -1596,7 +1596,11 @@
     "above": "Resultado de arriba (Enter)",
     "below": "Resultado de abajo (Shift+Enter)",
     "closeSearch": "Cerrar la búsqueda (Escape)",
-    "openLink": "Ctrl+clic para abrir"
+    "openLink": "Ctrl+clic para abrir",
+    "pasteTitle": "¿Pegar {{lines}} líneas en el terminal?",
+    "pasteText": "El terminal puede ejecutar cada línea al instante, sin esperar a Enter.",
+    "pasteCut": "Solo se muestra el principio.",
+    "paste": "Pegar"
   },
   "merge": {
     "title": "¿Fusionar en {{branch}}?",

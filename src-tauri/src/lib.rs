@@ -234,6 +234,12 @@ pub fn run() {
             commands::terminals::terminal_close,
             commands::terminals::terminal_close_all,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Kryn");
+        .build(tauri::generate_context!())
+        .expect("error while running Kryn")
+        .run(|app, event| {
+            // Windows only ends what is attached to the consoles.
+            if let tauri::RunEvent::Exit = event {
+                app.state::<AppState>().terminals.end_all(std::time::Duration::from_secs(2));
+            }
+        });
 }

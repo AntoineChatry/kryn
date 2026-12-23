@@ -3,13 +3,16 @@
 //!
 //! The agent has no access to them. They have the rights and the environment of the user,
 //! like any terminal. The shell and the programs attached to its console end with the
-//! terminal, or with Kryn.
+//! terminal, or with Kryn. So do those with a window of their own that are in the folder of the
+//! project, such as an application being developed; a browser or an editor started there stays.
 
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -65,10 +68,20 @@ pub struct Opened {
 struct Flow {
     unseen: usize,
     closed: bool,
+    /// Closed while its shell or its command was running.
+    stopped: bool,
+    /// All the output was read: the programs of the console have ended.
+    ended: bool,
 }
+
+/// What Windows leaves to the programs of a console that is closed.
+const TIME_TO_END: Duration = Duration::from_secs(5);
 
 struct Terminal {
     console: imp::Console,
+    process: imp::Process,
+    /// Folder whose programs end with the terminal.
+    folder: Option<PathBuf>,
     input: Mutex<std::io::PipeWriter>,
     flow: Mutex<Flow>,
     moved: Condvar,
@@ -90,9 +103,23 @@ impl Terminal {
     }
 
     fn close(&self) {
-        self.flow().closed = true;
+        let running = self.process.is_running();
+        let mut flow = self.flow();
+        (flow.closed, flow.stopped) = (true, running);
+        drop(flow);
         self.moved.notify_all();
         self.console.close();
+        // Windows 11 does not wait for them there.
+        drop(self.moved.wait_timeout_while(self.flow(), TIME_TO_END, |f| !f.ended));
+        self.end_programs();
+    }
+
+    /// Those of the project that the console did not end. If the shell ended by itself, what it
+    /// left is wanted.
+    fn end_programs(&self) {
+        if let (true, Some(folder)) = (self.flow().stopped, &self.folder) {
+            self.process.end_programs_of(folder);
+        }
     }
 }
 
@@ -134,8 +161,14 @@ impl Terminals {
         }
         let (console, process, input, mut output) = imp::start(launch, cwd, size.clamped())
             .map_err(|e| CoreError::Internal(format!("could not start the terminal: {e}")))?;
-        let terminal =
-            Arc::new(Terminal { console, input: Mutex::new(input), flow: Mutex::default(), moved: Condvar::new() });
+        let terminal = Arc::new(Terminal {
+            console,
+            process: process.clone(),
+            folder: own_folder(cwd),
+            input: Mutex::new(input),
+            flow: Mutex::default(),
+            moved: Condvar::new(),
+        });
 
         // The output only ends when the console is closed, which the end of the shell does not do.
         let (t, exit) = (terminal.clone(), process.clone());
@@ -152,6 +185,8 @@ impl Terminals {
                     on_event(Event::Output(buf[..n].to_vec()));
                 }
             }
+            t.flow().ended = true;
+            t.moved.notify_all();
             on_event(Event::Exit(process.wait()));
         });
 
@@ -191,11 +226,42 @@ impl Terminals {
 
     /// Does not wait: a program may take 5 s to end, the time Windows leaves it.
     pub fn close_all(&self) {
-        let all = std::mem::take(&mut self.lock().open);
-        for t in all.into_values() {
-            std::thread::spawn(move || t.close());
-        }
+        self.start_closing(&self.take_all());
     }
+
+    /// Same, before the end of Kryn. Waits for `limit` at most.
+    pub fn end_all(&self, limit: Duration) {
+        let all = self.take_all();
+        let (closed, until) = (self.start_closing(&all), Instant::now() + limit);
+        while closed.recv_timeout(until.saturating_duration_since(Instant::now())).is_ok() {}
+        // A program slow to end must not keep the others from it.
+        all.iter().for_each(|t| t.end_programs());
+    }
+
+    fn take_all(&self) -> Vec<Arc<Terminal>> {
+        std::mem::take(&mut self.lock().open).into_values().collect()
+    }
+
+    /// Says when each one is closed, and is disconnected after the last.
+    fn start_closing(&self, all: &[Arc<Terminal>]) -> Receiver<()> {
+        let (closed, wait) = channel();
+        for t in all {
+            let (t, closed) = (t.clone(), closed.clone());
+            std::thread::spawn(move || {
+                t.close();
+                let _ = closed.send(());
+            });
+        }
+        wait
+    }
+}
+
+/// `cwd`, if its programs can be taken for those of a project: not when it also holds those of
+/// the user (their folder, a whole disk).
+fn own_folder(cwd: &Path) -> Option<PathBuf> {
+    let folder = std::fs::canonicalize(cwd).ok()?;
+    let holds = |variable: &str| std::env::var_os(variable).and_then(|d| std::fs::canonicalize(d).ok()).is_some_and(|d| d.starts_with(&folder));
+    (folder.parent().is_some() && !["LOCALAPPDATA", "APPDATA", "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "SystemRoot"].into_iter().any(holds)).then_some(folder)
 }
 
 /// The installed shells.
@@ -269,14 +335,15 @@ fn git_bash(path: &OsStr, installed: impl Iterator<Item = PathBuf>) -> Option<Pa
 mod imp {
     use std::collections::BTreeMap;
     use std::io::{self, PipeReader, PipeWriter};
-    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 
     use windows_sys::Wdk::System::SystemServices::RtlGetVersion;
-    use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE, WAIT_TIMEOUT};
     use windows_sys::Win32::System::Console::{
         ClosePseudoConsole, CreatePseudoConsole, ResizePseudoConsole, SetConsoleCtrlHandler, COORD, HPCON,
     };
+    use windows_sys::Win32::System::JobObjects::*;
     use windows_sys::Win32::System::SystemInformation::OSVERSIONINFOW;
     use windows_sys::Win32::System::Threading::*;
 
@@ -315,19 +382,86 @@ mod imp {
     }
 
     #[derive(Clone)]
-    pub struct Process(Arc<OwnedHandle>);
+    pub struct Process(Arc<Handles>);
+
+    struct Handles {
+        process: OwnedHandle,
+        /// Holds all that the process starts. It only tells them: its end stops nothing.
+        job: OwnedHandle,
+    }
 
     impl Process {
         /// Waits for the end and returns the exit code.
         pub fn wait(&self) -> u32 {
             let mut code = 0;
+            let process = self.0.process.as_raw_handle();
             // SAFETY: the handle is open; the pointer lives during the call.
             unsafe {
-                WaitForSingleObject(self.0.as_raw_handle(), INFINITE);
-                GetExitCodeProcess(self.0.as_raw_handle(), &mut code);
+                WaitForSingleObject(process, INFINITE);
+                GetExitCodeProcess(process, &mut code);
             }
             code
         }
+
+        pub fn is_running(&self) -> bool {
+            // SAFETY: the handle is open.
+            unsafe { WaitForSingleObject(self.0.process.as_raw_handle(), 0) == WAIT_TIMEOUT }
+        }
+
+        /// Ends the programs it started, directly or not, whose file is in `folder` (canonical).
+        pub fn end_programs_of(&self, folder: &Path) {
+            // Again, for those that were starting.
+            for _ in 0..5 {
+                let inside: Vec<_> = self.started().into_iter().filter(|p| file_of(p).is_some_and(|f| f.starts_with(folder))).collect();
+                if inside.is_empty() {
+                    return;
+                }
+                for p in &inside {
+                    // SAFETY: the handle is open.
+                    unsafe { TerminateProcess(p.as_raw_handle(), 1) };
+                }
+                for p in &inside {
+                    // SAFETY: the handle is open.
+                    unsafe { WaitForSingleObject(p.as_raw_handle(), 1000) };
+                }
+            }
+        }
+
+        fn started(&self) -> Vec<OwnedHandle> {
+            // Two numbers of 32 bits, then the ids.
+            let mut list = vec![0usize; 4096];
+            let job = self.0.job.as_raw_handle();
+            // SAFETY: the size is that of the buffer. Too small, it is filled all the same.
+            unsafe {
+                QueryInformationJobObject(job, JobObjectBasicProcessIdList, list.as_mut_ptr().cast(), size_of_val(&list[..]) as u32, std::ptr::null_mut());
+            }
+            // SAFETY: the buffer is larger than the structure, and aligned for it.
+            let head = unsafe { &*list.as_ptr().cast::<JOBOBJECT_BASIC_PROCESS_ID_LIST>() };
+            let first = std::mem::offset_of!(JOBOBJECT_BASIC_PROCESS_ID_LIST, ProcessIdList) / size_of::<usize>();
+            let ids = &list[first..][..head.NumberOfProcessIdsInList as usize];
+            ids.iter().filter_map(|&id| {
+                // SAFETY: the handle is checked then owned.
+                unsafe {
+                    let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, 0, id as u32);
+                    let p = (!h.is_null()).then(|| OwnedHandle::from_raw_handle(h))?;
+                    // The id may have been given to another program since.
+                    let mut ours = 0;
+                    (IsProcessInJob(p.as_raw_handle(), job, &mut ours) != 0 && ours != 0).then_some(p)
+                }
+            }).collect()
+        }
+    }
+
+    /// Canonical path of a program that is running.
+    fn file_of(process: &OwnedHandle) -> Option<PathBuf> {
+        let mut path = vec![0u16; 32768];
+        let mut length = path.len() as u32;
+        // SAFETY: the length is that of the buffer.
+        let ok = unsafe { QueryFullProcessImageNameW(process.as_raw_handle(), 0, path.as_mut_ptr(), &mut length) };
+        if ok == 0 {
+            return None;
+        }
+        std::fs::canonicalize(OsString::from_wide(&path[..length as usize])).ok()
     }
 
     fn coord(s: Size) -> COORD {
@@ -356,6 +490,9 @@ mod imp {
         block.push(0);
         block
     }
+
+    /// It only starts once in the job: nothing it starts can be missed.
+    const FLAGS: PROCESS_CREATION_FLAGS = EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED;
 
     pub fn start(launch: &Launch, cwd: &Path, size: Size) -> io::Result<(Console, Process, PipeWriter, PipeReader)> {
         let Launch { program, args, variables } = launch;
@@ -413,9 +550,24 @@ mod imp {
         // `None`: the one of Kryn, as it is.
         let block = (!variables.is_empty()).then(|| environment(variables));
         let (flags, block) = match &block {
-            Some(b) => (EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT, b.as_ptr().cast()),
-            None => (EXTENDED_STARTUPINFO_PRESENT, std::ptr::null()),
+            Some(b) => (FLAGS | CREATE_UNICODE_ENVIRONMENT, b.as_ptr().cast()),
+            None => (FLAGS, std::ptr::null()),
         };
+        // SAFETY: the handle is checked then owned.
+        let job = unsafe {
+            let h = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if h.is_null() {
+                let e = io::Error::last_os_error();
+                DeleteProcThreadAttributeList(list);
+                return Err(e);
+            }
+            OwnedHandle::from_raw_handle(h)
+        };
+        // A program may ask to be out of it, as it could without this job.
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+        // SAFETY: the structure matches the class and lives during the call. A failure takes only this from it.
+        unsafe { SetInformationJobObject(job.as_raw_handle(), JobObjectExtendedLimitInformation, (&raw const limits).cast(), size_of_val(&limits) as u32) };
         let mut info = PROCESS_INFORMATION::default();
         // "Ignore Ctrl+C" is inherited from the program that started Kryn, and would
         // pass to the shell: nothing could be stopped.
@@ -444,8 +596,16 @@ mod imp {
             // SAFETY: given by CreateProcessW, owned by nobody else.
             unsafe { OwnedHandle::from_raw_handle(h) }
         };
-        drop(own(info.hThread));
-        Ok((owned, Process(Arc::new(own(info.hProcess))), input, output))
+        let (process, thread) = (own(info.hProcess), own(info.hThread));
+        // SAFETY: the handles are open.
+        unsafe {
+            if AssignProcessToJobObject(job.as_raw_handle(), process.as_raw_handle()) == 0 || ResumeThread(thread.as_raw_handle()) == u32::MAX {
+                let e = io::Error::last_os_error();
+                TerminateProcess(process.as_raw_handle(), 1);
+                return Err(e);
+            }
+        }
+        Ok((owned, Process(Arc::new(Handles { process, job })), input, output))
     }
 
     pub fn windows_build() -> u32 {
@@ -478,6 +638,10 @@ mod imp {
         pub fn wait(&self) -> u32 {
             0
         }
+        pub fn is_running(&self) -> bool {
+            false
+        }
+        pub fn end_programs_of(&self, _: &Path) {}
     }
 
     pub fn start(_: &Launch, _: &Path, _: Size) -> io::Result<(Console, Process, PipeWriter, PipeReader)> {
@@ -664,6 +828,77 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(50));
             }
         }
+    }
+
+    /// Programs with a console of their own, as those with a window: closing that of the terminal
+    /// does not reach them.
+    #[test]
+    fn closing_ends_the_programs_of_the_project_only() {
+        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join(r"System32\cmd.exe");
+        // `end`: how the terminal ends.
+        let left = |end: &dyn Fn(&Terminals, u32, &Receiver<Event>)| {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::create_dir(dir.path().join("Bin é")).unwrap();
+            std::fs::copy(&system, dir.path().join(r"Bin é\app.exe")).unwrap();
+            let all = Terminals::default();
+            let (id, events) = open_with(&all, dir.path(), Some(Shell::PowerShell));
+            let run = |file: &str| format!("(Start-Process -PassThru -WindowStyle Hidden \"{file}\" '/k').Id");
+            // In the folder, and started by a program that is not.
+            let line = format!("$a = {}; $b = {}; \"[$a,$b]\" | Out-File -Encoding ascii ids.txt\r", run(r"$PWD\BIN é\app.exe"), run(system.to_str().unwrap()));
+            all.write(id, &line).unwrap();
+            let start = Instant::now();
+            let ids: Vec<u32> = loop {
+                if let Some(ids) = std::fs::read(dir.path().join("ids.txt")).ok().and_then(|t| serde_json::from_slice(&t).ok()) {
+                    break ids;
+                }
+                assert!(start.elapsed() < Duration::from_secs(20));
+                std::thread::sleep(Duration::from_millis(50));
+            };
+            end(&all, id, &events);
+            let running = |id: u32| {
+                let out = std::process::Command::new("tasklist").args(["/nh", "/fi", &format!("pid eq {id}")]).output().unwrap();
+                String::from_utf8_lossy(&out.stdout).contains(".exe")
+            };
+            let left = [running(ids[0]), running(ids[1])];
+            for id in ids {
+                let _ = std::process::Command::new("taskkill").args(["/f", "/pid", &id.to_string()]).output();
+            }
+            left
+        };
+        assert_eq!(left(&|all, id, _| all.close(id)), [false, true]);
+        assert_eq!(left(&|all, _, _| all.end_all(Duration::from_secs(10))), [false, true]);
+        // Left by a shell that ended by itself: wanted.
+        assert_eq!(
+            left(&|all, id, events| {
+                all.write(id, "exit\r").unwrap();
+                exit_code(events);
+                all.close(id);
+            }),
+            [true, true]
+        );
+    }
+
+    #[test]
+    fn a_program_may_leave_the_job() {
+        let dir = tempfile::tempdir().unwrap();
+        let all = Terminals::default();
+        let (id, events) = open_with(&all, dir.path(), Some(Shell::PowerShell));
+        // CREATE_BREAKAWAY_FROM_JOB, which `Start-Process` does not offer.
+        let code = r#"Add-Type -Name K -Namespace W -MemberDefinition '[DllImport("kernel32", CharSet=CharSet.Unicode, SetLastError=true)] public static extern bool CreateProcessW(string a, string c, IntPtr p, IntPtr t, bool i, uint f, IntPtr e, string d, byte[] s, byte[] r);'
+$s = New-Object byte[] 104; $s[0] = 104
+'left: ' + [W.K]::CreateProcessW("$env:SystemRoot\System32\cmd.exe", 'cmd /c exit', 0, 0, $false, 0x01000000, 0, [NullString]::Value, $s, (New-Object byte[] 24))
+"#;
+        std::fs::write(dir.path().join("leave.ps1"), code).unwrap();
+        all.write(id, "powershell -NoProfile -ExecutionPolicy Bypass -File leave.ps1\r").unwrap();
+        let out = read_until(&all, id, &events, |t| t.contains("left: True") || t.contains("left: False"));
+        assert!(out.contains("left: True"), "{out:?}");
+    }
+
+    #[test]
+    fn the_folder_of_the_user_is_not_a_project() {
+        let user = PathBuf::from(std::env::var_os("USERPROFILE").unwrap());
+        assert_eq!((own_folder(&user), own_folder(Path::new(r"C:\"))), (None, None));
+        assert!(own_folder(&std::env::temp_dir()).is_some());
     }
 
     #[test]

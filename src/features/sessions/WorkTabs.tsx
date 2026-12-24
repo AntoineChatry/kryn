@@ -10,7 +10,7 @@ import { DiffView } from "./DiffView";
 import { Empty, Section } from "./inspector-parts";
 import { TOOL_TONE } from "./ToolCallView";
 import { UndoChange } from "./UndoChange";
-import { useAllMessages } from "./useAllMessages";
+import { useAllCalls, useAllMessages } from "./useAllMessages";
 import { useSupportsTools } from "./useChatModels";
 
 /** Files given by the user, read or changed by the agent. */
@@ -112,7 +112,7 @@ export function ChangesTab({ session }: { session: Session }) {
 /** What the agent may use in the session, and what it did with it. */
 export function ToolsTab({ session }: { session: Session }) {
   const supported = useSupportsTools(session.providerId, session.model);
-  const calls = useAllMessages(session.id).flatMap((m) => m.toolCalls);
+  const calls = useAllCalls(session.id);
   const { data, error } = useRequest(() => ipc.sessionsTools(session.id), [session.id, session.permissionLevel, session.status]);
   const allowed = new Map(
     calls

@@ -1,16 +1,35 @@
-import { useLayoutEffect, useRef } from "react";
+import { memo, useLayoutEffect, useMemo, useRef } from "react";
 import { t } from "@/i18n";
+import type { ToolCall } from "@/lib/ipc";
 import { commandLine, isCommand, parseCommand } from "@/lib/tool-calls";
 import { useSessions } from "@/stores/sessions";
-import { useAllMessages } from "./useAllMessages";
+import { useAllCalls } from "./useAllMessages";
 
 /** Commands started in a session, the oldest first. */
 export function useCommands(sessionId: number | null) {
-  return useAllMessages(sessionId)
-    .flatMap((m) => m.toolCalls)
-    .filter((c) => isCommand(c) && c.startedAt !== null && c.status !== "denied")
-    .sort((a, b) => a.startedAt!.localeCompare(b.startedAt!));
+  const calls = useAllCalls(sessionId);
+  return useMemo(
+    () =>
+      calls
+        .filter((c) => isCommand(c) && c.startedAt !== null && c.status !== "denied")
+        .sort((a, b) => a.startedAt!.localeCompare(b.startedAt!)),
+    [calls],
+  );
 }
+
+const Command = memo(function Command({ c, output }: { c: ToolCall; output: string }) {
+  const command = parseCommand(c);
+  return (
+    <div className="mb-3">
+      <div className="break-all whitespace-pre-wrap">
+        <span className="text-muted-foreground">{command && command.cwd !== "." ? command.cwd : ""}&gt; </span>
+        <span className="text-primary">{command ? commandLine(command) : c.tool}</span>
+      </div>
+      <pre className="whitespace-pre-wrap">{c.status === "running" ? output : c.result}</pre>
+      {c.status === "interrupted" && <div className="text-warn">{t("tools.commandInterrupted")}</div>}
+    </div>
+  );
+});
 
 /** What the agent ran and what it displayed. Read-only: nothing can be typed here. */
 export function AgentTerminal({ sessionId }: { sessionId: number }) {
@@ -23,7 +42,7 @@ export function AgentTerminal({ sessionId }: { sessionId: number }) {
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
-  });
+  }, [commands, outputs]);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -34,21 +53,11 @@ export function AgentTerminal({ sessionId }: { sessionId: number }) {
           const el = e.currentTarget;
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
         }}
-        className="min-h-0 flex-1 overflow-auto px-3 py-2 font-mono text-[11px] leading-relaxed select-text"
+        className="min-h-0 flex-1 overflow-auto px-3 py-2 contain-strict font-mono text-[11px] leading-relaxed select-text"
       >
-        {commands.map((c) => {
-          const command = parseCommand(c);
-          return (
-            <div key={c.id} className="mb-3">
-              <div className="break-all whitespace-pre-wrap">
-                <span className="text-muted-foreground">{command && command.cwd !== "." ? command.cwd : ""}&gt; </span>
-                <span className="text-primary">{command ? commandLine(command) : c.tool}</span>
-              </div>
-              <pre className="whitespace-pre-wrap">{c.status === "running" ? (outputs[c.id] ?? "") : c.result}</pre>
-              {c.status === "interrupted" && <div className="text-warn">{t("tools.commandInterrupted")}</div>}
-            </div>
-          );
-        })}
+        {commands.map((c) => (
+          <Command key={c.id} c={c} output={outputs[c.id] ?? ""} />
+        ))}
       </div>
     </div>
   );

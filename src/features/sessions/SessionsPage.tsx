@@ -1,5 +1,6 @@
 import { AlarmClock, AlarmClockOff, Archive, ArchiveRestore, ChevronRight, Columns2, GitBranch, MessageSquarePlus, Pin, PinOff, Square, Trash2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { Group, Panel, Separator, usePanelRef, type Layout } from "react-resizable-panels";
 import {
   AlertDialog,
@@ -167,7 +168,7 @@ type View = "focus" | "grid";
 
 /** What runs, only the states that exist now. */
 function Counts() {
-  const { sessions, queued } = useSessions();
+  const { sessions, queued } = useSessions(useShallow((s) => ({ sessions: s.sessions, queued: s.queued })));
   const running = sessions.filter((s) => s.status === "running");
   const awaiting = running.filter((s) => s.awaiting).length;
   const waits = running.filter((s) => !s.awaiting && queued.has(s.id)).length;
@@ -189,7 +190,10 @@ function Counts() {
 }
 
 function SessionList({ view, onView, onNew }: { view: View; onView(v: View): void; onNew(): void }) {
-  const { sessions, selectedId, panels, queued, select, remove, setPinned, setArchived, setSnoozed } = useSessions();
+  const { sessions, selectedId, panels, queued } = useSessions(
+    useShallow((s) => ({ sessions: s.sessions, selectedId: s.selectedId, panels: s.panels, queued: s.queued })),
+  );
+  const { select, remove, setPinned, setArchived, setSnoozed } = useSessions.getState();
   const [confirm, setConfirm] = useState<Session | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [showSnoozed, setShowSnoozed] = useState(false);
@@ -368,7 +372,8 @@ function SessionList({ view, onView, onNew }: { view: View; onView(v: View): voi
 
 export function SessionsPage() {
   const project = useCurrentProject();
-  const { sessions, selectedId, panels, loadProject, select, closePanel } = useSessions();
+  const { sessions, selectedId, panels } = useSessions(useShallow((s) => ({ sessions: s.sessions, selectedId: s.selectedId, panels: s.panels })));
+  const { loadProject, select, closePanel } = useSessions.getState();
   const [view, setView_] = useState<View>(() => settings.get<View>(KEYS.sessionsView, "focus"));
   const changeView = (v: View) => {
     settings.set(KEYS.sessionsView, v);

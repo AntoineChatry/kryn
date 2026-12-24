@@ -1,5 +1,5 @@
 import { Bot } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useMemo, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { AgentTile } from "@/features/agents/identity";
@@ -89,6 +89,8 @@ export function AskConfirmation({ call }: { call: ToolCall }) {
   );
 }
 
+const nothing = () => undefined;
+
 /** An agent asked by the one of the session: its whole conversation, questions included. */
 export function AskedAgent({ call, session }: { call: ToolCall; session: Session }) {
   const id = call.askedSession;
@@ -112,8 +114,13 @@ export function AskedAgent({ call, session }: { call: ToolCall; session: Session
   }, [waits]);
 
   const name = asked?.agent ?? call.tool;
-  const agent: SessionAgent = known ?? { id: 0, name, role: "custom", systemPrompt: "", tools: [] };
+  const agent = useMemo<SessionAgent>(() => known ?? { id: 0, name, role: "custom", systemPrompt: "", tools: [] }, [known, name]);
   const task = askedTask(call);
+  // The same one while nothing changes, or all its messages would be drawn again.
+  const own = useMemo(
+    () => (id === null ? null : { ...session, id, rootId: session.rootId ?? session.id, agent, status: running ? ("running" as const) : ("idle" as const) }),
+    [session, id, agent, running],
+  );
   return (
     <details
       open={open}
@@ -138,15 +145,7 @@ export function AskedAgent({ call, session }: { call: ToolCall; session: Session
       </summary>
       {open && (
         <div className="flex flex-col gap-2 border-t border-border px-2 py-2 text-sm">
-          {id !== null &&
-            messages?.map((m) => (
-              <MessageView
-                key={m.id}
-                m={m}
-                session={{ ...session, id, rootId: session.rootId ?? session.id, agent, status: running ? "running" : "idle" }}
-                onRestarted={() => undefined}
-              />
-            ))}
+          {own && messages?.map((m) => <MessageView key={m.id} m={m} session={own} onRestarted={nothing} />)}
           {id === null && <p className="whitespace-pre-wrap select-text">{visibleLines(task)}</p>}
           {call.status !== "done" && call.result !== null && (
             <p className="text-xs whitespace-pre-wrap text-warn select-text">{translateMessage(call.result)}</p>

@@ -535,7 +535,8 @@ export function ToolCallView({ call, session }: { call: ToolCall; session: Sessi
           )}
         </span>
       </summary>
-      <div className="flex flex-col gap-2 border-t border-border px-2 py-2">
+      {/* Only once open: the results may be long, and a conversation has hundreds. */}
+      {open && <div className="flex flex-col gap-2 border-t border-border px-2 py-2">
         {change && call.status === "interrupted" && call.startedAt && (
           <p className="text-warn">{t("tools.maybeWritten")}</p>
         )}
@@ -546,12 +547,10 @@ export function ToolCallView({ call, session }: { call: ToolCall; session: Sessi
           <p className="text-warn">{t("tools.commandInterrupted")}</p>
         )}
         {change && call.target ? (
-          open && (
-            <>
-              {hasDiff(call) && <DiffView callId={call.id} />}
-              <UndoChange call={call} session={session} />
-            </>
-          )
+          <>
+            {hasDiff(call) && <DiffView callId={call.id} />}
+            <UndoChange call={call} session={session} />
+          </>
         ) : (
           <Block title={t("tools.arguments")} text={JSON.stringify(call.args, null, 2)} />
         )}
@@ -578,7 +577,7 @@ export function ToolCallView({ call, session }: { call: ToolCall; session: Sessi
             <UndoChange call={call} session={session} />
           </div>
         )}
-      </div>
+      </div>}
     </details>
   );
 }

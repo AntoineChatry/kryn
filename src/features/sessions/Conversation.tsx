@@ -1,5 +1,5 @@
 import { Brain, Download, FileText, Image as ImageIcon, Maximize2, Paperclip, Pencil, Send, Square, SquareTerminal, X } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
 import {
@@ -38,7 +38,8 @@ import { ModelPicker } from "./ModelPicker";
 import { RestartFrom } from "./RestartFrom";
 import { CheckButton, CheckPanel, startCheck } from "./ProjectCheck";
 import { pasted, useFileDrop } from "@/features/sessions/incoming";
-import { useFoundPlace } from "@/features/sessions/found";
+import { useFound, useFoundPlace } from "@/features/sessions/found";
+import { useShownMessages } from "@/features/sessions/shown";
 import { SideButton, SideChat } from "./SideChat";
 import { ToolCallView } from "./ToolCallView";
 import { useSupportsTools } from "./useChatModels";
@@ -105,7 +106,8 @@ function AttachmentChips({ items, onRemove }: { items: AttachmentMeta[]; onRemov
   );
 }
 
-export function MessageView({ m, session, onRestarted }: { m: Message; session: Session; onRestarted(m: Message): void }) {
+/** Drawn again only if it changes: a long conversation has hundreds, and each piece of an answer changes one. */
+export const MessageView = memo(function MessageView({ m, session, onRestarted }: { m: Message; session: Session; onRestarted(m: Message): void }) {
   if (m.role === "user") {
     return (
       <div className="group flex flex-col gap-1.5 rounded-lg bg-accent/40 px-3 py-2">
@@ -160,11 +162,11 @@ export function MessageView({ m, session, onRestarted }: { m: Message; session: 
       <MetricsLine m={m} />
     </div>
   );
-}
+});
 
 function Composer({ session, compact }: { session: Session; compact: boolean }) {
   const project = useCurrentProject();
-  const { send, cancel, setPermissionLevel } = useSessions();
+  const { send, cancel, setPermissionLevel } = useSessions.getState();
   const [text, setText] = useState(() => unsent(session.id).text);
   const [attachments, setAttachments] = useState(() => unsent(session.id).attachments);
   useEffect(() => keepUnsent(session.id, { text, attachments }), [session.id, text, attachments]);
@@ -503,10 +505,13 @@ export function Conversation({ session, panel }: { session: Session; panel?: { o
   const setModel = useSessions((s) => s.setModel);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  const top = useRef(0);
+  /** Height of the conversation on screen, before it changes. */
+  const room = useRef(0);
   const status = useSessionStatus(session);
   // A new composer takes the message given back by "start again from here".
   const [composer, setComposer] = useState(0);
-  const restarted = (m: Message) => {
+  const restarted = useCallback((m: Message) => {
     // What was being written stays, after the message given back.
     const box = unsent(session.id);
     keepUnsent(session.id, {
@@ -514,13 +519,31 @@ export function Conversation({ session, panel }: { session: Session; panel?: { o
       attachments: [...m.attachments, ...box.attachments.filter((a) => !m.attachments.some((b) => b.path === a.path))],
     });
     setComposer((n) => n + 1);
-  };
+    // What follows the message is gone: the end is the place to go on from.
+    stick.current = true;
+    scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
+  }, [session.id]);
+  const sought = useFound((s) => (s.place?.sessionId === session.id ? s.place.messageId : null));
+  const { shown, scrolled } = useShownMessages(messages, sought, scroller, stick);
 
   // Follow the answer while the user is at the bottom; leave them alone if they scrolled up.
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [messages]);
+  // Also when the room changes: the terminal opens under a conversation just shown.
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => {
+      // Not if a result unfolded since is being read above the end.
+      const atEnd = room.current === 0 || el.scrollHeight - el.scrollTop - room.current < 80;
+      if (stick.current && atEnd) el.scrollTop = el.scrollHeight;
+      room.current = el.clientHeight;
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   useFoundPlace(session.id, messages !== undefined, scroller, stick);
 
   return (
@@ -593,9 +616,14 @@ export function Conversation({ session, panel }: { session: Session; panel?: { o
             ref={scroller}
             onScroll={(e) => {
               const el = e.currentTarget;
-              stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+              // Below the end only because the room has just changed: the observer goes back to it.
+              const up = el.scrollTop < top.current;
+              top.current = el.scrollTop;
+              stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80 || (stick.current && !up && el.clientHeight !== room.current);
+              scrolled();
             }}
-            className="min-h-0 min-w-0 flex-1 overflow-y-auto"
+            // `strict`: a letter typed below does not lay out the whole conversation again.
+            className="min-h-0 min-w-0 flex-1 overflow-y-auto contain-strict"
           >
             <div className="mx-auto flex max-w-[900px] flex-col gap-3 px-4 py-4">
               {messages === undefined && <p className="text-muted-foreground">{t("common.loading")}</p>}
@@ -604,7 +632,7 @@ export function Conversation({ session, panel }: { session: Session; panel?: { o
                   {t("chat.empty")}
                 </p>
               )}
-              {messages?.map((m) => (
+              {shown?.map((m) => (
                 <div key={m.id} data-message={m.id}>
                   <MessageView m={m} session={session} onRestarted={restarted} />
                 </div>

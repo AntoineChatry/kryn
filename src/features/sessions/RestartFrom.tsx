@@ -32,7 +32,7 @@ export function RestartFrom({
   resend?: boolean;
   onRestarted(m: Message): void;
 }) {
-  const { restart, send } = useSessions();
+  const { restart, send } = useSessions.getState();
   const [undo, setUndo] = useState(false);
   const [busy, setBusy] = useState(false);
   const [left, setLeft] = useState<LeftBehind | null>(null);

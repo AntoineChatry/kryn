@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, Result};
 use crate::sensitive::TEMP_PREFIX;
-use crate::storage::{settings, Db, Storage, CONFIG_FILE, DATA_FILE};
+use crate::storage::{settings, Db, Storage, CONFIG_FILE, CONFIG_MIGRATIONS, DATA_FILE, DATA_MIGRATIONS};
 
 pub const EXTENSION: &str = "krynbackup";
 const FORMAT: i64 = 1;
@@ -42,7 +42,7 @@ const AUTO_KEPT: usize = 7;
 const AUTO_SETTING: &str = "backup.auto";
 /// In the names of the files: in the order of their dates.
 const STAMP: &str = "%Y-%m-%d-%H%M%S";
-/// The version of Kryn that had the databases last.
+/// The version of Kryn that had the databases last, then the format it left them in.
 const LAST: &str = "version";
 /// It wrote no `LAST`.
 const UNKNOWN: &str = "≤ 0.3.0";
@@ -147,23 +147,25 @@ fn clear(dir: &Path) -> Result<()> {
     Ok(gone(std::fs::remove_dir_all(dir))?)
 }
 
-/// Opens the databases at startup. If another version of Kryn had them last, they are first saved
-/// as it left them. Also gives why they were opened without being saved.
+/// Opens the databases at startup. If another version of Kryn had them last, or the same one built
+/// before their format changed, they are first saved as it left them. Also gives why they were
+/// opened without being saved.
 pub fn open(dir: &Path) -> (Result<Storage>, Option<CoreError>) {
     open_as(dir, crate::VERSION)
 }
 
 fn open_as(dir: &Path, version: &str) -> (Result<Storage>, Option<CoreError>) {
     let last = std::fs::read_to_string(dir.join(LAST)).ok();
-    if last.as_deref() == Some(version) {
+    let mark = format!("{version}\n{}.{}", DATA_MIGRATIONS.len(), CONFIG_MIGRATIONS.len());
+    if last.as_deref() == Some(&mark) {
         return (Storage::open(dir), None);
     }
-    let saved = if dir.join(DATA_FILE).exists() { before_update(dir, last.as_deref().unwrap_or(UNKNOWN), version) } else { Ok(()) };
+    let saved = if dir.join(DATA_FILE).exists() { before_update(dir, last.as_deref().and_then(|l| l.lines().next()).unwrap_or(UNKNOWN), version) } else { Ok(()) };
     let opened = Storage::open(dir);
     // Neither saved nor opened: the next start tries again. Saved but not opened: once is enough,
     // or the starts that fail would push out the older ones.
     if (saved.is_ok() || opened.is_ok())
-        && let Err(e) = std::fs::write(dir.join(LAST), version)
+        && let Err(e) = std::fs::write(dir.join(LAST), mark)
     {
         eprintln!("the version of Kryn could not be noted: {e}");
     }
@@ -623,7 +625,7 @@ mod tests {
 
     #[test]
     fn an_older_backup_is_brought_up_to_date() {
-        use crate::storage::{migrate, CONFIG_MIGRATIONS, DATA_MIGRATIONS};
+        use crate::storage::migrate;
         let (dir, st) = kryn("me", 0);
         let old = tempfile::tempdir().unwrap();
         let (data, config) = (old.path().join("b"), old.path().join("c"));
@@ -678,6 +680,15 @@ mod tests {
         // The same version again: nothing more.
         assert!(open_as(dir.path(), "1.1.0").0.is_ok());
         assert_eq!(made(dir.path()), file);
+        // The same version, built before the format changed: its mark had no format, or an older one.
+        for mark in ["1.1.0", "1.1.0\n33.10"] {
+            std::fs::remove_file(made(dir.path())).unwrap();
+            std::fs::write(dir.path().join(LAST), mark).unwrap();
+            assert!(open_as(dir.path(), "1.1.0").1.is_none());
+            assert_eq!(prepare(dir.path(), None, &made(dir.path())).unwrap().version, "1.1.0");
+            assert!(open_as(dir.path(), "1.1.0").0.is_ok());
+            made(dir.path());
+        }
     }
 
     /// The next start deletes the copies that were not finished, but this one may have been since.
@@ -922,7 +933,7 @@ mod tests {
     fn data_that_cannot_be_saved_is_opened_and_said() {
         let (dir, st) = kryn("me", 1);
         drop(st);
-        let last = || std::fs::read_to_string(dir.path().join(LAST)).ok();
+        let last = || std::fs::read_to_string(dir.path().join(LAST)).ok().and_then(|l| l.lines().next().map(str::to_owned));
         // A file where the folder should be.
         std::fs::write(dir.path().join(BACKUPS), "").unwrap();
         let (st, unsaved) = open_as(dir.path(), "1.0.0");

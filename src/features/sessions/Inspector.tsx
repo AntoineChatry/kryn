@@ -10,6 +10,7 @@ import { answerCost, formatCost, priceOf, providerOf, totalCost } from "@/lib/co
 import { formatBytes, formatContext, formatShare, relativeTime, sessionTitle } from "@/lib/format";
 import { errorMessage, ipc, type Message, type ModelParams, type ProjectInstructions, type Session, type SideUse, type Worktree } from "@/lib/ipc";
 import { hasSkills, visibleText } from "@/lib/tool-calls";
+import { currentSummary } from "@/lib/summary";
 import { cn } from "@/lib/utils";
 import { useCosts } from "@/stores/costs";
 import { useCurrentProject } from "@/stores/projects";
@@ -76,6 +77,8 @@ function ContextTab({ session }: { session: Session }) {
   const project = useCurrentProject();
   const messages = useSessions((s) => s.messages[session.id]) ?? [];
   const models = useProviders((s) => s.models[session.providerId]);
+  const destination = useProviders((s) => s.providers.find((p) => p.id === session.providerId)?.baseUrl);
+  const summary = useSessions((s) => currentSummary(s.summaries[session.id], destination));
   const runtime = useProviders((s) => s.runtime?.find((r) => r.id === session.providerId));
   const [instr, setInstr] = useState<ProjectInstructions | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -96,10 +99,12 @@ function ContextTab({ session }: { session: Session }) {
 
   const info = models && !models.loading && "data" in models ? models.data.find((m) => m.id === session.model) : undefined;
   const loaded = runtime?.loaded?.find((m) => m.id === session.model);
-  const sent = messages.reduce((n, m) => {
+  // The summary goes with the first message kept, or alone.
+  const kept = summary ? messages.filter((m) => m.id > summary.upTo) : messages;
+  const sent = kept.reduce((n, m) => {
     if (m.toolCalls.length > 0) return n + 1 + m.toolCalls.length;
     return m.role === "user" || (m.status !== "error" && m.content.trim()) ? n + 1 : n;
-  }, 0);
+  }, summary && kept[0]?.role !== "user" ? 1 : 0);
 
   return (
     <>
@@ -214,8 +219,8 @@ function CopySection({ session, worktree }: { session: Session; worktree: Worktr
   );
 }
 
-/** What the side questions of the session used, read again when one ends. */
-function useSideUses(session: number): SideUse[] {
+/** What the side questions and the summaries of the session used, read again when one ends. */
+function useSideUses(session: number, status: Session["status"]): SideUse[] {
   const ended = useSide((s) => s.bySession[session]?.questions.filter((q) => q.state === "ended").length ?? 0);
   const [read, setRead] = useState<{ session: number; uses: SideUse[] } | null>(null);
   useEffect(() => {
@@ -227,7 +232,7 @@ function useSideUses(session: number): SideUse[] {
     return () => {
       old = true;
     };
-  }, [session, ended]);
+  }, [session, ended, status]);
   return read?.session === session ? read.uses : [];
 }
 
@@ -238,7 +243,7 @@ function DetailsTab({ session }: { session: Session }) {
   const last = [...messages].reverse().find((m) => m.role === "assistant" && m.metrics);
   const x = last?.metrics;
   const loaded = runtime?.loaded?.find((m) => m.id === session.model);
-  const asides = useSideUses(session.id);
+  const asides = useSideUses(session.id, session.status);
   const answers = [...messages, ...asides];
   const sum = (k: "promptTokens" | "completionTokens" | "cachedTokens", of: Pick<Message, "metrics">[] = answers) => {
     const vals = of.map((m) => m.metrics?.[k]).filter((v): v is number => typeof v === "number");
@@ -265,11 +270,16 @@ function DetailsTab({ session }: { session: Session }) {
           <Row label={t("inspector.totalTokens")}>
             {t("inspector.inOut", { input: sum("promptTokens") ?? "—", output: sum("completionTokens") ?? "—" })}
           </Row>
-          {asides.length > 0 && (
-            <Row label={t("inspector.sideTokens")} title={t("inspector.sideTokensHint")}>
-              {t("inspector.inOut", { input: sum("promptTokens", asides) ?? "—", output: sum("completionTokens", asides) ?? "—" })}
-            </Row>
-          )}
+          {(["question", "summary"] as const).map((kind) => {
+            const uses = asides.filter((a) => a.kind === kind);
+            return (
+              uses.length > 0 && (
+                <Row key={kind} label={t(kind === "question" ? "inspector.sideTokens" : "inspector.summaryTokens")} title={t("inspector.sideTokensHint")}>
+                  {t("inspector.inOut", { input: sum("promptTokens", uses) ?? "—", output: sum("completionTokens", uses) ?? "—" })}
+                </Row>
+              )
+            );
+          })}
           <Row label={t("inspector.cachedTokens")} title={t("inspector.cachedHint")}>
             {cached === null ? NA(t("inspector.notReturned")) : formatShare(cached, sum("promptTokens"))}
           </Row>

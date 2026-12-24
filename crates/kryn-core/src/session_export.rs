@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::projects;
+use crate::sessions::summary::{self, Summary};
 use crate::sessions::{self, Message};
 use crate::skills::{self, USE_SKILL};
 use crate::storage::Storage;
@@ -45,6 +46,7 @@ pub fn export(st: &Storage, session_id: i64, format: ExportFormat, exported_at: 
     let session = sessions::get(db, session_id)?;
     let project = session.project_id.map(|p| projects::get(db, p)).transpose()?;
     let stored = sessions::stored(db, session_id)?;
+    let summaries = summary::list(db, session_id)?;
     // As for a model that uses tools. Unreadable instructions: the prompt without them.
     let instr = project.as_ref().and_then(|p| sessions::instructions(p).ok());
     let mut prompt = sessions::system_prompt(project.as_ref(), instr.as_ref(), &session, Some(session.permission_level));
@@ -84,6 +86,13 @@ pub fn export(st: &Storage, session_id: i64, format: ExportFormat, exported_at: 
                 "session": session,
                 "systemPrompt": { "text": prompt, "builtAt": exported_at, "note": PROMPT_NOTE },
                 "messages": messages,
+                "summaries": summaries.iter().map(|s| json!({
+                    "messages": stored.iter().filter(|m| m.msg.id <= s.up_to).count(),
+                    "text": s.text,
+                    "providerName": s.provider_name,
+                    "model": s.model,
+                    "createdAt": s.created_at,
+                })).collect::<Vec<_>>(),
             });
             serde_json::to_string_pretty(&doc)? + "\n"
         }
@@ -103,11 +112,20 @@ pub fn export(st: &Storage, session_id: i64, format: ExportFormat, exported_at: 
             for s in &stored {
                 out += "\n---\n\n";
                 out += &message_md(&s.msg, &s.attachments);
+                for s in summaries.iter().filter(|x| x.up_to == s.msg.id) {
+                    out += &summary_md(s);
+                }
             }
             out
         }
     };
     Ok(Export { file_name: format!("{}.{}", file_stem(&session.title, session_id), format.extension()), content })
+}
+
+/// After the last message it covers.
+fn summary_md(s: &Summary) -> String {
+    let head = format!("Summary of the messages above, sent to the model in their place · {} ({}) · {}", s.model, s.provider_name, short_time(&s.created_at));
+    format!("\n---\n\n<details><summary>{}</summary>\n\n{}\n\n</details>\n\n", html_escape(&head), s.text.trim_end())
 }
 
 fn message_md(m: &Message, attachments: &[sessions::Attachment]) -> String {
@@ -304,6 +322,28 @@ mod tests {
         assert!(md.contains("</details>\n\n> _Generation stopped by the user._"));
         assert!(md.contains("_5 tokens · 50.0 tok/s (server) · 300 ms · temperature 0.2_"));
         assert!(md.contains("> **Error**: Could not connect"));
+    }
+
+    #[test]
+    fn a_summary_is_exported_at_its_place() {
+        let (_t, st, id) = setup();
+        let c = st.data.conn().unwrap();
+        c.execute(
+            "INSERT INTO summaries (session_id, up_to, read_to, text, destination, provider_name, model, created_at)
+             SELECT session_id, id, id, 'They said hello.', 'http://x', 'Ollama', 'qwen2.5:3b', '2026-12-15T01:06:00.000Z'
+             FROM messages WHERE status = 'cancelled'",
+            [],
+        )
+        .unwrap();
+        drop(c);
+        let md = export(&st, id, ExportFormat::Markdown, "2026-12-15T02:00:00.000Z").unwrap().content;
+        let mark = "<summary>Summary of the messages above, sent to the model in their place · qwen2.5:3b (Ollama) · 2026-12-15 01:06 UTC</summary>\n\nThey said hello.\n";
+        let at = md.find(mark).unwrap();
+        assert!(md.find("Generation stopped by the user").unwrap() < at && at < md.find("Could not connect").unwrap());
+        let json = export(&st, id, ExportFormat::Json, "2026-12-15T02:00:00.000Z").unwrap().content;
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!((&v["summaries"][0]["messages"], &v["summaries"][0]["text"]), (&json!(2), &json!("They said hello.")));
+        assert_eq!(v["messages"].as_array().unwrap().len(), 3);
     }
 
     #[test]

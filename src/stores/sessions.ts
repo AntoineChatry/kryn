@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { translateMessage } from "@/i18n/messages";
 import { named } from "@/lib/mention";
 import { taken } from "@/lib/waiting";
-import { errorMessage, ipc, type AttachmentMeta, type Message, type PermissionLevel, type Session, type SessionEvent } from "@/lib/ipc";
+import { errorMessage, ipc, type AttachmentMeta, type Message, type PermissionLevel, type Session, type SessionEvent, type Summary } from "@/lib/ipc";
 import { KEYS, settings } from "@/lib/settings";
 import { useAgents } from "./agents";
 import { applyDelta, upsertMessage } from "./session-messages";
@@ -32,6 +32,10 @@ interface SessionsState {
   queued: ReadonlySet<number>;
   /** Messages by session id, loaded on demand. */
   messages: Record<number, Message[]>;
+  /** Summaries sent in place of old messages, by session, loaded with its messages. */
+  summaries: Record<number, Summary[]>;
+  /** Sessions being summarized. */
+  compacting: ReadonlySet<number>;
   /** Output of the commands in progress, by tool call id. */
   outputs: Record<number, string>;
   /** Last error of an action or of a turn, shown above the composer of its session. */
@@ -53,6 +57,9 @@ interface SessionsState {
   /** Sessions whose message is on its way: reading a resource of an MCP server may take time. */
   sending: ReadonlySet<number>;
   cancel(id: number): Promise<void>;
+  /** `/compact`: the next requests start from a summary of the conversation. */
+  compact(id: number): Promise<void>;
+  removeSummary(id: number, summary: number): Promise<void>;
   /** `loseChanges`: what is not committed in its copy of the project. */
   remove(id: number, loseChanges: boolean): Promise<void>;
   rename(id: number, title: string): Promise<void>;
@@ -142,8 +149,12 @@ export const useSessions = create<SessionsState>((set, get) => {
   };
 
   const reloadMessages = async (id: number) => {
-    const msgs = await ipc.sessionsMessages(id);
-    set((s) => ({ messages: { ...s.messages, [id]: msgs } }));
+    const [msgs, summaries] = await Promise.all([ipc.sessionsMessages(id), ipc.sessionsSummaries(id)]);
+    set((s) => ({ messages: { ...s.messages, [id]: msgs }, summaries: { ...s.summaries, [id]: summaries } }));
+  };
+  const reloadSummaries = async (id: number) => {
+    const summaries = await ipc.sessionsSummaries(id);
+    set((s) => ({ summaries: { ...s.summaries, [id]: summaries } }));
   };
 
   const loading = new Set<number>();
@@ -155,6 +166,8 @@ export const useSessions = create<SessionsState>((set, get) => {
     panels: [],
     queued: new Set(),
     messages: {},
+    summaries: {},
+    compacting: new Set<number>(),
     outputs: {},
     error: null,
     statusTick: 0,
@@ -249,6 +262,33 @@ export const useSessions = create<SessionsState>((set, get) => {
     async cancel(id) {
       try {
         await ipc.sessionsCancel(id);
+      } catch (e) {
+        fail(e, id);
+      }
+    },
+
+    async compact(id) {
+      if (get().compacting.has(id)) return;
+      get().clearError(id);
+      set((s) => ({ compacting: new Set(s.compacting).add(id) }));
+      let done = false;
+      try {
+        done = (await ipc.sessionsCompact(id)) !== null;
+        if (done) await reloadSummaries(id);
+      } catch (e) {
+        fail(e, id);
+      } finally {
+        set((s) => ({ compacting: new Set([...s.compacting].filter((x) => x !== id)) }));
+        // Without a summary, what was written meanwhile goes back to the box: sent now, the whole
+        // conversation would go with it.
+        turnEnded(id, done ? "idle" : "cancelled");
+      }
+    },
+
+    async removeSummary(id, summary) {
+      try {
+        await ipc.sessionsSummaryRemove(summary);
+        await reloadSummaries(id);
       } catch (e) {
         fail(e, id);
       }
@@ -353,7 +393,7 @@ export const useSessions = create<SessionsState>((set, get) => {
         if (other || !(await ipc.sessionsTell(id, text))) {
           later.set(id, [...(later.get(id) ?? []), text]);
           const status = get().sessions.find((x) => x.id === id)?.status;
-          if (status !== "running") turnEnded(id, status ?? "idle");
+          if (status !== "running" && !get().compacting.has(id)) turnEnded(id, status ?? "idle");
         }
         return true;
       } catch (e) {
@@ -425,7 +465,7 @@ export const useSessions = create<SessionsState>((set, get) => {
         case "status":
           if (ev.status !== "running") {
             setQueued(ev.sessionId, false);
-            turnEnded(ev.sessionId, ev.status);
+            if (!get().compacting.has(ev.sessionId)) turnEnded(ev.sessionId, ev.status);
           }
           set((s) => ({
             statusTick: s.statusTick + 1,

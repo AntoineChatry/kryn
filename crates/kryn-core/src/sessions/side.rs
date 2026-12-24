@@ -58,26 +58,28 @@ impl SideAnswer {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SideUse {
+    /// `question`, or `summary` of the conversation (see `sessions::summary`).
+    pub kind: String,
     pub provider_name: String,
     pub model: String,
     pub metrics: Option<Metrics>,
 }
 
-fn record(db: &Db, session: &Session, status: &str, metrics: Option<&Metrics>) -> Result<()> {
+fn record(db: &Db, session: &Session, kind: &str, status: &str, metrics: Option<&Metrics>) -> Result<()> {
     db.conn()?.execute(
-        "INSERT INTO side_answers (session_id, provider_name, model, status, metrics) VALUES (?1, ?2, ?3, ?4, ?5)",
-        (session.id, &session.provider_name, &session.model, status, metrics.map(serde_json::to_string).transpose()?),
+        "INSERT INTO side_answers (session_id, kind, provider_name, model, status, metrics) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        (session.id, kind, &session.provider_name, &session.model, status, metrics.map(serde_json::to_string).transpose()?),
     )?;
     Ok(())
 }
 
-/// Of all the side questions of a session, also those the interface no longer shows.
+/// Of all the side questions and summaries of a session, also those the interface no longer shows.
 pub fn uses(db: &Db, session: i64) -> Result<Vec<SideUse>> {
     let conn = db.conn()?;
-    let mut st = conn.prepare("SELECT provider_name, model, metrics FROM side_answers WHERE session_id = ?1 ORDER BY id")?;
+    let mut st = conn.prepare("SELECT provider_name, model, metrics, kind FROM side_answers WHERE session_id = ?1 ORDER BY id")?;
     let rows = st.query_map([session], |r| {
         let metrics: Option<String> = r.get(2)?;
-        Ok(SideUse { provider_name: r.get(0)?, model: r.get(1)?, metrics: metrics.and_then(|m| serde_json::from_str(&m).ok()) })
+        Ok(SideUse { kind: r.get(3)?, provider_name: r.get(0)?, model: r.get(1)?, metrics: metrics.and_then(|m| serde_json::from_str(&m).ok()) })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
@@ -104,41 +106,46 @@ fn recent<'a>(earlier: &'a [Exchange], destination: &str) -> Vec<&'a Exchange> {
     out
 }
 
-async fn request(requests: &mut Requests<'_>, question: &str, earlier: &[Exchange]) -> Result<ChatRequest> {
+/// What is asked beside the session.
+#[derive(Clone, Copy)]
+pub(super) enum Asked<'a> {
+    Question { text: &'a str, earlier: &'a [Exchange] },
+    /// `up_to`: receives the last message that the summary will replace, and the last one read.
+    Summary { prompt: &'a str, up_to: &'a std::sync::OnceLock<(i64, i64)> },
+}
+
+async fn request(requests: &mut Requests<'_>, what: Asked<'_>) -> Result<ChatRequest> {
     let (db, ep) = (requests.db, requests.ep);
+    let (question, earlier) = match what {
+        Asked::Question { text, earlier } => (text, earlier),
+        Asked::Summary { prompt, .. } => (prompt, &[][..]),
+    };
     // Read now: the session may have gone on while this waited.
     let mut history = requests.history()?;
     let old = requests.excess(&history).await;
     if !old.is_empty() {
         requests.leave_out(&old, &mut history)?;
     }
+    if let Asked::Summary { up_to, .. } = what {
+        let first = requests.first(&history);
+        let size = requests.context(&history).await.or(requests.params.num_ctx);
+        if summary::too_long(&history[first..], &requests.session.model, &ep.base_url, size, requests.besides()) {
+            return Err(CoreError::InvalidInput("This conversation no longer fits in the context of the model: it cannot summarize it whole. Choose a model with a larger context for the summary.".into()));
+        }
+        match summary::cut(&history, first, summary::budget(size), &ep.base_url) {
+            Some(id) => _ = up_to.set((id, history.last().map_or(id, |s| s.msg.id))),
+            None => return Err(CoreError::InvalidInput("There is nothing to summarize yet: the conversation is still short.".into())),
+        }
+    }
     let earlier = recent(earlier, &ep.base_url);
-    let asked = |q: &str| format!("{NOTE}\n\n{q}");
+    let asked = |q: &str| match what {
+        Asked::Question { .. } => format!("{NOTE}\n\n{q}"),
+        Asked::Summary { .. } => q.to_owned(),
+    };
     // As the next message of the user would be, with the notes of Kryn (another agent answered
     // before, changes were undone).
     let now: String = db.conn()?.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", [], |r| r.get(0))?;
-    history.push(Stored {
-        msg: Message {
-            id: 0,
-            session_id: requests.session.id,
-            role: "user".into(),
-            content: asked(earlier.first().map_or(question, |e| &e.question)),
-            reasoning: None,
-            attachments: vec![],
-            status: "done".into(),
-            error: None,
-            provider_name: None,
-            model: None,
-            metrics: None,
-            created_at: now,
-            finished_at: None,
-            tool_calls: vec![],
-            agent: None,
-        },
-        attachments: vec![],
-        reasoning: None,
-        undone: vec![],
-    });
+    history.push(Stored::said(requests.session.id, asked(earlier.first().map_or(question, |e| &e.question)), now));
     let with_tools = requests.offer.with_tools;
     let mut req = requests.build(history).await?;
     for (n, e) in earlier.iter().enumerate() {
@@ -170,13 +177,29 @@ pub async fn ask<'p>(
     cancel: &CancellationToken,
     emit: &(dyn Fn(SideEvent) + Send + Sync),
 ) -> Result<SideAnswer> {
-    let db = &st.data;
     if question.trim().is_empty() {
         return Err(CoreError::InvalidInput("Empty message.".into()));
     }
+    answer(st, client, ep, params, project.into(), session, Asked::Question { text: question, earlier }, servers, slots, cancel, emit).await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn answer(
+    st: &Storage,
+    client: &HttpClient,
+    ep: &Endpoint,
+    params: &ModelParams,
+    project: Option<&Project>,
+    session: &Session,
+    what: Asked<'_>,
+    servers: &Servers,
+    slots: &Slots,
+    cancel: &CancellationToken,
+    emit: &(dyn Fn(SideEvent) + Send + Sync),
+) -> Result<SideAnswer> {
+    let db = &st.data;
     let version = slots.version(session.provider_id);
     let own = session.agent.as_ref().map_or("the assistant of Kryn".to_owned(), |a| a.name.clone());
-    let project = project.into();
     let root = place(db, session)?;
     let instr = project.and_then(|p| instructions(p).ok());
     let plan = plans::made_by(db, session.id)?;
@@ -207,7 +230,7 @@ pub async fn ask<'p>(
     let (mut text, mut thinking) = (String::new(), false);
     let mut retried = false;
     let out = loop {
-        let req = request(&mut requests, question, earlier).await?;
+        let req = request(&mut requests, what).await?;
         let (mut sent, mut last) = (0, Instant::now());
         let out = stream_with_ticks(client, ep, &req, cancel, &mut |d| {
             match d {
@@ -241,7 +264,8 @@ pub async fn ask<'p>(
         Err(_) => ("error", None),
     };
     // The answer is worth more than its count, and the session may just have been deleted.
-    let _ = record(db, session, status, metrics.as_ref());
+    let kind = if matches!(what, Asked::Summary { .. }) { "summary" } else { "question" };
+    let _ = record(db, session, kind, status, metrics.as_ref());
     let out = out?;
     let (stopped, cut) = match &out.finish {
         Finish::Cancelled => (true, false),

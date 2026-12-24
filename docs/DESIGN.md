@@ -254,6 +254,7 @@ One enum, five APIs (`ollama`, `openai`, `responses`, `anthropic`, `google`), di
 - **Stored before emitted**: user message, tool calls, decisions and final message are written to the database before being emitted. Token deltas are only emitted, grouped every ~30 ms.
 - **Several agents in a session** (2026-12-18): an agent gives a task to another one with the tool `ask_agent`. The other works in its own conversation and only its answer comes back, so the context of the first stays small. It never has more rights than the one that asks, and may ask in turn within limits (depth, number, no circle); another model server is asked about first.
 - **Another agent answers a message** (2026-12-18): `@Name` in a message. The agent of the session does not change; this one gets the whole history, and works alone.
+- **Summary on request** (2026-12-24): `/compact` has the model of the session summarize the conversation; the next requests start from the summary. The messages are not deleted nor marked: the summary only says which ones it stands for, so removing it brings everything back. By hand only: a bad summary makes the agent forget, and the user must see it happen.
 - **Recovery**: after a restart, a `running` session becomes `interrupted`. It is **never** silently started again.
 
 ### 4.7 Tools and permissions

@@ -20,15 +20,17 @@ export interface ContextUse {
  * What the conversation takes in the context of the model; `null` until a server has counted it.
  *
  * `maximum`: what the model can have. Only taken for the context when the server does not say what it
- * has loaded (remote APIs): a local server usually loads much less.
+ * has loaded (remote APIs): a local server usually loads much less. `summary`: id of the one
+ * that the requests start from; what was counted with another one, or without, says nothing.
  */
 export function contextUse(
   messages: Message[],
   model: string,
   runtime: ProviderRuntime | undefined,
   maximum: number | null,
+  summary?: number,
 ): ContextUse | null {
-  const counted = messages.filter((m) => m.role === "assistant" && m.metrics?.promptTokens != null);
+  const counted = messages.filter((m) => m.role === "assistant" && m.metrics?.promptTokens != null && m.metrics.summary === summary);
   const last = counted.at(-1);
   const metrics = last?.metrics;
   if (!last || metrics?.promptTokens == null) return null;
@@ -52,6 +54,6 @@ export function contextUse(
     percent: size ? Math.round((used / size) * 100) : null,
     // A little less is normal: the tools or the level may have changed.
     cut: !!runtime?.loaded && metrics.promptTokens < most * 0.9,
-    uncounted: messages.slice(messages.indexOf(last) + 1).some((m) => m.role === "assistant" && m.status !== "streaming"),
+    uncounted: messages.slice(messages.indexOf(last) + 1).some((m) => m.role === "assistant" && m.status !== "streaming" && m.metrics?.promptTokens == null),
   };
 }

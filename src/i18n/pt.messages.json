@@ -380,5 +380,11 @@
   "Unsupported path.": "Caminho não suportado.",
   "The data of Kryn could not be replaced, another Kryn may be open: {e}": "Não foi possível substituir os dados do Kryn, talvez outro Kryn esteja aberto: {e}",
   "The folder of the backups was not found, its drive may not be connected: {}": "A pasta dos backups não foi encontrada, o disco dela pode não estar conectado: {}",
-  "Sessions are working: wait for them or stop them before restoring a backup.": "Há sessões trabalhando: espere por elas ou pare-as antes de restaurar um backup."
+  "Sessions are working: wait for them or stop them before restoring a backup.": "Há sessões trabalhando: espere por elas ou pare-as antes de restaurar um backup.",
+  "Wait for the end of the answer, or stop it, before removing the summary.": "Espere o fim da resposta, ou interrompa-a, antes de remover o resumo.",
+  "The model called a tool instead of writing the summary. Nothing has changed: try again, or with another model.": "O modelo chamou uma ferramenta em vez de escrever o resumo. Nada mudou: tente de novo, ou com outro modelo.",
+  "The summary reached the limit of tokens of the answer before its end. Nothing has changed: raise this limit in the parameters of the model.": "O resumo atingiu o limite de tokens da resposta antes do fim. Nada mudou: aumente esse limite nos parâmetros do modelo.",
+  "The model wrote an empty summary. Nothing has changed: try again, or with another model.": "O modelo escreveu um resumo vazio. Nada mudou: tente de novo, ou com outro modelo.",
+  "This conversation no longer fits in the context of the model: it cannot summarize it whole. Choose a model with a larger context for the summary.": "Esta conversa não cabe mais no contexto do modelo: ele não pode resumi-la inteira. Escolha um modelo com um contexto maior para o resumo.",
+  "There is nothing to summarize yet: the conversation is still short.": "Ainda não há nada para resumir: a conversa ainda é curta."
 }

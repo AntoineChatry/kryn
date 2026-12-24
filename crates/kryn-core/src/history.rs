@@ -35,25 +35,32 @@ fn result_size(c: &ToolCallRecord, destination: &str) -> usize {
     c.result_for_model(destination).len() + images
 }
 
+/// At most, for a text of this length.
+pub(crate) fn tokens(chars: usize) -> u64 {
+    (chars / ADDED_CHARS) as u64
+}
+
+/// Tokens of a conversation that the model never counted, rather too few.
+/// `besides`: characters sent with it.
+pub(crate) fn at_least(history: &[Stored], destination: &str, besides: usize) -> u64 {
+    ((history.iter().map(|s| weight(s, destination)).sum::<usize>() + besides) / REMOVED_CHARS) as u64
+}
+
+/// What a message weighs in the request, with its calls and attachments, in characters.
+pub(crate) fn weight(s: &Stored, destination: &str) -> usize {
+    let attached: usize = s.attachments.iter().map(|a| if a.mime.is_some() { IMAGE_CHARS } else { a.content.len() }).sum();
+    let calls: usize = s.msg.tool_calls.iter().map(|c| result_size(c, destination) + c.args_for_model(destination).to_string().len()).sum();
+    s.msg.content.len() + attached + calls
+}
+
 /// Tokens of the next request, from what the server counted for the last answer of this
 /// model. `None` if it never counted.
-fn next_request(history: &[Stored], model: &str, destination: &str) -> Option<u64> {
+pub(crate) fn next_request(history: &[Stored], model: &str, destination: &str) -> Option<u64> {
     let (at, last, sent) = history.iter().enumerate().rev().find_map(|(i, s)| {
         let m = s.msg.metrics.as_ref()?;
         (s.msg.model.as_deref() == Some(model)).then_some((i, s, m.prompt_tokens?))
     })?;
-    let calls = |s: &Stored| -> usize {
-        s.msg.tool_calls.iter().map(|c| result_size(c, destination) + c.args_for_model(destination).to_string().len()).sum()
-    };
-    let added: usize = last.msg.content.len()
-        + calls(last)
-        + history[at + 1..]
-            .iter()
-            .map(|s| {
-                let attached: usize = s.attachments.iter().map(|a| if a.mime.is_some() { IMAGE_CHARS } else { a.content.len() }).sum();
-                s.msg.content.len() + attached + calls(s)
-            })
-            .sum::<usize>();
+    let added: usize = history[at..].iter().map(|s| weight(s, destination)).sum();
     // Removed since, for a request that failed.
     let removed: usize = history[..at]
         .iter()
@@ -61,7 +68,7 @@ fn next_request(history: &[Stored], model: &str, destination: &str) -> Option<u6
         .filter(|c| c.removed_at.as_deref().is_some_and(|r| r > last.msg.created_at.as_str()))
         .map(|c| c.full_result(destination).len() + c.images * IMAGE_CHARS)
         .sum();
-    Some((sent + (added / ADDED_CHARS) as u64).saturating_sub((removed / REMOVED_CHARS) as u64))
+    Some((sent + tokens(added)).saturating_sub((removed / REMOVED_CHARS) as u64))
 }
 
 /// Results that may be left out, the oldest first, with the size this server gets. Changes of files,

@@ -36,6 +36,15 @@ it("uses the context asked from Ollama once the model is unloaded, for the same 
   expect(contextUse(messages, "m", server([]), 4096)?.size).toBe(4096);
 });
 
+it("starts again from a summary", () => {
+  const before = answer(9000, 100);
+  const after = answer(500, 20, { summary: 3 });
+  expect(contextUse([before], "m", server(loaded(10000)), null, 3)).toBeNull();
+  expect(contextUse([before, after], "m", server(loaded(10000)), null, 3)).toMatchObject({ used: 520, cut: false });
+  // Removed since: the whole conversation is sent again.
+  expect(contextUse([before, after], "m", server(loaded(10000)), null)).toMatchObject({ used: 9100, uncounted: false });
+});
+
 it("says that the server left the beginning out, when it counts less than before", () => {
   const cut = (messages: Message[], s = server(loaded(4096))) => contextUse(messages, "m", s, null)?.cut;
   expect(cut([answer(3200, 100), question, answer(1800, 100)])).toBe(true);

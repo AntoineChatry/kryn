@@ -3,7 +3,12 @@
 use kryn_core::llm::Endpoint;
 use kryn_core::sessions::side::{self, Exchange, SideAnswer, SideEvent, SideUse};
 use kryn_core::sessions::{self, CancellationToken};
-use kryn_core::{model_params, projects, providers, CoreError, Result};
+use kryn_core::model_params::{self, ModelParams};
+use kryn_core::projects::{self, Project};
+use kryn_core::providers::{self, ProviderConfig};
+use kryn_core::sessions::Session;
+use kryn_core::storage::Storage;
+use kryn_core::{CoreError, Result};
 use tauri::ipc::Channel;
 use tauri::State;
 
@@ -48,6 +53,23 @@ pub async fn side_ask(
     answer
 }
 
+/// What it takes to ask the model of a session.
+pub fn endpoint(s: &Storage, id: i64) -> Result<(Session, Option<Project>, ProviderConfig, Endpoint, ModelParams)> {
+    let session = sessions::get(&s.data, id)?;
+    sessions::check_own(&session)?;
+    let project = session.project_id.map(|p| projects::get(&s.data, p)).transpose()?;
+    let provider = providers::get(&s.config, session.provider_id).map_err(|_| {
+        CoreError::InvalidInput(format!(
+            "The provider “{}” no longer exists: choose another model for this session.",
+            session.provider_name
+        ))
+    })?;
+    providers::check_enabled(&provider)?;
+    let ep = Endpoint::new(&provider, providers::key(&provider)?);
+    let params = model_params::get(&s.config, session.provider_id, &session.model)?;
+    Ok((session, project, provider, ep, params))
+}
+
 async fn answer(
     state: &AppState,
     id: i64,
@@ -56,22 +78,7 @@ async fn answer(
     channel: &Channel<SideEvent>,
     stop: &CancellationToken,
 ) -> Result<SideAnswer> {
-    let (session, project, provider, ep, params) = with_storage(state, move |s| {
-        let session = sessions::get(&s.data, id)?;
-        sessions::check_own(&session)?;
-        let project = session.project_id.map(|p| projects::get(&s.data, p)).transpose()?;
-        let provider = providers::get(&s.config, session.provider_id).map_err(|_| {
-            CoreError::InvalidInput(format!(
-                "The provider “{}” no longer exists: choose another model for this session.",
-                session.provider_name
-            ))
-        })?;
-        providers::check_enabled(&provider)?;
-        let ep = Endpoint::new(&provider, providers::key(&provider)?);
-        let params = model_params::get(&s.config, session.provider_id, &session.model)?;
-        Ok((session, project, provider, ep, params))
-    })
-    .await?;
+    let (session, project, provider, ep, params) = with_storage(state, move |s| endpoint(s, id)).await?;
     state.slots.set_limit(provider.id, provider.parallel());
     let storage = state.storage()?;
     side::ask(&storage, &state.http, &ep, &params, project.as_ref(), &session, question, earlier, &state.mcp, &state.slots, stop, &|ev| {

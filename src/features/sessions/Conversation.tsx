@@ -41,6 +41,7 @@ import { pasted, useFileDrop } from "@/features/sessions/incoming";
 import { useFound, useFoundPlace } from "@/features/sessions/found";
 import { useShownMessages } from "@/features/sessions/shown";
 import { SideButton, SideChat } from "./SideChat";
+import { Summarizing, SummaryMark } from "./Summary";
 import { ToolCallView } from "./ToolCallView";
 import { useSupportsTools } from "./useChatModels";
 
@@ -204,6 +205,14 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
   const checking = useChecks((s) => s.bySession[session.id]?.running ?? false);
   /** An action of Kryn chosen with `/`. */
   const act = (command: SlashCommand) => {
+    if (command.name === "compact") {
+      if (running) setNotice(t("slash.compactNotNow"));
+      else {
+        setNotice(null);
+        void useSessions.getState().compact(session.id);
+      }
+      return;
+    }
     if (command.name !== "check") return;
     if (running || checking) setNotice(t("slash.checkNotNow"));
     else void startCheck(session, () => setEditingCheck(true));
@@ -228,6 +237,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
     // `/name arguments` written in full: its text is sent, or its action done.
     const typed = written(text, slash.commands);
     if (typed?.command.text === null) {
+      if (typed.command.name === "compact" && typed.args) return setNotice(t("slash.compactAlone"));
       setText("");
       act(typed.command);
       return;
@@ -495,6 +505,7 @@ export function Conversation({ session, panel }: { session: Session; panel?: { o
   const commandsShown = terminals.open && terminals.active === AGENT_TAB;
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const messages = useSessions((s) => s.messages[session.id]);
+  const summaries = useSessions((s) => s.summaries[session.id]);
   const lastAsked = messages?.filter((m) => m.role === "user").at(-1);
   const sending = useSessions((s) => s.sending.has(session.id));
   const selected = useSessions((s) => s.selectedId === session.id);
@@ -635,8 +646,10 @@ export function Conversation({ session, panel }: { session: Session; panel?: { o
               {shown?.map((m) => (
                 <div key={m.id} data-message={m.id}>
                   <MessageView m={m} session={session} onRestarted={restarted} />
+                  {summaries?.map((s) => s.upTo === m.id && <SummaryMark key={s.id} summary={s} all={summaries} messages={messages ?? []} session={session} />)}
                 </div>
               ))}
+              <Summarizing session={session} />
               {lastAsked && !sending && (
                 <div className="-mt-2 flex items-center gap-2 px-2">
                   <RestartFrom resend m={lastAsked} session={session} onRestarted={restarted} />

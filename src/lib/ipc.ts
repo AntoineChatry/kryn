@@ -701,6 +701,8 @@ export interface Metrics {
   finishReason: string | null;
   /** Parameters sent for this answer (absent: none set). */
   params?: ModelParams;
+  /** Id of the summary this answer started from (absent: none). */
+  summary?: number;
 }
 
 export interface ToolCall {
@@ -899,8 +901,24 @@ export interface SideExchange {
   destination: string;
 }
 
-/** What a side question used, kept without its text; no `metrics`: it failed. */
-export type SideUse = Pick<Message, "providerName" | "model" | "metrics">;
+/** What a side question or a summary used, kept without its text; no `metrics`: it failed. */
+export type SideUse = Pick<Message, "providerName" | "model" | "metrics"> & { kind: "question" | "summary" };
+
+/** Sent to the model in place of the messages up to `upTo`, only to the server that wrote it. */
+export interface Summary {
+  id: number;
+  sessionId: number;
+  upTo: number;
+  /** Last message read to write it. */
+  readTo: number;
+  text: string;
+  destination: string;
+  providerName: string;
+  model: string;
+  /** Tokens of the whole conversation, before. */
+  promptTokens: number | null;
+  createdAt: string;
+}
 
 export interface SideAnswer {
   text: string;
@@ -1260,6 +1278,11 @@ export const ipc = {
   skillsApprove: (project: number, folder: string, fingerprint: string) => invoke<void>("skills_approve", { project, folder, fingerprint }),
   skillsRevoke: (project: number, folder: string) => invoke<void>("skills_revoke", { project, folder }),
   skillsOpenFolder: (project: number | null, folder: string) => invoke<void>("skills_open_folder", { project, folder }),
+  /** `null`: stopped. */
+  sessionsCompact: (id: number) => invoke<Summary | null>("sessions_compact", { id }),
+  /** The oldest first. */
+  sessionsSummaries: (id: number) => invoke<Summary[]>("sessions_summaries", { id }),
+  sessionsSummaryRemove: (id: number) => invoke<void>("sessions_summary_remove", { id }),
   sessionsCancel: (id: number) => invoke<void>("sessions_cancel", { id }),
   /** A message written while the session works. False: the turn is ending, send it afterwards. */
   sessionsTell: (id: number, text: string) => invoke<boolean>("sessions_tell", { id, text }),

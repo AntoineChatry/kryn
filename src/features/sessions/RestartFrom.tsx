@@ -14,6 +14,7 @@ import { t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
 import { errorMessage, ipc, type LeftBehind, type Message, type Session } from "@/lib/ipc";
 import { leftBehindLines } from "@/lib/restart";
+import { erasesSummary } from "@/lib/summary";
 import { cn } from "@/lib/utils";
 import { useSessions } from "@/stores/sessions";
 
@@ -33,6 +34,7 @@ export function RestartFrom({
   onRestarted(m: Message): void;
 }) {
   const { restart, send } = useSessions.getState();
+  const erases = useSessions((s) => erasesSummary(s.summaries[session.id], m.id));
   const [undo, setUndo] = useState(false);
   const [busy, setBusy] = useState(false);
   const [left, setLeft] = useState<LeftBehind | null>(null);
@@ -52,7 +54,7 @@ export function RestartFrom({
       setError(null);
       setUndo(false);
       // Nothing was done on the disk: nothing to decide.
-      if (resend && leftBehindLines(found).length === 0) await go(false);
+      if (resend && !erases && leftBehindLines(found).length === 0) await go(false);
       else setLeft(found);
     } catch (e) {
       setError(errorMessage(e));
@@ -82,6 +84,7 @@ export function RestartFrom({
             <AlertDialogTitle>{t(resend ? "chat.resendTitle" : "chat.restartTitle")}</AlertDialogTitle>
             <AlertDialogDescription>{resend ? t("chat.resendText") : t("chat.restartText", { count: left?.messages ?? 0 })}</AlertDialogDescription>
           </AlertDialogHeader>
+          {erases && <p className="text-xs text-warn">{t("summary.erased")}</p>}
           {lines.length > 0 && (
             <div className="rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-xs text-warn">
               <p>{t("chat.restartStays")}</p>

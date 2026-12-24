@@ -7,6 +7,7 @@ use kryn_core::mcp::offers;
 use kryn_core::sessions::{
     self, AttachmentMeta, CancellationToken, LeftBehind, Message, ProjectInstructions, Session, SessionEvent,
 };
+use kryn_core::sessions::summary::{self, Summary};
 use kryn_core::sessions::unsent::{self, Unsent};
 use kryn_core::model_params::{self, ModelParams};
 use kryn_core::search;
@@ -268,6 +269,46 @@ pub async fn sessions_open_folder(app: AppHandle, state: State<'_, AppState>, id
 #[tauri::command]
 pub async fn sessions_tell(state: State<'_, AppState>, id: i64, text: String) -> Result<bool> {
     state.confirmations.add(id, &text)
+}
+
+/// Summarizes the conversation: the next requests start from the summary. `null`: stopped (`sessions_cancel`).
+#[tauri::command]
+pub async fn sessions_compact(app: AppHandle, state: State<'_, AppState>, id: i64) -> Result<Option<Summary>> {
+    let (project, provider, ep, params) = with_storage(&state, move |s| {
+        let (_, project, provider, ep, params) = super::side::endpoint(s, id)?;
+        Ok((project, provider, ep, params))
+    })
+    .await?;
+    let token = CancellationToken::new();
+    {
+        let mut runs = state.runs()?;
+        if runs.contains_key(&id) {
+            return Err(CoreError::InvalidInput("An answer is already in progress in this session.".into()));
+        }
+        runs.insert(id, token.clone());
+    }
+    state.slots.set_limit(provider.id, provider.parallel());
+    let written = async {
+        let storage = state.storage()?;
+        summary::write(&storage, &state.http, &ep, &params, project.as_ref(), id, &state.mcp, &state.slots, &token, &|ev| {
+            let _ = app.emit(SESSION_EVENT, ev);
+        })
+        .await
+    }
+    .await;
+    state.runs()?.remove(&id);
+    written
+}
+
+#[tauri::command]
+pub async fn sessions_summaries(state: State<'_, AppState>, id: i64) -> Result<Vec<Summary>> {
+    with_storage(&state, move |s| summary::list(&s.data, id)).await
+}
+
+/// The messages are sent again as they were before the summary.
+#[tauri::command]
+pub async fn sessions_summary_remove(state: State<'_, AppState>, id: i64) -> Result<()> {
+    with_storage(&state, move |s| summary::remove(&s.data, id)).await
 }
 
 /// Stops the running generation. The partial answer is kept.

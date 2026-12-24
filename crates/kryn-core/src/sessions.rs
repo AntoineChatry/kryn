@@ -49,6 +49,7 @@ use crate::tool_calls::{self, Confirmations, Runner, ToolCallRecord};
 use crate::tools::{self, ToolInfo, ToolSpec};
 
 pub mod side;
+pub mod summary;
 pub mod unsent;
 
 pub const DEFAULT_TITLE: &str = "New session";
@@ -172,6 +173,10 @@ pub struct Metrics {
     /// Generation parameters sent for this answer (absent: none set, server defaults).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub params: Option<ModelParams>,
+    /// The summary this answer started from (`summary`): the sizes with another one, or without,
+    /// are those of another conversation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<i64>,
 }
 
 impl Metrics {
@@ -194,6 +199,7 @@ impl Metrics {
             cache_write_tokens: u.cache_write_tokens,
             first_token_ms,
             total_ms,
+            summary: None,
             load_ms: u.load_ms,
             tokens_per_second: if cancelled { None } else { tps },
             throughput_source: if cancelled { None } else { source.map(str::to_owned) },
@@ -332,6 +338,30 @@ pub(crate) struct Stored {
     reasoning: Option<ReasoningDetails>,
     /// Changes of the agents asked by this answer that the user undid: path, when.
     undone: Vec<(String, String)>,
+}
+
+impl Stored {
+    /// A message for the model only, which is not stored.
+    fn said(session_id: i64, content: String, created_at: String) -> Self {
+        let msg = Message {
+            id: 0,
+            session_id,
+            role: "user".into(),
+            content,
+            reasoning: None,
+            attachments: vec![],
+            status: "done".into(),
+            error: None,
+            provider_name: None,
+            model: None,
+            metrics: None,
+            created_at,
+            finished_at: None,
+            tool_calls: vec![],
+            agent: None,
+        };
+        Self { msg, attachments: vec![], reasoning: None, undone: vec![] }
+    }
 }
 
 /// Where the reasoning of an answer comes from. It may quote what the model read, secrets
@@ -1052,6 +1082,8 @@ pub fn restart_from(db: &Db, session_id: i64, message_id: i64) -> Result<Message
             UNION ALL SELECT t.id FROM tool_calls t JOIN sessions s ON s.id = t.session_id WHERE s.root_call IN (SELECT id FROM gone))",
         [session_id],
     )?;
+    // They tell what is hidden now.
+    conn.execute("DELETE FROM summaries WHERE session_id = ?1 AND read_to >= ?2", [session_id, message_id])?;
     conn.execute("UPDATE sessions SET status = 'idle' WHERE id = ?1 AND status != 'running'", [session_id])?;
     drop(conn);
     events::append(db, None, "session.restarted", &json!({ "id": session_id, "messages": hidden }))?;
@@ -1473,6 +1505,20 @@ fn user_content(text: &str, attachments: &[Attachment]) -> String {
     s
 }
 
+/// Files whose changes were undone, and when.
+fn undone_in(history: &[Stored]) -> Vec<(String, String)> {
+    history
+        .iter()
+        .flat_map(|s| &s.msg.tool_calls)
+        .filter_map(|c| Some((c, c.undone_at.as_deref()?)))
+        .flat_map(|(c, at)| {
+            let file = c.target.as_deref().filter(|_| c.files.is_empty());
+            c.files.iter().filter(|f| f.kept).map(|f| f.path.as_str()).chain(file).map(move |path| (path.to_owned(), at.to_owned()))
+        })
+        .chain(history.iter().flat_map(|s| s.undone.iter().cloned()))
+        .collect()
+}
+
 /// Context of the next request. Failed or empty assistant answers are left out;
 /// interrupted or cancelled answers are kept with what was written. An answer with tool
 /// calls is always kept, followed by one result per call. If tools are not offered (the
@@ -1490,20 +1536,10 @@ fn build_context(
     let mut out = vec![ChatMessage::System(system_prompt(project, instr, session, tools))];
     // Told where it happened, between two turns: what was read before is out of date. Past
     // messages stay the same, so the prompt cache of the provider still serves.
-    let mut undone: Vec<(&str, &str)> = history
-        .iter()
-        .flat_map(|s| &s.msg.tool_calls)
-        .filter_map(|c| Some((c, c.undone_at.as_deref()?)))
-        .flat_map(|(c, at)| {
-            let file = c.target.as_deref().filter(|_| c.files.is_empty());
-            c.files.iter().filter(|f| f.kept).map(|f| f.path.as_str()).chain(file).map(move |path| (at, path))
-        })
-        .chain(history.iter().flat_map(|s| &s.undone).map(|(path, at)| (at.as_str(), path.as_str())))
-        .collect();
+    let mut undone = undone_in(history);
     for Stored { msg, attachments, reasoning, .. } in history {
         if msg.role == "user" {
-            let mut paths: Vec<&str> =
-                undone.extract_if(.., |(at, _)| *at <= msg.created_at.as_str()).map(|(_, path)| path).collect();
+            let mut paths: Vec<String> = undone.extract_if(.., |(_, at)| *at <= msg.created_at).map(|(path, _)| path).collect();
             paths.sort_unstable();
             paths.dedup();
             let mut content = user_content(&msg.content, attachments);
@@ -1823,10 +1859,10 @@ async fn turn(
             for s in history.iter().filter(|s| s.msg.tool_calls.iter().any(|c| old.contains(&c.id))) {
                 show(s.msg.id)?;
             }
-            history = stored(db, session_id)?;
+            history = requests.history()?;
         }
         let req = requests.build(history).await?;
-        let (asst_id, answer_status) = stream_answer(db, client, ep, &session, by.as_ref(), &req, cancel, emit).await?;
+        let (asst_id, answer_status) = stream_answer(db, client, ep, &session, by.as_ref(), &req, requests.summary.as_ref().map(|s| s.id), cancel, emit).await?;
         drop(slot);
         status = answer_status;
         if answer_status == "error"
@@ -2009,6 +2045,8 @@ struct Requests<'a> {
     /// Context of the model, once known, and how many times it was asked.
     size: Option<u64>,
     asked: u8,
+    /// Sent in place of the messages it covers.
+    summary: Option<summary::Summary>,
 }
 
 impl<'a> Requests<'a> {
@@ -2028,22 +2066,48 @@ impl<'a> Requests<'a> {
     ) -> Result<Self> {
         let images = images(db, session.id)?;
         let (left_out, call_images) = (HashMap::new(), HashMap::new());
-        Ok(Self { db, client, ep, params, project, instr, session, own, by, offer, cancel, left_out, images, call_images, blind: None, size: None, asked: 0 })
+        Ok(Self { db, client, ep, params, project, instr, session, own, by, offer, cancel, left_out, images, call_images, blind: None, size: None, asked: 0, summary: None })
     }
 
-    fn history(&self) -> Result<Vec<Stored>> {
+    /// The whole conversation: `build` leaves out what is summarized.
+    fn history(&mut self) -> Result<Vec<Stored>> {
         let mut history = stored(self.db, self.session.id)?;
         leave_out(&mut history, &self.left_out);
+        self.summary = summary::current(self.db, self.session.id, &self.ep.base_url)?;
+        // Counted with other messages: before the summary, with one removed since, by another server.
+        let from = self.summary.as_ref().map(|s| s.id);
+        for m in history.iter_mut().map(|h| &mut h.msg).filter(|m| m.metrics.as_ref().is_some_and(|x| x.summary != from)) {
+            m.metrics = None;
+        }
         Ok(history)
+    }
+
+    /// Characters sent besides the messages, about.
+    fn besides(&self) -> usize {
+        let tools: usize = self.offer.declarations.iter().map(|d| d.to_string().len()).sum();
+        tools + self.instr.map_or(0, |i| i.content.as_ref().map_or(0, |c| c.len())) + self.summary.as_ref().map_or(0, |s| s.text.len())
+    }
+
+    /// The first message sent.
+    fn first(&self, history: &[Stored]) -> usize {
+        self.summary.as_ref().map_or(0, |s| summary::first_after(history, s.up_to))
     }
 
     /// Calls whose result no longer fits in the context of the model.
     async fn excess(&mut self, history: &[Stored]) -> Vec<i64> {
         let (model, destination) = (self.session.model.as_str(), self.ep.base_url.as_str());
+        let history = &history[self.first(history)..];
         if !history::may_make_room(history, model, destination) {
             return vec![];
         }
-        let size = if history::context_changed(history, model, self.params.num_ctx) {
+        let size = self.context(history).await;
+        size.map_or_else(Vec::new, |s| history::to_remove(history, model, destination, s))
+    }
+
+    /// Size of the context of the model, `None` if nobody says.
+    async fn context(&mut self, history: &[Stored]) -> Option<u64> {
+        let model = self.session.model.as_str();
+        if history::context_changed(history, model, self.params.num_ctx) {
             // The model will be loaded again with it, or with its maximum: known after this answer.
             self.params.num_ctx
         } else {
@@ -2056,8 +2120,7 @@ impl<'a> Requests<'a> {
                 };
             }
             self.size
-        };
-        size.map_or_else(Vec::new, |s| history::to_remove(history, model, destination, s))
+        }
     }
 
     /// Leaves these results out of these requests, the session keeps them.
@@ -2087,6 +2150,9 @@ impl<'a> Requests<'a> {
         }
         withhold_answers(db, &mut history, &ep.base_url, self.by.is_some())?;
         tell_who_answers(&mut history, self.own, self.by);
+        if let Some(s) = &self.summary {
+            summary::apply(db, s, &mut history)?;
+        }
         let level = self.offer.with_tools.then_some(session.permission_level);
         let mut messages = build_context(self.project, self.instr, session, &history, level, ep, &session.model);
         if self.offer.skills
@@ -2137,6 +2203,7 @@ async fn stream_answer(
     session: &Session,
     by: Option<&MessageAgent>,
     req: &ChatRequest,
+    summary: Option<i64>,
     cancel: &CancellationToken,
     emit: &(dyn Fn(SessionEvent) + Send + Sync),
 ) -> Result<(i64, &'static str)> {
@@ -2229,7 +2296,7 @@ async fn stream_answer(
                 let r = ReasoningDetails { destination: ep.base_url.clone(), items, kind: Some(ep.kind) };
                 reasoning_details = Some(serde_json::to_string(&r)?);
             }
-            let m = Metrics::of(&out.usage, out.first_token_ms, total_ms, &out.finish, params);
+            let m = Metrics { summary, ..Metrics::of(&out.usage, out.first_token_ms, total_ms, &out.finish, params) };
             if matches!(out.finish, Finish::Cancelled) {
                 ("cancelled", "cancelled", None, Some(m))
             } else {
@@ -4142,6 +4209,204 @@ mod tests {
         assert!(content(&one[common]).ends_with("]\n\nwhy?"));
         assert_eq!((two.len(), &two[common], content(&two[common + 1])), (common + 3, &one[common], "Hello!".into()));
         assert!(content(&two[common + 2]).ends_with("]\n\nand then?"));
+    }
+
+    fn said(e: &Env, id: i64, role: &str, content: &str) -> i64 {
+        let model = (role == "assistant").then_some("m");
+        e.st.data.conn().unwrap()
+            .query_row("INSERT INTO messages (session_id, role, content, status, model) VALUES (?1, ?2, ?3, 'done', ?4) RETURNING id", (id, role, content, model), |r| r.get(0))
+            .unwrap()
+    }
+
+    /// 1,500 tokens for the last turns: 4,500 characters.
+    fn small() -> ModelParams {
+        ModelParams { num_ctx: Some(10_000), ..Default::default() }
+    }
+
+    async fn compact(e: &Env, server: &MockServer, id: i64, cancel: &CancellationToken) -> Result<Option<summary::Summary>> {
+        summary::write(&e.st, &http_client(), &ollama_ep(server), &small(), &e.project, id, &Servers::default(), &Slots::default(), cancel, &|_| {}).await
+    }
+
+    async fn next(e: &Env, server: &MockServer, id: i64, text: &str) {
+        run_turn(&e.st, &http_client(), &ollama_ep(server), &small(), &e.project, id, text, vec![], None, &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {}).await.unwrap();
+    }
+
+    fn sent(seen: &Seen, n: usize) -> Vec<String> {
+        seen.lock().unwrap()[n]["messages"].as_array().unwrap().iter().skip(1).map(|m| m["content"].as_str().unwrap().to_owned()).collect()
+    }
+
+    #[tokio::test]
+    async fn a_summary_takes_the_place_of_the_old_messages() {
+        let e = env();
+        let db = &e.st.data;
+        let id = plain(&e).id;
+        let old = "old ".repeat(1500);
+        said(&e, id, "user", &old);
+        let last = said(&e, id, "assistant", "done");
+        said(&e, id, "user", "recent");
+        said(&e, id, "assistant", "yes");
+        let (server, seen) = tool_server(json!(["tools"]), vec![STREAM.into()]).await;
+        let s = compact(&e, &server, id, &CancellationToken::new()).await.unwrap().unwrap();
+        assert_eq!((s.up_to, s.text.as_str(), s.prompt_tokens.is_some()), (last, "Hello!", true));
+        assert_eq!(get(db, id).unwrap().status, "idle");
+        // Asked with the whole conversation. Nothing is lost for the user, who sees what it used.
+        assert_eq!((&sent(&seen, 0)[..4], sent(&seen, 0).len()), (&[old.clone(), "done".into(), "recent".into(), "yes".into()][..], 5));
+        assert_eq!(messages(db, id).unwrap().len(), 4);
+        assert_eq!(side::uses(db, id).unwrap()[0].kind, "summary");
+
+        next(&e, &server, id, "go").await;
+        let m = sent(&seen, 1);
+        assert_eq!((m.len(), &m[1..]), (3, &["yes".to_owned(), "go".into()][..]));
+        // What the user wrote is not left to the model alone.
+        assert!(m[0].contains(&format!("<message>\n{}…\n</message>", "old ".repeat(100))));
+        assert!(m[0].starts_with("[Note from Kryn") && m[0].contains("<summary>\nHello!\n</summary>") && m[0].ends_with("\n\nrecent"), "{}", m[0]);
+        // A side question starts from there too.
+        ask_side(&e, &server, id, "why?", &[], &Slots::default(), &CancellationToken::new(), &|_| {}).await.unwrap();
+        assert_eq!(sent(&seen, 2)[..3], m[..3]);
+
+        // Another server gets the conversation, not the summary: it may quote a secret file.
+        let (other, seen2) = tool_server(json!(["tools"]), vec![STREAM.into()]).await;
+        next(&e, &other, id, "there").await;
+        assert!(sent(&seen2, 0)[0] == old && !format!("{:?}", sent(&seen2, 0)).contains("<summary>"));
+
+        summary::remove(db, s.id).unwrap();
+        next(&e, &server, id, "again").await;
+        assert_eq!(sent(&seen, 3)[0], old);
+    }
+
+    #[tokio::test]
+    async fn a_last_turn_too_long_is_summarized_too_and_so_is_a_summary() {
+        let e = env();
+        let db = &e.st.data;
+        let id = plain(&e).id;
+        said(&e, id, "user", "first");
+        let end = said(&e, id, "assistant", &"x".repeat(6000));
+        let (server, seen) = tool_server(json!(["tools"]), vec![STREAM.into()]).await;
+        let one = compact(&e, &server, id, &CancellationToken::new()).await.unwrap().unwrap();
+        assert_eq!(one.up_to, end);
+        // Nothing new since.
+        assert!(compact(&e, &server, id, &CancellationToken::new()).await.unwrap_err().to_string().contains("nothing to summarize"));
+        next(&e, &server, id, &"y".repeat(6000)).await;
+        let m = sent(&seen, 1);
+        assert!(m.len() == 1 && m[0].contains("<summary>") && m[0].ends_with("yyy"));
+
+        let two = compact(&e, &server, id, &CancellationToken::new()).await.unwrap().unwrap();
+        assert!(two.up_to > one.up_to && sent(&seen, 2)[0].contains("<summary>"));
+        next(&e, &server, id, "go").await;
+        assert_eq!(sent(&seen, 3).len(), 1);
+        let texts: Vec<_> = messages(db, id).unwrap().into_iter().filter(|m| m.role == "user").map(|m| m.id).collect();
+
+        // Started again after both, then between them, then before.
+        restart_from(db, id, texts[2]).unwrap();
+        assert_eq!(summary::list(db, id).unwrap().len(), 2);
+        restart_from(db, id, texts[1]).unwrap();
+        assert_eq!(summary::list(db, id).unwrap(), [one]);
+        restart_from(db, id, texts[0]).unwrap();
+        assert!(summary::list(db, id).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_summary_is_refused_unless_whole() {
+        let e = env();
+        let db = &e.st.data;
+        let id = plain(&e).id;
+        said(&e, id, "user", "short");
+        said(&e, id, "assistant", "yes");
+        let (server, _) = tool_server(json!(["tools"]), vec![STREAM.into()]).await;
+        let no = CancellationToken::new();
+        assert!(compact(&e, &server, id, &no).await.unwrap_err().to_string().contains("nothing to summarize"));
+        said(&e, id, "user", &"z".repeat(6000));
+        set_status(db, id, "error").unwrap();
+        let line = |content: &str, reason: &str| format!("{}\n", json!({"message": {"role": "assistant", "content": content}, "done": true, "done_reason": reason}));
+        for (answer, why) in [(call_stream("list_dir", json!({"path": "."})), "called a tool"), (line("half", "length"), "limit of tokens"), (line(" ", "stop"), "empty summary")] {
+            mount_tools(&server, json!(["tools"]), vec![answer]).await;
+            let err = compact(&e, &server, id, &no).await.unwrap_err().to_string();
+            assert!(err.contains(why), "{err}");
+        }
+        let stopped = CancellationToken::new();
+        stopped.cancel();
+        assert_eq!(compact(&e, &server, id, &stopped).await.unwrap(), None);
+        // It would be cut without a word.
+        said(&e, id, "user", &"z".repeat(40_000));
+        assert!(compact(&e, &server, id, &no).await.unwrap_err().to_string().contains("no longer fits"));
+        assert!(summary::list(db, id).unwrap().is_empty());
+        assert_eq!(get(db, id).unwrap().status, "error");
+        set_status(db, id, "running").unwrap();
+        assert!(compact(&e, &server, id, &no).await.is_err());
+        assert_eq!(get(db, id).unwrap().status, "running");
+    }
+
+    /// The model read them too: what it wrote may tell of a turn that is hidden since, or quote a
+    /// secret nothing remembers any more.
+    #[tokio::test]
+    async fn starting_again_from_a_kept_turn_erases_the_summary() {
+        let e = env();
+        let db = &e.st.data;
+        let id = plain(&e).id;
+        said(&e, id, "user", &"old ".repeat(1500));
+        said(&e, id, "assistant", "done");
+        let kept = said(&e, id, "user", "recent");
+        said(&e, id, "assistant", "yes");
+        let (server, seen) = tool_server(json!(["tools"]), vec![STREAM.into()]).await;
+        let s = compact(&e, &server, id, &CancellationToken::new()).await.unwrap().unwrap();
+        assert!(s.up_to < kept && s.read_to > kept);
+        restart_from(db, id, kept).unwrap();
+        assert!(summary::list(db, id).unwrap().is_empty());
+        next(&e, &server, id, "again").await;
+        assert!(!format!("{:?}", sent(&seen, 1)).contains("<summary>"));
+    }
+
+    /// A size says nothing once the summary it was counted with is gone, nor one counted by a
+    /// server that got the whole conversation.
+    #[tokio::test]
+    async fn sizes_only_count_with_the_summary_they_were_counted_with() {
+        let e = env();
+        let db = &e.st.data;
+        let id = plain(&e).id;
+        said(&e, id, "user", &"old ".repeat(1500));
+        said(&e, id, "assistant", "done");
+        said(&e, id, "user", "recent");
+        let (server, _) = tool_server(json!(["tools"]), vec![STREAM.into()]).await;
+        let session = get(db, id).unwrap();
+        let (client, ep, params, cancel) = (http_client(), ollama_ep(&server), small(), CancellationToken::new());
+        let offer = Offer { with_tools: false, external: vec![], team: vec![], skills: false, declarations: vec![] };
+        let counted = |ep: &Endpoint| {
+            let mut r = Requests::new(db, &client, ep, &params, None, None, &session, "K", None, &offer, &cancel).unwrap();
+            r.history().unwrap().iter().filter(|s| s.msg.metrics.is_some()).count()
+        };
+        next(&e, &server, id, "one").await;
+        assert_eq!(counted(&ep), 1);
+        let s = compact(&e, &server, id, &cancel).await.unwrap().unwrap();
+        assert_eq!(counted(&ep), 0);
+        next(&e, &server, id, "two").await;
+        next(&e, &server, id, "three").await;
+        assert_eq!((counted(&ep), counted(&nowhere("http://other"))), (2, 1));
+        summary::remove(db, s.id).unwrap();
+        assert_eq!(counted(&ep), 1);
+    }
+
+    /// The size counted before the summary would have results removed for good.
+    #[tokio::test]
+    async fn a_summary_removes_no_result_and_tells_the_files_and_the_undone_changes() {
+        let e = env();
+        let db = &e.st.data;
+        let (id, calls) = read_files(&e, &[8000, 8000, 8000, 8000, 300], 9000);
+        let written = |n: usize, path: &str| {
+            db.conn().unwrap().execute("UPDATE tool_calls SET tool = 'write_file', risk = 'write', target = ?2 WHERE id = ?1", (calls[n], path)).unwrap();
+        };
+        written(0, "kept.rs");
+        written(1, "gone.rs");
+        db.conn().unwrap().execute("UPDATE messages SET metrics = json_set(metrics, '$.promptTokens', 7000) WHERE metrics IS NOT NULL", []).unwrap();
+        let (server, seen) = tool_server(json!(["tools"]), vec![STREAM.into()]).await;
+        compact(&e, &server, id, &CancellationToken::new()).await.unwrap().unwrap();
+        db.conn().unwrap().execute("INSERT INTO file_changes (tool_call_id, path, after_text, undone_at) VALUES (?1, 'gone.rs', '', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))", [calls[1]]).unwrap();
+        next(&e, &server, id, "go").await;
+        next(&e, &server, id, "on").await;
+        assert!(removed(&e, id).is_empty());
+        let m = sent(&seen, 2);
+        assert_eq!(m.len(), 3);
+        assert!(m[0].contains("from the records of Kryn:\n- kept.rs\n\n") && m[0].contains("undid changes") && m[0].contains("gone.rs"), "{}", m[0]);
+        assert!(!m[2].contains("gone.rs"));
     }
 
     /// Another agent answered last: the model is told that its own agent answers from there.

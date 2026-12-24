@@ -146,7 +146,7 @@ fn uses(db: &Db, session: i64) -> Result<Vec<SideUse>> {
     )?;
     let rows = st.query_map([session], |r| {
         let metrics: String = r.get(2)?;
-        Ok(SideUse { provider_name: r.get(0)?, model: r.get(1)?, metrics: serde_json::from_str::<Metrics>(&metrics).ok() })
+        Ok(SideUse { kind: "answer".into(), provider_name: r.get(0)?, model: r.get(1)?, metrics: serde_json::from_str::<Metrics>(&metrics).ok() })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }

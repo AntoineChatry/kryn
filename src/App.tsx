@@ -88,7 +88,8 @@ export default function App() {
   useEffect(() => {
     const off = listen<SessionEvent>("kryn://session", (e) => {
       useSessions.getState().apply(e.payload);
-      notifyFor(e.payload);
+      // A summary is not an answer.
+      if (!useSessions.getState().compacting.has(e.payload.sessionId)) notifyFor(e.payload);
       // A turn may load or swap a model: refresh the runtime panel when it ends.
       if (e.payload.type === "status" && e.payload.status !== "running") void useProviders.getState().refreshRuntime();
       // It may be the session of a plan.

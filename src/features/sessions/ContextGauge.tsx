@@ -2,6 +2,7 @@ import { formatNumber, formatPercent, t } from "@/i18n";
 import { contextUse, NEARLY_FULL } from "@/lib/context";
 import { formatContext } from "@/lib/format";
 import type { Session } from "@/lib/ipc";
+import { currentSummary } from "@/lib/summary";
 import { cn } from "@/lib/utils";
 import { useProviders } from "@/stores/providers";
 import { useSessions } from "@/stores/sessions";
@@ -14,7 +15,9 @@ export function ContextGauge({ session, compact }: { session: Session; compact: 
     const e = s.models[session.providerId];
     return e && !e.loading && "data" in e ? (e.data.find((m) => m.id === session.model)?.contextLength ?? null) : null;
   });
-  const use = contextUse(messages ?? [], session.model, runtime, maximum);
+  const destination = useProviders((s) => s.providers.find((p) => p.id === session.providerId)?.baseUrl);
+  const summary = useSessions((s) => currentSummary(s.summaries[session.id], destination)?.id);
+  const use = contextUse(messages ?? [], session.model, runtime, maximum, summary);
   if (!use) return null;
   const { used, size, percent, cut, uncounted } = use;
   const full = cut || (percent !== null && percent >= NEARLY_FULL);

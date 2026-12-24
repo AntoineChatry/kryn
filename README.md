@@ -43,6 +43,7 @@ Kryn works with models that run on your computer: Ollama, LM Studio, or any Open
 - Search all the conversations (`Ctrl+K`), without case or accents: a result opens the session at the right message.
 - Write to the agent while it works: it reads your message after its current step. Start a conversation again from any of your messages.
 - Side questions: ask about the conversation in a panel beside it, without disturbing the agent. The model answers from what it already knows, without tools; the agent does not see it and only the number of tokens used is saved.
+- `/compact`: the model summarizes a long conversation, and the next requests start from this summary instead of the old messages. They stay displayed, searched and exported, and you can remove the summary.
 - Slash commands: `/` lists message templates (`/review`, `/explain`, `/tests`, and your own in `.kryn/commands/<name>.md`) and actions such as `/check`. A template goes in the box, where you read and complete it before sending.
 - Diagrams written in Mermaid syntax are drawn in the answers, by Kryn itself, without the Mermaid library: flowcharts, sequence, class, state and entity diagrams, pies, mindmaps, timelines and Gantt charts; the other types, and what Kryn does not read, stay as code.
 - Write `@` and a few letters of a name in a message to attach a file of the project, or to point to a folder.

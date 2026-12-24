@@ -5,11 +5,15 @@ import { ipc, type SkillInfo, type Templates } from "@/lib/ipc";
 import { allCommands, expand, matching, typedName, type SlashCommand } from "@/lib/slash";
 import { cn } from "@/lib/utils";
 
-/** Those of Kryn, in the language of the interface. `check` is an action. */
+/** An action, also without a project. */
+const compact = (): SlashCommand => ({ name: "compact", description: t("slash.compact"), text: null, from: "kryn" });
+
+/** Those of Kryn, in the language of the interface. `check` and `compact` are actions. */
 function builtIn(): SlashCommand[] {
   const text = (name: "explain" | "review" | "tests") => ({ name, description: t(`slash.${name}`), text: t(`slash.${name}Text`), from: "kryn" as const });
   return [
     { name: "check", description: t("slash.check"), text: null, from: "kryn" },
+    compact(),
     text("explain"),
     text("review"),
     text("tests"),
@@ -19,8 +23,8 @@ function builtIn(): SlashCommand[] {
 /**
  * The commands proposed while `/name` is written at the start of the box. `run`: what an
  * action does. The templates of the project and the skills are read again each time the list
- * opens. `withSkills`: whether the agent can use them. Without a project, only the skills of the
- * user: the others are about its files.
+ * opens. `withSkills`: whether the agent can use them. Without a project, only `/compact` and
+ * the skills of the user: the others are about its files.
  */
 export function useSlashCommands(
   box: RefObject<HTMLTextAreaElement | null>,
@@ -41,7 +45,7 @@ export function useSlashCommands(
   const commands = useMemo(() => {
     const text = (s: SkillInfo) => t("slash.useSkill", { name: s.name });
     const named = skills.map((s) => ({ name: s.name, description: s.description, text: text(s), from: "skill" as const }));
-    return project === null ? allCommands([], [], named) : allCommands(builtIn(), templates.templates, named);
+    return project === null ? allCommands([compact()], [], named) : allCommands(builtIn(), templates.templates, named);
   }, [project, templates, skills]);
   const found = open ? matching(name, commands) : [];
   const current = Math.min(index, Math.max(found.length - 1, 0));

@@ -1,7 +1,7 @@
 import { beforeEach, expect, test, vi } from "vitest";
 
-const { list, create } = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn() }));
-vi.mock("@/lib/ipc", () => ({ ipc: { sessionsList: list, sessionsCreate: create, sessionsMessages: async () => [], assistTitle: async () => null }, errorMessage: String }));
+const { list, create, compact, send } = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn(), compact: vi.fn(), send: vi.fn(async () => {}) }));
+vi.mock("@/lib/ipc", () => ({ ipc: { sessionsList: list, sessionsCreate: create, sessionsMessages: async () => [], sessionsSummaries: async () => [], sessionsCompact: compact, sessionsTell: async () => false, sessionsSend: send, assistTitle: async () => null }, errorMessage: String }));
 vi.mock("@/lib/settings", () => ({ KEYS: {}, settings: { set: () => undefined } }));
 vi.mock("@/i18n/messages", () => ({ translateMessage: (text: string) => text }));
 vi.mock("./agents", () => ({ useAgents: { getState: () => ({ agents: [] }) } }));
@@ -34,4 +34,22 @@ test("the conversations without a project are a list of their own", async () => 
   store().apply({ type: "status", sessionId: 9, status: "running" });
   await settled();
   expect(list).toHaveBeenLastCalledWith(null);
+});
+
+test("what is written during a summary goes only once there is one", async () => {
+  await store().loadProject(2);
+  for (const [summary, sent] of [[null, 0], [{ id: 1 }, 1]] as const) {
+    let end = (_: unknown) => {};
+    compact.mockReturnValueOnce(new Promise((r) => (end = r)));
+    const work = store().compact(20);
+    store().apply({ type: "status", sessionId: 20, status: "running" });
+    await store().tell(20, "and then?");
+    store().apply({ type: "status", sessionId: 20, status: "idle" });
+    await settled();
+    expect(send).toHaveBeenCalledTimes(0);
+    end(summary);
+    await work;
+    await settled();
+    expect([send.mock.calls.length, store().takeGivenBack(20)?.text]).toEqual([sent, sent ? undefined : "and then?"]);
+  }
 });

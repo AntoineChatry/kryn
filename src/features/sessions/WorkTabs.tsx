@@ -113,7 +113,7 @@ export function ChangesTab({ session }: { session: Session }) {
 export function ToolsTab({ session }: { session: Session }) {
   const supported = useSupportsTools(session.providerId, session.model);
   const calls = useAllCalls(session.id);
-  const { data, error } = useRequest(() => ipc.sessionsTools(session.id), [session.id, session.permissionLevel, session.status]);
+  const { data, error } = useRequest(() => ipc.sessionsTools(session.id), [session.id, session.permissionLevel, session.status, session.mcpTools.join()]);
   const allowed = new Map(
     calls
       .filter((c) => c.scope === "session" && c.target !== null)

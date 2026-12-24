@@ -417,6 +417,7 @@ function AssistantCard() {
       // Those of a server deleted meanwhile are no longer shown, so cannot be unticked.
       const t = await ipc.agentsSetAssistantTools(next.filter((n) => n === SEARCH_WEB || servers.some((s) => n.startsWith(`${s.name}__`))));
       setSaved(t);
+      useAgents.setState({ assistantTools: t });
       setTools(then(t));
       setError(null);
     } catch (e) {

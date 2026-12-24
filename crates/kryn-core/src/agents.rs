@@ -440,8 +440,8 @@ const ASSISTANT_TOOLS: &str = "agents.assistantMcpTools";
 
 /// Tools of MCP servers chosen for the general assistant (sessions without agent). It has
 /// all the tools of Kryn but `search_web`, which is chosen here too: another search may be
-/// preferred. These come on top, for the sessions created afterwards. A value
-/// that cannot be read gives none, rather than blocking the creation of sessions.
+/// preferred. These come on top, for the sessions created afterwards, and the older ones that the
+/// user updates (`sessions::update_assistant_tools`). A value that cannot be read gives none, rather than blocking the creation of sessions.
 pub fn assistant_tools(db: &Db) -> Result<Vec<String>> {
     Ok(settings::get(db, ASSISTANT_TOOLS)?.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default())
 }

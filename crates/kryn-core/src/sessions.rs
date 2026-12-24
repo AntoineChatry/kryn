@@ -93,7 +93,8 @@ pub struct Session {
     pub agent: Option<SessionAgent>,
     /// Its own copy of the project; `None`: it works in the project folder.
     pub worktree: Option<Worktree>,
-    /// Without agent: the tools of MCP servers chosen for the assistant when it was created.
+    /// Without agent: the tools of MCP servers chosen for the assistant when it was created, or when
+    /// the user last updated them (`update_assistant_tools`).
     pub mcp_tools: Vec<String>,
     /// Of an agent asked by another one (see `delegation`): the session of the user it works
     /// for. It has its folder, and its level unless it only reads.
@@ -497,6 +498,42 @@ pub fn give_assistant_tools(db: &Db, session: Session, tools: &[String]) -> Resu
     }
     db.conn()?.execute("UPDATE sessions SET mcp_tools = ?1 WHERE id = ?2", (serde_json::to_string(tools)?, session.id))?;
     get(db, session.id)
+}
+
+/// Gives a session without agent the tools chosen for the assistant now, in place of those it was
+/// created with. Not during an answer, which has started with its tools. A tool taken away is asked
+/// again if it comes back.
+pub fn update_assistant_tools(db: &Db, id: i64, tools: &[String]) -> Result<Session> {
+    check_own(&get(db, id)?)?;
+    let tools = serde_json::to_string(tools)?;
+    let changed = {
+        let mut conn = db.conn()?;
+        let tx = conn.transaction()?;
+        tx.execute(
+            "UPDATE tool_calls SET scope = 'once' WHERE scope = 'session'
+             AND session_id IN (SELECT id FROM sessions WHERE COALESCE(root_id, id) = ?2)
+             AND tool IN (SELECT value FROM json_each((SELECT mcp_tools FROM sessions WHERE id = ?2)))
+             AND tool NOT IN (SELECT value FROM json_each(?1))",
+            (&tools, id),
+        )?;
+        let changed = tx.execute(
+            "UPDATE sessions SET mcp_tools = ?1 WHERE id = ?2 AND agent IS NULL AND status <> 'running'",
+            (&tools, id),
+        )?;
+        if changed > 0 {
+            tx.commit()?;
+        }
+        changed
+    };
+    let session = get(db, id)?;
+    if changed == 0 {
+        return Err(CoreError::InvalidInput(if session.agent.is_some() {
+            "This session has an agent, which keeps its own tools.".into()
+        } else {
+            "Wait for the end of the answer, or stop it, before updating the tools.".into()
+        }));
+    }
+    Ok(session)
 }
 
 /// Gives a new session its own copy of the project, or deletes the session if it cannot.
@@ -3927,6 +3964,28 @@ mod tests {
         assert!(!sent[0]["tools"].to_string().contains("fake__"));
         forget_tools(db, |t| t == "fake__fail").unwrap();
         assert_eq!(get(db, assistant.id).unwrap().mcp_tools, ["fake__echo"]);
+
+        // A session made before the choice gets it when asked, but not during an answer.
+        let old = plain(&e).id;
+        set_permission_level(db, old, PermissionLevel::Confirm).unwrap();
+        let (_, sent, _) = ask(old, &[], &[]).await;
+        assert!(!sent[0]["tools"].to_string().contains("fake__"));
+        db.conn().unwrap().execute("UPDATE sessions SET status = 'running' WHERE id = ?1", [old]).unwrap();
+        assert!(update_assistant_tools(db, old, &chosen).unwrap_err().to_string().contains("Wait for the end"));
+        db.conn().unwrap().execute("UPDATE sessions SET status = 'idle' WHERE id = ?1", [old]).unwrap();
+        assert_eq!(update_assistant_tools(db, old, &chosen).unwrap().mcp_tools, ["fake__echo", "fake__fail"]);
+        let (done, sent, _) = ask(old, &[echo(8)], &[Answer::Session]).await;
+        assert!(done.last().unwrap().status == "done" && sent[0]["tools"].to_string().contains("fake__fail"), "{done:?}");
+        let agreed = || -> String {
+            db.conn().unwrap().query_row("SELECT scope FROM tool_calls WHERE session_id = ?1 AND tool = 'fake__echo'", [old], |r| r.get(0)).unwrap()
+        };
+        // What is no longer chosen is taken away, with what was agreed for it alone.
+        assert_eq!(update_assistant_tools(db, old, &chosen[..1]).unwrap().mcp_tools, ["fake__echo"]);
+        assert_eq!(agreed(), "session");
+        assert!(update_assistant_tools(db, old, &[]).unwrap().mcp_tools.is_empty());
+        assert_eq!(agreed(), "once");
+        // An agent keeps its own.
+        assert!(update_assistant_tools(db, id, &chosen).unwrap_err().to_string().contains("has an agent"));
 
         // Without its server, the agent does not go on as if nothing had happened.
         set_permission_level(db, id, PermissionLevel::Confirm).unwrap();

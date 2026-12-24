@@ -72,6 +72,8 @@ interface SessionsState {
   setModel(id: number, providerId: number, model: string): Promise<void>;
   /** Whether the level was changed. */
   setPermissionLevel(id: number, level: PermissionLevel): Promise<boolean>;
+  /** Gives a session without agent the tools chosen for the assistant now. */
+  updateTools(id: number): Promise<void>;
   /**
    * A message written while the session works: the model reads it after the current step. One for
    * another agent (`@name`) waits for the end of the answer.
@@ -370,6 +372,16 @@ export const useSessions = create<SessionsState>((set, get) => {
       } catch (e) {
         fail(e, id);
         return false;
+      }
+    },
+
+    async updateTools(id) {
+      get().clearError(id);
+      try {
+        const s = await ipc.sessionsUpdateTools(id);
+        set((st) => ({ sessions: st.sessions.map((x) => (x.id === id ? s : x)) }));
+      } catch (e) {
+        fail(e, id);
       }
     },
 

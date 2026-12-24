@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { ipc, type McpInput, type McpServer } from "@/lib/ipc";
 import { useAgents } from "./agents";
+import { useSessions } from "./sessions";
 
 interface McpState {
   servers: McpServer[];
@@ -54,6 +55,10 @@ export const useMcp = create<McpState>((set, get) => ({
         const tools = spec.tools.filter((tool) => !tool.startsWith(`${name}__`));
         if (tools.length < spec.tools.length) edit(key === "new" ? "new" : Number(key), { ...spec, tools });
       }
+      // Nor do the sessions without agent.
+      useSessions.setState((st) => ({
+        sessions: st.sessions.map((s) => ({ ...s, mcpTools: s.mcpTools.filter((tool) => !tool.startsWith(`${name}__`)) })),
+      }));
     } finally {
       await useAgents.getState().load();
       await get().load();

@@ -341,6 +341,8 @@ export interface Session {
   agent: SessionAgent | null;
   /** Its own copy of the project; `null`: it works in the project folder. */
   worktree: Worktree | null;
+  /** Without agent: the tools it has of those chosen for the assistant. */
+  mcpTools: string[];
   /** Of an agent asked by another one: the session of the list it works for. */
   rootId: number | null;
   /** First in the list. */
@@ -1313,6 +1315,8 @@ export const ipc = {
   filesQuit: () => invoke<void>("files_quit"),
   sessionsSetPermissionLevel: (id: number, level: PermissionLevel) =>
     invoke<Session>("sessions_set_permission_level", { id, level }),
+  /** Gives a session without agent the tools chosen for the assistant now. */
+  sessionsUpdateTools: (id: number) => invoke<Session>("sessions_update_tools", { id }),
   /** Only for a conversation without a project, and for good. */
   sessionsGiveProject: (id: number, projectId: number) => invoke<Session>("sessions_give_project", { id, projectId }),
   toolCallsAnswer: (id: number, answer: ToolAnswer, note: string | null = null) =>

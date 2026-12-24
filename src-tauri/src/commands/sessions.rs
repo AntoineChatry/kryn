@@ -362,6 +362,12 @@ pub async fn sessions_set_permission_level(
     with_storage(&state, move |s| sessions::set_permission_level(&s.data, id, level)).await
 }
 
+/// Gives a session without agent the tools chosen for the assistant now.
+#[tauri::command]
+pub async fn sessions_update_tools(state: State<'_, AppState>, id: i64) -> Result<Session> {
+    with_storage(&state, move |s| sessions::update_assistant_tools(&s.data, id, &agents::assistant_tools(&s.config)?)).await
+}
+
 /// Gives a project to a conversation that has none.
 #[tauri::command]
 pub async fn sessions_give_project(state: State<'_, AppState>, id: i64, project_id: i64) -> Result<Session> {

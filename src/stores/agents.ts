@@ -6,6 +6,8 @@ interface AgentsState {
   agents: Agent[];
   /** Every tool an agent can have. */
   tools: ToolInfo[];
+  /** Chosen for the sessions without agent; `null`: not read yet. */
+  assistantTools: string[] | null;
   /** Model of each type of task. */
   routes: Route[];
   /** Forms not saved yet, by agent id: they survive a change of agent or screen. */
@@ -23,6 +25,7 @@ interface AgentsState {
 export const useAgents = create<AgentsState>((set, get) => ({
   agents: [],
   tools: [],
+  assistantTools: null,
   routes: [],
   edits: {},
 
@@ -34,7 +37,7 @@ export const useAgents = create<AgentsState>((set, get) => ({
   },
 
   async load() {
-    set({ agents: await ipc.agentsList(), tools: await ipc.agentsTools(), routes: await ipc.routingList() });
+    set({ agents: await ipc.agentsList(), tools: await ipc.agentsTools(), routes: await ipc.routingList(), assistantTools: await ipc.agentsAssistantTools() });
   },
 
   async save(id, spec) {

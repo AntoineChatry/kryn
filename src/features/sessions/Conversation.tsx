@@ -31,6 +31,7 @@ import { keepUnsent, saveUnsent, unsent } from "@/stores/unsent";
 import { useCommands } from "./AgentTerminal";
 import { ContextGauge } from "./ContextGauge";
 import { GiveProject } from "./GiveProject";
+import { UpdateTools } from "./UpdateTools";
 import { McpOffers } from "./McpOffers";
 import { Answerer, useMentions } from "./Mention";
 import { useSlashCommands } from "./Slash";
@@ -179,7 +180,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
   const sending = useSessions((s) => s.sending.has(session.id));
   // Without a project, only the skills of the user and the MCP tools they chose.
   const alone = session.projectId === null;
-  const offered = useRequest(alone ? () => ipc.sessionsTools(session.id) : null, [session.id, session.permissionLevel, session.status]).data;
+  const offered = useRequest(alone ? () => ipc.sessionsTools(session.id) : null, [session.id, session.permissionLevel, session.status, session.mcpTools.join()]).data;
   const supported = useSupportsTools(session.providerId, session.model);
   const tools = supported && (alone ? offered !== null && offered.length > 0 : session.agent?.tools.length !== 0);
   const catalogue = useAgents((s) => s.tools);
@@ -361,6 +362,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
           <McpOffers onText={add} onAttach={(f) => join([f])} onClosed={() => ref.current?.focus()} />
           {alone ? <GiveProject session={session} /> : <CheckButton session={session} onEdit={() => setEditingCheck(true)} />}
           <SideButton session={session} />
+          <UpdateTools session={session} />
           <span
             className="flex items-center gap-1.5 text-[11px] text-muted-foreground"
             title={

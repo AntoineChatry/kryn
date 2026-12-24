@@ -381,6 +381,8 @@
   "The data of Kryn could not be replaced, another Kryn may be open: {e}": "No se pudieron reemplazar los datos de Kryn, puede que haya otro Kryn abierto: {e}",
   "The folder of the backups was not found, its drive may not be connected: {}": "No se encuentra la carpeta de las copias, puede que su disco no esté conectado: {}",
   "Sessions are working: wait for them or stop them before restoring a backup.": "Hay sesiones trabajando: espere a que terminen o deténgalas antes de restaurar una copia.",
+  "This session has an agent, which keeps its own tools.": "Esta sesión tiene un agente, que conserva sus propias herramientas.",
+  "Wait for the end of the answer, or stop it, before updating the tools.": "Espere el final de la respuesta, o deténgala, antes de actualizar las herramientas.",
   "Wait for the end of the answer, or stop it, before removing the summary.": "Espera a que termine la respuesta, o detenla, antes de quitar el resumen.",
   "The model called a tool instead of writing the summary. Nothing has changed: try again, or with another model.": "El modelo llamó a una herramienta en lugar de escribir el resumen. Nada ha cambiado: inténtalo de nuevo, o con otro modelo.",
   "The summary reached the limit of tokens of the answer before its end. Nothing has changed: raise this limit in the parameters of the model.": "El resumen alcanzó el límite de tokens de la respuesta antes de terminar. Nada ha cambiado: aumenta este límite en los parámetros del modelo.",

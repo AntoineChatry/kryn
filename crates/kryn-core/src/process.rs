@@ -273,6 +273,25 @@ mod imp {
             Ok(job)
         }
 
+        /// For each process: what it asks beyond is refused to it. If it fails then, Windows does
+        /// not report it to the user.
+        pub fn limit_memory(&self, bytes: usize) -> io::Result<()> {
+            let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                | JOB_OBJECT_LIMIT_PROCESS_MEMORY
+                | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
+            limits.ProcessMemoryLimit = bytes;
+            // SAFETY: the structure matches the class and lives during the call.
+            check(unsafe {
+                SetInformationJobObject(
+                    self.0.as_raw_handle(),
+                    JobObjectExtendedLimitInformation,
+                    (&raw const limits).cast(),
+                    size_of_val(&limits) as u32,
+                )
+            })
+        }
+
         /// The program only starts once in the job: nothing it starts can be missed.
         pub fn spawn(&self, cmd: &mut Command) -> io::Result<Child> {
             let mut child = cmd.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED).spawn()?;
@@ -369,6 +388,9 @@ mod imp {
         }
         pub fn spawn(&self, cmd: &mut Command) -> io::Result<std::process::Child> {
             cmd.spawn()
+        }
+        pub fn limit_memory(&self, _: usize) -> io::Result<()> {
+            Ok(())
         }
         pub fn end(&self, _: Duration) {}
     }

@@ -13,6 +13,7 @@ use state::AppState;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    kryn_core::documents::answer_as_helper();
     tauri::Builder::default()
         // Window size/position/maximized are saved on close and restored at start.
         // The official plugin keeps them in its own JSON file in the app config dir.
@@ -180,6 +181,7 @@ pub fn run() {
             commands::sessions::sessions_give_project,
             commands::attachments::attachments_pick,
             commands::attachments::attachments_dropped,
+            commands::attachments::attachments_unlock,
             commands::attachments::attachments_clipboard,
             commands::attachments::attachments_image,
             commands::sessions::project_instructions,

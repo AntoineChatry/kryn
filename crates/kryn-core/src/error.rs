@@ -28,6 +28,10 @@ pub enum CoreError {
     #[error("{0}")]
     AlreadyExists(String),
 
+    /// A document needs a password. User-facing.
+    #[error("{0}")]
+    Locked(String),
+
     #[error("{0}")]
     NotFound(String),
 
@@ -50,6 +54,7 @@ impl CoreError {
             CoreError::Migration { .. } => "migration",
             CoreError::InvalidInput(_) => "invalid_input",
             CoreError::AlreadyExists(_) => "already_exists",
+            CoreError::Locked(_) => "locked",
             CoreError::NotFound(_) => "not_found",
             CoreError::Provider(_) => "provider",
             CoreError::Internal(_) => "internal",

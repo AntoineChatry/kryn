@@ -120,7 +120,7 @@ pub async fn mcp_prompt(state: State<'_, AppState>, server: String, name: String
 #[tauri::command]
 pub async fn mcp_resource(state: State<'_, AppState>, server: String, uri: String) -> Result<Option<AttachmentMeta>> {
     let a = state.mcp.clone().resource(&offers::resource_path(&server, &uri)).await?;
-    Ok(a.map(|a| AttachmentMeta { name: a.name, path: a.path, size: a.size, mime: a.mime }))
+    Ok(a.map(|a| (&a).into()))
 }
 
 /// Adds or changes a server, then starts it (again) if it is turned on.

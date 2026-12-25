@@ -5,7 +5,7 @@
     "saveBackup": "Enregistrer une sauvegarde",
     "restoreBackup": "Restaurer une sauvegarde",
     "backupFolder": "Choisir le dossier des sauvegardes quotidiennes",
-    "attachFiles": "Joindre des fichiers texte ou des images"
+    "attachFiles": "Joindre des textes, des images ou des documents"
   },
   "app": { "startupError": "Erreur de démarrage : {{error}}" },
   "common": {
@@ -1351,7 +1351,14 @@
     "attach": "Joindre",
     "pastedFile": "Joindre {{name}} ?",
     "pastedFiles": "Joindre ces {{n}} fichiers ?",
-    "attachHint": "Joindre des fichiers texte (256 Ko max chacun) ou des images PNG, JPEG, GIF, WebP (5 Mo max, 5 par message). Vous pouvez aussi déposer des fichiers sur la conversation, ou les coller dans le message.",
+    "locked": "{{name}} est protégé par un mot de passe",
+    "password": "Mot de passe",
+    "unlock": "Ouvrir",
+    "reading": "Lecture…",
+    "readingFiles": "Lecture des fichiers… Le message pourra partir une fois qu'ils seront lus.",
+    "tooManyTokens": "Plus long que le contexte de ce modèle : il refusera le message, ou n'en recevra qu'une partie.",
+    "aboutTokens": "environ {{n}} tokens",
+    "attachHint": "Joindre des fichiers texte (256 Ko max chacun), des fichiers Word, Excel, PowerPoint ou PDF (seulement leur texte, feuilles et textes masqués compris, 100 Mo max) ou des images PNG, JPEG, GIF, WebP (5 Mo max, 5 par message). Vous pouvez aussi déposer des fichiers sur la conversation, ou les coller dans le message.",
     "drop": "Déposez les fichiers pour les joindre à cette conversation.",
     "notKept": "Ce qui est écrit ici n'a pas pu être gardé pour le prochain démarrage de Kryn : {{error}}",
     "agent": "{{name}}",

@@ -5,7 +5,7 @@
     "saveBackup": "Guardar una copia de seguridad",
     "restoreBackup": "Restaurar una copia de seguridad",
     "backupFolder": "Elegir la carpeta de las copias diarias",
-    "attachFiles": "Adjuntar archivos de texto o imágenes"
+    "attachFiles": "Adjuntar textos, imágenes o documentos"
   },
   "app": { "startupError": "Error al iniciar: {{error}}" },
   "common": {
@@ -1351,7 +1351,14 @@
     "attach": "Adjuntar",
     "pastedFile": "¿Adjuntar {{name}}?",
     "pastedFiles": "¿Adjuntar estos {{n}} archivos?",
-    "attachHint": "Adjuntar archivos de texto (256 KB como máximo cada uno) o imágenes PNG, JPEG, GIF, WebP (5 MB como máximo, 5 por mensaje). También puede soltar archivos sobre la conversación, o pegarlos en el mensaje.",
+    "locked": "{{name}} está protegido con una contraseña",
+    "password": "Contraseña",
+    "unlock": "Abrir",
+    "reading": "Leyendo…",
+    "readingFiles": "Leyendo los archivos… El mensaje se podrá enviar cuando estén leídos.",
+    "tooManyTokens": "Más largo que el contexto de este modelo: rechazará el mensaje o solo recibirá una parte.",
+    "aboutTokens": "unos {{n}} tokens",
+    "attachHint": "Adjuntar archivos de texto (256 KB como máximo cada uno), archivos de Word, Excel, PowerPoint o PDF (solo su texto, incluidas las hojas y los textos ocultos, 100 MB como máximo) o imágenes PNG, JPEG, GIF, WebP (5 MB como máximo, 5 por mensaje). También puede soltar archivos sobre la conversación, o pegarlos en el mensaje.",
     "drop": "Suelte los archivos para adjuntarlos a esta conversación.",
     "notKept": "No se pudo conservar lo escrito aquí para el próximo inicio de Kryn: {{error}}",
     "agent": "{{name}}",

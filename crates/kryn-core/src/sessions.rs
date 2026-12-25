@@ -26,6 +26,7 @@ use serde_json::json;
 pub use tokio_util::sync::CancellationToken;
 
 use crate::delegation::{self, Helper, ASK_AGENT};
+use crate::documents;
 use crate::error::{CoreError, Result};
 use crate::history;
 use crate::llm::chat::{chat_stream, ChatMessage, ChatOutcome, ChatRequest, Delta, Finish, Image, ToolCall, Usage, UserContent};
@@ -150,6 +151,22 @@ pub struct AttachmentMeta {
     /// Of an image.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mime: Option<String>,
+    /// Length of the text taken from a document: unlike its size, it tells what the model gets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<u64>,
+}
+
+impl From<&Attachment> for AttachmentMeta {
+    fn from(a: &Attachment) -> Self {
+        let length = a.content.len() as u64;
+        Self {
+            name: a.name.clone(),
+            path: a.path.clone(),
+            size: a.size,
+            mime: a.mime.clone(),
+            text: (a.mime.is_none() && length != a.size).then_some(length),
+        }
+    }
 }
 
 /// Figures for an assistant message. Server figures are never estimated; the
@@ -390,7 +407,7 @@ fn stored_from_row(r: &Row<'_>) -> rusqlite::Result<Stored> {
             reasoning: r.get(4)?,
             attachments: attachments
                 .iter()
-                .map(|a| AttachmentMeta { name: a.name.clone(), path: a.path.clone(), size: a.size, mime: a.mime.clone() })
+                .map(AttachmentMeta::from)
                 .collect(),
             status: r.get(6)?,
             error: r.get(7)?,
@@ -1258,8 +1275,8 @@ pub fn image_type(bytes: &[u8]) -> Option<&'static str> {
 
 const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 
-/// Reads a file to attach: a text file (refuses large, binary or non-UTF-8 files), or an
-/// image (PNG, JPEG, GIF or WebP).
+/// Reads a file to attach: a text file (refuses large, binary or non-UTF-8 files), an
+/// image (PNG, JPEG, GIF or WebP), or a document, of which only the text is kept.
 pub fn read_attachment(path: &Path) -> Result<Attachment> {
     let meta = std::fs::metadata(path)
         .map_err(|e| CoreError::InvalidInput(format!("Unreadable file: {} ({e})", path.display())))?;
@@ -1291,6 +1308,10 @@ pub fn read_attachment(path: &Path) -> Result<Attachment> {
             ..Default::default()
         });
     }
+    if documents::is_document(path) {
+        let content = documents::read(path)?.to_string();
+        return Ok(Attachment { name, path: path.display().to_string(), size: meta.len(), content, ..Default::default() });
+    }
     if meta.len() > MAX_ATTACHMENT_BYTES {
         return Err(CoreError::InvalidInput(format!(
             "{} is too large ({} KB, maximum {} KB).",
@@ -1305,7 +1326,7 @@ pub fn read_attachment(path: &Path) -> Result<Attachment> {
         .filter(|s| !s.contains('\0'))
         .ok_or_else(|| {
             CoreError::InvalidInput(format!(
-                "{} is not a UTF-8 text file: only text files and images can be attached.",
+                "{} is not a UTF-8 text file: only texts, images, and Word, Excel, PowerPoint or PDF files can be attached.",
                 path.display()
             ))
         })?;

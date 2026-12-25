@@ -49,7 +49,7 @@ mod tests {
     }
 
     fn file(name: &str, mime: Option<&str>) -> AttachmentMeta {
-        AttachmentMeta { name: name.into(), path: format!(r"C:\été\{name}"), size: 3, mime: mime.map(Into::into) }
+        AttachmentMeta { name: name.into(), path: format!(r"C:\été\{name}"), size: 3, mime: mime.map(Into::into), text: None }
     }
 
     #[test]

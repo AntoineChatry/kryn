@@ -5,7 +5,7 @@
     "saveBackup": "Salvar um backup",
     "restoreBackup": "Restaurar um backup",
     "backupFolder": "Escolher a pasta dos backups diários",
-    "attachFiles": "Anexar arquivos de texto ou imagens"
+    "attachFiles": "Anexar textos, imagens ou documentos"
   },
   "app": { "startupError": "Erro ao iniciar: {{error}}" },
   "common": {
@@ -1351,7 +1351,14 @@
     "attach": "Anexar",
     "pastedFile": "Anexar {{name}}?",
     "pastedFiles": "Anexar estes {{n}} arquivos?",
-    "attachHint": "Anexar arquivos de texto (no máximo 256 KB cada) ou imagens PNG, JPEG, GIF, WebP (no máximo 5 MB, 5 por mensagem). Também é possível soltar arquivos sobre a conversa, ou colá-los na mensagem.",
+    "locked": "{{name}} está protegido por senha",
+    "password": "Senha",
+    "unlock": "Abrir",
+    "reading": "Lendo…",
+    "readingFiles": "Lendo os arquivos… A mensagem poderá ser enviada quando eles forem lidos.",
+    "tooManyTokens": "Mais longo que o contexto deste modelo: ele recusará a mensagem ou receberá só uma parte.",
+    "aboutTokens": "cerca de {{n}} tokens",
+    "attachHint": "Anexar arquivos de texto (no máximo 256 KB cada), arquivos do Word, Excel, PowerPoint ou PDF (só o texto, inclusive planilhas e textos ocultos, no máximo 100 MB) ou imagens PNG, JPEG, GIF, WebP (no máximo 5 MB, 5 por mensagem). Também é possível soltar arquivos sobre a conversa, ou colá-los na mensagem.",
     "drop": "Solte os arquivos para anexá-los a esta conversa.",
     "notKept": "Não foi possível guardar o que está escrito aqui para a próxima abertura do Kryn: {{error}}",
     "agent": "{{name}}",

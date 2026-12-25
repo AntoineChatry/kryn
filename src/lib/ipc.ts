@@ -666,6 +666,8 @@ export interface AttachmentMeta {
   size: number;
   /** Of an image: its media type. */
   mime?: string;
+  /** Length of the text taken from a document. */
+  text?: number;
 }
 
 /** Generation parameters of a model. Absent field = not sent, the server's default applies. */
@@ -1108,6 +1110,8 @@ export type ProjectFile =
 export interface PickedAttachments {
   files: AttachmentMeta[];
   errors: string[];
+  /** Documents that need a password. */
+  locked: string[];
 }
 
 export interface TerminalSize {
@@ -1340,6 +1344,7 @@ export const ipc = {
   sessionsTools: (id: number) => invoke<(ToolInfo | ExternalToolInfo)[]>("sessions_tools", { id }),
   attachmentsPick: (startDir: string | null) => invoke<PickedAttachments>("attachments_pick", { startDir, title: t("dialogs.attachFiles") }),
   attachmentsDropped: (paths: string[]) => invoke<PickedAttachments>("attachments_dropped", { paths }),
+  attachmentsUnlock: (path: string, password: string) => invoke<AttachmentMeta>("attachments_unlock", { path, password }),
   /** Files copied in the Explorer; nothing if the clipboard holds something else. */
   attachmentsClipboard: () => invoke<PickedAttachments>("attachments_clipboard"),
   /** An image that is not a file, in base64. */

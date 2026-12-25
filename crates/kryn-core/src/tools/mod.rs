@@ -232,7 +232,7 @@ impl Action {
         }
         match self {
             Self::ListDir(a) => a.execute(),
-            Self::ReadFile(a) => a.execute(masked),
+            Self::ReadFile(a) => a.execute(masked, stop),
             Self::SearchCode(a) => a.execute(stop),
             Self::Change(c) => c.execute(),
             Self::Relocate(r) => r.execute(),

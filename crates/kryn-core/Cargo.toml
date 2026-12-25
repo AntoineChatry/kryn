@@ -37,6 +37,13 @@ rmcp = { version = "3.15", default-features = false, features = [
 async-trait = "0.1"
 # Skills of a project: whether their files are those the user approved.
 sha2 = "0.11"
+# Documents attached to a message. calamine already uses these zip, quick-xml and cfb.
+calamine = "0.41"
+cfb = "0.17"
+office-crypto = "0.4"
+pdf-extract = "0.12"
+quick-xml = "0.42"
+zip = { version = "9", default-features = false, features = ["deflate"] }
 # Encryption of the vault of secrets.
 chacha20poly1305 = "0.11"
 # Images given to the models (attachments): base64 in the requests.
@@ -53,8 +60,8 @@ toml = "1.2"
 keyring-core = "1.1"
 windows-native-keyring-store = { version = "1.1", default-features = false }
 # Monitoring: graphics cards (DXGI, a COM interface) and their performance counters.
-# recycle: the Recycle Bin (Shell, a COM interface too).
-windows = { version = "0.62", features = ["Win32_Graphics_Dxgi", "Win32_System_Com", "Win32_System_Performance", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# recycle: the Recycle Bin (Shell, a COM interface too). documents: pages that are images (Data_Pdf, Media_Ocr).
+windows = { version = "0.62", features = ["Data_Pdf", "Foundation", "Graphics_Imaging", "Media_Ocr", "Storage_Streams", "Win32_Graphics_Dxgi", "Win32_System_Com", "Win32_System_Performance", "Win32_System_WinRT", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 windows-core = "0.62"
 # run_command: stops a command with all the processes it started (job objects), decodes
 # the output of console programs. terminal: pseudo console.

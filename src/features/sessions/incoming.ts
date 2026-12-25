@@ -33,10 +33,10 @@ export function pasted(data: DataTransfer): (() => Promise<PickedAttachments>) |
   const images = [...data.files].filter((f) => f.type.startsWith("image/"));
   return async () => {
     const copied = await ipc.attachmentsClipboard();
-    if (copied.files.length > 0 || copied.errors.length > 0) return copied;
+    if (copied.files.length > 0 || copied.errors.length > 0 || copied.locked.length > 0) return copied;
     const files = [];
     for (const image of images) files.push(await ipc.attachmentsImage(await base64(await light(image))));
-    return { files, errors: [] };
+    return { files, errors: [], locked: [] };
   };
 }
 

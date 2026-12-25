@@ -30,13 +30,14 @@ import { useSessions } from "@/stores/sessions";
 import { AGENT_TAB, useTerminals } from "@/stores/terminals";
 import { keepUnsent, saveUnsent, unsent } from "@/stores/unsent";
 import { useCommands } from "./AgentTerminal";
-import { ContextGauge } from "./ContextGauge";
+import { ContextGauge, useContextLength } from "./ContextGauge";
 import { GiveProject } from "./GiveProject";
 import { ToolUpdates, UpdateTools } from "./UpdateTools";
 import { McpOffers } from "./McpOffers";
 import { Answerer, useMentions } from "./Mention";
 import { useSlashCommands } from "./Slash";
 import { ModelPicker } from "./ModelPicker";
+import { PasswordOffer } from "./PasswordOffer";
 import { PathOffer } from "./PathOffer";
 import { RestartFrom } from "./RestartFrom";
 import { CheckButton, CheckPanel, startCheck } from "./ProjectCheck";
@@ -86,19 +87,30 @@ function MetricsLine({ m }: { m: Message }) {
   return <div className="mt-1.5 text-[11px] text-muted-foreground">{parts.join(" · ")}</div>;
 }
 
-function AttachmentChips({ items, onRemove }: { items: AttachmentMeta[]; onRemove?: (path: string) => void }) {
+/** At about 4 characters each. */
+const tokens = (length: number) => Math.ceil(length / 4 / 100) * 100;
+const tooLong = (a: AttachmentMeta, context: number | null) => context !== null && a.text !== undefined && tokens(a.text) > context;
+
+/** Documents that wait for their password, by session: another one may be shown while a file is read. */
+const waitingForPassword = new Map<number, string[]>();
+
+/** `context`: of the model that will get them, in tokens. */
+function AttachmentChips({ items, context = null, onRemove }: { items: AttachmentMeta[]; context?: number | null; onRemove?: (path: string) => void }) {
   if (items.length === 0) return null;
   return (
     <div className="flex flex-wrap gap-1.5">
       {items.map((a) => (
         <span
           key={a.path}
-          title={a.path}
+          title={tooLong(a, context) ? `${a.path}\n${t("chat.tooManyTokens")}` : a.path}
           className="inline-flex items-center gap-1 rounded-md border border-border bg-accent/50 px-1.5 py-0.5 text-[11px]"
         >
           {a.mime ? <ImageIcon className="size-3.5 text-muted-foreground" /> : <FileText className="size-3.5 text-muted-foreground" />}
           {a.name}
-          <span className="text-muted-foreground">{formatBytes(a.size)}</span>
+          <span className={tooLong(a, context) ? "text-warn" : "text-muted-foreground"}>
+            {formatBytes(a.size)}
+            {a.text !== undefined && ` · ${t("chat.aboutTokens", { n: formatNumber(tokens(a.text)) })}`}
+          </span>
           {onRemove && (
             <button type="button" title={t("common.remove")} onClick={() => onRemove(a.path)} className="text-muted-foreground hover:text-foreground">
               <X className="size-3" />
@@ -205,6 +217,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
   const names = useMentions(ref, text, setText, session, (path) => {
     if (!running) void attach(() => ipc.attachmentsDropped([path]));
   });
+  const context = useContextLength(session);
   const checking = useChecks((s) => s.bySession[session.id]?.running ?? false);
   /** An action of Kryn chosen with `/`. */
   const act = (command: SlashCommand) => {
@@ -255,7 +268,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
       if (!(await tell(session.id, message))) setText((cur) => (cur.trim() ? `${told}\n\n${cur}` : told));
       return;
     }
-    if (!text.trim() && attachments.length === 0) return;
+    if (reading > 0 || (!text.trim() && attachments.length === 0)) return;
     if (await send(session.id, message, attachments)) {
       // What was written or attached meanwhile stays.
       const restText = (cur: string) => {
@@ -280,18 +293,39 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
   };
   const join = (files: AttachmentMeta[]) => setAttachments((cur) => [...cur, ...files.filter((f) => !cur.some((c) => c.path === f.path))]);
 
+  const shown = useRef(true);
+  useEffect(() => {
+    shown.current = true;
+    return () => void (shown.current = false);
+  }, []);
+  /** What was read, for the message of this session even if another one is shown by now. */
+  const take = (files: AttachmentMeta[]) => (shown.current ? join(files) : files.length > 0 && useSessions.getState().giveBack(session.id, "", files));
+  /** Reading under way: a scan takes minutes, and the message must not leave without it. */
+  const [reading, setReading] = useState(0);
+
   /** Returns whether all were attached. `wanted`: still, once they are read. */
   const attach = async (pick: () => Promise<PickedAttachments>, wanted = () => true) => {
+    setReading((n) => n + 1);
     try {
       const r = await pick();
       if (!wanted()) return false;
-      join(r.files);
+      take(r.files);
+      waitingForPassword.set(session.id, [...new Set([...(waitingForPassword.get(session.id) ?? []), ...r.locked])]);
+      setLocked(waitingForPassword.get(session.id) ?? []);
       setNotice(r.errors.length ? r.errors.map((e) => translateMessage(e)).join("\n") : null);
       return r.errors.length === 0;
     } catch (e) {
       setNotice(errorMessage(e));
       return false;
+    } finally {
+      setReading((n) => n - 1);
     }
+  };
+  /** Documents that wait for their password, asked one after the other. */
+  const [locked, setLocked] = useState(() => waitingForPassword.get(session.id) ?? []);
+  const unlocked = (path: string) => {
+    waitingForPassword.set(session.id, (waitingForPassword.get(session.id) ?? []).filter((p) => p !== path));
+    setLocked(waitingForPassword.get(session.id) ?? []);
   };
   /** The path pasted last, as it is in the box. */
   const [offer, setOffer] = useState<PastedPaths | null>(null);
@@ -334,9 +368,23 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
         {offer && !running && text.includes(offer.written) && (
           <PathOffer key={offer.written} paths={offer.paths} onAttach={() => attachPasted(offer)} onClose={() => setOffer(null)} />
         )}
+        {reading > 0 && <p role="status" className="px-3 pt-2 text-xs text-muted-foreground">{t("chat.readingFiles")}</p>}
+        {locked.length > 0 && !running && (
+          <PasswordOffer
+            key={locked[0]}
+            path={locked[0]}
+            focus={!text.trim() || offer !== null}
+            onOpened={(file) => {
+              take([file]);
+              unlocked(file.path);
+              ref.current?.focus();
+            }}
+            onClose={() => unlocked(locked[0])}
+          />
+        )}
         {attachments.length > 0 && (
           <div className="px-2 pt-2">
-            <AttachmentChips items={attachments} onRemove={(p) => setAttachments((a) => a.filter((x) => x.path !== p))} />
+            <AttachmentChips items={attachments} context={context} onRemove={(p) => setAttachments((a) => a.filter((x) => x.path !== p))} />
           </div>
         )}
         <textarea
@@ -450,7 +498,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
                 </Button>
               </>
             ) : (
-              <Button type="button" size="sm" onClick={submit} disabled={sending || (!text.trim() && attachments.length === 0)}>
+              <Button type="button" size="sm" onClick={submit} disabled={sending || reading > 0 || (!text.trim() && attachments.length === 0)}>
                 <Send /> {t("chat.send")}
               </Button>
             )}

@@ -5,7 +5,7 @@
     "saveBackup": "Save a backup",
     "restoreBackup": "Restore a backup",
     "backupFolder": "Choose the folder of the daily backups",
-    "attachFiles": "Attach text files or images"
+    "attachFiles": "Attach texts, images or documents"
   },
   "app": { "startupError": "Startup error: {{error}}" },
   "common": {
@@ -1350,7 +1350,14 @@
     "attach": "Attach",
     "pastedFile": "Attach {{name}}?",
     "pastedFiles": "Attach these {{n}} files?",
-    "attachHint": "Attach text files (256 KB each at most) or PNG, JPEG, GIF, WebP images (5 MB at most, 5 per message). Files can also be dropped on the conversation, or pasted in the message.",
+    "locked": "{{name}} is protected by a password",
+    "password": "Password",
+    "unlock": "Open",
+    "reading": "Reading…",
+    "readingFiles": "Reading the files… The message can be sent once they are read.",
+    "tooManyTokens": "Longer than the context of this model: it will refuse the message, or only get a part of it.",
+    "aboutTokens": "about {{n}} tokens",
+    "attachHint": "Attach text files (256 KB each at most), Word, Excel, PowerPoint or PDF files (only their text, hidden sheets and texts included, 100 MB at most) or PNG, JPEG, GIF, WebP images (5 MB at most, 5 per message). Files can also be dropped on the conversation, or pasted in the message.",
     "drop": "Drop the files to attach them to this conversation.",
     "notKept": "What is written here could not be kept for the next start of Kryn: {{error}}",
     "agent": "{{name}}",

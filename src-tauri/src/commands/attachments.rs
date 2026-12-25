@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use base64::Engine;
 use kryn_core::sessions::{self, unsent, AttachmentMeta};
-use kryn_core::{CoreError, Result};
+use kryn_core::{documents, CoreError, Result};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
@@ -22,11 +22,12 @@ pub struct PickedAttachments {
     files: Vec<AttachmentMeta>,
     /// Files refused (too large, binary…), with the reason.
     errors: Vec<String>,
+    /// Documents that need a password (`attachments_unlock`).
+    locked: Vec<PathBuf>,
 }
 
 fn meta(path: &Path) -> Result<AttachmentMeta> {
-    let a = sessions::read_attachment(path)?;
-    Ok(AttachmentMeta { name: a.name, path: a.path, size: a.size, mime: a.mime })
+    Ok((&sessions::read_attachment(path)?).into())
 }
 
 fn checked(paths: Vec<PathBuf>) -> PickedAttachments {
@@ -34,6 +35,7 @@ fn checked(paths: Vec<PathBuf>) -> PickedAttachments {
     for path in paths {
         match meta(&path) {
             Ok(a) => out.files.push(a),
+            Err(CoreError::Locked(_)) => out.locked.push(path),
             Err(e) => out.errors.push(e.to_string()),
         }
     }
@@ -70,6 +72,16 @@ pub async fn attachments_pick(app: AppHandle, start_dir: Option<String>, title: 
 #[tauri::command]
 pub async fn attachments_dropped(paths: Vec<PathBuf>) -> Result<PickedAttachments> {
     blocking(|| checked(paths)).await
+}
+
+/// A document that needs a password. Its text stays in memory, for when its message is sent.
+#[tauri::command]
+pub async fn attachments_unlock(path: PathBuf, password: String) -> Result<AttachmentMeta> {
+    blocking(move || {
+        documents::unlock(&path, &password)?;
+        meta(&path)
+    })
+    .await?
 }
 
 /// Files copied in the Explorer: the page only gets their content, not where they are.

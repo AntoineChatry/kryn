@@ -4,8 +4,10 @@ use std::path::Path;
 
 use serde::Deserialize;
 use serde_json::json;
+use tokio_util::sync::CancellationToken;
 
 use super::ToolSpec;
+use crate::documents;
 use crate::error::{CoreError, Result};
 use crate::paths::{resolve_existing, ProjectPath};
 use crate::permissions::Risk;
@@ -93,7 +95,7 @@ const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
 
 pub const READ_FILE: ToolSpec = ToolSpec {
     name: "read_file",
-    description: "Read a text file of the project. The first line of the result tells which lines are shown; \
+    description: "Read a text file of the project, or the text of a Word, Excel, PowerPoint or PDF file. The first line of the result tells which lines are shown; \
                   long files are read in several calls with start_line.",
     risk: Risk::Read,
     parameters: || {
@@ -138,7 +140,16 @@ impl ReadFile {
         Ok(Self { file, start, count: count.min(MAX_READ_LINES) })
     }
 
-    pub fn execute(&self, masked: bool) -> Result<String> {
+    pub fn execute(&self, masked: bool, stop: &CancellationToken) -> Result<String> {
+        if documents::is_document(&self.file.abs) {
+            let name = self.file.display();
+            let text = documents::read_for_agent(&self.file.abs, &|| stop.is_cancelled()).map_err(|e| match e {
+                CoreError::Locked(_) => CoreError::InvalidInput(format!("“{name}” is protected by a password: only the user can open it, by attaching it to a message.")),
+                // For the model, the path in the project.
+                e => CoreError::InvalidInput(e.to_string().replace(&self.file.abs.display().to_string(), &name)),
+            })?;
+            return self.show(text.as_bytes().to_vec(), masked);
+        }
         self.show(self.content()?, masked)
     }
 

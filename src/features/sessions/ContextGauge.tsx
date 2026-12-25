@@ -7,14 +7,18 @@ import { cn } from "@/lib/utils";
 import { useProviders } from "@/stores/providers";
 import { useSessions } from "@/stores/sessions";
 
+/** Context of the model of the session, in tokens. `null`: not known. */
+export const useContextLength = (session: Session) =>
+  useProviders((s) => {
+    const e = s.models[session.providerId];
+    return e && !e.loading && "data" in e ? (e.data.find((m) => m.id === session.model)?.contextLength ?? null) : null;
+  });
+
 /** How much of the context of the model the conversation takes, next to the message being written. */
 export function ContextGauge({ session, compact }: { session: Session; compact: boolean }) {
   const messages = useSessions((s) => s.messages[session.id]);
   const runtime = useProviders((s) => s.runtime?.find((r) => r.id === session.providerId));
-  const maximum = useProviders((s) => {
-    const e = s.models[session.providerId];
-    return e && !e.loading && "data" in e ? (e.data.find((m) => m.id === session.model)?.contextLength ?? null) : null;
-  });
+  const maximum = useContextLength(session);
   const destination = useProviders((s) => s.providers.find((p) => p.id === session.providerId)?.baseUrl);
   const summary = useSessions((s) => currentSummary(s.summaries[session.id], destination)?.id);
   const use = contextUse(messages ?? [], session.model, runtime, maximum, summary);

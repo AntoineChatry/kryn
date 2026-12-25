@@ -1318,6 +1318,8 @@ export const ipc = {
   filesRename: (place: GitPlace, from: string, to: string) => invoke<string>("files_rename", { ...place, from, to }),
   /** To the Recycle Bin. False if the user said no when Windows asked whether to lose it for good. */
   filesDelete: (place: GitPlace, path: string) => invoke<boolean>("files_delete", { ...place, path }),
+  /** In the Explorer, selected in the folder that holds it. */
+  filesReveal: (place: GitPlace, path: string) => invoke<void>("files_reveal", { ...place, path }),
   /** The window then asks before it closes (`kryn://unsaved`), and Kryn does not restart by itself. */
   filesUnsaved: (unsaved: boolean) => invoke<void>("files_unsaved", { unsaved }),
   /** Closes Kryn without asking. */

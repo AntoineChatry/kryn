@@ -338,6 +338,7 @@ If the storage cannot be opened, the application still starts: `app_status.stora
 | `files_create` | `project, session, path, folder` | Its path. Creates an empty file or a folder, and the folders that lead to it |
 | `files_rename` | `project, session, from, to` | The new path. Nothing is replaced |
 | `files_delete` | `project, session, path` | `true`; `false` if the user said no when Windows asked whether to lose it for good |
+| `files_reveal` | `project, session, path` | — (shows it in the Explorer, selected in the folder that holds it) |
 | `files_unsaved`, `files_quit` | `unsaved` / — | — (texts are not saved: the window asks before it closes / closes without asking) |
 | `sessions_open_folder` | `id` | — (opens the folder where the session works) |
 | `sessions_worktree` | `id` | `WorktreeState \| null`: what deleting its copy of the project would lose |
@@ -431,6 +432,7 @@ The files of the current project, or of the copy of one of its sessions, to read
 - **Saving** (`files::write`): the file must still be the one that was read, by its SHA-256. If not, nothing is written, and the user chooses their text or that of the disk; a deleted file is only put back if they ask for it. The byte order mark stays, and so do the endings of the lines left alone, also in a file that mixes them. As for the agents, the text goes to a temporary file that takes the place of the other.
 - **Create, rename, move, delete** (right click, F2, Delete, buttons above the tree): one field holds the whole path, so that renaming also moves. Nothing is ever replaced (`MoveFileExW` without `MOVEFILE_REPLACE_EXISTING`, creation of a new file only), and a change of case alone works. `.git`, and the copies made for the sessions, cannot be changed there. A text being edited follows its file or its folder.
 - **Deletion** (`recycle.rs`, `IFileOperation`): to the Recycle Bin, after a question. What is too large for it would be deleted for good without a word: Windows then asks (`FOF_WANTNUKEWARNING`). Where there is no Recycle Bin (a network drive), it is refused. Only the link is removed, never what it leads to. A name that ends with a dot or a space is refused, as the Shell would take another file.
+- **Show in the Explorer** (right click): the file or the folder is selected in the folder that holds it, so nothing is run, whatever its type. A link is shown itself, not what it leads to.
 - **Texts not saved** (`stores/drafts.ts`) stay in memory, with what can be undone, while other files and screens are shown; a dot marks them in the tree. The window asks before it closes (save and close, close without saving), a reload of the interface too, and Kryn neither updates nor restores a backup meanwhile. They are lost if Kryn is killed or if its interface fails (the window can then be closed). An agent does not see them: it reads the disk.
 
 ### GitHub

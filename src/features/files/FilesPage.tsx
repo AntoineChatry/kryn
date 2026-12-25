@@ -1,4 +1,4 @@
-import { ChevronRight, FilePlus, FileText, Folder, FolderOpen, FolderPlus, KeyRound, Pencil, RefreshCw, Trash2 } from "lucide-react";
+import { ChevronRight, ExternalLink, FilePlus, FileText, Folder, FolderOpen, FolderPlus, KeyRound, Pencil, RefreshCw, Trash2 } from "lucide-react";
 import { useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { Button } from "@/components/ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Hint, useRequest } from "@/features/git/files";
 import { Places } from "@/features/git/Places";
 import { t } from "@/i18n";
-import { ipc, type GitPlace } from "@/lib/ipc";
+import { errorMessage, ipc, type GitPlace } from "@/lib/ipc";
 import { filesNamed } from "@/lib/mention";
 import { visibleText } from "@/lib/tool-calls";
 import { cn } from "@/lib/utils";
@@ -37,6 +37,8 @@ function Files({ place }: { place: GitPlace }) {
   const [asked, setAsked] = useState<Asked | null>(null);
   /** The row under the menu, `null` beside the rows. */
   const [pointed, setPointed] = useState<Row | null>(null);
+  /** Why the Explorer did not open. */
+  const [failure, setFailure] = useState<string | null>(null);
   const tree = useRef<HTMLDivElement>(null);
   /** Where the keyboard goes once the dialog is closed, after a change. */
   const landing = useRef<string | null>(null);
@@ -61,6 +63,7 @@ function Files({ place }: { place: GitPlace }) {
   };
   const rows = () => [...(tree.current?.querySelectorAll<HTMLElement>("[role=treeitem]") ?? [])];
   const done = (from: string | null, to: string | null) => {
+    setFailure(null);
     landing.current = to ?? rowAfter(rows().map((r) => r.dataset.path!), from!);
     if (from !== null) {
       const now = (path: string) => (!isWithin(path, from) ? path : to === null ? null : to + path.slice(from.length));
@@ -74,6 +77,10 @@ function Files({ place }: { place: GitPlace }) {
   const create = (what: "file" | "folder", beside: Row | null) => {
     const folder = !beside ? "" : beside.kind === "folder" ? `${beside.path}/` : beside.path.slice(0, beside.path.lastIndexOf("/") + 1);
     setAsked({ what, path: folder });
+  };
+  const reveal = (path: string) => {
+    setFailure(null);
+    ipc.filesReveal(place, path).catch((e) => setFailure(errorMessage(e)));
   };
   const shown: Row | null = file === null ? null : { path: file, kind: "file" };
   const focus = () => {
@@ -102,7 +109,7 @@ function Files({ place }: { place: GitPlace }) {
           <Button size="icon-sm" variant="ghost" title={t("files.newFolder")} aria-label={t("files.newFolder")} onClick={() => create("folder", shown)}>
             <FolderPlus />
           </Button>
-          <Button size="icon-sm" variant="ghost" title={t("files.refresh")} aria-label={t("files.refresh")} onClick={() => setEpoch((e) => e + 1)}>
+          <Button size="icon-sm" variant="ghost" title={t("files.refresh")} aria-label={t("files.refresh")} onClick={() => (setFailure(null), setEpoch((e) => e + 1))}>
             <RefreshCw />
           </Button>
         </div>
@@ -134,6 +141,9 @@ function Files({ place }: { place: GitPlace }) {
             {pointed && (
               <>
                 <ContextMenuSeparator />
+                <ContextMenuItem onSelect={() => reveal(pointed.path)}>
+                  <ExternalLink /> {t("files.showInExplorer")}
+                </ContextMenuItem>
                 <ContextMenuItem onSelect={() => setAsked({ what: "rename", ...pointed })}>
                   <Pencil /> <span className="flex-1">{t("files.renameOrMove")}</span>
                   <span className="ml-4 text-xs text-muted-foreground">F2</span>
@@ -146,6 +156,7 @@ function Files({ place }: { place: GitPlace }) {
             )}
           </ContextMenuContent>
         </ContextMenu>
+        {failure && <p role="alert" className="shrink-0 border-t border-border p-2 text-xs break-words text-destructive select-text">{failure}</p>}
       </section>
       <section className="flex min-w-0 flex-1 flex-col">
         {file === null ? <Hint>{t("files.select")}</Hint> : <FileView key={file} place={place} path={file} epoch={epoch} />}

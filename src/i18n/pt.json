@@ -1215,6 +1215,7 @@
     "select": "Selecione um arquivo para lê-lo.",
     "newFile": "Novo arquivo",
     "newFolder": "Nova pasta",
+    "showInExplorer": "Mostrar no Explorador",
     "renameOrMove": "Renomear ou mover",
     "rename": "Renomear",
     "renameTitle": "Renomear ou mover {{name}}",

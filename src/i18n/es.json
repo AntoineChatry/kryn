@@ -1215,6 +1215,7 @@
     "select": "Seleccione un archivo para leerlo.",
     "newFile": "Nuevo archivo",
     "newFolder": "Nueva carpeta",
+    "showInExplorer": "Mostrar en el Explorador",
     "renameOrMove": "Renombrar o mover",
     "rename": "Renombrar",
     "renameTitle": "Renombrar o mover {{name}}",

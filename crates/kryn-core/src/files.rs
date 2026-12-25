@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -197,9 +197,21 @@ fn at(path: &str, resolve: impl FnOnce(&str) -> Result<ProjectPath>) -> Result<O
 }
 
 /// Something that is there, itself if it is a link.
-fn existing(root: &Path, path: &str) -> Result<ProjectPath> {
+fn locate(root: &Path, path: &str) -> Result<ProjectPath> {
     let found = at(path, |folder| resolve(root, folder))?.filter(|f| std::fs::symlink_metadata(&f.abs).is_ok());
-    let found = found.ok_or_else(|| CoreError::NotFound(format!("“{path}” is no longer there, or leads outside the project.")))?;
+    found.ok_or_else(|| CoreError::NotFound(format!("“{path}” is no longer there, or leads outside the project.")))
+}
+
+/// Where something is, as the Shell reads it: it refuses `\\?\UNC\` and the long paths in `\\?\`.
+/// Without it, it would drop a dot at the end of a name and take another file.
+pub fn for_shell(root: &Path, path: &str) -> Result<PathBuf> {
+    let at = locate(root, path)?;
+    Ok(if paths::can_be_created(&at.rel) { crate::projects::strip_verbatim(at.abs) } else { at.abs })
+}
+
+/// The same as `locate`, if it can be changed here.
+fn existing(root: &Path, path: &str) -> Result<ProjectPath> {
+    let found = locate(root, path)?;
     check_ours(&found, path)?;
     Ok(found)
 }
@@ -307,8 +319,6 @@ fn with_endings_of(old: &str, new: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
 
     #[test]
@@ -447,6 +457,11 @@ mod tests {
         let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&out).output().unwrap();
         assert!(made.status.success(), "{made:?}");
         assert!(folder(&root, ".").unwrap().entries.iter().any(|e| e.name == "link" && e.link && e.folder));
+        let shown = for_shell(&root, "link").unwrap();
+        assert!(shown.ends_with("proj/link") && !shown.to_string_lossy().starts_with(r"\\?\"), "{shown:?}");
+        for outside in ["link/kept.txt", "../out", "gone", "."] {
+            assert!(for_shell(&root, outside).is_err(), "{outside}");
+        }
         assert_eq!(rename(&root, "link", "src/link").unwrap(), "src/link");
         assert!(delete(&root, "src/link/kept.txt", 0).unwrap_err().to_string().contains("no longer there"));
         assert_eq!(delete(&root, "src/link", 0).unwrap(), Recycled::Deleted);
@@ -457,6 +472,7 @@ mod tests {
         let dot = PathBuf::from(format!(r"\\?\{}", root.join("a").display()) + ".");
         std::fs::write(&dot, "dot").unwrap();
         std::fs::write(root.join("a"), "no dot").unwrap();
+        assert!(for_shell(&root, "a.").unwrap().to_string_lossy().starts_with(r"\\?\"));
         assert!(delete(&root, "a.", 0).unwrap_err().to_string().contains("handles badly"));
         assert!(rename(&root, "a.", "b").is_ok());
         let Recycled::Moved(moved) = delete(&root, "b", 0).unwrap() else { panic!() };

@@ -8,6 +8,7 @@ use kryn_core::recycle::Recycled;
 use kryn_core::tools::{self, ProjectFiles};
 use kryn_core::{sessions, CoreError, Result};
 use tauri::{Emitter, Manager, State, Window, WindowEvent};
+use tauri_plugin_opener::reveal_item_in_dir;
 
 use crate::state::{with_storage, AppState};
 
@@ -60,6 +61,23 @@ pub async fn files_delete(window: Window, state: State<'_, AppState>, project: i
     #[cfg(not(windows))]
     let owner = { let _ = window; 0 };
     with_storage(&state, move |s| Ok(files::delete(&sessions::folder(&s.data, project, session)?, &path, owner)? != Recycled::Kept)).await
+}
+
+/// Shows a file or a folder in the Explorer, selected in the folder that holds it: nothing is run.
+#[tauri::command]
+pub async fn files_reveal(state: State<'_, AppState>, project: i64, session: Option<i64>, path: String) -> Result<()> {
+    let at = with_storage(&state, {
+        let path = path.clone();
+        move |s| files::for_shell(&sessions::folder(&s.data, project, session)?, &path)
+    })
+    .await?;
+    // A thread of its own: the Shell sets it up for itself.
+    let shown = move || std::thread::spawn(move || reveal_item_in_dir(at).map_err(|e| e.to_string())).join();
+    tauri::async_runtime::spawn_blocking(shown)
+        .await
+        .map_err(|e| CoreError::Internal(e.to_string()))?
+        .unwrap_or_else(|_| Err("the task failed".into()))
+        .map_err(|e| CoreError::InvalidInput(format!("“{path}” cannot be shown in the Explorer: {e}")))
 }
 
 /// Whether the interface has texts that are not saved: the window then asks before it closes.

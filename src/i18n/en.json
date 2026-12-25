@@ -1214,6 +1214,7 @@
     "select": "Select a file to read it.",
     "newFile": "New file",
     "newFolder": "New folder",
+    "showInExplorer": "Show in the Explorer",
     "renameOrMove": "Rename or move",
     "rename": "Rename",
     "renameTitle": "Rename or move {{name}}",

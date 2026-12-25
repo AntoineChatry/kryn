@@ -188,6 +188,7 @@
   "“{path}” cannot be created: {e}": "Não é possível criar “{path}”: {e}",
   "“{from}” cannot be moved into itself.": "“{from}” não pode ser movido para dentro de si mesmo.",
   "“{from}” cannot be renamed: {e}": "Não é possível renomear “{from}”: {e}",
+  "“{path}” cannot be shown in the Explorer: {e}": "“{path}” não pode ser mostrado no Explorador: {e}",
   "“{path}” cannot be deleted: {e}": "Não é possível excluir “{path}”: {e}",
   "“{path}” has a name that Windows handles badly: rename it before you delete it.": "“{path}” tem um nome com o qual o Windows não lida bem: renomeie-o antes de excluí-lo.",
   "There is no Recycle Bin for “{path}”: delete it in the Explorer.": "Não há Lixeira para “{path}”: exclua-o no Explorador.",

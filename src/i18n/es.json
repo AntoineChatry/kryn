@@ -1349,6 +1349,8 @@
     "filesReading": "Leyendo los archivos del proyecto…",
     "filesCut": "Hay más archivos: solo se proponen los primeros {{n}}.",
     "attach": "Adjuntar",
+    "pastedFile": "¿Adjuntar {{name}}?",
+    "pastedFiles": "¿Adjuntar estos {{n}} archivos?",
     "attachHint": "Adjuntar archivos de texto (256 KB como máximo cada uno) o imágenes PNG, JPEG, GIF, WebP (5 MB como máximo, 5 por mensaje). También puede soltar archivos sobre la conversación, o pegarlos en el mensaje.",
     "drop": "Suelte los archivos para adjuntarlos a esta conversación.",
     "notKept": "No se pudo conservar lo escrito aquí para el próximo inicio de Kryn: {{error}}",

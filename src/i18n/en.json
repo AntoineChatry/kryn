@@ -1348,6 +1348,8 @@
     "filesReading": "Reading the files of the project…",
     "filesCut": "There are more files: only the first {{n}} are proposed.",
     "attach": "Attach",
+    "pastedFile": "Attach {{name}}?",
+    "pastedFiles": "Attach these {{n}} files?",
     "attachHint": "Attach text files (256 KB each at most) or PNG, JPEG, GIF, WebP images (5 MB at most, 5 per message). Files can also be dropped on the conversation, or pasted in the message.",
     "drop": "Drop the files to attach them to this conversation.",
     "notKept": "What is written here could not be kept for the next start of Kryn: {{error}}",

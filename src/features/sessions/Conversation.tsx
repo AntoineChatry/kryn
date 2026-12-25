@@ -17,6 +17,7 @@ import { translateMessage } from "@/i18n/messages";
 import { formatBytes, sessionTitle } from "@/lib/format";
 import { errorMessage, ipc, type AttachmentMeta, type ExportFormat, type PickedAttachments, type Message, type Session, type PermissionLevel } from "@/lib/ipc";
 import { mentioned, named } from "@/lib/mention";
+import { pastedPaths, type PastedPaths } from "@/lib/pasted-paths";
 import { expand, written, type SlashCommand } from "@/lib/slash";
 import { useChecks } from "@/stores/checks";
 import { ASK_AGENT, hasSkills, isExternal } from "@/lib/tool-calls";
@@ -36,6 +37,7 @@ import { McpOffers } from "./McpOffers";
 import { Answerer, useMentions } from "./Mention";
 import { useSlashCommands } from "./Slash";
 import { ModelPicker } from "./ModelPicker";
+import { PathOffer } from "./PathOffer";
 import { RestartFrom } from "./RestartFrom";
 import { CheckButton, CheckPanel, startCheck } from "./ProjectCheck";
 import { pasted, useFileDrop } from "@/features/sessions/incoming";
@@ -278,14 +280,30 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
   };
   const join = (files: AttachmentMeta[]) => setAttachments((cur) => [...cur, ...files.filter((f) => !cur.some((c) => c.path === f.path))]);
 
-  const attach = async (pick: () => Promise<PickedAttachments>) => {
+  /** Returns whether all were attached. `wanted`: still, once they are read. */
+  const attach = async (pick: () => Promise<PickedAttachments>, wanted = () => true) => {
     try {
       const r = await pick();
+      if (!wanted()) return false;
       join(r.files);
       setNotice(r.errors.length ? r.errors.map((e) => translateMessage(e)).join("\n") : null);
+      return r.errors.length === 0;
     } catch (e) {
       setNotice(errorMessage(e));
+      return false;
     }
+  };
+  /** The path pasted last, as it is in the box. */
+  const [offer, setOffer] = useState<PastedPaths | null>(null);
+  const latest = useRef(text);
+  useEffect(() => void (latest.current = text));
+  const attachPasted = async (o: PastedPaths) => {
+    // A server may be slow: the message may have been sent meanwhile, or another path pasted.
+    const wanted = () => latest.current.includes(o.written);
+    // Alone, it was only there to be attached. In a sentence, it stays.
+    if (await attach(() => ipc.attachmentsDropped(o.paths), wanted)) setText((cur) => (cur.trim() === o.written ? "" : cur));
+    setOffer((cur) => (cur === o ? null : cur));
+    ref.current?.focus();
   };
   const dropping = useFileDrop(ref, (paths) => void attach(() => ipc.attachmentsDropped(paths)));
 
@@ -312,6 +330,10 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
         {dropping && <p className="px-3 pt-2 text-xs text-primary">{t("chat.drop")}</p>}
         {names.list}
         {slash.list}
+        {/* While the agent works, attachments wait for the end, and so does the offer. */}
+        {offer && !running && text.includes(offer.written) && (
+          <PathOffer key={offer.written} paths={offer.paths} onAttach={() => attachPasted(offer)} onClose={() => setOffer(null)} />
+        )}
         {attachments.length > 0 && (
           <div className="px-2 pt-2">
             <AttachmentChips items={attachments} onRemove={(p) => setAttachments((a) => a.filter((x) => x.path !== p))} />
@@ -341,7 +363,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
           }}
           onPaste={(e) => {
             const read = pasted(e.clipboardData);
-            if (!read) return;
+            if (!read) return setOffer(pastedPaths(e.clipboardData.getData("text/plain")));
             e.preventDefault();
             void attach(read);
           }}

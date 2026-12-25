@@ -8,6 +8,7 @@
 //! This is a control point, not isolation: another process could still swap a folder
 //! for a junction between the check and the use.
 
+use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf, Prefix};
 
 use crate::error::{CoreError, Result};
@@ -71,6 +72,15 @@ fn check_name(input: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether the project is on this share.
+fn on_share(root: &Path, server: &OsStr, share: &OsStr) -> bool {
+    // Not `to_lowercase`: other letters become a “k” (the Kelvin sign), and would name another server.
+    let same = |a: &OsStr, b: &OsStr| a.eq_ignore_ascii_case(b);
+    let root = crate::projects::strip_verbatim(root.to_path_buf());
+    matches!(root.components().next(), Some(Component::Prefix(p))
+        if matches!(p.kind(), Prefix::UNC(s, h) if same(s, server) && same(h, share)))
+}
+
 /// Checks that need no access to the target. Returns the canonical root and the path to
 /// resolve, in the usual form.
 fn check_input(root: &Path, input: &str) -> Result<(PathBuf, PathBuf)> {
@@ -81,6 +91,8 @@ fn check_input(root: &Path, input: &str) -> Result<(PathBuf, PathBuf)> {
             Component::Prefix(p) => match p.kind() {
                 Prefix::Disk(_) if path.is_absolute() => absolute = true,
                 Prefix::Disk(_) => return Err(refuse(input, "path relative to a drive")),
+                // Another server is not even contacted: Windows would introduce itself to it.
+                Prefix::UNC(server, share) if on_share(root, server, share) => absolute = true,
                 _ => return Err(refuse(input, "network paths and “\\\\?\\” are not allowed")),
             },
             Component::RootDir if !absolute && cfg!(windows) => {
@@ -264,6 +276,40 @@ mod tests {
         for ok in ["console", "com10", "nullable", "com"] {
             assert!(!is_device_name(ok), "{ok}");
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn whole_paths_of_a_project_on_a_share() {
+        let on = |server: &str| on_share(Path::new(r"\\?\UNC\KNAS\Files\proj"), OsStr::new(server), OsStr::new("files"));
+        assert!(on("KNAS") && on("knas"));
+        assert!(!on("\u{212a}nas") && !on("knas.") && !on("knas@SSL"));
+
+        let (_t, local) = project();
+        // The share that Windows makes of each drive, for administrators only.
+        let usual = crate::projects::strip_verbatim(local.canonicalize().unwrap()).display().to_string();
+        let share = format!(r"\\localhost\{}$", &usual[..1]);
+        let root = PathBuf::from(format!("{share}{}", &usual[2..]));
+        if !root.is_dir() {
+            return eprintln!("no access to {share}: not tried");
+        }
+        let whole = root.display().to_string();
+        for p in [format!(r"{whole}\src\a.rs"), format!(r"{whole}\src\sub\..\a.rs"), format!(r"{whole}\src\a.rs").replace('\\', "/"), format!(r"{whole}\src\a.rs").to_uppercase()] {
+            assert_eq!(rel(&root, &p), "src/a.rs");
+            assert_eq!(rel(&root.canonicalize().unwrap(), &p), "src/a.rs");
+            assert_eq!(resolve_for_write(&root, &p).unwrap().display(), "src/a.rs");
+        }
+        assert_eq!(resolve_for_write(&root, &format!(r"{whole}\new.txt")).unwrap().display(), "new.txt");
+        refused(&root, &format!("{whole}-secret\\key.txt"), "outside");
+        refused(&root, &format!(r"{whole}\..\proj-secret\key.txt"), "outside");
+        refused(&root, &share, "outside");
+        refused(&root, &format!(r"{share}\nothing"), "outside");
+        refused(&root, &format!(r"{whole}\nul.txt"), "reserved");
+        refused(&root, &format!(r"{whole}\src\a.rs:x"), "data streams");
+        refused(&root, r"\\localhost\other\x", "network");
+        refused(&root, &whole.replace("localhost", "server"), "network");
+        refused(&root, &format!(r"\\?\UNC\{}\src", &whole[2..]), "network");
+        refused(&local, &format!(r"{whole}\src\a.rs"), "network");
     }
 
     #[test]

@@ -1349,6 +1349,8 @@
     "filesReading": "Lecture des fichiers du projet…",
     "filesCut": "Il y a d'autres fichiers : seuls les {{n}} premiers sont proposés.",
     "attach": "Joindre",
+    "pastedFile": "Joindre {{name}} ?",
+    "pastedFiles": "Joindre ces {{n}} fichiers ?",
     "attachHint": "Joindre des fichiers texte (256 Ko max chacun) ou des images PNG, JPEG, GIF, WebP (5 Mo max, 5 par message). Vous pouvez aussi déposer des fichiers sur la conversation, ou les coller dans le message.",
     "drop": "Déposez les fichiers pour les joindre à cette conversation.",
     "notKept": "Ce qui est écrit ici n'a pas pu être gardé pour le prochain démarrage de Kryn : {{error}}",

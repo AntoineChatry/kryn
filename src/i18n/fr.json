@@ -856,7 +856,7 @@
     "keyWillBeDeleted": "Autre serveur : la clé API enregistrée sera effacée à l'enregistrement. Ressaisissez-la si elle y est toujours valable.",
     "parallel": "Réponses en même temps",
     "parallelDefault": "par défaut",
-    "parallelHint": "Par défaut, 1 pour un serveur sur cet ordinateur ou son réseau, 4 pour les autres. Les autres sessions attendent leur tour. Le serveur doit aussi accepter plusieurs demandes à la fois, sinon elles attendent chez lui.",
+    "parallelHint": "Par défaut, 1 pour un serveur sur cet ordinateur ou son réseau, 8 pour les autres. Les autres sessions attendent leur tour. Le serveur doit aussi accepter plusieurs demandes à la fois, sinon elles attendent chez lui.",
     "replaceKey": "Remplacer la clé…",
     "enterKey": "Saisir une clé…",
     "connection": "Connexion",
@@ -1090,7 +1090,7 @@
     "queuedHint": "Le fournisseur génère déjà autant de réponses qu'autorisé dans Fournisseurs : celle-ci commencera ensuite.",
     "focus": "Une session",
     "grid": "Côte à côte",
-    "gridHint": "Jusqu'à 4 sessions côte à côte : cliquez sur une session de la liste pour l'ajouter",
+    "gridHint": "Jusqu'à 8 sessions côte à côte : cliquez sur une session de la liste pour l'ajouter",
     "enlarge": "Afficher seulement cette session",
     "closePanel": "Fermer ce panneau (la session continue)",
     "status": {

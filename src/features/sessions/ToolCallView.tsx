@@ -7,6 +7,7 @@ import { translateMessage } from "@/i18n/messages";
 import { Rich } from "@/i18n/Rich";
 import { formatElapsed } from "@/lib/format";
 import { errorMessage, ipc, type Session, type ToolAnswer, type ToolCall } from "@/lib/ipc";
+import { showIn } from "@/lib/show-in";
 import { changedPaths, commandLine, exitCode, hasDiff, isAsk, isChange, isCommand, isExternal, parseCommand, parseCommit, parseExternal, parseMove, pageText, parsePage, type PageTarget, summarizeArgs, visibleLines, visibleText } from "@/lib/tool-calls";
 import { FileChanges, FileName } from "@/features/git/files";
 import { useSessions } from "@/stores/sessions";
@@ -74,7 +75,7 @@ function ChangeConfirmation({ call, session }: { call: ToolCall; session: Sessio
 
   useEffect(() => {
     if (!loaded) return;
-    box.current?.scrollIntoView({ block: "end" });
+    showIn(box.current, "end");
     // The delay absorbs a double click on the previous question.
     const t = setTimeout(() => setShown(true), 400);
     return () => clearTimeout(t);
@@ -150,7 +151,7 @@ function CommandConfirmation({ call, session }: { call: ToolCall; session: Sessi
   const critical = call.risk === "critical";
 
   useEffect(() => {
-    box.current?.scrollIntoView({ block: "nearest" });
+    showIn(box.current, "nearest");
     // The delay absorbs a double click on the previous question.
     const timer = setTimeout(() => setReady(true), 400);
     return () => clearTimeout(timer);
@@ -240,7 +241,7 @@ function ExternalConfirmation({ call, session }: { call: ToolCall; session: Sess
   const external = parseExternal(call);
 
   useEffect(() => {
-    box.current?.scrollIntoView({ block: "nearest" });
+    showIn(box.current, "nearest");
     // The delay absorbs a double click on the previous question.
     const timer = setTimeout(() => setReady(true), 400);
     return () => clearTimeout(timer);
@@ -319,7 +320,7 @@ function PageConfirmation({ call, page: { site, address, query } }: { call: Tool
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    box.current?.scrollIntoView({ block: "nearest" });
+    showIn(box.current, "nearest");
     // The delay absorbs a double click on the previous question.
     const timer = setTimeout(() => setReady(true), 400);
     return () => clearTimeout(timer);
@@ -378,7 +379,7 @@ function CommitConfirmation({ call, session, project }: { call: ToolCall; sessio
   const commit = parseCommit(call);
 
   useEffect(() => {
-    box.current?.scrollIntoView({ block: "nearest" });
+    showIn(box.current, "nearest");
     // The delay absorbs a double click on the previous question.
     const timer = setTimeout(() => setReady(true), 400);
     return () => clearTimeout(timer);

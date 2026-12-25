@@ -48,6 +48,12 @@ describe("applyDelta", () => {
     expect(applyDelta([msg(1, "")], delta(2, 0, "x"))).toBeNull();
   });
 
+  it("accepts what a reload has already brought", () => {
+    expect(applyDelta([msg(1, "abcd")], delta(1, 1, "bc"))![0].content).toBe("abcd");
+    expect(applyDelta([msg(1, "abc", "r")], delta(1, 1, "bcde", 0, "re"))![0]).toMatchObject({ content: "abcde", reasoning: "re" });
+    expect(applyDelta([msg(1, "abc")], delta(1, 1, "xy"))).toBeNull();
+  });
+
   it("does not mutate the input", () => {
     const input = [msg(1, "a")];
     applyDelta(input, delta(1, 1, "b"));

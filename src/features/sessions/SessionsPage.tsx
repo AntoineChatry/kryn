@@ -27,6 +27,7 @@ import { SNOOZE_CHOICES, snoozeTime } from "@/lib/snooze";
 import { cn } from "@/lib/utils";
 import { useCrowded } from "@/stores/preview";
 import { useCurrentProject, useProjects } from "@/stores/projects";
+import { columns } from "@/stores/session-panels";
 import { type LastModel, useSessions } from "@/stores/sessions";
 import { useAgents } from "@/stores/agents";
 import { useTerminals } from "@/stores/terminals";
@@ -220,7 +221,11 @@ function SessionList({ view, onView, onNew }: { view: View; onView(v: View): voi
     <li key={s.id} className="group relative">
       <button
         type="button"
-        onClick={() => select(s.id)}
+        onClick={() => {
+          void select(s.id);
+          // Already selected, its panel may have been scrolled away.
+          if (s.id === selectedId) document.querySelector(`[data-conversation="${s.id}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+        }}
         title={`${sessionTitle(s.title)}\n${agentName(s.agent)} · ${s.model} · ${queued.has(s.id) ? t("sessions.queued") : t(`sessions.status.${s.status}`)}`}
         className={cn(
           "flex w-full flex-col gap-0.5 px-3 py-1.5 text-left hover:bg-accent/60",
@@ -452,11 +457,12 @@ export function SessionsPage() {
         ) : (
           <div
             className={cn(
-              "grid h-full gap-px bg-border",
-              shown.length > 1 && "grid-cols-2",
+              "grid h-full gap-px overflow-x-auto bg-border",
               shown.length > 2 && "grid-rows-2",
-              shown.length === 3 && "[&>:last-child]:col-span-2",
+              shown.length > 2 && shown.length % 2 === 1 && "[&>:last-child]:col-span-2",
             )}
+            // Beyond two columns, they keep a width that can be read, and the rest is reached by scrolling.
+            style={{ gridTemplateColumns: `repeat(${columns(shown.length)}, minmax(${columns(shown.length) > 2 ? "300px" : "0"}, 1fr))` }}
           >
             {shown.map((s) => (
               <Conversation

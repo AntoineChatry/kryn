@@ -79,7 +79,7 @@ impl ProviderConfig {
 }
 
 pub const LOCAL_PARALLEL: u32 = 1;
-pub const REMOTE_PARALLEL: u32 = 4;
+pub const REMOTE_PARALLEL: u32 = 8;
 pub const MAX_PARALLEL: u32 = 32;
 
 /// Creation (`id` = None) or update of a provider.

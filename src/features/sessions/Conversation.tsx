@@ -632,7 +632,7 @@ export function Conversation({ session, panel }: { session: Session; panel?: { o
 
   return (
     <div
-      data-conversation
+      data-conversation={session.id}
       // Not on mouse down: the layout may move with the selection, and the click would miss its button.
       onClick={() => !selected && void select(session.id)}
       onFocus={(e) => !selected && e.target.matches(":focus-visible") && void select(session.id)}

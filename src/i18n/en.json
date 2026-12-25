@@ -857,7 +857,7 @@
     "keyWillBeDeleted": "Another server: the stored API key will be deleted when you save. Enter it again if it is still valid there.",
     "parallel": "Answers at the same time",
     "parallelDefault": "default",
-    "parallelHint": "By default, 1 for a server on this computer or its network, 4 for the others. The other sessions wait for their turn. The server must also accept several requests at once, otherwise they wait there.",
+    "parallelHint": "By default, 1 for a server on this computer or its network, 8 for the others. The other sessions wait for their turn. The server must also accept several requests at once, otherwise they wait there.",
     "connection": "Connection",
     "notTested": "Not tested yet.",
     "testing": "Testing…",
@@ -1089,7 +1089,7 @@
     "queuedHint": "The provider generates as many answers as allowed in Providers: this one starts after them.",
     "focus": "One session",
     "grid": "Side by side",
-    "gridHint": "Up to 4 sessions side by side: click one in the list to add it",
+    "gridHint": "Up to 8 sessions side by side: click one in the list to add it",
     "enlarge": "Show only this session",
     "closePanel": "Close this panel (the session goes on)",
     "status": {

@@ -1,5 +1,8 @@
 /** Sessions shown side by side at most. */
-export const MAX_PANELS = 4;
+export const MAX_PANELS = 8;
+
+/** Columns for this number of panels, on two rows at most beyond two. */
+export const columns = (panels: number) => (panels <= 2 ? panels : Math.ceil(panels / 2));
 
 /** Shows a session: next to the others, or in place of the selected one when there is no room. */
 export function openPanel(panels: number[], id: number, selected: number | null): number[] {

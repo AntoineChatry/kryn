@@ -7,6 +7,7 @@ import { t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
 import { Rich } from "@/i18n/Rich";
 import type { Session, SessionAgent, ToolCall } from "@/lib/ipc";
+import { showIn } from "@/lib/show-in";
 import { askedTask, parseAsk, visibleLines, visibleText } from "@/lib/tool-calls";
 import { useAgents } from "@/stores/agents";
 import { useSessions } from "@/stores/sessions";
@@ -28,7 +29,7 @@ export function AskConfirmation({ call }: { call: ToolCall }) {
   const eachTime = call.reason !== null && call.reason !== ELSEWHERE;
 
   useEffect(() => {
-    box.current?.scrollIntoView({ block: "nearest" });
+    showIn(box.current, "nearest");
     // The delay absorbs a double click on the previous question.
     const timer = setTimeout(() => setReady(true), 400);
     return () => clearTimeout(timer);

@@ -858,7 +858,7 @@
     "keyWillBeDeleted": "É outro servidor: a chave de API armazenada será excluída quando você salvar. Insira-a de novo se ela ainda for válida nele.",
     "parallel": "Respostas simultâneas",
     "parallelDefault": "padrão",
-    "parallelHint": "Por padrão, 1 para um servidor neste computador ou na rede dele, 4 para os demais. As outras sessões aguardam a vez. O servidor também precisa aceitar várias solicitações ao mesmo tempo; caso contrário, elas aguardam nele.",
+    "parallelHint": "Por padrão, 1 para um servidor neste computador ou na rede dele, 8 para os demais. As outras sessões aguardam a vez. O servidor também precisa aceitar várias solicitações ao mesmo tempo; caso contrário, elas aguardam nele.",
     "connection": "Conexão",
     "notTested": "Ainda não testado.",
     "testing": "Testando…",
@@ -1090,7 +1090,7 @@
     "queuedHint": "O provedor já gera tantas respostas quanto permitido em Provedores: esta começará depois.",
     "focus": "Uma sessão",
     "grid": "Lado a lado",
-    "gridHint": "Até 4 sessões lado a lado: clique em uma da lista para adicioná-la",
+    "gridHint": "Até 8 sessões lado a lado: clique em uma da lista para adicioná-la",
     "enlarge": "Mostrar somente esta sessão",
     "closePanel": "Fechar este painel (a sessão continua)",
     "status": {

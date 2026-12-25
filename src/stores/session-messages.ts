@@ -2,6 +2,13 @@ import type { Message, SessionEvent } from "@/lib/ipc";
 
 // Pure helpers of the sessions store (testable without the IPC and settings modules).
 
+/** What we have with this piece, which may be there already, in part or whole. `null`: something is missing before it. */
+function join(have: string, offset: number, piece: string): string | null {
+  const known = have.slice(offset);
+  if (offset > have.length || !(piece.startsWith(known) || known.startsWith(piece))) return null;
+  return known.length >= piece.length ? have : have + piece.slice(known.length);
+}
+
 /**
  * Applies a streamed delta. Returns `null` when the offsets do not match what we have
  * (missed event): the caller then reloads the session from the database.
@@ -13,13 +20,14 @@ export function applyDelta(
   const i = msgs.findIndex((m) => m.id === ev.messageId);
   if (i < 0) return null;
   const m = msgs[i];
-  const reasoning = m.reasoning ?? "";
-  if (m.content.length !== ev.textOffset || reasoning.length !== ev.reasoningOffset) return null;
+  const content = join(m.content, ev.textOffset, ev.text);
+  const reasoning = join(m.reasoning ?? "", ev.reasoningOffset, ev.reasoning);
+  if (content === null || reasoning === null) return null;
   const next = msgs.slice();
   next[i] = {
     ...m,
-    content: m.content + ev.text,
-    reasoning: ev.reasoning ? reasoning + ev.reasoning : m.reasoning,
+    content,
+    reasoning: ev.reasoning ? reasoning : m.reasoning,
   };
   return next;
 }

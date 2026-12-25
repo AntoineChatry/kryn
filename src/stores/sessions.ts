@@ -92,6 +92,10 @@ interface SessionsState {
   clearError(sessionId: number): void;
 }
 
+/** Between two displays of the answers being written, in milliseconds. */
+const MIN_REST = 50;
+const MAX_REST = 1000;
+
 export const useSessions = create<SessionsState>((set, get) => {
   const fail = (e: unknown, sessionId: number | null = null) => set({ error: { sessionId, text: errorMessage(e) } });
 
@@ -163,6 +167,55 @@ export const useSessions = create<SessionsState>((set, get) => {
   const reloadSummaries = async (id: number) => {
     const summaries = await ipc.sessionsSummaries(id);
     set((s) => ({ summaries: { ...s.summaries, [id]: summaries } }));
+  };
+
+  type Piece = Extract<SessionEvent, { type: "delta" }>;
+  /** Pieces of answers not shown yet. Shown together: several long answers at once would freeze the interface. */
+  let pieces: Piece[] = [];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let rest = MIN_REST;
+  const reloading = new Set<number>();
+  /** Adds them to their messages. Returns the sessions where something is missing before them. */
+  const add = (some: Piece[]) => {
+    const before = get().messages;
+    let messages = before;
+    const lost = new Set<number>();
+    for (const p of some) {
+      const msgs = messages[p.sessionId];
+      if (!msgs || lost.has(p.sessionId)) continue;
+      const next = applyDelta(msgs, p);
+      if (next) messages = { ...messages, [p.sessionId]: next };
+      else lost.add(p.sessionId);
+    }
+    if (messages !== before) set({ messages });
+    return lost;
+  };
+  const take = (which: (p: Piece) => boolean) => {
+    const taken = pieces.filter(which);
+    if (taken.length) pieces = pieces.filter((p) => !which(p));
+    return taken;
+  };
+  const showPieces = () => {
+    const now = take((p) => !reloading.has(p.sessionId));
+    for (const id of add(now)) {
+      reloading.add(id);
+      void reloadMessages(id)
+        .catch(fail)
+        .finally(() => {
+          reloading.delete(id);
+          // Those still missing something are dropped: the next ones reload again.
+          add([...now.filter((p) => p.sessionId === id), ...take((p) => p.sessionId === id)]);
+        });
+    }
+  };
+  const showSoon = () => {
+    timer ??= setTimeout(() => {
+      timer = undefined;
+      const start = performance.now();
+      showPieces();
+      // Once drawn: the interface keeps two thirds of its time for the user.
+      setTimeout(() => (rest = Math.min(MAX_REST, Math.max(MIN_REST, 2 * (performance.now() - start)))));
+    }, rest);
   };
 
   const loading = new Set<number>();
@@ -454,6 +507,14 @@ export const useSessions = create<SessionsState>((set, get) => {
     },
 
     apply(ev) {
+      if (ev.type === "delta") {
+        if (!get().messages[ev.sessionId]) return;
+        pieces.push(ev);
+        return showSoon();
+      }
+      // What was written before it comes first. If something is missing there, a message brings all of its text.
+      const late = take((p) => p.sessionId === ev.sessionId);
+      if (add(late).size && ev.type !== "message") void reloadMessages(ev.sessionId).catch(fail);
       const msgs = get().messages[ev.sessionId];
       switch (ev.type) {
         case "output":
@@ -473,13 +534,6 @@ export const useSessions = create<SessionsState>((set, get) => {
         case "unsent":
           giveBack(ev.sessionId, ev.text);
           break;
-        case "delta": {
-          if (!msgs) break;
-          const next = applyDelta(msgs, ev);
-          if (next) set((s) => ({ messages: { ...s.messages, [ev.sessionId]: next } }));
-          else void reloadMessages(ev.sessionId).catch(fail);
-          break;
-        }
         case "queued":
           setQueued(ev.sessionId, ev.queued);
           break;

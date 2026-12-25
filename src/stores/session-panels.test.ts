@@ -1,14 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { closePanel, openPanel } from "./session-panels";
+import { closePanel, columns, MAX_PANELS, openPanel } from "./session-panels";
 
 describe("sessions side by side", () => {
-  it("adds up to 4 panels, then replaces the selected one", () => {
+  it("adds panels up to the limit, then replaces the selected one", () => {
     let panels: number[] = [];
-    for (const id of [1, 2, 3, 4]) panels = openPanel(panels, id, id - 1 || null);
-    expect(panels).toEqual([1, 2, 3, 4]);
+    for (let id = 1; id <= MAX_PANELS; id++) panels = openPanel(panels, id, id - 1 || null);
+    expect(panels).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     expect(openPanel(panels, 3, 1)).toBe(panels);
-    expect(openPanel(panels, 5, 2)).toEqual([1, 5, 3, 4]);
-    expect(openPanel(panels, 5, null)).toEqual([1, 2, 3, 5]);
+    expect(openPanel(panels, 9, 2)).toEqual([1, 9, 3, 4, 5, 6, 7, 8]);
+    expect(openPanel(panels, 9, null)).toEqual([1, 2, 3, 4, 5, 6, 7, 9]);
+  });
+
+  it("lays them out on two rows at most", () => {
+    expect([1, 2, 3, 4, 5, 6, 7, 8].map(columns)).toEqual([1, 2, 2, 2, 3, 3, 4, 4]);
   });
 
   it("selects the neighbour of the panel closed", () => {

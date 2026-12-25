@@ -1358,6 +1358,8 @@
     "updateTools": "Update the tools",
     "updateToolsHint": "The tools chosen in Agents › Assistant have changed since this session got its own. It gets them from the next message:",
     "updateToolsReadonly": "This session is read-only: it gets the tools of MCP servers once its level is changed.",
+    "toolsUpdated": "Tools updated:",
+    "toolsUpdatedPending": "The model will be told with your next message.",
     "noProjectHint": "This conversation has no project: the agent only has your skills, the public web pages you allow, the web search if you chose it and the tools of the MCP servers you chose for it, never your files nor your commands.",
     "mcpOffHint": "The tools of the MCP servers are not given to the agent in this session.",
     "mcpConfirmHint": "Each call to a tool of an MCP server is shown to you first: nothing is sent without your agreement.",

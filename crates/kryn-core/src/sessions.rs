@@ -50,6 +50,7 @@ use crate::tools::{self, ToolInfo, ToolSpec};
 
 pub mod side;
 pub mod summary;
+pub mod tool_updates;
 pub mod unsent;
 
 pub const DEFAULT_TITLE: &str = "New session";
@@ -502,13 +503,16 @@ pub fn give_assistant_tools(db: &Db, session: Session, tools: &[String]) -> Resu
 
 /// Gives a session without agent the tools chosen for the assistant now, in place of those it was
 /// created with. Not during an answer, which has started with its tools. A tool taken away is asked
-/// again if it comes back.
+/// again if it comes back. The model is told with the next message (`tool_updates`).
 pub fn update_assistant_tools(db: &Db, id: i64, tools: &[String]) -> Result<Session> {
     check_own(&get(db, id)?)?;
-    let tools = serde_json::to_string(tools)?;
+    let names = tools;
+    let tools = serde_json::to_string(names)?;
     let changed = {
         let mut conn = db.conn()?;
         let tx = conn.transaction()?;
+        let before: Option<String> = tx.query_row("SELECT mcp_tools FROM sessions WHERE id = ?1", [id], |r| r.get(0))?;
+        let before: Vec<String> = before.map(|s| serde_json::from_str(&s)).transpose()?.unwrap_or_default();
         tx.execute(
             "UPDATE tool_calls SET scope = 'once' WHERE scope = 'session'
              AND session_id IN (SELECT id FROM sessions WHERE COALESCE(root_id, id) = ?2)
@@ -521,6 +525,7 @@ pub fn update_assistant_tools(db: &Db, id: i64, tools: &[String]) -> Result<Sess
             (&tools, id),
         )?;
         if changed > 0 {
+            tool_updates::add(&tx, id, &before, names)?;
             tx.commit()?;
         }
         changed
@@ -2189,6 +2194,11 @@ impl<'a> Requests<'a> {
         tell_who_answers(&mut history, self.own, self.by);
         if let Some(s) = &self.summary {
             summary::apply(db, s, &mut history)?;
+        }
+        // Another agent has tools of its own.
+        if self.by.is_none() {
+            let offered = self.offer.declarations.iter().filter_map(|d| d["function"]["name"].as_str()).collect();
+            tool_updates::tell(&tool_updates::list(db, session.id)?, &mut history, &offered);
         }
         let level = self.offer.with_tools.then_some(session.permission_level);
         let mut messages = build_context(self.project, self.instr, session, &history, level, ep, &session.model);
@@ -3976,6 +3986,13 @@ mod tests {
         assert_eq!(update_assistant_tools(db, old, &chosen).unwrap().mcp_tools, ["fake__echo", "fake__fail"]);
         let (done, sent, _) = ask(old, &[echo(8)], &[Answer::Session]).await;
         assert!(done.last().unwrap().status == "done" && sent[0]["tools"].to_string().contains("fake__fail"), "{done:?}");
+        // The model is told, with this message only.
+        let users = |sent: &[serde_json::Value]| -> Vec<String> {
+            let all = sent[0]["messages"].as_array().unwrap().iter().filter(|m| m["role"] == "user");
+            all.map(|m| m["content"].as_str().unwrap().to_owned()).collect()
+        };
+        let told = users(&sent);
+        assert!(told[0] == "x" && told[1].contains("You now have: fake__echo, fake__fail. Whatever this conversation or its summary") && told[1].ends_with("]\n\nx"), "{told:?}");
         let agreed = || -> String {
             db.conn().unwrap().query_row("SELECT scope FROM tool_calls WHERE session_id = ?1 AND tool = 'fake__echo'", [old], |r| r.get(0)).unwrap()
         };
@@ -3984,6 +4001,23 @@ mod tests {
         assert_eq!(agreed(), "session");
         assert!(update_assistant_tools(db, old, &[]).unwrap().mcp_tools.is_empty());
         assert_eq!(agreed(), "once");
+        // Nothing changed: nothing to tell.
+        update_assistant_tools(db, old, &[]).unwrap();
+        assert_eq!(tool_updates::list(db, old).unwrap().iter().map(|u| (u.added.len(), u.removed.len())).collect::<Vec<_>>(), [(2, 0), (0, 1), (0, 1)]);
+        let (_, sent, _) = ask(old, &[], &[]).await;
+        let told = users(&sent);
+        // Only what is true now: they are no longer there.
+        assert_eq!(told[..2], ["x", "x"]);
+        assert!(told[2].contains("changed your tools. You no longer have: fake__echo, fake__fail."), "{told:?}");
+        // Taken away then given back before any message; read-only, it has none of them.
+        update_assistant_tools(db, old, &chosen).unwrap();
+        set_permission_level(db, old, PermissionLevel::ReadOnly).unwrap();
+        let (_, sent, _) = ask(old, &[], &[]).await;
+        assert_eq!(users(&sent)[3], "x");
+        // Before the first message, there is nothing to correct.
+        let new = plain(&e).id;
+        update_assistant_tools(db, new, &chosen).unwrap();
+        assert!(tool_updates::list(db, new).unwrap().is_empty());
         // An agent keeps its own.
         assert!(update_assistant_tools(db, id, &chosen).unwrap_err().to_string().contains("has an agent"));
 
@@ -4362,6 +4396,28 @@ mod tests {
         assert_eq!(summary::list(db, id).unwrap(), [one]);
         restart_from(db, id, texts[0]).unwrap();
         assert!(summary::list(db, id).unwrap().is_empty());
+    }
+
+    /// The change of tools is told to all that is asked until the user writes, then after the summary.
+    #[tokio::test]
+    async fn a_change_of_tools_is_told_around_a_summary() {
+        let e = env();
+        let db = &e.st.data;
+        let id = plain(&e).id;
+        said(&e, id, "user", "first");
+        said(&e, id, "assistant", &"x".repeat(6000));
+        update_assistant_tools(db, id, &["fake__echo".into()]).unwrap();
+        update_assistant_tools(db, id, &[]).unwrap();
+        let (server, seen) = tool_server(json!(["tools"]), vec![STREAM.into()]).await;
+        let told = |n: usize| sent(&seen, n).iter().map(|m| m.contains("You no longer have: fake__echo.")).collect::<Vec<_>>();
+        ask_side(&e, &server, id, "why?", &[], &Slots::default(), &CancellationToken::new(), &|_| {}).await.unwrap();
+        compact(&e, &server, id, &CancellationToken::new()).await.unwrap().unwrap();
+        assert_eq!((told(0), told(1)), (vec![false, false, true], vec![false, false, true]));
+        next(&e, &server, id, "go").await;
+        let m = sent(&seen, 2);
+        assert!(told(2) == [true] && m[0].contains("or its summary says from before") && m[0].contains("<summary>") && m[0].ends_with("go"), "{m:?}");
+        next(&e, &server, id, "on").await;
+        assert_eq!(told(3), [true, false, false]);
     }
 
     #[tokio::test]

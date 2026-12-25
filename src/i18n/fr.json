@@ -1359,6 +1359,8 @@
     "updateTools": "Mettre à jour les outils",
     "updateToolsHint": "Les outils choisis dans Agents › Assistant ont changé depuis que cette session a reçu les siens. Elle les aura dès le prochain message :",
     "updateToolsReadonly": "Cette session est en lecture seule : elle n'aura les outils de serveurs MCP qu'une fois son niveau changé.",
+    "toolsUpdated": "Outils mis à jour :",
+    "toolsUpdatedPending": "Le modèle en sera averti avec votre prochain message.",
     "noProjectHint": "Cette conversation n'a pas de projet : l'agent n'a que vos skills, les pages web publiques que vous autorisez, la recherche web si vous l'avez choisie et les outils des serveurs MCP que vous lui avez choisis, jamais vos fichiers ni vos commandes.",
     "mcpOffHint": "Les outils des serveurs MCP ne sont pas donnés à l'agent dans cette session.",
     "mcpConfirmHint": "Chaque appel à un outil d'un serveur MCP vous est d'abord montré : rien n'est envoyé sans votre accord.",

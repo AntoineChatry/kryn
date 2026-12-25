@@ -8,6 +8,7 @@ use kryn_core::sessions::{
     self, AttachmentMeta, CancellationToken, LeftBehind, Message, ProjectInstructions, Session, SessionEvent,
 };
 use kryn_core::sessions::summary::{self, Summary};
+use kryn_core::sessions::tool_updates::{self, ToolUpdate};
 use kryn_core::sessions::unsent::{self, Unsent};
 use kryn_core::model_params::{self, ModelParams};
 use kryn_core::search;
@@ -366,6 +367,12 @@ pub async fn sessions_set_permission_level(
 #[tauri::command]
 pub async fn sessions_update_tools(state: State<'_, AppState>, id: i64) -> Result<Session> {
     with_storage(&state, move |s| sessions::update_assistant_tools(&s.data, id, &agents::assistant_tools(&s.config)?)).await
+}
+
+/// When the tools of the session were updated.
+#[tauri::command]
+pub async fn sessions_tool_updates(state: State<'_, AppState>, id: i64) -> Result<Vec<ToolUpdate>> {
+    with_storage(&state, move |s| tool_updates::list(&s.data, id)).await
 }
 
 /// Gives a project to a conversation that has none.

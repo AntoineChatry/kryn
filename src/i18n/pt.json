@@ -1359,6 +1359,8 @@
     "updateTools": "Atualizar as ferramentas",
     "updateToolsHint": "As ferramentas escolhidas em Agentes › Assistente mudaram desde que esta sessão recebeu as dela. Ela as terá a partir da próxima mensagem:",
     "updateToolsReadonly": "Esta sessão é somente leitura: ela terá as ferramentas de servidores MCP quando o nível dela for mudado.",
+    "toolsUpdated": "Ferramentas atualizadas:",
+    "toolsUpdatedPending": "O modelo será avisado com a sua próxima mensagem.",
     "noProjectHint": "Esta conversa não tem projeto: o agente só tem as suas skills, as páginas web públicas que você autorizar, a busca na web se você a escolheu e as ferramentas dos servidores MCP que você escolheu para ele, nunca seus arquivos nem seus comandos.",
     "mcpOffHint": "As ferramentas dos servidores MCP não são dadas ao agente nesta sessão.",
     "mcpConfirmHint": "Cada chamada a uma ferramenta de um servidor MCP é mostrada a você primeiro: nada é enviado sem a sua aprovação.",

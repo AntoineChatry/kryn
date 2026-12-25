@@ -906,6 +906,15 @@ export interface SideExchange {
 /** What a side question or a summary used, kept without its text; no `metrics`: it failed. */
 export type SideUse = Pick<Message, "providerName" | "model" | "metrics"> & { kind: "question" | "summary" };
 
+/** The user gave a session the tools chosen for the assistant since: told to the model with the next message. */
+export interface ToolUpdate {
+  id: number;
+  /** Last message of the session then. */
+  after: number;
+  added: string[];
+  removed: string[];
+}
+
 /** Sent to the model in place of the messages up to `upTo`, only to the server that wrote it. */
 export interface Summary {
   id: number;
@@ -1317,6 +1326,8 @@ export const ipc = {
     invoke<Session>("sessions_set_permission_level", { id, level }),
   /** Gives a session without agent the tools chosen for the assistant now. */
   sessionsUpdateTools: (id: number) => invoke<Session>("sessions_update_tools", { id }),
+  /** The oldest first. */
+  sessionsToolUpdates: (id: number) => invoke<ToolUpdate[]>("sessions_tool_updates", { id }),
   /** Only for a conversation without a project, and for good. */
   sessionsGiveProject: (id: number, projectId: number) => invoke<Session>("sessions_give_project", { id, projectId }),
   toolCallsAnswer: (id: number, answer: ToolAnswer, note: string | null = null) =>

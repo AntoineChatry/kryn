@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { translateMessage } from "@/i18n/messages";
 import { named } from "@/lib/mention";
 import { taken } from "@/lib/waiting";
-import { errorMessage, ipc, type AttachmentMeta, type Message, type PermissionLevel, type Session, type SessionEvent, type Summary } from "@/lib/ipc";
+import { errorMessage, ipc, type AttachmentMeta, type Message, type PermissionLevel, type Session, type SessionEvent, type Summary, type ToolUpdate } from "@/lib/ipc";
 import { KEYS, settings } from "@/lib/settings";
 import { useAgents } from "./agents";
 import { applyDelta, upsertMessage } from "./session-messages";
@@ -34,6 +34,8 @@ interface SessionsState {
   messages: Record<number, Message[]>;
   /** Summaries sent in place of old messages, by session, loaded with its messages. */
   summaries: Record<number, Summary[]>;
+  /** The oldest first. */
+  toolUpdates: Record<number, ToolUpdate[]>;
   /** Sessions being summarized. */
   compacting: ReadonlySet<number>;
   /** Output of the commands in progress, by tool call id. */
@@ -151,8 +153,12 @@ export const useSessions = create<SessionsState>((set, get) => {
   };
 
   const reloadMessages = async (id: number) => {
-    const [msgs, summaries] = await Promise.all([ipc.sessionsMessages(id), ipc.sessionsSummaries(id)]);
-    set((s) => ({ messages: { ...s.messages, [id]: msgs }, summaries: { ...s.summaries, [id]: summaries } }));
+    const [msgs, summaries, updates] = await Promise.all([ipc.sessionsMessages(id), ipc.sessionsSummaries(id), ipc.sessionsToolUpdates(id)]);
+    set((s) => ({
+      messages: { ...s.messages, [id]: msgs },
+      summaries: { ...s.summaries, [id]: summaries },
+      toolUpdates: { ...s.toolUpdates, [id]: updates },
+    }));
   };
   const reloadSummaries = async (id: number) => {
     const summaries = await ipc.sessionsSummaries(id);
@@ -169,6 +175,7 @@ export const useSessions = create<SessionsState>((set, get) => {
     queued: new Set(),
     messages: {},
     summaries: {},
+    toolUpdates: {},
     compacting: new Set<number>(),
     outputs: {},
     error: null,
@@ -380,6 +387,8 @@ export const useSessions = create<SessionsState>((set, get) => {
       try {
         const s = await ipc.sessionsUpdateTools(id);
         set((st) => ({ sessions: st.sessions.map((x) => (x.id === id ? s : x)) }));
+        const updates = await ipc.sessionsToolUpdates(id);
+        set((st) => ({ toolUpdates: { ...st.toolUpdates, [id]: updates } }));
       } catch (e) {
         fail(e, id);
       }

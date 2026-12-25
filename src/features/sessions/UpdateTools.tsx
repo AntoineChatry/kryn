@@ -1,7 +1,7 @@
 import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { t } from "@/i18n";
-import type { Session } from "@/lib/ipc";
+import type { Message, Session, ToolUpdate } from "@/lib/ipc";
 import { useAgents } from "@/stores/agents";
 import { useSessions } from "@/stores/sessions";
 
@@ -27,4 +27,18 @@ export function UpdateTools({ session }: { session: Session }) {
       <RefreshCw /> {t("chat.updateTools")}
     </Button>
   );
+}
+
+/** The updates told to the model with the message `m`, above it; without `m`, those that wait for the next one. */
+export function ToolUpdates({ updates, messages, m, readonly }: { updates: ToolUpdate[] | undefined; messages: Message[] | undefined; m?: Message; readonly?: boolean }) {
+  if (m && m.role !== "user") return null;
+  const here = updates?.filter((u) => messages?.find((x) => x.role === "user" && x.id > u.after)?.id === m?.id);
+  return here?.map((u) => (
+    <p key={u.id} data-tool-update={u.id} className="mb-3 flex flex-wrap items-center gap-x-2 px-3 text-xs text-muted-foreground">
+      <RefreshCw className="size-3.5 shrink-0" />
+      <span>{t("chat.toolsUpdated")}</span>
+      <span className="font-mono break-all">{[...u.added.map((n) => `+ ${n}`), ...u.removed.map((n) => `− ${n}`)].join(", ")}</span>
+      {!m && !readonly && <span>{t("chat.toolsUpdatedPending")}</span>}
+    </p>
+  ));
 }

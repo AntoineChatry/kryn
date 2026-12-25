@@ -175,6 +175,7 @@ pub fn run() {
             commands::files::files_quit,
             commands::sessions::sessions_set_permission_level,
             commands::sessions::sessions_update_tools,
+            commands::sessions::sessions_tool_updates,
             commands::sessions::sessions_give_project,
             commands::attachments::attachments_pick,
             commands::attachments::attachments_dropped,

@@ -31,7 +31,7 @@ import { keepUnsent, saveUnsent, unsent } from "@/stores/unsent";
 import { useCommands } from "./AgentTerminal";
 import { ContextGauge } from "./ContextGauge";
 import { GiveProject } from "./GiveProject";
-import { UpdateTools } from "./UpdateTools";
+import { ToolUpdates, UpdateTools } from "./UpdateTools";
 import { McpOffers } from "./McpOffers";
 import { Answerer, useMentions } from "./Mention";
 import { useSlashCommands } from "./Slash";
@@ -508,6 +508,7 @@ export function Conversation({ session, panel }: { session: Session; panel?: { o
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const messages = useSessions((s) => s.messages[session.id]);
   const summaries = useSessions((s) => s.summaries[session.id]);
+  const updates = useSessions((s) => s.toolUpdates[session.id]);
   const lastAsked = messages?.filter((m) => m.role === "user").at(-1);
   const sending = useSessions((s) => s.sending.has(session.id));
   const selected = useSessions((s) => s.selectedId === session.id);
@@ -543,7 +544,7 @@ export function Conversation({ session, panel }: { session: Session; panel?: { o
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [messages]);
+  }, [messages, updates]);
   // Also when the room changes: the terminal opens under a conversation just shown.
   useEffect(() => {
     const el = scroller.current;
@@ -647,11 +648,13 @@ export function Conversation({ session, panel }: { session: Session; panel?: { o
               )}
               {shown?.map((m) => (
                 <div key={m.id} data-message={m.id}>
+                  <ToolUpdates updates={updates} messages={messages} m={m} />
                   <MessageView m={m} session={session} onRestarted={restarted} />
                   {summaries?.map((s) => s.upTo === m.id && <SummaryMark key={s.id} summary={s} all={summaries} messages={messages ?? []} session={session} />)}
                 </div>
               ))}
               <Summarizing session={session} />
+              <ToolUpdates updates={updates} messages={messages} readonly={session.permissionLevel === "readonly"} />
               {lastAsked && !sending && (
                 <div className="-mt-2 flex items-center gap-2 px-2">
                   <RestartFrom resend m={lastAsked} session={session} onRestarted={restarted} />

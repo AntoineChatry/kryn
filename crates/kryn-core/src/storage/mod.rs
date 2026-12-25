@@ -68,6 +68,7 @@ pub const DATA_MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/data/0032_unsent_messages.sql"),
     include_str!("../../migrations/data/0033_run_commands.sql"),
     include_str!("../../migrations/data/0034_summaries.sql"),
+    include_str!("../../migrations/data/0035_tool_updates.sql"),
 ];
 
 pub const CONFIG_FILE: &str = "config.db";

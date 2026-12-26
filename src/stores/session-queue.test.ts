@@ -47,6 +47,18 @@ test("each agent gets its own message, in order", async () => {
   expect(store().waiting[id]).toBeUndefined();
 });
 
+test("a session waits for a busy provider until it is asked again, or the turn ends", () => {
+  const retry = (seconds: number | null) => store().apply({ type: "retry", sessionId: id, seconds, error: "HTTP 429" });
+  retry(30);
+  expect(store().retries[id].error).toBe("HTTP 429");
+  expect(Math.round((store().retries[id].at - Date.now()) / 1000)).toBe(30);
+  retry(null);
+  expect(store().retries[id]).toBeUndefined();
+  retry(5);
+  ends(id, "cancelled");
+  expect(store().retries[id]).toBeUndefined();
+});
+
 test("a message is not sent twice while it is on its way", async () => {
   let sent = () => {};
   send.mockReturnValue(new Promise<void>((r) => (sent = r)));

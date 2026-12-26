@@ -266,10 +266,10 @@ pub async fn write<'p>(
         Ok(())
     };
     status("running")?;
-    let queued = |ev| {
-        if let side::SideEvent::Queued { queued } = ev {
-            emit(SessionEvent::Queued { session_id, queued });
-        }
+    let queued = |ev| match ev {
+        side::SideEvent::Queued { queued } => emit(SessionEvent::Queued { session_id, queued }),
+        side::SideEvent::Retry { seconds, error } => emit(SessionEvent::Retry { session_id, seconds, error }),
+        _ => {}
     };
     let up_to = std::sync::OnceLock::new();
     let res = side::answer(st, client, ep, params, project.into(), &session, Asked::Summary { prompt: PROMPT, up_to: &up_to }, servers, slots, cancel, &queued).await;

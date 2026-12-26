@@ -8,6 +8,7 @@ import { errorMessage, ipc, type Session } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
 import { useProjects } from "@/stores/projects";
 import { useSessions } from "@/stores/sessions";
+import { useWaits } from "./waits";
 import { useUi } from "@/stores/ui";
 
 /** Shows a session of any project, or of none. */
@@ -33,7 +34,7 @@ export function ActiveSessions({ onlyAwaiting }: { onlyAwaiting?: boolean }) {
   const [now, setNow] = useState(Date.now());
   const tick = useSessions((s) => s.statusTick);
   const projects = useProjects((s) => s.projects);
-  const queued = useSessions((s) => s.queued);
+  const waits = useWaits();
 
   useEffect(() => {
     ipc.sessionsActive().then(setActive, (e) => setError(errorMessage(e)));
@@ -82,9 +83,9 @@ export function ActiveSessions({ onlyAwaiting }: { onlyAwaiting?: boolean }) {
                 </td>
                 <td className="truncate px-3 py-1.5">{s.projectId === null ? t("projects.without") : (projects.find((p) => p.id === s.projectId)?.name ?? "?")}</td>
                 <td className="px-3 py-1.5">
-                  <span className={cn("inline-flex items-center gap-1.5", s.awaiting ? "text-warn" : queued.has(s.id) ? "text-muted-foreground" : "text-ok")}>
+                  <span className={cn("inline-flex items-center gap-1.5", s.awaiting ? "text-warn" : waits(s.id) ? "text-muted-foreground" : "text-ok")}>
                     <span className="size-1.5 animate-pulse rounded-full bg-current" />{" "}
-                    {s.awaiting ? t("dashboard.toConfirm") : queued.has(s.id) ? t("sessions.queued") : t("dashboard.generating")}
+                    {s.awaiting ? t("dashboard.toConfirm") : (waits(s.id) ?? t("dashboard.generating"))}
                   </span>
                 </td>
                 <td className="px-3 py-1.5 font-mono" title={t("dashboard.durationHint")}>

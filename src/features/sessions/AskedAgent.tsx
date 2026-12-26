@@ -14,6 +14,7 @@ import { useSessions } from "@/stores/sessions";
 import { MessageView } from "./Conversation";
 import { TOOL_TONE, useAnswer } from "./ToolCallView";
 import { useAllMessages } from "./useAllMessages";
+import { useWaits } from "./waits";
 
 /** The usual reason, which the text of the question already says (`permissions.rs`). */
 const ELSEWHERE = "This agent works with another model server.";
@@ -97,7 +98,7 @@ export function AskedAgent({ call, session }: { call: ToolCall; session: Session
   const id = call.askedSession;
   const asked = parseAsk(call);
   const messages = useSessions((s) => (id === null ? undefined : s.messages[id]));
-  const queued = useSessions((s) => id !== null && s.queued.has(id));
+  const waiting = useWaits()(id);
   const load = useSessions((s) => s.load);
   const known = useAgents((s) => s.agents.find((a) => a.name === asked?.agent));
   const [open, setOpen] = useState(false);
@@ -137,8 +138,8 @@ export function AskedAgent({ call, session }: { call: ToolCall; session: Session
           {asked && <span className="text-[11px] text-muted-foreground">{asked.model}</span>}
           {waits ? (
             <StatusPill tone="warn" label={t("tools.status.awaiting")} />
-          ) : queued && running ? (
-            <StatusPill tone="idle" label={t("sessions.queued")} />
+          ) : waiting && running ? (
+            <StatusPill tone="idle" label={waiting} />
           ) : (
             <StatusPill tone={TOOL_TONE[call.status]} label={t(`tools.status.${call.status}`)} />
           )}

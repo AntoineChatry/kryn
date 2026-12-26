@@ -615,6 +615,30 @@ fn request(client: &reqwest::Client, ep: &Endpoint, req: &ChatRequest, model: &V
     (url, rb)
 }
 
+/// How long the server asks to wait. The other form of `Retry-After`, a date, is not read.
+fn asked_wait(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
+    let number = |name| headers.get(name)?.to_str().ok()?.trim().parse::<f64>().ok();
+    // OpenRouter, free models: a time, in milliseconds since 1970. Others give a duration there.
+    let reset = || {
+        let at = number("x-ratelimit-reset").filter(|at| *at > 1e12)?;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?;
+        Some((at / 1000.0 - now.as_secs_f64()).max(0.0))
+    };
+    let seconds = number("retry-after-ms").map(|ms| ms / 1000.0).or_else(|| number("retry-after")).or_else(reset)?;
+    Duration::try_from_secs_f64(seconds).ok()
+}
+
+/// What waiting a moment does not change: a quota of the day or more, no money left, or a
+/// request larger than what is allowed in a minute.
+fn used_up(body: &str) -> bool {
+    let body = body.to_lowercase();
+    [
+        "insufficient_quota", "insufficient balance", "exceeded_current_quota", "request too large",
+        "per day", "per-day", "perday", "weekly", "monthly",
+    ]
+    .iter().any(|w| body.contains(w))
+}
+
 /// Streams a chat completion. Deltas are passed to `on_delta` as they arrive.
 pub async fn chat_stream(
     client: &reqwest::Client,
@@ -651,12 +675,21 @@ pub async fn chat_stream(
     };
     let status = resp.status();
     if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        let detail = serde_json::from_str::<Value>(&body)
-            .ok()
-            .and_then(|v| stream_error(&v))
-            .unwrap_or_else(|| body.chars().take(300).collect());
-        return Err(CoreError::Provider(format!("{url} answered HTTP {}: {}", status.as_u16(), detail.trim())));
+        let asked = asked_wait(resp.headers());
+        let useless = resp.headers().get("x-should-retry").is_some_and(|v| v == "false");
+        // The refusal is known: its reason must not be waited for without end.
+        let body = tokio::select! {
+            _ = cancel.cancelled() => return Ok(cancelled(Usage::default())),
+            b = tokio::time::timeout(Duration::from_secs(10).min(idle), resp.text()) => b.ok().and_then(|b| b.ok()).unwrap_or_default(),
+        };
+        let json = serde_json::from_str::<Value>(&body).unwrap_or_default();
+        let detail = stream_error(&json).unwrap_or_else(|| body.chars().take(300).collect());
+        let message = format!("{url} answered HTTP {}: {}", status.as_u16(), detail.trim());
+        // 529: Anthropic, overloaded. A quota of the day or of the account is not back in a moment.
+        if matches!(status.as_u16(), 429 | 503 | 529) && !useless && !used_up(&body) {
+            return Err(CoreError::Busy { message, after: asked.or_else(|| google::retry_delay(&json)) });
+        }
+        return Err(CoreError::Provider(message));
     }
 
     let mut reader: Box<dyn Reader> = match ep.kind {
@@ -1065,6 +1098,69 @@ mod tests {
         assert_eq!((b["temperature"].clone(), b["top_p"].clone(), b["max_tokens"].clone()), (json!(0.2), json!(0.9), json!(512)));
         // The timeout is client-side only.
         assert!(b.get("timeout_secs").is_none() && b.get("timeoutSecs").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_busy_server_says_how_long_to_wait() {
+        let google = json!({"error": {"message": "slow", "details": [{"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "34.5s"}]}});
+        let slow = json!({"error": {"message": "slow"}});
+        for (code, header, body, expected) in [
+            (429, Some(("retry-after", "7")), slow.clone(), Some(Some(7_000))),
+            (429, Some(("retry-after-ms", "250")), slow.clone(), Some(Some(250))),
+            (529, None, slow.clone(), Some(None)),
+            (503, Some(("retry-after", "Wed, 21 Oct 2026 07:28:00 GMT")), slow.clone(), Some(None)),
+            (503, Some(("retry-after", "-1")), slow.clone(), Some(None)),
+            (429, Some(("x-ratelimit-reset", "1700000000000")), slow.clone(), Some(Some(0))),
+            (429, Some(("x-ratelimit-reset", "30")), slow.clone(), Some(None)),
+            (429, Some(("x-should-retry", "false")), slow.clone(), None),
+            (429, None, google, Some(Some(34_500))),
+            (429, Some(("retry-after", "1")), json!({"error": {"message": "x", "code": "insufficient_quota"}}), None),
+            (429, None, json!({"error": {"message": "Rate limit exceeded: free-models-per-day"}}), None),
+            (429, None, json!({"error": {"message": "Request too large for x on tokens per min (TPM): Limit 30000, Requested 40000."}}), None),
+            (500, Some(("retry-after", "7")), slow, None),
+        ] {
+            let server = MockServer::start().await;
+            let mut answer = ResponseTemplate::new(code).set_body_json(&body);
+            if let Some((name, value)) = header {
+                answer = answer.insert_header(name, value);
+            }
+            Mock::given(method("POST")).respond_with(answer).mount(&server).await;
+            let e = chat_stream(&http_client(), &ep(ProviderKind::Openai, &server), &req(), &CancellationToken::new(), &mut |_| {}).await.unwrap_err();
+            assert!(e.to_string().contains(&format!("answered HTTP {code}: ")), "{e}");
+            let got = if let CoreError::Busy { after, .. } = e { Some(after.map(|d| d.as_millis())) } else { None };
+            assert_eq!(got, expected, "{code} {body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_reason_of_a_refusal_is_not_waited_for_without_end() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ep = Endpoint { base_url: format!("http://{}", listener.local_addr().unwrap()), ..ep(ProviderKind::Openai, &MockServer::start().await) };
+        // Says that a text follows, and never sends it.
+        let server = tokio::spawn(async move {
+            let mut open = vec![];
+            loop {
+                let (mut s, _) = listener.accept().await.unwrap();
+                let _ = s.read(&mut [0; 8192]).await;
+                let _ = s.write_all(b"HTTP/1.1 429 Slow\r\ncontent-length: 50\r\n\r\n").await;
+                open.push(s);
+            }
+        });
+        let request = ChatRequest { params: ModelParams { timeout_secs: Some(1), ..Default::default() }, ..req() };
+        let e = tokio::time::timeout(Duration::from_secs(8), chat_stream(&http_client(), &ep, &request, &CancellationToken::new(), &mut |_| {})).await.expect("blocked").unwrap_err();
+        assert!(matches!(e, CoreError::Busy { after: None, .. }), "{e}");
+        let cancel = CancellationToken::new();
+        let stop = async {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            cancel.cancel();
+        };
+        let (client, request) = (http_client(), req());
+        let mut nothing = |_: Delta| {};
+        let answer = chat_stream(&client, &ep, &request, &cancel, &mut nothing);
+        let (out, ()) = tokio::time::timeout(Duration::from_secs(8), async { tokio::join!(answer, stop) }).await.expect("blocked");
+        assert!(matches!(out.unwrap().finish, Finish::Cancelled));
+        server.abort();
     }
 
     #[tokio::test]

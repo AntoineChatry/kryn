@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Message } from "@/lib/ipc";
 
-const kept = vi.hoisted(() => ({ content: "", reads: 0 }));
+const kept = vi.hoisted(() => ({ content: "", reads: 0, during: () => {} }));
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (command: string) => {
     if (command === "sessions_messages") {
       kept.reads++;
-      return Promise.resolve([message(kept.content)]);
+      const read = [message(kept.content)];
+      kept.during();
+      return Promise.resolve(read);
     }
     return Promise.resolve([]);
   },
@@ -57,4 +59,30 @@ it("reads the messages again when a piece is missing, and keeps those that came 
   piece(50, "z");
   await vi.advanceTimersByTimeAsync(5000);
   expect([text(), kept.reads]).toEqual(["abc", 2]);
+});
+
+it("does not replace the end of an answer by what was read before it", async () => {
+  kept.content = "ab";
+  kept.during = () => {
+    kept.during = () => {};
+    kept.content = "abcd, the end";
+    store().apply({ type: "message", sessionId: 1, message: message("abcd, the end") });
+  };
+  piece(4, "e");
+  await vi.advanceTimersByTimeAsync(1100);
+  expect([text(), kept.reads]).toEqual(["abcd, the end", 2]);
+});
+
+it("reads a session late in the database a few times only", async () => {
+  kept.content = "";
+  for (let i = 1; i <= 40; i++) {
+    piece(i * 10, "0123456789");
+    await vi.advanceTimersByTimeAsync(50);
+  }
+  expect(kept.reads).toBeLessThan(6);
+  // What was saved meanwhile joins the pieces that came since.
+  kept.content = "0123456789".repeat(41);
+  piece(410, "end");
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(text().endsWith("end")).toBe(true);
 });

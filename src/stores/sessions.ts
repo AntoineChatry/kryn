@@ -15,6 +15,12 @@ export interface LastModel {
   model: string;
 }
 
+/** `at`: milliseconds since 1970. */
+export interface Retry {
+  at: number;
+  error: string;
+}
+
 /** A message not sent yet. */
 export interface Draft {
   text: string;
@@ -30,6 +36,8 @@ interface SessionsState {
   panels: number[];
   /** Running sessions that wait for their turn (see `Slots` in the backend). */
   queued: ReadonlySet<number>;
+  /** Those whose provider is busy: when it is asked again, and what it answered. */
+  retries: Record<number, Retry>;
   /** Messages by session id, loaded on demand. */
   messages: Record<number, Message[]>;
   /** Summaries sent in place of old messages, by session, loaded with its messages. */
@@ -95,9 +103,17 @@ interface SessionsState {
 /** Between two displays of the answers being written, in milliseconds. */
 const MIN_REST = 50;
 const MAX_REST = 1000;
+/** Before the messages of a session are read again when the last reading was not enough. */
+const RELOAD_REST = 500;
 
 export const useSessions = create<SessionsState>((set, get) => {
   const fail = (e: unknown, sessionId: number | null = null) => set({ error: { sessionId, text: errorMessage(e) } });
+
+  const setRetry = (id: number, retry: Retry | null) => {
+    const { [id]: before, ...others } = get().retries;
+    if (retry) set({ retries: { ...others, [id]: retry } });
+    else if (before) set({ retries: others });
+  };
 
   const setQueued = (id: number, waits: boolean) => {
     if (get().queued.has(id) === waits) return;
@@ -156,8 +172,13 @@ export const useSessions = create<SessionsState>((set, get) => {
       });
   };
 
+  /** Times the messages of a session changed: what was read before a change would undo it. */
+  const changes = new Map<number, number>();
+  const changed = (id: number) => changes.set(id, (changes.get(id) ?? 0) + 1);
   const reloadMessages = async (id: number) => {
+    const before = changes.get(id);
     const [msgs, summaries, updates] = await Promise.all([ipc.sessionsMessages(id), ipc.sessionsSummaries(id), ipc.sessionsToolUpdates(id)]);
+    if (changes.get(id) !== before) return reloadMessages(id);
     set((s) => ({
       messages: { ...s.messages, [id]: msgs },
       summaries: { ...s.summaries, [id]: summaries },
@@ -202,9 +223,15 @@ export const useSessions = create<SessionsState>((set, get) => {
       void reloadMessages(id)
         .catch(fail)
         .finally(() => {
-          reloading.delete(id);
-          // Those still missing something are dropped: the next ones reload again.
-          add([...now.filter((p) => p.sessionId === id), ...take((p) => p.sessionId === id)]);
+          const lost = add([...now.filter((p) => p.sessionId === id), ...take((p) => p.sessionId === id)]);
+          // Those still missing something are dropped. The database is up to 2 s late: it is not read without a pause.
+          setTimeout(
+            () => {
+              reloading.delete(id);
+              if (pieces.some((p) => p.sessionId === id)) showSoon();
+            },
+            lost.size ? RELOAD_REST : 0,
+          );
         });
     }
   };
@@ -226,6 +253,7 @@ export const useSessions = create<SessionsState>((set, get) => {
     selectedId: null,
     panels: [],
     queued: new Set(),
+    retries: {},
     messages: {},
     summaries: {},
     toolUpdates: {},
@@ -493,6 +521,7 @@ export const useSessions = create<SessionsState>((set, get) => {
       let m: Message;
       try {
         m = await ipc.sessionsRestart(id, messageId, undo);
+        changed(id);
         // They were about what is hidden now.
         useSide.getState().clear(id);
       } catch (e) {
@@ -521,6 +550,7 @@ export const useSessions = create<SessionsState>((set, get) => {
           set((s) => ({ outputs: { ...s.outputs, [ev.callId]: ev.text } }));
           break;
         case "message":
+          changed(ev.sessionId);
           if (ev.message.toolCalls.some((c) => c.id in get().outputs && c.status !== "running")) {
             const ended = new Set(ev.message.toolCalls.filter((c) => c.status !== "running").map((c) => c.id));
             set((s) => ({ outputs: Object.fromEntries(Object.entries(s.outputs).filter(([id]) => !ended.has(Number(id)))) }));
@@ -537,9 +567,13 @@ export const useSessions = create<SessionsState>((set, get) => {
         case "queued":
           setQueued(ev.sessionId, ev.queued);
           break;
+        case "retry":
+          setRetry(ev.sessionId, ev.seconds === null ? null : { at: Date.now() + ev.seconds * 1000, error: translateMessage(ev.error) });
+          break;
         case "status":
           if (ev.status !== "running") {
             setQueued(ev.sessionId, false);
+            setRetry(ev.sessionId, null);
             if (!get().compacting.has(ev.sessionId)) turnEnded(ev.sessionId, ev.status);
           }
           set((s) => ({
@@ -557,6 +591,7 @@ export const useSessions = create<SessionsState>((set, get) => {
           break;
         case "failed":
           setQueued(ev.sessionId, false);
+          setRetry(ev.sessionId, null);
           turnEnded(ev.sessionId, "error");
           set({ error: { sessionId: ev.sessionId, text: translateMessage(ev.error) } });
           void reloadList().catch(fail);

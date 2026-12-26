@@ -36,6 +36,7 @@ import { Conversation } from "./Conversation";
 import { Inspector } from "./Inspector";
 import { ModelOrigin, ModelPicker } from "./ModelPicker";
 import { usualModel } from "./useChatModels";
+import { useWaits } from "./waits";
 
 const STATUS_DOT: Record<Session["status"], string> = {
   idle: "bg-muted-foreground/40",
@@ -169,14 +170,16 @@ type View = "focus" | "grid";
 
 /** What runs, only the states that exist now. */
 function Counts() {
-  const { sessions, queued } = useSessions(useShallow((s) => ({ sessions: s.sessions, queued: s.queued })));
+  const { sessions, queued, retries } = useSessions(useShallow((s) => ({ sessions: s.sessions, queued: s.queued, retries: s.retries })));
   const running = sessions.filter((s) => s.status === "running");
   const awaiting = running.filter((s) => s.awaiting).length;
   const waits = running.filter((s) => !s.awaiting && queued.has(s.id)).length;
+  const busy = running.filter((s) => !s.awaiting && s.id in retries).length;
   const shown = [
     { n: running.length - awaiting - waits, label: t("sessions.status.running"), dot: STATUS_DOT.running },
     { n: awaiting, label: t("sessions.awaiting"), dot: "bg-warn animate-pulse" },
     { n: waits, label: t("sessions.queued"), dot: QUEUED_DOT },
+    { n: busy, label: t("sessions.busy"), dot: QUEUED_DOT },
   ].filter((x) => x.n > 0);
   if (shown.length === 0) return null;
   return (
@@ -191,9 +194,10 @@ function Counts() {
 }
 
 function SessionList({ view, onView, onNew }: { view: View; onView(v: View): void; onNew(): void }) {
-  const { sessions, selectedId, panels, queued } = useSessions(
-    useShallow((s) => ({ sessions: s.sessions, selectedId: s.selectedId, panels: s.panels, queued: s.queued })),
+  const { sessions, selectedId, panels } = useSessions(
+    useShallow((s) => ({ sessions: s.sessions, selectedId: s.selectedId, panels: s.panels })),
   );
+  const waits = useWaits();
   const { select, remove, setPinned, setArchived, setSnoozed } = useSessions.getState();
   const [confirm, setConfirm] = useState<Session | null>(null);
   const [showArchived, setShowArchived] = useState(false);
@@ -226,14 +230,14 @@ function SessionList({ view, onView, onNew }: { view: View; onView(v: View): voi
           // Already selected, its panel may have been scrolled away.
           if (s.id === selectedId) document.querySelector(`[data-conversation="${s.id}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
         }}
-        title={`${sessionTitle(s.title)}\n${agentName(s.agent)} · ${s.model} · ${queued.has(s.id) ? t("sessions.queued") : t(`sessions.status.${s.status}`)}`}
+        title={`${sessionTitle(s.title)}\n${agentName(s.agent)} · ${s.model} · ${waits(s.id) ?? t(`sessions.status.${s.status}`)}`}
         className={cn(
           "flex w-full flex-col gap-0.5 px-3 py-1.5 text-left hover:bg-accent/60",
           s.id === selectedId ? "bg-primary/10" : view === "grid" && panels.includes(s.id) && "bg-accent/40",
         )}
       >
         <span className="flex items-center gap-2">
-          <span className={cn("size-1.5 shrink-0 rounded-full", s.awaiting ? "bg-warn animate-pulse" : queued.has(s.id) ? QUEUED_DOT : STATUS_DOT[s.status])} />
+          <span className={cn("size-1.5 shrink-0 rounded-full", s.awaiting ? "bg-warn animate-pulse" : waits(s.id) ? QUEUED_DOT : STATUS_DOT[s.status])} />
           {s.pinned && <Pin className="-ml-1 size-3 shrink-0 text-muted-foreground" aria-label={t("sessions.pin")} />}
           <span className="truncate pr-5">{sessionTitle(s.title)}</span>
           {s.worktree && (
@@ -245,8 +249,8 @@ function SessionList({ view, onView, onNew }: { view: View; onView(v: View): voi
         <span className="truncate pl-3.5 text-[11px] text-muted-foreground">
           {s.awaiting ? (
             <span className="text-warn">{t("sessions.awaiting")}</span>
-          ) : queued.has(s.id) ? (
-            t("sessions.queued")
+          ) : waits(s.id) ? (
+            waits(s.id)
           ) : s.snoozedUntil ? (
             t("sessions.snoozedUntil", { time: formatDateTime(s.snoozedUntil) })
           ) : (

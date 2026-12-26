@@ -48,6 +48,7 @@ import { SideButton, SideChat } from "./SideChat";
 import { Summarizing, SummaryMark } from "./Summary";
 import { ToolCallView } from "./ToolCallView";
 import { useSupportsTools } from "./useChatModels";
+import { retryLabel } from "./waits";
 
 const SESSION_TONE: Record<Session["status"], StatusTone> = {
   idle: "idle",
@@ -60,7 +61,9 @@ const SESSION_TONE: Record<Session["status"], StatusTone> = {
 /** What to show for a session: waiting for the user wins over "running". */
 export function useSessionStatus(s: Session): { tone: StatusTone; label: string; title?: string } {
   const queued = useSessions((x) => x.queued.has(s.id));
+  const retry = useSessions((x) => x.retries[s.id]);
   if (s.awaiting) return { tone: "warn", label: t("sessions.awaiting") };
+  if (retry) return { tone: "warn", label: retryLabel(retry.at), title: `${t("sessions.retryHint")}\n${retry.error}` };
   if (queued) return { tone: "idle", label: t("sessions.queued"), title: t("sessions.queuedHint") };
   return { tone: SESSION_TONE[s.status], label: t(`sessions.status.${s.status}`) };
 }

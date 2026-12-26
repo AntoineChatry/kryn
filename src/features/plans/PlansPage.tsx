@@ -18,6 +18,7 @@ import { StatusPill, type StatusTone } from "@/components/ui/status-pill";
 import { AgentTile } from "@/features/agents/identity";
 import { ModelOrigin, ModelPicker } from "@/features/sessions/ModelPicker";
 import { usualModel } from "@/features/sessions/useChatModels";
+import { useWaits } from "@/features/sessions/waits";
 import { t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
 import { agentModel } from "@/lib/agent-model";
@@ -259,7 +260,7 @@ function TaskPill({ plan, task }: { plan: Plan; task: PlanTask }) {
 function TaskRow({ plan, task }: { plan: Plan; task: PlanTask }) {
   const agent = useAgents((s) => s.agents.find((a) => a.id === task.agentId));
   const role = agent?.role ?? "custom";
-  const queued = useSessions((s) => task.sessionId !== null && s.queued.has(task.sessionId));
+  const waits = useWaits()(task.sessionId);
   const act = usePlans((s) => s.act);
   const session = task.sessionId;
   // The work of a task done went away with its session, and others need it.
@@ -280,7 +281,7 @@ function TaskRow({ plan, task }: { plan: Plan; task: PlanTask }) {
             task.agentName,
             `${task.model} (${task.providerName})`,
             task.dependsOn.length > 0 && t("plans.afterTasks", { tasks: task.dependsOn.join(", ") }),
-            queued && t("sessions.queued"),
+            waits,
           ]
             .filter(Boolean)
             .join(" · ")}

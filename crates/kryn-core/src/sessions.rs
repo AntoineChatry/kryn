@@ -289,6 +289,8 @@ pub enum SessionEvent {
     Status { session_id: i64, status: String },
     /// The session, `running`, waits for other answers of its provider to end, or no longer does.
     Queued { session_id: i64, queued: bool },
+    /// Its provider refused for now, for this `error`: asked again in so many seconds. `None`: it no longer waits.
+    Retry { session_id: i64, seconds: Option<u64>, error: String },
     /// Messages written while the session worked that the turn did not take (it was
     /// stopped, or failed): given back to the user.
     Unsent { session_id: i64, text: String },
@@ -1886,6 +1888,7 @@ async fn turn(
     // A server that did not say whether the model reads images may refuse them: asked again
     // once without them, the refusal staying visible.
     let mut retried = false;
+    let check_provider = || if slots.version(session.provider_id) == provider_version { Ok(()) } else { Err(provider_changed(&session)) };
     let mut status = "error";
     for round in 1..=max_rounds {
         // Held for this answer only, not while its tools run or wait for the user.
@@ -1906,11 +1909,7 @@ async fn turn(
                 break;
             }
             Err(Refused::ProviderChanged) => {
-                let error = CoreError::InvalidInput(format!(
-                    "The provider “{}” was changed, turned off or deleted before this answer: nothing was sent to it. Send a message to go on.",
-                    session.provider_name
-                ));
-                return refused(error.to_string());
+                return refused(provider_changed(&session).to_string());
             }
         };
         let mut history = requests.history()?;
@@ -1925,7 +1924,7 @@ async fn turn(
             history = requests.history()?;
         }
         let req = requests.build(history).await?;
-        let (asst_id, answer_status) = stream_answer(db, client, ep, &session, by.as_ref(), &req, requests.summary.as_ref().map(|s| s.id), cancel, emit).await?;
+        let (asst_id, answer_status) = stream_answer(db, client, ep, &session, by.as_ref(), &req, requests.summary.as_ref().map(|s| s.id), cancel, &check_provider, emit).await?;
         drop(slot);
         status = answer_status;
         if answer_status == "error"
@@ -2261,6 +2260,66 @@ async fn stream_with_ticks(
     }
 }
 
+fn provider_changed(session: &Session) -> CoreError {
+    CoreError::InvalidInput(format!(
+        "The provider “{}” was changed, turned off or deleted before this answer: nothing was sent to it. Send a message to go on.",
+        session.provider_name
+    ))
+}
+
+/// Waits before asking a busy server again, one after the other. The last ones are longer
+/// than a minute together: many limits are counted per minute.
+const PAUSES: [Duration; 5] = if cfg!(test) { [Duration::from_millis(20); 5] } else { [Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(15), Duration::from_secs(30), Duration::from_secs(60)] };
+/// A server that asks for more is not waited for: its refusal is shown at once.
+const LONGEST_PAUSE: Duration = Duration::from_secs(120);
+
+/// What an answer needs while its server is busy.
+struct Patience<'a> {
+    /// An error once the provider is no longer the one the turn started with.
+    check_provider: &'a (dyn Fn() -> Result<()> + Send + Sync),
+    /// Seconds before the next try and the refusal, then `None` once they are over.
+    waits: &'a (dyn Fn(Option<u64>, &str) + Send + Sync),
+}
+
+/// `stream_with_ticks`, asking again when the server is busy: it refused before any text, so
+/// nothing was written nor paid. The slot stays taken meanwhile, the server has enough to do.
+/// Also returns the time of the answer itself, in milliseconds.
+async fn stream_patiently(
+    client: &HttpClient,
+    ep: &Endpoint,
+    req: &ChatRequest,
+    cancel: &CancellationToken,
+    patience: &Patience<'_>,
+    on: &mut (dyn FnMut(Option<Delta>) + Send),
+) -> Result<(ChatOutcome, u64)> {
+    let mut pauses = PAUSES.into_iter();
+    loop {
+        let start = Instant::now();
+        let error = match stream_with_ticks(client, ep, req, cancel, on).await {
+            Ok(out) => return Ok((out, start.elapsed().as_millis() as u64)),
+            Err(e) => e,
+        };
+        let CoreError::Busy { message, after } = &error else { return Err(error) };
+        let after = after.unwrap_or_default();
+        let Some(pause) = pauses.next().filter(|_| after <= LONGEST_PAUSE) else { return Err(error) };
+        let pause = pause.max(after);
+        // Up to a quarter more: sessions refused together must not come back together.
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        let pause = pause + pause.mul_f64(f64::from(now.subsec_micros() % 1000) / 4000.0);
+        (patience.waits)(Some(pause.as_secs_f64().ceil() as u64), message);
+        let stopped = tokio::select! {
+            _ = cancel.cancelled() => true,
+            _ = tokio::time::sleep(pause) => false,
+        };
+        (patience.waits)(None, "");
+        if stopped {
+            let out = ChatOutcome { finish: Finish::Cancelled, usage: Usage::default(), first_token_ms: None, tool_calls: vec![], reasoning_details: vec![] };
+            return Ok((out, 0));
+        }
+        (patience.check_provider)()?;
+    }
+}
+
 /// Streams one answer into a new assistant message and stores it with its tool calls
 /// (not run yet). Returns the message id and the status the session would end with.
 #[allow(clippy::too_many_arguments)]
@@ -2273,6 +2332,7 @@ async fn stream_answer(
     req: &ChatRequest,
     summary: Option<i64>,
     cancel: &CancellationToken,
+    check_provider: &(dyn Fn() -> Result<()> + Send + Sync),
     emit: &(dyn Fn(SessionEvent) + Send + Sync),
 ) -> Result<(i64, &'static str)> {
     let session_id = session.id;
@@ -2286,7 +2346,6 @@ async fn stream_answer(
     emit(SessionEvent::Message { session_id, message: Box::new(message(db, asst_id)?) });
 
     // Stream, grouping deltas and saving the partial text from time to time.
-    let start = Instant::now();
     let mut text_all = String::new();
     let mut reasoning_all = String::new();
     let (mut sent_text, mut sent_reasoning) = (0usize, 0usize); // byte positions already sent
@@ -2342,7 +2401,8 @@ async fn stream_answer(
                 }
             }
         };
-        stream_with_ticks(client, ep, req, cancel, &mut on_delta).await
+        let waits = |seconds, error: &str| emit(SessionEvent::Retry { session_id, seconds, error: error.to_owned() });
+        stream_patiently(client, ep, req, cancel, &Patience { check_provider, waits: &waits }, &mut on_delta).await
     };
     flush(&text_all, &reasoning_all, true);
     if let Some(e) = save_error {
@@ -2350,11 +2410,10 @@ async fn stream_answer(
     }
 
     // Final state.
-    let total_ms = start.elapsed().as_millis() as u64;
     let mut calls = vec![];
     let mut reasoning_details = None;
     let (msg_status, session_status, error, metrics) = match result {
-        Ok(out) => {
+        Ok((out, total_ms)) => {
             calls = out.tool_calls;
             // Without a call, the next request does not need the blocks, except where they are
             // the whole answer.
@@ -4254,6 +4313,68 @@ mod tests {
         assert_eq!(get(&e.st.data, id).unwrap().status, "error");
         assert!(messages(&e.st.data, id).unwrap()[1].error.as_deref().unwrap().contains("nothing was sent"));
         assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    /// A server that refuses `times` times with this header, then answers.
+    async fn busy_server(times: u64, retry_after: &str) -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(method("POST")).and(path("/api/chat"))
+            .respond_with(ResponseTemplate::new(429).insert_header("retry-after", retry_after).set_body_json(json!({"error": "slow down"})))
+            .up_to_n_times(times)
+            .mount(&server).await;
+        Mock::given(method("POST")).and(path("/api/chat"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(STREAM))
+            .mount(&server).await;
+        server
+    }
+
+    /// Runs a turn on it: the seconds of each wait told, its session and the requests received.
+    async fn turn_when_busy(e: &Env, server: &MockServer, slots: &Slots, during: &(dyn Fn(&CancellationToken) + Send + Sync)) -> (Vec<Option<u64>>, Message, String, usize) {
+        let id = plain(e).id;
+        let (cancel, waits) = (CancellationToken::new(), Mutex::new(vec![]));
+        let emit = |ev: SessionEvent| {
+            if let SessionEvent::Retry { seconds, error, .. } = ev {
+                assert_eq!(error.contains("answered HTTP 429: slow down"), seconds.is_some());
+                waits.lock().unwrap().push(seconds);
+                during(&cancel);
+            }
+        };
+        let params = ModelParams { tools: Some(false), ..Default::default() };
+        let (client, ep, conf, servers) = (http_client(), ollama_ep(server), Confirmations::default(), Servers::default());
+        let turn = run_turn(&e.st, &client, &ep, &params, &e.project, id, "x", vec![], None, &conf, &servers, slots, &cancel, &emit);
+        tokio::time::timeout(Duration::from_secs(20), turn).await.expect("still waiting").unwrap();
+        let sent = server.received_requests().await.unwrap().iter().filter(|r| r.url.path() == "/api/chat").count();
+        let mut msgs = messages(&e.st.data, id).unwrap();
+        assert_eq!(msgs.len(), 2);
+        (waits.into_inner().unwrap(), msgs.remove(1), get(&e.st.data, id).unwrap().status, sent)
+    }
+
+    #[tokio::test]
+    async fn a_busy_server_is_asked_again() {
+        let e = env();
+        let (waits, answer, status, sent) = turn_when_busy(&e, &busy_server(2, "0").await, &Slots::default(), &|_| {}).await;
+        assert_eq!((waits, status.as_str(), sent), (vec![Some(1), None, Some(1), None], "idle", 3));
+        assert_eq!((answer.status.as_str(), answer.error.is_none(), answer.content.is_empty()), ("done", true, false));
+        // Not for ever.
+        let (waits, answer, status, sent) = turn_when_busy(&e, &busy_server(50, "0").await, &Slots::default(), &|_| {}).await;
+        assert_eq!((waits.len(), status.as_str(), sent), (2 * PAUSES.len(), "error", PAUSES.len() + 1));
+        assert!(answer.error.unwrap().contains("HTTP 429: slow down"));
+        // Not when it asks for too long.
+        let (waits, _, status, sent) = turn_when_busy(&e, &busy_server(1, "3600").await, &Slots::default(), &|_| {}).await;
+        assert_eq!((waits.len(), status.as_str(), sent), (0, "error", 1));
+    }
+
+    #[tokio::test]
+    async fn waiting_for_a_busy_server_can_be_stopped() {
+        let e = env();
+        let (waits, answer, status, sent) = turn_when_busy(&e, &busy_server(1, "100").await, &Slots::default(), &|cancel| cancel.cancel()).await;
+        assert!(waits[0].unwrap() >= 100);
+        assert_eq!((waits.len(), answer.status.as_str(), status.as_str(), sent), (2, "cancelled", "cancelled", 1));
+        // Nothing more is sent to a provider changed meanwhile.
+        let slots = Slots::default();
+        let (_, answer, status, sent) = turn_when_busy(&e, &busy_server(1, "0").await, &slots, &|_| slots.provider_changed(1)).await;
+        assert_eq!((answer.status.as_str(), status.as_str(), sent), ("error", "error", 1));
+        assert!(answer.error.unwrap().contains("was changed, turned off or deleted"));
     }
 
     #[tokio::test]

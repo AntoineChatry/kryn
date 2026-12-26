@@ -84,7 +84,7 @@ Each session has a level:
 ### Parallel work and plans
 
 - Several sessions at once, up to 8 side by side.
-- Each provider has a limit of answers at the same time (by default 1 for a local server, 8 for the others). The other sessions wait for their turn.
+- Each provider has a limit of answers at the same time (by default 1 for a local server, 8 for the others). The other sessions wait for their turn. When a provider refuses because it is busy, Kryn asks it again by itself, up to 5 times.
 - In a plan, each task runs in its own copy of the project, in the order of their dependencies. A Reviewer agent can read what the others changed. You compare the results and merge the ones you choose into your branch, after a preview.
 - A copy only holds what Git tracks. A command you set for the project (`npm install`...) prepares each new copy: in a terminal you see for the sessions you create, and before the task starts for the tasks of a plan.
 - The Projects screen lists the copies that no session uses any more, and deletes them after a warning if files would be lost.

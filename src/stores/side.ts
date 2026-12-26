@@ -8,6 +8,8 @@ export interface SideQuestion {
   /** Text so far while it is being answered. */
   text: string;
   state: "running" | "queued" | "thinking" | "ended";
+  /** Its provider is busy: when it is asked again, in milliseconds since 1970. */
+  retryAt?: number | null;
   /** `null`: not ended, or failed. */
   answer: SideAnswer | null;
   error: string | null;
@@ -70,6 +72,7 @@ export const useSide = create<SideState>((set, get) => {
       try {
         const answer = await ipc.sideAsk(session, question, earlier, (ev) =>
           update((q) => {
+            if (ev.type === "retry") return { retryAt: ev.seconds === null ? null : Date.now() + ev.seconds * 1000 };
             if (ev.type === "text") return { text: q.text + ev.text, state: "running" };
             return { state: ev.type === "thinking" ? "thinking" : ev.queued ? "queued" : "running" };
           }),

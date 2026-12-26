@@ -854,6 +854,8 @@ export type SessionEvent =
   | { type: "status"; sessionId: number; status: Session["status"] }
   /** A running session waits for other answers of its provider to end, or no longer does. */
   | { type: "queued"; sessionId: number; queued: boolean }
+  /** Its provider refused for now, for this `error`: asked again in so many seconds. `null`: it no longer waits. */
+  | { type: "retry"; sessionId: number; seconds: number | null; error: string }
   /** Messages written meanwhile that the turn did not take (stopped, failed): given back. */
   | { type: "unsent"; sessionId: number; text: string }
   | { type: "message"; sessionId: number; message: Message }
@@ -896,7 +898,7 @@ export interface PageErrors {
 }
 
 /** While a question asked beside a session is being answered. */
-export type SideEvent = { type: "queued"; queued: boolean } | { type: "thinking" } | { type: "text"; text: string };
+export type SideEvent = { type: "queued"; queued: boolean } | { type: "retry"; seconds: number | null; error: string } | { type: "thinking" } | { type: "text"; text: string };
 
 /** `destination`: address of the server that answered, the only one to get the answer back. */
 export interface SideExchange {

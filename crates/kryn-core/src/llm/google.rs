@@ -266,6 +266,13 @@ impl Reader for Stream {
 /// Read as an empty object.
 static NO_ARGUMENTS: Value = Value::String(String::new());
 
+/// How long Google asks to wait: in the body, with no header ("34.07s").
+pub(super) fn retry_delay(body: &Value) -> Option<std::time::Duration> {
+    let details = body.pointer("/error/details").or_else(|| body.pointer("/0/error/details"))?.as_array()?;
+    let delay = details.iter().find_map(|d| d.get("retryDelay")?.as_str())?;
+    std::time::Duration::try_from_secs_f64(delay.strip_suffix('s')?.parse().ok()?).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use tokio_util::sync::CancellationToken;

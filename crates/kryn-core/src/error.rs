@@ -39,6 +39,14 @@ pub enum CoreError {
     #[error("{0}")]
     Provider(String),
 
+    /// A model server refused for now: too many requests, or too much work. User-facing.
+    #[error("{message}")]
+    Busy {
+        message: String,
+        /// How long it asks to wait.
+        after: Option<std::time::Duration>,
+    },
+
     #[error("internal error: {0}")]
     Internal(String),
 }
@@ -56,7 +64,7 @@ impl CoreError {
             CoreError::AlreadyExists(_) => "already_exists",
             CoreError::Locked(_) => "locked",
             CoreError::NotFound(_) => "not_found",
-            CoreError::Provider(_) => "provider",
+            CoreError::Provider(_) | CoreError::Busy { .. } => "provider",
             CoreError::Internal(_) => "internal",
         }
     }

@@ -26,6 +26,8 @@ pub struct Exchange {
 pub enum SideEvent {
     /// Waits for other answers of the provider to end, or no longer does.
     Queued { queued: bool },
+    /// As `SessionEvent::Retry`.
+    Retry { seconds: Option<u64>, error: String },
     /// The model reasons before it answers.
     Thinking,
     Text { text: String },
@@ -220,19 +222,19 @@ pub(super) async fn answer(
         Ok(slot) => slot,
         Err(Refused::Cancelled) => return Ok(SideAnswer::stopped(ep)),
         Err(Refused::ProviderChanged) => {
-            return Err(CoreError::InvalidInput(format!(
-                "The provider “{}” was changed, turned off or deleted before this answer: nothing was sent to it. Send a message to go on.",
-                session.provider_name
-            )));
+            return Err(provider_changed(session));
         }
     };
-    let start = Instant::now();
+    let mut total_ms = 0;
+    let check_provider = || if slots.version(session.provider_id) == version { Ok(()) } else { Err(provider_changed(session)) };
+    let waits = |seconds, error: &str| emit(SideEvent::Retry { seconds, error: error.to_owned() });
+    let patience = Patience { check_provider: &check_provider, waits: &waits };
     let (mut text, mut thinking) = (String::new(), false);
     let mut retried = false;
     let out = loop {
         let req = request(&mut requests, what).await?;
         let (mut sent, mut last) = (0, Instant::now());
-        let out = stream_with_ticks(client, ep, &req, cancel, &mut |d| {
+        let out = stream_patiently(client, ep, &req, cancel, &patience, &mut |d| {
             match d {
                 Some(Delta::Text(t)) => text.push_str(&t),
                 Some(Delta::Reasoning(_)) if !thinking => {
@@ -252,10 +254,12 @@ pub(super) async fn answer(
             Err(e) if !retried && gives_images(&req.messages) && refused_request(&e.to_string()) => {
                 (requests.blind, retried) = (Some(true), true);
             }
-            out => break out,
+            out => break out.map(|(out, ms)| {
+                total_ms = ms;
+                out
+            }),
         }
     };
-    let total_ms = start.elapsed().as_millis() as u64;
     let (status, metrics) = match &out {
         Ok(o) => {
             let status = if matches!(o.finish, Finish::Cancelled) { "cancelled" } else { "done" };

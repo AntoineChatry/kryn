@@ -6,6 +6,7 @@ import { formatNumber, t } from "@/i18n";
 import type { Session } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
 import { useSessions } from "@/stores/sessions";
+import { retryLabel } from "./waits";
 import { isAnswering, useSide, type SideQuestion } from "@/stores/side";
 
 export function SideButton({ session }: { session: Session }) {
@@ -52,7 +53,7 @@ function Question({ q, onUse }: { q: SideQuestion; onUse(text: string): void }) 
         ) : (
           live && (
             <div className="text-xs text-muted-foreground">
-              {t(q.state === "queued" ? "side.queued" : q.state === "thinking" ? "side.thinking" : "chat.waiting")}
+              {q.retryAt ? retryLabel(q.retryAt) : t(q.state === "queued" ? "side.queued" : q.state === "thinking" ? "side.thinking" : "chat.waiting")}
             </div>
           )
         )}

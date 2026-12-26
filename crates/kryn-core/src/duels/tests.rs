@@ -172,6 +172,9 @@ fn a_duel_stops_and_a_contestant_goes_on() {
     e.db().conn().unwrap().execute("INSERT INTO messages (session_id, role, content, status) VALUES (?1, 'user', 'hello', 'done')", [second]).unwrap();
     assert_eq!(retry(e.db(), id, 2).unwrap(), Some(second));
     assert!(e.start(id).remove(0).text.starts_with("Do it all"));
+    // Nor does the end of an answer to the user, before the request is sent.
+    session_ended(e.db(), second, None).unwrap();
+    assert_eq!(e.states(id)[1], "running");
     // The end of the start that was stopped says nothing of this one.
     start_failed(e.db(), second, old, "stopped").unwrap();
     assert!(!sending(e.db(), second, old).unwrap() && preparing(e.db(), second, e.run(second)).unwrap());

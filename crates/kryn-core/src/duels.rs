@@ -340,12 +340,13 @@ pub struct Ended {
 }
 
 /// The answer of a session ended, or could not start (`failed`). `None`: it is in no duel. Only
-/// a running contestant changes: what the user asks it later does not count.
+/// a running contestant changes, once it has its request: what the user asks it before or later
+/// does not count.
 pub fn session_ended(db: &Db, session: i64, failed: Option<&str>) -> Result<Option<Ended>> {
     let conn = db.conn()?;
     let found: Option<(i64, bool, bool, i64)> = conn
         .query_row(
-            "SELECT d.id, d.check_command IS NOT NULL, c.status = 'running', c.check_number + 1 FROM contestants c JOIN duels d ON d.id = c.duel_id WHERE c.session_id = ?1",
+            "SELECT d.id, d.check_command IS NOT NULL, c.status = 'running' AND c.started_at IS NOT NULL, c.check_number + 1 FROM contestants c JOIN duels d ON d.id = c.duel_id WHERE c.session_id = ?1",
             [session],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )

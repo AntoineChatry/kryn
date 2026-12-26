@@ -112,6 +112,7 @@ Each session has a level:
 - Give the session a capture of the page as it is shown (for a model that reads images), or the errors of its console, with their place in your source files when the server gives source maps. Nothing of it leaves before you send the message.
 - The agent can look at the page by itself: it changes the code, sees the result and the errors of the console, and corrects. It asks you first, for each site, once or for the session.
 - The agent can also use the page to test its work: click, fill a form, press a key, scroll, answer a question such as “Are you sure?”, also inside frames. It can give the page a file of the project: Kryn asks each time, and refuses those that probably hold secrets. It asks for each action, or once for all those on a site for the session, and shows you the element and the text. It does not take the keyboard while you write in Kryn.
+- Keep what the agent did in the page as a test, with the texts the page must show at the end. One click plays it again, without a model and so without tokens, and shows the step that fails. When in doubt about an element, it stops instead of clicking another one.
 - The page has no access to Kryn, and downloads are refused.
 
 ### Monitoring and logs

@@ -1,5 +1,6 @@
 // Runs in the page of the web preview, for the agent: lists what it shows, with a number for
-// each element that can be used, and acts on one of them. See `web_preview.rs`.
+// each element that can be used, and acts on one of them. Also plays a test of a page again:
+// finds the elements by their description, and texts. See `web_preview.rs`.
 //
 // Events are made here and not by the browser: its own take the keyboard from the user, who
 // may be writing in Kryn. The page can change all of this: what it answers is only data.
@@ -15,7 +16,7 @@ async ({ site, first, until, todo, element, expected, value, room, child }) => {
     while (i < w.parent.length && w.parent[i] !== w) i++;
     path.unshift(i);
   }
-  if (todo === "where") return { top: window === top, path, site: mine && mine !== "null" ? mine : null, address: location.href.slice(0, 300), blank, empty: innerWidth < 2 || innerHeight < 2 };
+  if (todo === "where") return { top: window === top, path, site: mine && mine !== "null" ? mine : null, address: location.href.slice(0, 300), blank, empty: innerWidth < 2 || innerHeight < 2, doc: performance.timeOrigin };
   if (site && mine !== site) return { moved: true };
   const LIMITS = { all: room ?? 8000, nodes: 50000, name: 80, text: 600, value: 60, options: 20 };
   const memory = (window.__krynAct ??= { next: 0, numbers: new WeakMap(), elements: new Map() });
@@ -118,8 +119,9 @@ async ({ site, first, until, todo, element, expected, value, room, child }) => {
   };
 
   // Text and elements in the order of the page, from the top of what is seen.
-  const list = () => {
-    const modal = [...document.querySelectorAll('dialog:modal,[aria-modal="true"]')].filter(seen).at(-1);
+  // `plain`: all its text, without numbers.
+  const list = (plain = false) => {
+    const modal = !plain && [...document.querySelectorAll('dialog:modal,[aria-modal="true"]')].filter(seen).at(-1);
     // Those of a dialog are often put outside of it.
     const lists = modal ? [...document.querySelectorAll('[role="listbox"],[role="menu"]')].filter((l) => seen(l) && !inside(l, modal)) : [];
     let nodes = 0;
@@ -132,39 +134,48 @@ async ({ site, first, until, todo, element, expected, value, room, child }) => {
     const frames = [];
     const add = (line) => {
       if (full || !line) return;
+      if (plain) return void lines.push(line);
       if (size + line.length > LIMITS.all) return void (full = true);
       size += line.length + 1;
       lines.push(line);
     };
     const flush = () => {
-      add(cut(clean(text), LIMITS.text));
+      add(plain ? clean(text) : cut(clean(text), LIMITS.text));
       text = "";
     };
     const walk = (node, quiet) => {
       if (++nodes > LIMITS.nodes) huge = true;
       if (full || huge) return;
       if (node.nodeType === Node.TEXT_NODE) {
-        if (!quiet) text += node.data;
+        if (!quiet && !(plain && node.parentNode.localName === "details" && !node.parentNode.open)) text += node.data;
         return;
       }
       if (node.nodeType !== Node.ELEMENT_NODE || ["script", "style", "noscript", "template", "head"].includes(node.localName)) return;
       const style = getComputedStyle(node);
       // Often hidden behind a button of the page, which only the user can use.
-      if (node.localName === "input" && node.type === "file" && !seen(node)) {
+      if (!plain && node.localName === "input" && node.type === "file" && !seen(node)) {
         flush();
         return add(`[${numberOf(node)}] ${describe(node)} (hidden)${stateOf(node)}`);
       }
       if (style.display === "none") return;
       const contents = style.display === "contents";
+      if (plain && !contents) {
+        // Nobody sees them: a message faded out, a closed part, a text for screen readers only.
+        const b = node.getBoundingClientRect();
+        const tiny = node !== document.body && style.overflow !== "visible" && (b.width <= 1 || b.height <= 1);
+        // What is placed elsewhere in the page is not cut by it.
+        const out = (e) => ["fixed", style.position === "static" && "absolute"].includes(getComputedStyle(e).position);
+        if (!node.checkVisibility({ opacityProperty: true }) || (tiny && ![...node.querySelectorAll("*")].some(out))) return;
+      }
       const hidden = style.visibility !== "visible";
       // Its children are looked at all the same: they may be lower than it, or fixed.
       const box = node.getBoundingClientRect();
-      const past = !contents && !modal && box.height > 0 && box.bottom <= 0;
+      const past = !plain && !contents && !modal && box.height > 0 && box.bottom <= 0;
       if (past) skipped = true;
       // Its choices are not text of the page.
-      if (past && node.localName === "select") return;
+      if ((past || plain) && node.localName === "select") return;
       if (node.localName === "iframe") {
-        if (past || hidden || box.width < 2 || box.height < 2) return;
+        if (plain || past || hidden || box.width < 2 || box.height < 2) return;
         flush();
         const i = Array.from({ length: window.length }, (_, n) => window[n]).indexOf(node.contentWindow);
         if (i < 0) return add("(a frame, which cannot be read nor used here)");
@@ -175,6 +186,10 @@ async ({ site, first, until, todo, element, expected, value, room, child }) => {
       const block = !contents && !style.display.startsWith("inline");
       if (kind) {
         flush();
+        if (plain) {
+          for (const k of kids(node)) walk(k, false);
+          return flush();
+        }
         add(`[${numberOf(node)}] ${describe(node)}${stateOf(node)}`);
         // A card that can be clicked may hold buttons.
         if (["clickable", "option", "treeitem", "tab"].includes(kind)) for (const k of kids(node)) walk(k, true);
@@ -183,7 +198,7 @@ async ({ site, first, until, todo, element, expected, value, room, child }) => {
       if (node.localName === "svg") return;
       if (block) flush();
       // The text of a label is the name of its field.
-      const said = node.localName === "label" && node.control && seen(node.control);
+      const said = !plain && node.localName === "label" && node.control && seen(node.control);
       for (const k of kids(node)) walk(k, k.nodeType === Node.TEXT_NODE ? quiet || hidden || said || past : quiet || said);
       if (block) flush();
       else text += style.display === "inline" || contents ? "" : " ";
@@ -191,13 +206,54 @@ async ({ site, first, until, todo, element, expected, value, room, child }) => {
     for (const root of modal ? [modal, ...lists] : [document.body]) walk(root, false);
     flush();
     if (modal) lines.unshift("(a dialog is above the page: only its content is given)");
+    if (plain) return lines;
     if (skipped) lines.unshift("(the page is scrolled: what is above is not given)");
     if (huge) lines.push("(cut: the page is too large to be listed whole)");
     if (full) lines.push("(cut: scroll down for the rest)");
     return { text: lines.join("\n"), frames };
   };
 
-  const fail = (error) => ({ error, next: memory.next });
+  // `early`: nothing was done yet, it can be tried again.
+  const fail = (error, early = false) => ({ error, early, next: memory.next });
+  // Whether the page shows each of these texts, in one line: not "3" in "13" or in "3.5".
+  if (todo === "texts") {
+    const lines = list(true);
+    const has = (line, text) => {
+      for (let i = line.indexOf(text); i >= 0; i = line.indexOf(text, i + 1)) {
+        const [before, after] = [line.slice(0, i), line.slice(i + text.length)];
+        if (/^\p{N}/u.test(text) && /(\p{N}[.,]|[-−])$/u.test(before)) continue;
+        if (/\p{N}$/u.test(text) && /^[.,]\p{N}/u.test(after)) continue;
+        // Thousands: "1 500".
+        if (/^\p{N}{3}(?!\p{N})/u.test(text) && /\p{N}\s$/u.test(before)) continue;
+        if (/\p{N}$/u.test(text) && /^\s\p{N}{3}(?!\p{N})/u.test(after)) continue;
+        if (/^[\p{L}\p{N}]/u.test(text) && /[\p{L}\p{N}]$/u.test(before)) continue;
+        if (/[\p{L}\p{N}]$/u.test(text) && /^[\p{L}\p{N}]/u.test(after)) continue;
+        return true;
+      }
+      return false;
+    };
+    return { found: value.map((v) => lines.some((l) => has(l, clean(v)))), next: memory.next };
+  }
+  // The element that a step of a test was done on: with the same text around it.
+  if (todo === "locate") {
+    const own = [];
+    const word = /^[^"]*"/.exec(expected)?.[0];
+    let nodes = 0;
+    const walk = (node) => {
+      if (++nodes > LIMITS.nodes) return;
+      if (node.nodeType !== Node.ELEMENT_NODE) return;
+      if ((node.type === "file" || seen(node)) && word === `${kindOf(node) ?? node.localName} "`) {
+        const said = describe(node);
+        if (expected === said || expected.startsWith(`${said}, `)) own.push(node);
+      }
+      for (const k of kids(node)) walk(k);
+    };
+    walk(document.body);
+    // One of the same name may be that of another row: only told.
+    const all = own.map((e) => [e, [...shown(e)].slice(0, 300).join("")]);
+    const found = all.filter((a) => a[1] === expected);
+    return { count: found.length, element: found.length === 1 ? numberOf(found[0][0]) : null, like: found.length ? null : (all[0]?.[1] ?? null), next: memory.next };
+  }
   const el = element == null ? null : memory.elements.get(element)?.deref();
   if (element != null && !el?.isConnected) return fail(`there is no element ${element} (any more), look at the page again`);
   if (todo === "list") return { ...list(), next: memory.next };
@@ -213,9 +269,9 @@ async ({ site, first, until, todo, element, expected, value, room, child }) => {
     if (!el && target?.localName === "iframe") return { child: Array.from({ length: window.length }, (_, n) => window[n]).indexOf(target.contentWindow), next: memory.next };
     return target && target !== document.body ? { name: shown(target), element: numberOf(target), file: target.type === "file", next: memory.next } : { name: "page", next: memory.next };
   }
-  if (el && shown(el) !== expected) return fail(`element ${element} has changed, look at the page again`);
+  if (el && shown(el) !== expected) return fail(`element ${element} has changed, look at the page again`, true);
   // Kryn no longer waits: it said so, and the action may have been asked again.
-  if (Date.now() > until) return fail("too late");
+  if (Date.now() > until) return fail("too late", true);
   // The scripts of the page draw again between two events, as with a real mouse.
   const pause = () => new Promise((done) => {
     const channel = new MessageChannel();
@@ -299,7 +355,7 @@ async ({ site, first, until, todo, element, expected, value, room, child }) => {
   }
   if (todo === "file" || todo === "take") {
     if (el.type !== "file") return fail(`element ${element} is not a file field`);
-    if (disabled(el)) return fail(`element ${element} is disabled`);
+    if (disabled(el)) return fail(`element ${element} is disabled`, true);
     // The element itself, for the browser to give it the file.
     return todo === "take" ? el : { done: true, next: memory.next };
   }
@@ -315,22 +371,22 @@ async ({ site, first, until, todo, element, expected, value, room, child }) => {
 
   if (todo === "click") {
     if ((el.control ?? el).type === "file") return fail("to give it a file of the project, use fill on the file field, with the path of the file");
-    if (disabled(el)) return fail(`element ${element} is disabled`);
+    if (disabled(el)) return fail(`element ${element} is disabled`, true);
     const { x, y, under } = aim(el);
     const label = under && [...(el.labels ?? [])].some((l) => inside(under, l));
     // Often hidden under a drawing made for it.
     const small = ["checkbox", "radio"].includes(el.type) && under && inside(under, el.parentElement);
-    if (!small && !label && !(under && inside(under, el))) return fail(under ? `element ${element} is covered by ${describe(under)}` : `element ${element} is not seen`);
+    if (!small && !label && !(under && inside(under, el))) return fail(under ? `element ${element} is covered by ${describe(under)}` : `element ${element} is not seen`, true);
     // A card may have a button in its middle: it was not the one agreed to.
     let own = under && inside(under, el);
     for (let u = under; own && u !== el; u = above(u)) if (kindOf(u)) own = false;
     if (!(await click(own ? under : el, x, y))) return fail(`element ${element} went away before the click, look at the page again`);
   } else if (todo === "fill") {
-    if (disabled(el) || el.readOnly) return fail(`element ${element} cannot be changed`);
+    if (disabled(el) || el.readOnly) return fail(`element ${element} cannot be changed`, true);
     if (el.localName === "select") {
       const options = [...el.options].filter((o) => !o.disabled);
       const chosen = options.find((o) => clean(o.text) === clean(value)) ?? options.find((o) => o.value === value);
-      if (!chosen) return fail(`no such choice in the list. Choices: ${options.slice(0, LIMITS.options).map((o) => JSON.stringify(cut(clean(o.text), LIMITS.name))).join(", ")}${options.length > LIMITS.options ? ", …" : ""}`);
+      if (!chosen) return fail(`no such choice in the list. Choices: ${options.slice(0, LIMITS.options).map((o) => JSON.stringify(cut(clean(o.text), LIMITS.name))).join(", ")}${options.length > LIMITS.options ? ", …" : ""}`, true);
       focus(el);
       set(el, chosen.value);
     } else if (el.localName === "input" && FIXED.includes(el.type)) {

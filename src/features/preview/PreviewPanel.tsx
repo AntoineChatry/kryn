@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Camera, CircleAlert, ExternalLink, LoaderCircle, Monitor, MousePointerClick, RotateCw, Smartphone, Tablet, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Camera, CircleAlert, ExternalLink, FlaskConical, LoaderCircle, Monitor, MousePointerClick, RotateCw, Smartphone, Tablet, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { openSession } from "@/features/sessions/ActiveSessions";
 import { t } from "@/i18n";
@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { PREVIEW_WIDTHS, usePreview } from "@/stores/preview";
 import { useCurrentProject } from "@/stores/projects";
 import { useSessions } from "@/stores/sessions";
+import { PageTests } from "./PageTests";
 
 const STATE_EVERY_MS = 700;
 const PICK_EVERY_MS = 200;
@@ -54,6 +55,7 @@ function Preview({ project }: { project: number }) {
   const [picking, setPicking] = useState(false);
   const [room, setRoom] = useState(0);
   const [capturing, setCapturing] = useState(false);
+  const [testing, setTesting] = useState(false);
   const target = useSessions((s) => s.sessions.find((x) => x.id === s.selectedId && x.projectId === project) ?? null);
 
   const run = useCallback((call: () => Promise<unknown>) => {
@@ -248,6 +250,9 @@ function Preview({ project }: { project: number }) {
           <CircleAlert className="size-3.5" />
           {errors > 0 && <span className="text-[11px] leading-none tabular-nums">{errors > 99 ? "99+" : errors}</span>}
         </button>
+        <button type="button" className={cn(button, testing && "bg-primary/15 text-primary")} aria-pressed={testing} title={t("preview.tests.hint")} aria-label={t("preview.tests.title")} onClick={() => setTesting(!testing)}>
+          <FlaskConical className="size-3.5" />
+        </button>
         {PREVIEW_WIDTHS.map((w) => {
           const Icon = WIDTH_ICONS[w ?? "fit"];
           const name = w === null ? t("preview.fit") : t("preview.width", { n: w });
@@ -264,6 +269,7 @@ function Preview({ project }: { project: number }) {
           <X className="size-3.5" />
         </button>
       </div>
+      {testing && <PageTests project={project} session={target} ready={state !== null} onOpen={(address) => visit(project, address, null)} />}
       {error && <p className="shrink-0 border-b border-border px-3 py-1.5 text-xs text-destructive select-text">{error}</p>}
       {picking && <p className="shrink-0 border-b border-border bg-primary/10 px-3 py-1.5 text-xs">{t("preview.picking")}</p>}
       {width !== null && room > 0 && room < width && (

@@ -131,7 +131,7 @@ pub enum Action {
     /// The page of the web preview. Not from `prepare` either.
     Page(Look),
     /// Not from `prepare` either.
-    PageAct(Act),
+    PageAct(Box<Act>),
     /// A page of the web. Not from `prepare` either: it needs no folder.
     Web(ReadPage),
     /// Not from `prepare` either.

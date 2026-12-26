@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
-use kryn_core::sessions::{self, AttachmentMeta};
+use kryn_core::sessions::{self, AttachmentMeta, CancellationToken};
 use kryn_core::web_preview::{Dialog, Frame, Seen, WebPage};
 use kryn_core::{CoreError, Result};
 use serde::{Deserialize, Serialize};
@@ -20,7 +20,7 @@ use tauri::{AppHandle, Manager, Url};
 use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::{NewWindowResponse, PageLoadEvent, Rect, WebView, WebViewBuilder};
 
-use super::attachments;
+use super::{attachments, page_tests};
 use super::preview_watch::{self, LiveNow, PageErrors, Watched};
 use crate::state::AppState;
 
@@ -33,6 +33,8 @@ const CAPTURE_WAIT: Duration = Duration::from_secs(10);
 const SOURCES_WAIT: Duration = Duration::from_secs(5);
 /// For an agent, a page loaded again: at most, then the time to be drawn by its scripts.
 const LOAD_WAIT: Duration = Duration::from_secs(10);
+/// After that, it is taken as given up: longer than what a step of a test waits.
+const LEAVE_WAIT: Duration = Duration::from_secs(30);
 const DRAW_WAIT: Duration = Duration::from_millis(700);
 /// For a click that leads to another page to begin to load it.
 const START_WAIT: Duration = Duration::from_millis(300);
@@ -47,6 +49,8 @@ fn set_open(project: Option<i64>) {
 struct Page {
     view: WebView,
     loading: Arc<AtomicBool>,
+    /// Since when it goes to another page, whose server has not answered yet: this one is still shown.
+    leaving: Arc<Mutex<Option<Instant>>>,
     title: Arc<Mutex<String>>,
     errors: Watched,
     live: LiveNow,
@@ -54,6 +58,17 @@ struct Page {
     asked: String,
     /// False under a dialog of the interface, see `preview_place`.
     shown: bool,
+}
+
+impl Page {
+    fn leave(&self, go: impl FnOnce(&WebView) -> wry::Result<()>) -> Result<()> {
+        let set = |since| *self.leaving.lock().unwrap_or_else(|e| e.into_inner()) = since;
+        set(Some(Instant::now()));
+        go(&self.view).map_err(|e| {
+            set(None);
+            failed(e)
+        })
+    }
 }
 
 thread_local! {
@@ -124,6 +139,8 @@ fn create(app: &AppHandle, place: Place) -> Result<Page> {
     let window = app.get_webview_window("main").ok_or_else(|| failed("no window"))?;
     let loading = Arc::new(AtomicBool::new(false));
     let title = Arc::new(Mutex::new(String::new()));
+    let leaving = Arc::new(Mutex::new(None));
+    let (on_start, on_arrival) = (leaving.clone(), leaving.clone());
     let (on_load, on_title, opener) = (loading.clone(), title.clone(), app.clone());
     let builder = WebViewBuilder::new()
         .with_bounds(place.into())
@@ -133,7 +150,13 @@ fn create(app: &AppHandle, place: Place) -> Result<Page> {
         .with_devtools(true)
         .with_general_autofill_enabled(false)
         // "about:blank" is what a view shows first.
-        .with_navigation_handler(|url| url == "about:blank" || web_address(&url).is_ok())
+        .with_navigation_handler(move |url| {
+            let ok = url == "about:blank" || web_address(&url).is_ok();
+            if ok {
+                *on_start.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+            }
+            ok
+        })
         // In the same place: a second window would be out of the interface.
         .with_new_window_req_handler(move |url, _| {
             if web_address(&url).is_ok() {
@@ -149,7 +172,11 @@ fn create(app: &AppHandle, place: Place) -> Result<Page> {
                 *title = t.chars().take(200).collect();
             }
         })
-        .with_on_page_load_handler(move |event, _| on_load.store(matches!(event, PageLoadEvent::Started), Ordering::Relaxed));
+        // Also when nothing came, or when only what follows # changed.
+        .with_on_page_load_handler(move |event, _| {
+            *on_arrival.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            on_load.store(matches!(event, PageLoadEvent::Started), Ordering::Relaxed);
+        });
     #[cfg(windows)]
     let builder = {
         use wry::WebViewBuilderExtWindows;
@@ -168,7 +195,7 @@ fn create(app: &AppHandle, place: Place) -> Result<Page> {
     let view = builder.build_as_child(&window).map_err(failed)?;
     let (errors, live) = (Watched::default(), LiveNow::default());
     preview_watch::watch(&view, &errors, &live).map_err(failed)?;
-    Ok(Page { view, loading, title, errors, live, asked: String::new(), shown: false })
+    Ok(Page { view, loading, leaving, title, errors, live, asked: String::new(), shown: false })
 }
 
 /// Shows this address, in the page already open if there is one. `project`: whose agents may look at it.
@@ -408,8 +435,8 @@ async fn not_loaded(app: &AppHandle) -> Result<bool> {
     Ok(value_of(app, None, "location.protocol").await?.is_some_and(|p| p == "chrome-error:"))
 }
 
-/// The page for the agents. Its methods are called from blocking threads.
-struct ForAgents(AppHandle);
+/// The page for the agents, or for a test that is played. Its methods are called from blocking threads.
+struct ForAgents(AppHandle, Option<CancellationToken>);
 
 impl ForAgents {
     fn state(&self, project: i64) -> Result<Option<PageState>> {
@@ -419,13 +446,23 @@ impl ForAgents {
         tauri::async_runtime::block_on(preview_state(self.0.clone()))
     }
 
+    /// In the page, if it is still that of the project.
+    fn go(&self, project: i64, f: impl FnOnce(&mut Page) -> Result<()> + Send + 'static) -> Result<()> {
+        tauri::async_runtime::block_on(on_main(&self.0, move || {
+            if *OPEN.lock().unwrap_or_else(|e| e.into_inner()) == Some(project) {
+                with_page(f)?;
+            }
+            Ok(())
+        }))
+    }
+
     fn live<T: Send + 'static>(&self, read: impl FnOnce(&preview_watch::Live) -> T + Send + 'static) -> Result<Option<T>> {
         tauri::async_runtime::block_on(on_main(&self.0, || with_page(|p| p.live.lock().map(|l| read(&l)).map_err(failed))))
     }
 
     fn loaded(&self, project: i64) -> Result<()> {
         let start = Instant::now();
-        while start.elapsed() < LOAD_WAIT && self.dialog(project)?.is_none() && self.state(project)?.is_some_and(|s| s.loading) {
+        while start.elapsed() < LOAD_WAIT && self.dialog(project)?.is_none() && !self.1.as_ref().is_some_and(CancellationToken::is_cancelled) && (self.leaving(project)? || self.state(project)?.is_some_and(|s| s.loading)) {
             std::thread::sleep(Duration::from_millis(100));
         }
         std::thread::sleep(DRAW_WAIT);
@@ -439,17 +476,41 @@ impl WebPage for ForAgents {
     }
 
     fn address(&self, project: i64) -> Result<Option<String>> {
+        // Each would change what the other expects.
+        if self.1.is_none() && page_tests::playing() {
+            return Err(CoreError::InvalidInput("The user is playing a test in the page: try again in a moment.".into()));
+        }
         Ok(self.state(project)?.map(|s| s.url))
     }
 
     fn reload(&self, project: i64) -> Result<()> {
-        tauri::async_runtime::block_on(on_main(&self.0, || {
-            with_page(|p| {
-                p.loading.store(true, Ordering::Relaxed);
-                p.view.reload().map_err(failed)
-            })
-        }))?;
+        self.go(project, |p| {
+            p.leave(|v| v.reload())
+        })?;
         self.loaded(project)
+    }
+
+    fn open(&self, project: i64, address: &str) -> Result<()> {
+        let to = web_address(address)?;
+        let Some(now) = self.address(project)? else { return Ok(()) };
+        let mut now = Url::parse(&now).ok();
+        let whole = now.as_ref() == Some(&to);
+        if let Some(n) = &mut now {
+            n.set_fragment(to.fragment());
+        }
+        // When only what follows # changes, the browser keeps the page as it is.
+        let same = now.as_ref() == Some(&to);
+        if !whole {
+            self.go(project, move |p| {
+                p.asked = to.to_string();
+                p.leave(|v| v.load_url(to.as_str()))
+            })?;
+            if !same {
+                return self.loaded(project);
+            }
+            std::thread::sleep(START_WAIT);
+        }
+        self.reload(project)
     }
 
     fn frames(&self, project: i64) -> Result<Vec<Frame>> {
@@ -494,6 +555,20 @@ impl WebPage for ForAgents {
         Ok(tauri::async_runtime::block_on(protocol_if(&self.0, dialog.session.clone(), "Page.handleJavaScriptDialog", params, same))?.is_some())
     }
 
+    fn leaving(&self, project: i64) -> Result<bool> {
+        if !self.is_open(project) {
+            return Ok(false);
+        }
+        let leaving = on_main(&self.0, || {
+            with_page(|p| {
+                let stayed = p.live.lock().map_err(failed)?.stayed;
+                let since = *p.leaving.lock().unwrap_or_else(|e| e.into_inner());
+                Ok(since.is_some_and(|t| t.elapsed() < LEAVE_WAIT && stayed.is_none_or(|s| s < t)))
+            })
+        });
+        Ok(tauri::async_runtime::block_on(leaving)?.unwrap_or(false))
+    }
+
     fn settle(&self, project: i64) -> Result<()> {
         std::thread::sleep(START_WAIT);
         self.loaded(project)
@@ -533,9 +608,14 @@ impl WebPage for ForAgents {
     }
 }
 
+/// For a test of the page, until `stop`.
+pub fn page(app: &AppHandle, stop: CancellationToken) -> Arc<dyn WebPage> {
+    Arc::new(ForAgents(app.clone(), Some(stop)))
+}
+
 /// At startup.
 pub fn init(app: &AppHandle) {
-    app.state::<AppState>().mcp.set_page(Arc::new(ForAgents(app.clone())));
+    app.state::<AppState>().mcp.set_page(Arc::new(ForAgents(app.clone(), None)));
 }
 
 #[cfg(test)]

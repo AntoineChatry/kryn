@@ -50,6 +50,8 @@ pub type Watched = Arc<Mutex<PageErrors>>;
 pub struct Live {
     pub frames: Vec<Frame>,
     pub dialog: Option<Dialog>,
+    /// When the page was last kept, though it was about to be left.
+    pub stayed: Option<Instant>,
 }
 
 /// Number of the last dialog, whatever the page: an answer is for one of them only.
@@ -92,7 +94,10 @@ impl Live {
                     address: text(&v["url"]),
                 });
             }
-            CLOSED => self.dialog = None,
+            CLOSED => {
+                let kept = self.dialog.take().is_some_and(|d| d.kind == "beforeunload") && v["result"] == false;
+                self.stayed = kept.then(Instant::now).or(self.stayed);
+            }
             _ => {}
         }
     }
@@ -521,8 +526,13 @@ mod tests {
         assert!(live.dialog.is_none() && ids(&live) == ["1"]);
         live.event(OPENING, "", &ask);
         assert!(live.dialog.as_ref().unwrap().id > first);
-        live.event(CLOSED, "", &json!({}));
-        assert!(live.dialog.is_none());
+        live.event(CLOSED, "", &json!({ "result": false }));
+        assert!(live.dialog.is_none() && live.stayed.is_none());
+        for (result, stayed) in [(true, false), (false, true)] {
+            live.event(OPENING, "", &json!({ "type": "beforeunload", "message": "", "url": "http://a/" }));
+            live.event(CLOSED, "", &json!({ "result": result }));
+            assert_eq!((live.dialog.is_none(), live.stayed.is_some()), (true, stayed));
+        }
         live.event(CLEARED, "", &json!({}));
         assert!(live.frames.is_empty());
     }

@@ -13,6 +13,7 @@ pub mod files;
 pub mod git;
 pub mod github;
 pub mod mcp;
+pub mod page_tests;
 pub mod plans;
 pub mod preview;
 mod preview_watch;

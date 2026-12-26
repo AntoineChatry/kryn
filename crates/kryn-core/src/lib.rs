@@ -18,6 +18,7 @@ pub mod llm;
 pub mod loops;
 pub mod mcp;
 pub mod model_params;
+pub mod page_tests;
 pub mod paths;
 pub mod permissions;
 pub mod plans;

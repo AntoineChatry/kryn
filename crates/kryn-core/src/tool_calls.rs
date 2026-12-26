@@ -813,7 +813,7 @@ pub(crate) async fn run(
             _ = cx.cancel.cancelled() => return Ok(()),
             r = blocking(move || Act::prepare(page, project, &root, copy, &args)) => r,
         }
-        .map(|a| (tools::Prepared { risk: Risk::Execute, action: tools::Action::PageAct(a) }, None))
+        .map(|a| (tools::Prepared { risk: Risk::Execute, action: tools::Action::PageAct(Box::new(a)) }, None))
     } else if call.tool == READ_WEB_PAGE.name {
         ReadPage::prepare(&call.args).map(|p| (tools::Prepared { risk: Risk::Read, action: tools::Action::Web(p) }, None))
     } else if call.tool == SEARCH_WEB.name {

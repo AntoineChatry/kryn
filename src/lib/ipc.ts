@@ -20,6 +20,47 @@ export interface LeftBehind {
   commits: number;
 }
 
+/** What an agent did in the page of the web preview; `element` is described by the page. */
+export interface PageStep {
+  action: "click" | "fill" | "press" | "scroll" | "accept" | "dismiss" | "file";
+  site: string;
+  element: string | null;
+  frameOf: string | null;
+  value: string | null;
+}
+
+export interface NewPageTest {
+  name: string;
+  address: string;
+  steps: PageStep[];
+  /** Texts the page must show at the end. */
+  expected: string[];
+}
+
+export interface PageTest extends NewPageTest {
+  id: number;
+  projectId: number;
+}
+
+export interface PageTestDraft {
+  address: string;
+  steps: PageStep[];
+  /** Lines that the page shows since. */
+  suggestions: string[];
+}
+
+export interface PageReplay {
+  passed: boolean;
+  failure: {
+    /** From 0; `null`: before the first one; the number of steps: once all are done. */
+    step: number | null;
+    why: "notLoaded" | "silent" | "changed" | "already" | "elsewhere" | "closed" | "notFound" | "several" | "asks" | "asksNothing" | "file" | "refused" | "missing" | "stopped";
+    detail: string | null;
+    missing: string[];
+  } | null;
+  durationMs: number;
+}
+
 /** Command that checks a project (tests, build…), chosen by the user. */
 export interface ProjectCheck {
   check: { command: string; timeoutS: number } | null;
@@ -1464,6 +1505,15 @@ export const ipc = {
   duelsCheck: (id: number, number: number) => invoke<void>("duels_check", { id, number }),
   duelsSetWinner: (id: number, number: number) => invoke<void>("duels_set_winner", { id, number }),
   duelsDelete: (id: number) => invoke<void>("duels_delete", { id }),
+
+  /** What the agent of this session did last in the page; `null`: nothing. */
+  pageTestsDraft: (session: number) => invoke<PageTestDraft | null>("page_tests_draft", { session }),
+  pageTestsList: (project: number) => invoke<PageTest[]>("page_tests_list", { project }),
+  pageTestsSave: (session: number, test: NewPageTest) => invoke<PageTest>("page_tests_save", { session, test }),
+  pageTestsRemove: (id: number) => invoke<void>("page_tests_remove", { id }),
+  /** In the page of the preview, which must be open. `onStep`: the number of the step that begins. */
+  pageTestsRun: (id: number, onStep: (step: number) => void) => invoke<PageReplay>("page_tests_run", { id, channel: new Channel(onStep) }),
+  pageTestsStop: () => invoke<void>("page_tests_stop"),
 
   checksGet: (project: number) => invoke<ProjectCheck>("checks_get", { project }),
   /** `null` removes the command. */

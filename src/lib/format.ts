@@ -47,6 +47,10 @@ export function describeEvent(ev: Pick<EventRecord, "kind" | "payload">): string
       const commands = Array.isArray(p.commands) ? p.commands.filter((c) => typeof c === "string") : [];
       return commands.length > 0 ? t("events.commandsSet", { commands: commands.join(", ") }) : t("events.commandsRemoved");
     }
+    case "page_test.kept":
+      return t("events.pageTestKept", { name: typeof p.name === "string" ? p.name : "?" });
+    case "page_test.removed":
+      return t("events.pageTestRemoved");
     default:
       return ev.kind;
   }

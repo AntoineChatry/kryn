@@ -214,7 +214,7 @@ pub async fn sees_images(client: &reqwest::Client, ep: &Endpoint, model: &str) -
 /// Whether the server declares that the model can call tools. `None`: it does not say.
 pub async fn supports_tools(client: &reqwest::Client, ep: &Endpoint, model: &str) -> Result<Option<bool>> {
     match ep.kind {
-        ProviderKind::Ollama => Ok(ollama::supports_tools(client, ep, model).await),
+        ProviderKind::Ollama => ollama::supports_tools(client, ep, model).await,
         ProviderKind::Openai => openai::supports_tools(client, ep, model).await,
         ProviderKind::Anthropic => Ok(Some(true)),
         ProviderKind::Responses => Ok(responses::tools(model)),

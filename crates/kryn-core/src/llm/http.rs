@@ -28,12 +28,37 @@ pub async fn post_json<T: DeserializeOwned>(
     send_json(client.post(url).json(body), url, ep).await
 }
 
+/// Same, for a question that changes nothing on the server: asked again once if the connection
+/// breaks, as one kept open may have just been closed by the server. `None`: the server has no
+/// such address, or nothing there for this body.
+pub async fn post_json_if_known<T: DeserializeOwned>(
+    client: &reqwest::Client,
+    url: &str,
+    ep: &Endpoint,
+    body: &serde_json::Value,
+) -> Result<Option<T>> {
+    let ask = || ep.authorize(client.post(url).json(body)).timeout(META_TIMEOUT).send();
+    let resp = match ask().await {
+        Err(e) if !e.is_timeout() && !e.is_connect() => ask().await,
+        r => r,
+    }
+    .map_err(|e| request_error(url, &e))?;
+    if matches!(resp.status().as_u16(), 404 | 405 | 501) {
+        return Ok(None);
+    }
+    read_json(resp, url).await.map(Some)
+}
+
 async fn send_json<T: DeserializeOwned>(
     req: reqwest::RequestBuilder,
     url: &str,
     ep: &Endpoint,
 ) -> Result<T> {
     let resp = ep.authorize(req).timeout(META_TIMEOUT).send().await.map_err(|e| request_error(url, &e))?;
+    read_json(resp, url).await
+}
+
+async fn read_json<T: DeserializeOwned>(resp: reqwest::Response, url: &str) -> Result<T> {
     let status = resp.status();
     if !status.is_success() {
         let body = resp.text().await.unwrap_or_default();

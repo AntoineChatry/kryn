@@ -3157,6 +3157,29 @@ mod tests {
         assert!(seen[0]["messages"][0]["content"].as_str().unwrap().contains("You cannot read files"));
     }
 
+    #[tokio::test]
+    async fn a_turn_stops_if_ollama_cannot_say_whether_the_model_has_tools() {
+        let e = env();
+        let (server, seen) = tool_server(json!(["tools"]), vec![STREAM.into()]).await;
+        Mock::given(method("POST")).and(path("/api/show"))
+            .respond_with(ResponseTemplate::new(500))
+            .with_priority(1)
+            .mount(&server).await;
+        let id = turn(&e, &server, &CancellationToken::new(), &|_| {}).await;
+        let last = messages(&e.st.data, id).unwrap().pop().unwrap();
+        assert_eq!(last.status, "error");
+        assert!(last.error.unwrap().contains("/api/show") && seen.lock().unwrap().is_empty());
+        // It has no such address, or no longer the model: the chat goes on, and tells the second.
+        let (server, seen) = tool_server(json!(["tools"]), vec![STREAM.into()]).await;
+        Mock::given(method("POST")).and(path("/api/show"))
+            .respond_with(ResponseTemplate::new(404))
+            .with_priority(1)
+            .mount(&server).await;
+        let id = turn(&e, &server, &CancellationToken::new(), &|_| {}).await;
+        assert_eq!(messages(&e.st.data, id).unwrap().pop().unwrap().status, "done");
+        assert!(seen.lock().unwrap()[0].get("tools").is_none());
+    }
+
     #[test]
     fn titles() {
         assert_eq!(auto_title("\n  Fix the parser  \nmore", &[]), "Fix the parser");
@@ -3199,6 +3222,9 @@ mod tests {
         std::fs::create_dir_all(Path::new(&e.project.path).join(".kryn")).unwrap();
         std::fs::write(Path::new(&e.project.path).join(INSTRUCTIONS_PATH), "Be brief.").unwrap();
         let server = MockServer::start().await;
+        Mock::given(method("POST")).and(path("/api/show"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .mount(&server).await;
         let seen: std::sync::Arc<Mutex<Option<serde_json::Value>>> = Default::default();
         let seen2 = seen.clone();
         Mock::given(method("POST")).and(path("/api/chat"))
@@ -4772,6 +4798,9 @@ mod tests {
         assert!(ask_side(&e, &server, id, "  ", &[], &slots, &CancellationToken::new(), &|_| {}).await.is_err());
         // A failure counts as one, without figures; all goes with the session.
         server.reset().await;
+        Mock::given(method("POST")).and(path("/api/show"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .mount(&server).await;
         assert!(ask_side(&e, &server, id, "q", &[], &slots, &CancellationToken::new(), &|_| {}).await.is_err());
         assert_eq!(side::uses(&e.st.data, id).unwrap().iter().map(|u| u.metrics.is_some()).collect::<Vec<_>>(), [true, true, false]);
         assert_eq!(crate::activity::usage(&e.st.data, None).unwrap()[0].errors, 1);

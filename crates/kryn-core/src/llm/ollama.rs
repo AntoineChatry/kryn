@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::http::{get_json, post_json};
+use super::http::{get_json, post_json, post_json_if_known};
 use super::{Endpoint, LoadedModel, ModelInfo, ModelKind};
 use crate::error::Result;
 
@@ -137,10 +137,11 @@ pub async fn sees_images(client: &reqwest::Client, ep: &Endpoint, model: &str) -
     Some(show.capabilities?.iter().any(|c| c == "vision"))
 }
 
-pub async fn supports_tools(client: &reqwest::Client, ep: &Endpoint, model: &str) -> Option<bool> {
-    let show: Show =
-        post_json(client, &url(ep, "/api/show"), ep, &json!({ "model": model })).await.ok()?;
-    Some(show.capabilities?.iter().any(|c| c == "tools"))
+pub async fn supports_tools(client: &reqwest::Client, ep: &Endpoint, model: &str) -> Result<Option<bool>> {
+    // A model that is gone is better told by the chat itself, and a server that only imitates
+    // Ollama may not have this address.
+    let show: Option<Show> = post_json_if_known(client, &url(ep, "/api/show"), ep, &json!({ "model": model })).await?;
+    Ok(show.and_then(|s| s.capabilities).map(|c| c.iter().any(|c| c == "tools")))
 }
 
 #[cfg(test)]
@@ -221,6 +222,31 @@ mod tests {
         assert_eq!(c.kind, ModelKind::Unknown);
         assert_eq!(c.supports_tools, None);
         assert!(c.note.as_deref().unwrap().contains("old was retired"), "{:?}", c.note);
+    }
+
+    #[tokio::test]
+    async fn a_broken_connection_is_not_an_answer_about_tools() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ep = Endpoint { kind: ProviderKind::Ollama, base_url: format!("http://{}", listener.local_addr().unwrap()), api_key: None };
+        // Closes the first connection without a word, then answers, then closes the next two.
+        let server = async {
+            for n in 0..4 {
+                let (mut s, _) = listener.accept().await.unwrap();
+                let _ = s.read(&mut [0; 4096]).await.unwrap();
+                if n == 1 {
+                    let body = r#"{"capabilities":["tools"]}"#;
+                    let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len());
+                    s.write_all(format!("{head}{body}").as_bytes()).await.unwrap();
+                }
+            }
+        };
+        let client = http_client();
+        let asked = async {
+            assert_eq!(supports_tools(&client, &ep, "m").await.unwrap(), Some(true));
+            assert!(supports_tools(&client, &ep, "m").await.is_err());
+        };
+        tokio::join!(server, asked);
     }
 
     #[tokio::test]

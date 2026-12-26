@@ -116,7 +116,7 @@
   "{name} cannot be read: it may be damaged or too complex.": "{name} no se puede leer: puede estar dañado o ser demasiado complejo.",
   "{name} is protected by a password: attach it again to give it.": "{name} está protegido con una contraseña: adjúntelo de nuevo para darla.",
   "This is not the password of {name}, or the file is damaged.": "Esa no es la contraseña de {name}, o el archivo está dañado.",
-  "{name} is made of images, and Windows cannot read text in images in your languages: add this in its language settings.": "{name} está hecho de imágenes, y Windows no puede leer el texto de las imágenes en sus idiomas: añádalo en su configuración de idioma.",
+  "{name} can only be read from the image of its pages, and Windows cannot read text in images in your languages: add this in its language settings.": "{name} solo se puede leer a partir de la imagen de sus páginas, y Windows no puede leer el texto de las imágenes en sus idiomas: añádalo en su configuración de idioma.",
   "The password of {name} is of a kind Kryn cannot open: save the file without it.": "La contraseña de {name} es de un tipo que Kryn no puede abrir: guarde el archivo sin ella.",
   "{name} has no text, not even in its images.": "{name} no contiene texto, ni siquiera en sus imágenes.",
   "The text of {name} is too long (maximum {} KB).": "El texto de {name} es demasiado largo (máximo {} KB).",

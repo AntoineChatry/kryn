@@ -30,7 +30,11 @@ const MAX_BYTES: u64 = 100 * 1024 * 1024;
 const MAX_TEXT: usize = 2 * 1024 * 1024;
 const MAX_MEMORY: usize = 1024 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(300);
+/// A first reading that took longer is not followed by another one.
+const LATE: Duration = Duration::from_secs(120);
 const HELPER: &str = "--read-document";
+/// After the path, for a PDF: only the image of its pages.
+const IMAGES: &str = "--images";
 /// Of the texts kept: a document is read when it is attached, then when its message is sent.
 const KEPT: usize = 32 * 1024 * 1024;
 
@@ -136,12 +140,23 @@ fn read_with(path: &Path, password: &str, by_agent: bool, stop: &dyn Fn() -> boo
     if key.size > MAX_BYTES {
         return Err(CoreError::InvalidInput(format!("{name} is too large ({} KB, maximum {} KB for a document).", key.size.div_ceil(1024), MAX_BYTES / 1024)));
     }
-    #[cfg(test)]
-    let text = if stop() { Err(Unreadable) } else { extract(path, password) };
-    #[cfg(not(test))]
-    let text = std::env::current_exe()
-        .and_then(|program| ask_helper(&program, path, password, stop))
-        .map_err(|e| CoreError::InvalidInput(format!("{name} cannot be read: {e}")))?;
+    let ask = |images: bool| {
+        #[cfg(test)]
+        let text = Ok::<_, std::io::Error>(if stop() { Err(Unreadable) } else { extract(path, password, images) });
+        #[cfg(not(test))]
+        let text = std::env::current_exe().and_then(|program| ask_helper(&program, path, password, images, stop));
+        text.map_err(|e| CoreError::InvalidInput(format!("{name} cannot be read: {e}")))
+    };
+    let start = Instant::now();
+    let mut text = ask(false)?;
+    // Even when the helper was ended by the library, or by its memory limit. The library also takes for a wrong
+    // password a protection it does not know: Windows decides.
+    if matches!(text, Err(Unreadable | Locked | WrongPassword)) && extension(path) == "pdf" && start.elapsed() < LATE && !stop() {
+        let images = ask(true)?;
+        if images != Err(Unreadable) {
+            text = images;
+        }
+    }
     let text: Arc<str> = text
         .map_err(|e| match e {
             Unreadable => CoreError::InvalidInput(format!("{name} cannot be read: it may be damaged or too complex.")),
@@ -149,7 +164,7 @@ fn read_with(path: &Path, password: &str, by_agent: bool, stop: &dyn Fn() -> boo
             WrongPassword => CoreError::Locked(format!("This is not the password of {name}, or the file is damaged.")),
             Sealed => CoreError::InvalidInput(format!("The password of {name} is of a kind Kryn cannot open: save the file without it.")),
             NoText => CoreError::InvalidInput(format!("{name} has no text, not even in its images.")),
-            NoReader => CoreError::InvalidInput(format!("{name} is made of images, and Windows cannot read text in images in your languages: add this in its language settings.")),
+            NoReader => CoreError::InvalidInput(format!("{name} can only be read from the image of its pages, and Windows cannot read text in images in your languages: add this in its language settings.")),
             TooLong => CoreError::InvalidInput(format!("The text of {name} is too long (maximum {} KB).", MAX_TEXT / 1024)),
         })?
         .into();
@@ -158,11 +173,11 @@ fn read_with(path: &Path, password: &str, by_agent: bool, stop: &dyn Fn() -> boo
 }
 
 #[cfg_attr(test, allow(dead_code))]
-fn ask_helper(program: &Path, path: &Path, password: &str, stop: &dyn Fn() -> bool) -> std::io::Result<Text> {
+fn ask_helper(program: &Path, path: &Path, password: &str, images: bool, stop: &dyn Fn() -> bool) -> std::io::Result<Text> {
     let (reader, writer) = std::io::pipe()?;
     let (stdin, mut secret) = std::io::pipe()?;
     let mut cmd = std::process::Command::new(program);
-    cmd.arg(HELPER).arg(path).stdin(stdin).stdout(writer).stderr(std::process::Stdio::null());
+    cmd.arg(HELPER).arg(path).args(images.then_some(IMAGES)).stdin(stdin).stdout(writer).stderr(std::process::Stdio::null());
     safe_environment(&mut cmd);
     let job = Job::new()?;
     job.limit_memory(MAX_MEMORY)?;
@@ -215,7 +230,7 @@ pub fn answer_as_helper() {
     }));
     let mut password = String::new();
     let _ = std::io::stdin().take(4096).read_to_string(&mut password);
-    let text = args.next().ok_or(Unreadable).and_then(|path| extract(Path::new(&path), &password));
+    let text = args.next().ok_or(Unreadable).and_then(|path| extract(Path::new(&path), &password, args.next().is_some_and(|a| a == IMAGES)));
     let written = text.and_then(|t| std::io::stdout().write_all(t.as_bytes()).map_err(|_| Unreadable));
     std::process::exit(written.map_or_else(|e| e as i32, |()| 0));
 }
@@ -236,7 +251,7 @@ fn tidy(text: &str) -> String {
     out
 }
 
-fn extract(path: &Path, password: &str) -> Text {
+fn extract(path: &Path, password: &str, images: bool) -> Text {
     let mut bytes = std::fs::read(path).map_err(|_| Unreadable)?;
     let extension = extension(path);
     if extension != "pdf" && bytes.starts_with(&CONTAINER) && old::is_locked(&bytes) {
@@ -256,6 +271,7 @@ fn extract(path: &Path, password: &str) -> Text {
     let is_old = bytes.starts_with(&CONTAINER);
     // The model must not take for absent what is only left out.
     let (kind, text) = match (extension.as_str(), is_old) {
+        ("pdf", _) if images => ("PDF, read by Kryn from the image of its pages: some letters may be wrong. Left out: images. Tables and columns may be out of order", pdf::read_images(&bytes, password)?),
         ("pdf", _) => ("PDF, extracted by Kryn. Left out: images. Tables and columns may be out of order, some text may be missing", pdf::read(bytes, password)?),
         ("docx" | "docm" | "doc", false) => ("Word document, extracted by Kryn. Left out: images", word::read(bytes)?),
         ("docx" | "docm" | "doc", true) => ("Word document, extracted by Kryn. Left out: images, and the numbers of lists and titles", old::word(bytes)?),
@@ -291,7 +307,7 @@ mod tests {
 
     /// Without the line that says where the text comes from.
     fn text(path: &Path) -> Text {
-        extract(path, "").map(|t| t.split_once('\n').unwrap().1.to_owned())
+        extract(path, "", false).map(|t| t.split_once('\n').unwrap().1.to_owned())
     }
 
     #[test]
@@ -311,24 +327,24 @@ mod tests {
             format!("<mc:AlternateContent><mc:Choice>{0}</mc:Choice><mc:Fallback>{0}</mc:Fallback></mc:AlternateContent>", p("box")),
         ].concat()))]);
         assert_eq!(text(&file).unwrap(), "## Été & hiver é\none two\tthree\nfour\nitem\nkept\n| a | b c |\n| d | |\n| total | | x y |\n\nmoved\nbox");
-        assert!(extract(&file, "").unwrap().starts_with("[Text of a Word document"));
+        assert!(extract(&file, "", false).unwrap().starts_with("[Text of a Word document"));
 
         write_zip(&file, &[("word/document.xml", &body(&p("")))]);
-        assert_eq!(extract(&file, ""), Err(NoText));
+        assert_eq!(extract(&file, "", false), Err(NoText));
         write_zip(&file, &[("word/document.xml", &body(&p(&"x".repeat(MAX_TEXT))))]);
-        assert_eq!(extract(&file, ""), Err(TooLong));
+        assert_eq!(extract(&file, "", false), Err(TooLong));
         for bad in ["<w:document><w:p>", "", "<a></b>"] {
             write_zip(&file, &[("word/document.xml", bad)]);
-            assert!(matches!(extract(&file, ""), Err(Unreadable | NoText)), "{bad}");
+            assert!(matches!(extract(&file, "", false), Err(Unreadable | NoText)), "{bad}");
         }
         write_zip(&file, &[("word/document2.xml", &body(&p("web")))]);
         assert_eq!(text(&file).unwrap(), "web");
         write_zip(&file, &[("other.xml", ""), ("word/documents.xml", "")]);
-        assert_eq!(extract(&file, ""), Err(Unreadable));
+        assert_eq!(extract(&file, "", false), Err(Unreadable));
         std::fs::write(&file, "not a zip").unwrap();
-        assert_eq!(extract(&file, ""), Err(Unreadable));
+        assert_eq!(extract(&file, "", false), Err(Unreadable));
         std::fs::write(&file, [0xD0, 0xCF, 0x11, 0xE0, 0xA1]).unwrap();
-        assert_eq!(extract(&file, ""), Err(Unreadable));
+        assert_eq!(extract(&file, "", false), Err(Unreadable));
     }
 
     #[test]
@@ -395,7 +411,7 @@ lines</t></is></c></row><row r="3"><c r="B3" s="1"><v>46016</v></c><c r="C3" s="
         );
         assert_eq!([0, 25, 26, 701, 702].map(excel::column), ["A", "Z", "AA", "ZZ", "AAA"]);
         std::fs::write(&file, "no").unwrap();
-        assert_eq!(extract(&file, ""), Err(Unreadable));
+        assert_eq!(extract(&file, "", false), Err(Unreadable));
     }
 
     #[test]
@@ -457,11 +473,54 @@ lines</t></is></c></row><row r="3"><c r="B3" s="1"><v>46016</v></c><c r="C3" s="
         write_pdf(&file, &["Cover", ""]);
         assert_eq!(text(&file).unwrap(), "\n[Page 1]\nCover\n\n[Page 2]\n[No text on this page.]");
         write_pdf(&file, &[""]);
-        assert_eq!(extract(&file, ""), Err(NoText));
+        assert_eq!(extract(&file, "", false), Err(NoText));
         std::fs::write(&file, "%PDF-1.4 no").unwrap();
-        assert_eq!(extract(&file, ""), Err(Unreadable));
+        assert_eq!((extract(&file, "", false), extract(&file, "", true)), (Err(Unreadable), Err(Unreadable)));
         let error = read(&file).unwrap_err().to_string();
         assert!(error.contains("a.pdf cannot be read"), "{error}");
+        // Refused by the library, not by Windows, which reads the image of the pages.
+        write_pdf(&file, &["Hello world"]);
+        let whole = std::fs::read_to_string(&file).unwrap();
+        for damaged in [
+            whole.replace("startxref\n", "startxref\n9"),
+            whole.replace("00000000", "00000001"),
+            format!("{whole}{}", "\0".repeat(3000)),
+            whole.replace("/Length ", "/Length 9"),
+        ] {
+            std::fs::write(&file, damaged).unwrap();
+            assert_eq!(extract(&file, "", false), Err(Unreadable));
+            let text = read(&file).unwrap();
+            assert!(text.contains("from the image of its pages") && text.ends_with("[Page 1]\nHello world"), "{text}");
+        }
+        let protect = |id: &str, password: &str| {
+            write_pdf(&file, &["Hello world"]);
+            let mut doc = pdf_extract::Document::load(&file).unwrap();
+            let part = pdf_extract::Object::string_literal(id);
+            doc.trailer.set("ID", vec![part.clone(), part]);
+            let version = pdf_extract::EncryptionVersion::V2 { document: &doc, owner_password: "owner", user_password: password, key_length: 128, permissions: pdf_extract::Permissions::all() };
+            let state = pdf_extract::EncryptionState::try_from(version).unwrap();
+            doc.encrypt(&state).unwrap();
+            if id.is_empty() {
+                doc.trailer.remove(b"ID");
+            }
+            doc.save(&file).unwrap();
+        };
+        // Without an identifier, the library takes any password for a wrong one.
+        protect("", "");
+        assert_eq!(extract(&file, "", false), Err(Locked));
+        assert!(read(&file).unwrap().ends_with("[Page 1]\nHello world"));
+        protect("", "abc");
+        assert_eq!(extract(&file, "abc", false), Err(WrongPassword));
+        assert!(matches!(read_for_agent(&file, &|| false), Err(CoreError::Locked(_))));
+        assert!(matches!(unlock(&file, "no"), Err(CoreError::Locked(_))));
+        assert!(unlock(&file, "abc").unwrap().ends_with("[Page 1]\nHello world"));
+        assert!(matches!(read_for_agent(&file, &|| false), Err(CoreError::Locked(_))));
+        // With its password, the text itself.
+        protect("0123456789abcdef", "abc");
+        for images in [false, true] {
+            assert_eq!((extract(&file, "", images), extract(&file, "no", images)), (Err(Locked), Err(WrongPassword)));
+        }
+        assert!(extract(&file, "abc", false).unwrap().ends_with("[Page 1]\nHello world"));
         let big = File::create(tmp.path().join("big.pdf")).unwrap();
         big.set_len(MAX_BYTES + 1).unwrap();
         assert!(read(&tmp.path().join("big.pdf")).unwrap_err().to_string().contains("too large"));

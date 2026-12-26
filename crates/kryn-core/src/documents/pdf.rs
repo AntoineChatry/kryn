@@ -6,7 +6,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use pdf_extract::{Document, Object, PlainTextOutput};
+use pdf_extract::{Document, LoadOptions, Object, PlainTextOutput};
 
 use super::Refusal::*;
 use super::{tidy, Text, MAX_TEXT};
@@ -31,16 +31,18 @@ enum State {
 
 pub fn read(bytes: Vec<u8>, password: &str) -> Text {
     let start = Instant::now();
-    let mut doc = Document::load_mem(&bytes).map_err(|_| Unreadable)?;
-    // Many can be read by all, and only limit what can be done with them.
-    if doc.is_encrypted() && doc.decrypt("").is_err() {
-        if password.is_empty() {
-            return Err(Locked);
-        }
-        doc.decrypt(password).map_err(|_| WrongPassword)?;
+    // The password is needed to load: without it the objects are left out. Many files can be read by all, and only
+    // limit what can be done with them: the library tries that first.
+    let doc = if password.is_empty() { Document::load_mem(&bytes) } else { Document::load_mem_with_options(&bytes, LoadOptions::with_password(password)) };
+    let doc = doc.map_err(|e| if matches!(e, pdf_extract::Error::InvalidPassword) { WrongPassword } else { Unreadable })?;
+    if doc.is_encrypted() {
+        return Err(Locked);
     }
     let doc = Arc::new(doc);
     let pages = texts(&doc, start);
+    if pages.is_empty() {
+        return Err(Unreadable);
+    }
     if pages.iter().map(|p| p.1.len()).sum::<usize>() > MAX_TEXT {
         return Err(TooLong);
     }
@@ -85,6 +87,52 @@ pub fn read(bytes: Vec<u8>, password: &str) -> Text {
         (_, true) => Err(NoReader),
         _ => Err(NoText),
     }
+}
+
+/// When the library cannot open the file, or ended on it: Windows shows files that it refuses.
+#[cfg(windows)]
+pub fn read_images(bytes: &[u8], password: &str) -> Text {
+    use super::scan::{load, Reader, PASSWORD};
+    let start = Instant::now();
+    let doc = load(bytes, password).map_err(|e| match e.code() {
+        PASSWORD if password.is_empty() => Locked,
+        PASSWORD => WrongPassword,
+        _ => Unreadable,
+    })?;
+    let reader = Reader::of(doc).map_err(|_| NoReader)?;
+    let (mut out, mut any, mut failed) = (String::new(), false, false);
+    for page in 1..=reader.pages().map_err(|_| Unreadable)? {
+        let _ = writeln!(out, "\n[Page {page}]");
+        if start.elapsed() > MAX_TIME {
+            out.push_str("[Not read: this document takes too long.]\n");
+            failed = true;
+            continue;
+        }
+        match reader.page(page).map(|t| tidy(&t)) {
+            Ok(t) if t.is_empty() => out.push_str("[No text on this page.]\n"),
+            Ok(t) => {
+                out.push_str(&t);
+                any = true;
+            }
+            Err(_) => {
+                out.push_str("[This page could not be read.]\n");
+                failed = true;
+            }
+        }
+        if out.len() > MAX_TEXT {
+            return Err(TooLong);
+        }
+    }
+    match (any, failed) {
+        (true, _) => Ok(out),
+        (_, true) => Err(Unreadable),
+        _ => Err(NoText),
+    }
+}
+
+#[cfg(not(windows))]
+pub fn read_images(_: &[u8], _: &str) -> Text {
+    Err(Unreadable)
 }
 
 /// The text of each page, as written in the file.

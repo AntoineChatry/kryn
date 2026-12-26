@@ -233,6 +233,8 @@ fn is_local(st: &Storage, c: &Contestant) -> bool {
 pub struct Started {
     /// `None`: it could not, its error says why.
     pub launch: Option<Launch>,
+    /// Number of this start: it may be stopped, then started again before its preparation ends.
+    pub run: i64,
 }
 
 /// Prepares the first contestant that can start, `None` if there is none. To call until then:
@@ -243,14 +245,14 @@ pub fn start_next(st: &Storage, id: i64) -> Result<Option<Started>> {
     let local_at_work = duel.contestants.iter().any(|c| matches!(c.status.as_str(), "running" | "checking") && is_local(st, c));
     let next = duel.contestants.iter().find(|c| c.status == "waiting" && !(local_at_work && is_local(st, c)));
     let Some(next) = next else { return Ok(None) };
-    let taken = st.data.conn()?.execute(
-        "UPDATE contestants SET status = 'running', started_at = NULL WHERE duel_id = ?1 AND number = ?2 AND status = 'waiting'",
+    let run = st.data.conn()?.query_row(
+        "UPDATE contestants SET status = 'running', started_at = NULL, check_number = check_number + 1
+         WHERE duel_id = ?1 AND number = ?2 AND status = 'waiting' RETURNING check_number",
         (id, next.number),
-    )?;
-    if taken == 0 {
-        // Stopped meanwhile.
-        return Ok(None);
-    }
+        |r| r.get(0),
+    );
+    // Otherwise stopped meanwhile.
+    let Some(run) = run.optional()? else { return Ok(None) };
     let launch = match prepare(st, &duel, next) {
         Ok(l) => Some(l),
         Err(e) => {
@@ -261,7 +263,7 @@ pub fn start_next(st: &Storage, id: i64) -> Result<Option<Started>> {
             None
         }
     };
-    Ok(Some(Started { launch }))
+    Ok(Some(Started { launch, run }))
 }
 
 /// Session, copy of the project and message of a contestant.
@@ -270,7 +272,7 @@ fn prepare(st: &Storage, duel: &Duel, c: &Contestant) -> Result<Launch> {
     let project = projects::get(db, duel.project_id)?;
     if let Some(session_id) = c.session_id {
         let asked: bool =
-            db.conn()?.query_row("SELECT EXISTS (SELECT 1 FROM messages WHERE session_id = ?1)", [session_id], |r| r.get(0))?;
+            db.conn()?.query_row("SELECT EXISTS (SELECT 1 FROM messages WHERE session_id = ?1 AND role = 'user' AND content = ?2 AND left_at IS NULL)", (session_id, &duel.request), |r| r.get(0))?;
         // Its request may never have been sent: its copy was not ready.
         return Ok(if asked {
             Launch { session_id, text: GO_ON.into(), setup: None }
@@ -297,26 +299,37 @@ fn enter(db: &Db, duel: &Duel, c: &Contestant, session: &Session, writes: bool) 
         sessions::set_permission_level(db, session.id, PermissionLevel::Autonomous)?;
     }
     sessions::rename(db, session.id, &format!("{}. {}", c.number, duel.title))?;
-    db.conn()?.execute(
+    let n = db.conn()?.execute(
         "UPDATE contestants SET session_id = ?1 WHERE duel_id = ?2 AND number = ?3",
         (session.id, duel.id, c.number),
     )?;
-    Ok(())
+    // The duel was stopped and deleted meanwhile.
+    if n == 0 { Err(changed_state()) } else { Ok(()) }
 }
 
-/// Its message is still to be sent. To ask once its preparation can be stopped, before it runs.
-pub fn preparing(db: &Db, session: i64) -> Result<bool> {
-    let sql = "SELECT EXISTS (SELECT 1 FROM contestants WHERE session_id = ?1 AND status = 'running' AND started_at IS NULL)";
-    Ok(db.conn()?.query_row(sql, [session], |r| r.get(0))?)
+/// Its message is still to be sent, by this start. To ask once its preparation can be stopped,
+/// before it runs.
+pub fn preparing(db: &Db, session: i64, run: i64) -> Result<bool> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM contestants WHERE session_id = ?1 AND status = 'running' AND started_at IS NULL AND check_number = ?2)";
+    Ok(db.conn()?.query_row(sql, [session, run], |r| r.get(0))?)
 }
 
 /// Its message may be sent: it was not stopped while its copy was prepared. Its time starts.
-pub fn sending(db: &Db, session: i64) -> Result<bool> {
+pub fn sending(db: &Db, session: i64, run: i64) -> Result<bool> {
     let n = db.conn()?.execute(
-        &format!("UPDATE contestants SET started_at = {NOW} WHERE session_id = ?1 AND status = 'running' AND started_at IS NULL"),
-        [session],
+        &format!("UPDATE contestants SET started_at = {NOW} WHERE session_id = ?1 AND status = 'running' AND started_at IS NULL AND check_number = ?2"),
+        [session, run],
     )?;
     Ok(n > 0)
+}
+
+/// This start failed: nothing changes if it was stopped, even if another one followed.
+pub fn start_failed(db: &Db, session: i64, run: i64, error: &str) -> Result<()> {
+    db.conn()?.execute(
+        &format!("UPDATE contestants SET status = 'error', error = ?1, worked_ms = {WORKED}, started_at = NULL WHERE session_id = ?2 AND status = 'running' AND check_number = ?3"),
+        (error, session, run),
+    )?;
+    Ok(())
 }
 
 #[derive(Debug)]
@@ -410,8 +423,8 @@ pub fn check_again(db: &Db, id: i64, number: u32) -> Result<(i64, i64)> {
 
 /// A contestant that ended without being done waits for its turn again: it goes on in its
 /// session, or gets its request there if it never reached it. The caller holds the lock under
-/// which contestants start.
-pub fn retry(db: &Db, id: i64, number: u32) -> Result<()> {
+/// which contestants start. Returns its session, where a stopped preparation may still be ending.
+pub fn retry(db: &Db, id: i64, number: u32) -> Result<Option<i64>> {
     let (c, busy) = contestant(db, id, number)?;
     if !matches!(c.status.as_str(), "error" | "cancelled" | "interrupted") {
         return Err(changed_state());
@@ -423,7 +436,7 @@ pub fn retry(db: &Db, id: i64, number: u32) -> Result<()> {
         "UPDATE contestants SET status = 'waiting', error = NULL, check_run = NULL, check_error = NULL, started_at = NULL WHERE duel_id = ?1 AND number = ?2",
         (id, number),
     )?;
-    Ok(())
+    Ok(c.session_id)
 }
 
 /// No other contestant starts, nor those whose request is not sent yet, and those whose command

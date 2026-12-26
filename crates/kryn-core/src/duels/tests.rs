@@ -48,11 +48,21 @@ impl Env {
         std::iter::from_fn(|| start_next(&self.st, duel).unwrap()).map(|s| s.launch.unwrap()).collect()
     }
 
+    /// The number of the last start or check.
+    fn run(&self, session: i64) -> i64 {
+        self.db().conn().unwrap().query_row("SELECT check_number FROM contestants WHERE session_id = ?1", [session], |r| r.get(0)).unwrap()
+    }
+
+    fn sending(&self, session: i64) -> bool {
+        sending(self.db(), session, self.run(session)).unwrap()
+    }
+
     /// What a turn leaves in the database, then its end.
     fn answer(&self, session: i64, status: &str) -> Ended {
-        assert!(sending(self.db(), session).unwrap());
+        assert!(self.sending(session));
         {
             let conn = self.db().conn().unwrap();
+            conn.execute("INSERT INTO messages (session_id, role, content, status) VALUES (?1, 'user', 'Do it all\nwith care', 'done')", [session]).unwrap();
             conn.execute("INSERT INTO messages (session_id, role, content, status) VALUES (?1, 'assistant', 'ok', 'done')", [session]).unwrap();
             conn.execute("UPDATE sessions SET status = ?1 WHERE id = ?2", (status, session)).unwrap();
             conn.execute("UPDATE contestants SET started_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-2 seconds') WHERE session_id = ?1", [session]).unwrap();
@@ -110,7 +120,7 @@ fn a_duel_stops_and_a_contestant_goes_on() {
     let first = e.start(id);
     let (local, remote) = (first[0].session_id, first[1].session_id);
     let run = e.answer(remote, "idle").to_check.unwrap();
-    assert!(sending(e.db(), local).unwrap());
+    assert!(e.sending(local));
     assert!(delete(e.db(), id).unwrap_err().to_string().contains("Stop this duel first"));
     assert_eq!(stop(e.db(), id).unwrap(), [local, remote]);
     assert_eq!(e.states(id), ["running", "cancelled", "done"]);
@@ -143,8 +153,8 @@ fn a_duel_stops_and_a_contestant_goes_on() {
     // its state nor its error.
     retry(e.db(), id, 2).unwrap();
     let second = e.start(id).remove(0).session_id;
-    session_ended(e.db(), second, Some("The preparation of the copy was stopped.")).unwrap();
-    assert!(!sending(e.db(), second).unwrap());
+    start_failed(e.db(), second, e.run(second), "The preparation of the copy was stopped.").unwrap();
+    assert!(!e.sending(second));
     let (_, run) = check_again(e.db(), id, 2).unwrap();
     checked(e.db(), second, run, &Ok(passed())).unwrap();
     let c = get(e.db(), id).unwrap().contestants.remove(1);
@@ -153,12 +163,18 @@ fn a_duel_stops_and_a_contestant_goes_on() {
     let third = e.start(id).remove(0);
     assert!(third.session_id == second && third.text.starts_with("Do it all"));
     // Stopped before its request is sent: it is not sent.
-    assert!(preparing(e.db(), second).unwrap());
+    let old = e.run(second);
+    assert!(preparing(e.db(), second, old).unwrap());
     stop(e.db(), id).unwrap();
-    assert!(!preparing(e.db(), second).unwrap() && !sending(e.db(), second).unwrap());
+    assert!(!preparing(e.db(), second, old).unwrap() && !e.sending(second));
     assert_eq!(e.states(id)[1], "cancelled");
-    retry(e.db(), id, 2).unwrap();
+    // The user wrote there meanwhile: that is not the request.
+    e.db().conn().unwrap().execute("INSERT INTO messages (session_id, role, content, status) VALUES (?1, 'user', 'hello', 'done')", [second]).unwrap();
+    assert_eq!(retry(e.db(), id, 2).unwrap(), Some(second));
     assert!(e.start(id).remove(0).text.starts_with("Do it all"));
+    // The end of the start that was stopped says nothing of this one.
+    start_failed(e.db(), second, old, "stopped").unwrap();
+    assert!(!sending(e.db(), second, old).unwrap() && preparing(e.db(), second, e.run(second)).unwrap());
 
     // Kryn closed meanwhile, then a session deleted.
     recover_interrupted(e.db()).unwrap();
@@ -182,6 +198,16 @@ fn a_deleted_session_does_not_block_the_next_ones() {
     let second = e.start(id).remove(0).session_id;
     assert!(e.answer(second, "idle").to_check.is_none());
     assert_eq!(e.states(id), ["interrupted", "done"]);
+}
+
+#[test]
+fn a_duel_deleted_while_a_copy_is_made_leaves_no_session() {
+    let e = env();
+    let duel = create(&e.st, &e.input(&[e.local, e.local], false)).unwrap();
+    stop(e.db(), duel.id).unwrap();
+    delete(e.db(), duel.id).unwrap();
+    assert!(prepare(&e.st, &duel, &duel.contestants[0]).is_err());
+    assert!(sessions::list(e.db(), e.project).unwrap().is_empty());
 }
 
 #[test]

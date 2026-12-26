@@ -221,9 +221,11 @@ export function DuelView({ duel, onOpen, onTogether }: { duel: Duel; onOpen(sess
   const sessions = sessionsOf(duel);
   const remove = () =>
     act(async () => {
-      if (withSessions) for (const id of sessions) await useSessions.getState().remove(id, true);
-      // One could not be: its error is shown, and the duel stays to try again.
-      if (withSessions && useSessions.getState().sessions.some((s) => sessions.includes(s.id))) throw new Error(useSessions.getState().error?.text ?? "");
+      for (const id of withSessions ? sessions : []) {
+        await useSessions.getState().remove(id, true);
+        // It could not be: the duel stays, to try again.
+        if (useSessions.getState().sessions.some((s) => s.id === id)) throw new Error(useSessions.getState().error?.text ?? "");
+      }
       await ipc.duelsDelete(duel.id);
     });
   const head = "px-2 pb-1.5 text-left font-medium whitespace-nowrap";

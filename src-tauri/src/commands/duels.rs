@@ -59,13 +59,13 @@ fn start_ready(app: &AppHandle, duel: i64) -> Pin<Box<dyn Future<Output = Result
         let _turn = state.duels.lock().await;
         while let Some(started) = with(app, move |s| duels::start_next(s, duel)).await? {
             if let Some(launch) = started.launch {
-                let app = app.clone();
+                let (app, run) = (app.clone(), started.run);
                 // Apart: the others start meanwhile.
                 tauri::async_runtime::spawn(async move {
                     let session = launch.session_id;
-                    if let Err(e) = launch_one(&app, launch).await {
-                        go_on(&app, session, session_ended(&app, session, Some(e.to_string())).await).await.ok();
-                        // Its session may be deleted: it says nothing of the duel then.
+                    if let Err(e) = launch_one(&app, launch, run).await {
+                        with(&app, move |s| duels::start_failed(&s.data, session, run, &e.to_string())).await.ok();
+                        changed(&app, duel);
                         start_ready(&app, duel).await.ok();
                     }
                 });
@@ -76,17 +76,17 @@ fn start_ready(app: &AppHandle, duel: i64) -> Pin<Box<dyn Future<Output = Result
     })
 }
 
-async fn launch_one(app: &AppHandle, launch: Launch) -> Result<()> {
+async fn launch_one(app: &AppHandle, launch: Launch, run: i64) -> Result<()> {
     let session = launch.session_id;
     if let Some(command) = launch.setup {
         prepare_copy(app, session, command, move |s| {
-            if duels::preparing(&s.data, session)? { Ok(()) } else { Err(stopped()) }
+            if duels::preparing(&s.data, session, run)? { Ok(()) } else { Err(stopped()) }
         })
         .await?;
     }
     let state = app.state::<AppState>();
     let _turn = state.duels.lock().await;
-    if !with(app, move |s| duels::sending(&s.data, session)).await? {
+    if !with(app, move |s| duels::sending(&s.data, session, run)).await? {
         return Err(stopped());
     }
     send(app, session, launch.text, vec![], None).await
@@ -149,7 +149,9 @@ pub async fn duels_retry(app: AppHandle, id: i64, number: u32) -> Result<()> {
         // Its session may be being made.
         let state = app.state::<AppState>();
         let _turn = state.duels.lock().await;
-        with(&app, move |s| duels::retry(&s.data, id, number)).await?;
+        if let Some(session) = with(&app, move |s| duels::retry(&s.data, id, number)).await? {
+            super::checks::stop_and_wait(&state, session).await?;
+        }
     }
     changed(&app, id);
     start_ready(&app, id).await

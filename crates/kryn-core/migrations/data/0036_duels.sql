@@ -40,7 +40,8 @@ CREATE TABLE contestants (
     check_run     TEXT CHECK (check_run IS NULL OR json_valid(check_run)),
     -- Why the command could not run.
     check_error   TEXT,
-    -- How many times the command was asked for: an older run that ends late does not count.
+    -- How many times it was started or its command asked for: what an older run says late does
+    -- not count.
     check_number  INTEGER NOT NULL DEFAULT 0,
     -- Status to go back to once the command has ended.
     before_check  TEXT NOT NULL DEFAULT 'done',

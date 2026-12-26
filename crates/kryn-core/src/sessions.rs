@@ -45,7 +45,7 @@ use crate::agents::{self, Agent, SessionAgent};
 use crate::mcp;
 use crate::mcp::client::{Offered, Servers};
 use crate::tools::{READ_WEB_PAGE, SEARCH_WEB};
-use crate::web_preview::WEB_PREVIEW;
+use crate::web_preview::{WEB_PREVIEW, WEB_PREVIEW_ACT};
 use crate::tool_calls::{self, Confirmations, Runner, ToolCallRecord};
 use crate::tools::{self, ToolInfo, ToolSpec};
 
@@ -1185,7 +1185,7 @@ pub fn tools(st: &Storage, servers: &Servers, id: i64) -> Result<Vec<ToolInfo>> 
     let skills = skills::any(st, session.project_id)?;
     let there = |s: &&ToolSpec| match s.name {
         n if n == ASK_AGENT.name => !alone,
-        n if n == WEB_PREVIEW.name => page,
+        n if n == WEB_PREVIEW.name || n == WEB_PREVIEW_ACT.name => page,
         n if n == USE_SKILL.name => skills,
         _ => true,
     };
@@ -2068,7 +2068,7 @@ async fn offer(
     cancel: &CancellationToken,
 ) -> Result<std::result::Result<Offer, String>> {
     let page = page_open(servers, session);
-    let mut specs: Vec<_> = offered(session, root, plan).filter(|s| page || s.name != WEB_PREVIEW.name).collect();
+    let mut specs: Vec<_> = offered(session, root, plan).filter(|s| page || ![WEB_PREVIEW.name, WEB_PREVIEW_ACT.name].contains(&s.name)).collect();
     let skills = match Chosen::read(st, session.project_id)? {
         c if !c.is_empty() && specs.iter().any(|s| s.name == USE_SKILL.name) => tool_calls::blocking(move || Ok(c.declaration())).await?,
         _ => None,
@@ -2790,7 +2790,7 @@ mod tests {
         let offered: Vec<_> = seen[0]["tools"].as_array().unwrap().iter().map(|t| t["function"]["name"].clone()).collect();
         // The temporary folder may itself be in a repository.
         assert_eq!(offered[..8], ["list_dir", "read_file", "search_code", "edit_file", "write_file", "move_file", "delete_file", "run_command"]);
-        assert_eq!(offered.len(), tools::offered(Some(Path::new(&e.project.path)), PermissionLevel::Confirm, |_| true).count() - 3);
+        assert_eq!(offered.len(), tools::offered(Some(Path::new(&e.project.path)), PermissionLevel::Confirm, |_| true).count() - 4);
         let m = seen[1]["messages"].as_array().unwrap();
         assert_eq!(m.len(), 5);
         // A request only adds to the previous one, or no provider could use its cache.
@@ -3637,6 +3637,68 @@ mod tests {
         assert!(!calls[0].result.as_deref().unwrap().contains("bank"));
     }
 
+    /// Asked apart from looking, for each action or for the site, and each time for a text once
+    /// the conversation holds a secret.
+    #[tokio::test]
+    async fn an_agent_acts_in_the_web_preview() {
+        use crate::web_preview::tests::fake;
+        let e = env();
+        let db = &e.st.data;
+        std::fs::write(Path::new(&e.project.path).join(".env"), "KEY=hidden-value").unwrap();
+        let id = create(db, e.project.id, 1, "Ollama", "m", None).unwrap().id;
+        let servers = Servers::default();
+        servers.set_page(fake(&["http://localhost:5173/"; 9]));
+        let ask = async |calls: &[(&str, serde_json::Value)], answer: Answer| {
+            let mut streams: Vec<String> = calls.iter().map(|(n, a)| call_stream(n, a.clone())).collect();
+            streams.push(STREAM.into());
+            let (server, seen) = tool_server(json!(["tools"]), streams).await;
+            let before = messages(db, id).unwrap().len();
+            let (conf, asked) = (Confirmations::default(), Mutex::new(0));
+            let emit = |ev: SessionEvent| {
+                if let SessionEvent::Message { message, .. } = ev {
+                    for c in message.tool_calls.iter().filter(|c| c.status == "awaiting") {
+                        *asked.lock().unwrap() += 1;
+                        if conf.answer(c.id, answer, None).is_err() {
+                            conf.answer(c.id, Answer::Once, None).unwrap();
+                        }
+                    }
+                }
+            };
+            run_turn(&e.st, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, id, "x", vec![], None, &conf, &servers, &Slots::default(), &CancellationToken::new(), &emit)
+                .await
+                .unwrap();
+            let calls: Vec<_> = messages(db, id).unwrap().split_off(before).into_iter().flat_map(|m| m.tool_calls).collect();
+            let sent = seen.lock().unwrap().clone();
+            (calls, sent, asked.into_inner().unwrap(), server)
+        };
+        let names = |sent: &serde_json::Value| sent["tools"].to_string();
+        let click = ("web_preview_act", json!({"action": "click", "element": 7}));
+        let fill = ("web_preview_act", json!({"action": "fill", "element": 8, "value": "Ada"}));
+
+        // Read-only: neither offered, nor run, and the elements are not listed.
+        set_permission_level(db, id, PermissionLevel::ReadOnly).unwrap();
+        let (calls, sent, ..) = ask(&[click.clone(), ("web_preview", json!({}))], Answer::Once).await;
+        assert!(names(&sent[0]).contains("web_preview") && !names(&sent[0]).contains("web_preview_act"));
+        assert_eq!((calls[0].status.as_str(), calls[1].status.as_str()), ("denied", "done"));
+        assert!(!calls[1].result.as_deref().unwrap().contains("[7]"));
+
+        // Agreeing to look is not agreeing to act.
+        set_permission_level(db, id, PermissionLevel::Edits).unwrap();
+        let (calls, _, asked, _s1) = ask(&[("web_preview", json!({})), click.clone(), click.clone()], Answer::Once).await;
+        assert!(calls[0].result.as_deref().unwrap().contains("[7] button"));
+        assert_eq!((asked, calls[1].status.as_str(), calls[1].risk.as_deref()), (3, "done", Some("execute")), "{calls:?}");
+        let (_, sent, asked, _s2) = ask(&[click.clone(), fill.clone(), ("web_preview", json!({}))], Answer::Session).await;
+        assert_eq!(asked, 2);
+        // Another server gets neither the page nor what was typed.
+        assert!(sent[0].to_string().contains("this page was used with another model server"));
+        assert!(!sent[0].to_string().contains("Shop"));
+
+        let (calls, _, asked, _s3) = ask(&[("read_file", json!({"path": ".env"})), click.clone(), fill.clone(), fill], Answer::Session).await;
+        assert!(calls.iter().all(|c| c.status == "done"), "{calls:?}");
+        // Another server again: the file, the click, and each text.
+        assert_eq!(asked, 4);
+    }
+
     /// The user agrees to an address, or to its site for the session, unless the conversation
     /// holds a secret that an address could carry out.
     #[tokio::test]
@@ -3878,6 +3940,7 @@ mod tests {
             ("run_command", json!({ "program": "cmd", "args": ["/c", "echo", "hi"] })),
             ("ask_agent", json!({ "agent": "Reviewer", "task": "t" })),
             ("web_preview", json!({})),
+            ("web_preview_act", json!({ "action": "scroll" })),
             ("git_commit", json!({ "message": "m", "paths": ["a.txt"] })),
             ("nope", json!({})),
             ("use_skill", json!({ "name": "pdf" })),
@@ -3891,8 +3954,8 @@ mod tests {
         let streams = || calls.iter().map(|(n, a)| call_stream(n, a.clone())).chain([STREAM.to_owned()]).collect::<Vec<_>>();
         let (done, sent) = ask(streams(), None).await;
         let brief: Vec<_> = done.iter().map(|c| (c.tool.as_str(), c.status.as_str())).collect();
-        assert_eq!(brief[..7].iter().map(|b| b.1).collect::<Vec<_>>(), ["denied"; 7], "{brief:?}");
-        assert_eq!(brief[7..], [("nope", "error"), ("use_skill", "error"), ("read_web_page", "error")]);
+        assert_eq!(brief[..8].iter().map(|b| b.1).collect::<Vec<_>>(), ["denied"; 8], "{brief:?}");
+        assert_eq!(brief[8..], [("nope", "error"), ("use_skill", "error"), ("read_web_page", "error")]);
         assert_eq!(done[0].result.as_deref(), Some("This conversation has no project: there is no folder for read_file."));
         assert_eq!(given(&sent[0]), ["read_web_page"]);
         let prompt = sent[0]["messages"][0]["content"].as_str().unwrap();
@@ -5290,7 +5353,7 @@ mod tests {
         let last = messages(&e.st.data, id).unwrap().pop().unwrap();
         assert_eq!((last.content.as_str(), last.status.as_str()), ("ok", "done"));
         let sent = seen.lock().unwrap().clone();
-        assert_eq!(sent[0]["tools"].as_array().unwrap().len(), tools::offered(Some(Path::new(&e.project.path)), PermissionLevel::Confirm, |_| true).count() - 3);
+        assert_eq!(sent[0]["tools"].as_array().unwrap().len(), tools::offered(Some(Path::new(&e.project.path)), PermissionLevel::Confirm, |_| true).count() - 4);
         assert_eq!(sent[1]["messages"][2]["reasoning_details"], json!([block]));
         assert_eq!(sent[1]["messages"][3]["tool_call_id"], "c1");
         assert!(sent[1]["messages"][3]["content"].as_str().unwrap().contains("hello"));

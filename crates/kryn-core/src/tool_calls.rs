@@ -34,7 +34,7 @@ use crate::storage::{Db, Storage};
 use crate::tools;
 use crate::tools::outside;
 use crate::tools::{ReadPage, SearchWeb, READ_WEB_PAGE, SEARCH_WEB};
-use crate::web_preview::{Look, WEB_PREVIEW};
+use crate::web_preview::{Act, Look, WEB_PREVIEW, WEB_PREVIEW_ACT};
 
 /// The user's answer to a call that needs a confirmation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -484,6 +484,10 @@ impl ToolCallRecord {
         self.tool == WEB_PREVIEW.name
     }
 
+    fn is_page_act(&self) -> bool {
+        self.tool == WEB_PREVIEW_ACT.name
+    }
+
     /// Whether the call may hold the content of a secret file, for a server that is not the
     /// one it was written on. A command may have printed anything, an MCP server given anything. A call that failed early has
     /// no target: it is not trusted, since its path may be anything (other argument name, unknown tool…).
@@ -492,7 +496,7 @@ impl ToolCallRecord {
         let reads = if self.is_ask() { self.risk.as_deref() == Some("read") } else { tools::spec(&self.tool).is_some_and(|s| s.risk == Risk::Read) };
         let ordinary = match self.tool.as_str() {
             "run_command" => false,
-            _ if self.is_external() || self.is_ask() => false,
+            _ if self.is_external() || self.is_ask() || self.is_page_act() => false,
             // A commit only holds a message and names, unless a hook refused it: its output.
             "git_commit" => self.status != "error",
             // A secret file is refused: its paths are ordinary.
@@ -516,14 +520,14 @@ impl ToolCallRecord {
     /// Same, for the content of a secret file, read or changed, and not for what a command or
     /// another server gave.
     pub(crate) fn holds_secret(&self, destination: &str) -> bool {
-        let file = !self.is_command() && !self.is_external() && !self.is_ask() && !self.is_page() && self.tool != "git_commit";
+        let file = !self.is_command() && !self.is_external() && !self.is_ask() && !self.is_page() && !self.is_page_act() && self.tool != "git_commit";
         file && self.started_at.is_some() && self.target.is_some() && self.is_private(destination)
     }
 
     pub(crate) fn args_for_model(&self, destination: &str) -> Value {
         match (self.is_withheld(destination), &self.target) {
             (false, _) => self.args.clone(),
-            (true, Some(path)) if !self.is_command() && !self.is_external() && !self.is_ask() && self.tool != "git_commit" => serde_json::json!({ "path": path }),
+            (true, Some(path)) if !self.is_command() && !self.is_external() && !self.is_ask() && !self.is_page_act() && self.tool != "git_commit" => serde_json::json!({ "path": path }),
             (true, _) => serde_json::json!({}),
         }
     }
@@ -544,9 +548,9 @@ impl ToolCallRecord {
             && matches!(self.risk.as_deref(), Some("write" | "critical"))
     }
 
-    /// A command, or a call to an MCP server or another agent, that did something and did not end by itself.
+    /// A command, an action in the web preview, or a call to an MCP server or another agent, that did something and did not end by itself.
     fn command_stopped(&self) -> bool {
-        (self.is_command() || self.is_external() || self.is_ask()) && self.started_at.is_some() && matches!(self.status.as_str(), "cancelled" | "interrupted")
+        (self.is_command() || self.is_external() || self.is_ask() || self.is_page_act()) && self.started_at.is_some() && matches!(self.status.as_str(), "cancelled" | "interrupted")
     }
 
     /// What the model is told. Every call gets a result, or servers refuse the history.
@@ -598,6 +602,9 @@ impl ToolCallRecord {
         if self.is_ask() && self.is_withheld(destination) && self.started_at.is_some() && self.status != "denied" {
             return "Not available: this agent was asked with another model server.".into();
         }
+        if self.is_page_act() && self.is_withheld(destination) && self.started_at.is_some() && self.status != "denied" {
+            return "Not available: this page was used with another model server.".into();
+        }
         match self.status.as_str() {
             "done" => r.to_owned(),
             "error" if self.is_withheld(destination) => "Error: the call failed.".into(),
@@ -609,6 +616,7 @@ impl ToolCallRecord {
                 format!("The call was stopped before its end, it may have had effects. {r}")
             }
             _ if self.command_stopped() && self.is_ask() => "The agent was stopped before its end, it may have changed files.".into(),
+            _ if self.command_stopped() && self.is_page_act() => "Stopped: the action may have been done in the page or not, look at it again.".into(),
             _ if self.command_stopped() => format!("The command was stopped before its end, it may have had effects. {r}"),
             _ if self.tool == "git_commit" && self.may_have_written() => {
                 "Interrupted: the commit may have been made or not, check with git_diff.".into()
@@ -713,13 +721,13 @@ pub(crate) fn finish(db: &Db, id: i64, status: &str, result: &str) -> Result<()>
 }
 
 /// Whether the user allowed this tool on this target, with this server, for the rest of
-/// the session. For a page or a search of the web, `target` is its site.
+/// the session. For a page or a search of the web, or an action in the web preview, `target` is its site.
 fn allowed_for_session(conn: &Connection, cx: &Runner<'_>, tool: &str, target: &str) -> Result<bool> {
     Ok(conn.query_row(
         // In this conversation, or in those of the agents of the same session. `o`: the call of the session that led to it.
         "SELECT EXISTS (SELECT 1 FROM tool_calls t JOIN sessions s ON s.id = t.session_id LEFT JOIN tool_calls o ON o.id = s.root_call
                         WHERE COALESCE(s.root_id, s.id) = (SELECT COALESCE(root_id, id) FROM sessions WHERE id = ?1)
-                        AND t.tool = ?2 AND CASE WHEN t.tool IN ('read_web_page', 'search_web') THEN t.target ->> 'site' ELSE t.target END = ?3 AND t.destination = ?4
+                        AND t.tool = ?2 AND CASE WHEN t.tool IN ('read_web_page', 'search_web', 'web_preview_act') THEN t.target ->> 'site' ELSE t.target END = ?3 AND t.destination = ?4
                         AND t.decision = 'allow' AND t.decided_by = 'user' AND t.scope = 'session'
                         AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.id IN (t.message_id, o.message_id) AND m.left_at IS NOT NULL))",
         (cx.session_id, tool, target, cx.destination),
@@ -791,11 +799,21 @@ pub(crate) async fn run(
     } else if let Some((project, root)) = place.filter(|_| call.tool == WEB_PREVIEW.name) {
         let copy = root != Path::new(&project.path);
         let (page, project, args) = (cx.servers.page(), project.id, call.args.clone());
+        // Each element takes room: only for the agent that can use them.
+        let acts = level != PermissionLevel::ReadOnly && cx.session.has_tool(WEB_PREVIEW_ACT.name);
         tokio::select! {
             _ = cx.cancel.cancelled() => return Ok(()),
-            r = blocking(move || Look::prepare(page, project, copy, &args)) => r,
+            r = blocking(move || Look::prepare(page, project, copy, acts, &args)) => r,
         }
         .map(|p| (tools::Prepared { risk: Risk::Read, action: tools::Action::Page(p) }, None))
+    } else if let Some((project, root)) = place.filter(|_| call.tool == WEB_PREVIEW_ACT.name) {
+        let copy = root != Path::new(&project.path);
+        let (page, project, args, root) = (cx.servers.page(), project.id, call.args.clone(), PathBuf::from(root));
+        tokio::select! {
+            _ = cx.cancel.cancelled() => return Ok(()),
+            r = blocking(move || Act::prepare(page, project, &root, copy, &args)) => r,
+        }
+        .map(|a| (tools::Prepared { risk: Risk::Execute, action: tools::Action::PageAct(a) }, None))
     } else if call.tool == READ_WEB_PAGE.name {
         ReadPage::prepare(&call.args).map(|p| (tools::Prepared { risk: Risk::Read, action: tools::Action::Web(p) }, None))
     } else if call.tool == SEARCH_WEB.name {
@@ -848,13 +866,21 @@ pub(crate) async fn run(
     // What the user allowed for the session did not include it.
     let repeats = match &action {
         tools::Action::Agent(ask) if ask.elsewhere() => ask.may_repeat(cx)?,
-        tools::Action::Web(_) | tools::Action::Search(_) => delegation::knows_secret(db, cx.session_id)?,
+        tools::Action::PageAct(a) if a.gives_file() => true,
+        tools::Action::PageAct(a) if !a.types() => false,
+        tools::Action::Web(_) | tools::Action::Search(_) | tools::Action::PageAct(_) => delegation::knows_secret(db, cx.session_id)?,
         _ => false,
     };
     if repeats {
         decision = match &action {
             tools::Action::Web(_) => Decision::Ask {
                 reason: "This conversation holds a secret file, which the address may repeat. Kryn asks each time.".into(),
+            },
+            tools::Action::PageAct(a) if a.gives_file() => Decision::Ask {
+                reason: "The page gets the content of this file. Kryn asks each time.".into(),
+            },
+            tools::Action::PageAct(_) => Decision::Ask {
+                reason: "This conversation holds a secret file, which the text may repeat. Kryn asks each time.".into(),
             },
             tools::Action::Search(_) => Decision::Ask {
                 reason: "This conversation holds a secret file, which the search may repeat. Kryn asks each time.".into(),

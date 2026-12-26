@@ -5,13 +5,14 @@
 //! private profile that is lost when it closes. What it answers is only data.
 
 use std::cell::RefCell;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
 use kryn_core::sessions::{self, AttachmentMeta};
-use kryn_core::web_preview::{Seen, WebPage};
+use kryn_core::web_preview::{Dialog, Frame, Seen, WebPage};
 use kryn_core::{CoreError, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -20,7 +21,7 @@ use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::{NewWindowResponse, PageLoadEvent, Rect, WebView, WebViewBuilder};
 
 use super::attachments;
-use super::preview_watch::{self, PageErrors, Watched};
+use super::preview_watch::{self, LiveNow, PageErrors, Watched};
 use crate::state::AppState;
 
 const PICK: &str = include_str!("preview_pick.js");
@@ -33,6 +34,8 @@ const SOURCES_WAIT: Duration = Duration::from_secs(5);
 /// For an agent, a page loaded again: at most, then the time to be drawn by its scripts.
 const LOAD_WAIT: Duration = Duration::from_secs(10);
 const DRAW_WAIT: Duration = Duration::from_millis(700);
+/// For a click that leads to another page to begin to load it.
+const START_WAIT: Duration = Duration::from_millis(300);
 
 /// Project of the page open.
 static OPEN: Mutex<Option<i64>> = Mutex::new(None);
@@ -46,6 +49,7 @@ struct Page {
     loading: Arc<AtomicBool>,
     title: Arc<Mutex<String>>,
     errors: Watched,
+    live: LiveNow,
     /// Address asked last: the view has none until its first page.
     asked: String,
     /// False under a dialog of the interface, see `preview_place`.
@@ -162,9 +166,9 @@ fn create(app: &AppHandle, place: Place) -> Result<Page> {
         share(builder)
     };
     let view = builder.build_as_child(&window).map_err(failed)?;
-    let errors = Watched::default();
-    preview_watch::watch(&view, &errors).map_err(failed)?;
-    Ok(Page { view, loading, title, errors, asked: String::new(), shown: false })
+    let (errors, live) = (Watched::default(), LiveNow::default());
+    preview_watch::watch(&view, &errors, &live).map_err(failed)?;
+    Ok(Page { view, loading, title, errors, live, asked: String::new(), shown: false })
 }
 
 /// Shows this address, in the page already open if there is one. `project`: whose agents may look at it.
@@ -360,18 +364,48 @@ pub async fn preview_capture(app: AppHandle) -> Result<AttachmentMeta> {
     attachments::keep(&app, "page", image).await
 }
 
-/// Whether the browser shows its own page instead: the server does not answer.
-async fn not_loaded(app: &AppHandle) -> Result<bool> {
+/// What the browser answers; `None`: nothing, or that it is not possible.
+async fn protocol(app: &AppHandle, session: String, method: &'static str, params: Value) -> Result<Option<Value>> {
+    protocol_if(app, session, method, params, |_| true).await
+}
+
+/// Same, if the page is still as wanted just before.
+async fn protocol_if(app: &AppHandle, session: String, method: &'static str, params: Value, wanted: impl FnOnce(&preview_watch::Live) -> bool + Send + 'static) -> Result<Option<Value>> {
     let (tx, mut rx) = tauri::async_runtime::channel(1);
     on_main(app, move || {
         let done = move |answer| {
             let _ = tx.try_send(answer);
         };
-        with_page(|p| Ok(preview_watch::evaluate(&p.view, "", r#"{"expression":"location.protocol","returnByValue":true}"#, done).is_ok()))
+        with_page(|p| Ok(p.live.lock().is_ok_and(|l| wanted(&l)) && preview_watch::ask(&p.view, &session, method, &params.to_string(), done).is_ok()))
     })
     .await?;
-    let answer = tokio::time::timeout(ANSWER_WAIT, rx.recv()).await.ok().flatten();
-    Ok(matches!(answer, Some(Ok(a)) if a.contains("\"chrome-error:\"")))
+    let answer: Option<std::result::Result<String, String>> = tokio::time::timeout(ANSWER_WAIT, rx.recv()).await.ok().flatten();
+    Ok(answer.and_then(|a| a.ok()).filter(|a| a.len() <= MAX_ANSWER).and_then(|a| serde_json::from_str(&a).ok()))
+}
+
+/// In the page, or in one of its frames.
+async fn evaluated(app: &AppHandle, frame: Option<&Frame>, expression: &str, by_value: bool) -> Result<Option<Value>> {
+    let mut params = serde_json::json!({ "expression": expression, "returnByValue": by_value, "awaitPromise": true });
+    if let Some(f) = frame {
+        params["uniqueContextId"] = f.context.clone().into();
+    }
+    protocol(app, frame.map(|f| f.session.clone()).unwrap_or_default(), "Runtime.evaluate", params).await
+}
+
+/// The value of an expression, or `{ error }`; `None`: no answer.
+async fn value_of(app: &AppHandle, frame: Option<&Frame>, expression: &str) -> Result<Option<Value>> {
+    Ok(evaluated(app, frame, expression, true)
+        .await?
+        .map(|mut a| match a["exceptionDetails"]["exception"]["description"].as_str() {
+            Some(e) => serde_json::json!({ "error": e }),
+            None => a["result"]["value"].take(),
+        })
+        .filter(|v| !v.is_null()))
+}
+
+/// Whether the browser shows its own page instead: the server does not answer.
+async fn not_loaded(app: &AppHandle) -> Result<bool> {
+    Ok(value_of(app, None, "location.protocol").await?.is_some_and(|p| p == "chrome-error:"))
 }
 
 /// The page for the agents. Its methods are called from blocking threads.
@@ -383,6 +417,19 @@ impl ForAgents {
             return Ok(None);
         }
         tauri::async_runtime::block_on(preview_state(self.0.clone()))
+    }
+
+    fn live<T: Send + 'static>(&self, read: impl FnOnce(&preview_watch::Live) -> T + Send + 'static) -> Result<Option<T>> {
+        tauri::async_runtime::block_on(on_main(&self.0, || with_page(|p| p.live.lock().map(|l| read(&l)).map_err(failed))))
+    }
+
+    fn loaded(&self, project: i64) -> Result<()> {
+        let start = Instant::now();
+        while start.elapsed() < LOAD_WAIT && self.dialog(project)?.is_none() && self.state(project)?.is_some_and(|s| s.loading) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        std::thread::sleep(DRAW_WAIT);
+        Ok(())
     }
 }
 
@@ -402,12 +449,54 @@ impl WebPage for ForAgents {
                 p.view.reload().map_err(failed)
             })
         }))?;
-        let start = Instant::now();
-        while start.elapsed() < LOAD_WAIT && self.state(project)?.is_some_and(|s| s.loading) {
-            std::thread::sleep(Duration::from_millis(100));
+        self.loaded(project)
+    }
+
+    fn frames(&self, project: i64) -> Result<Vec<Frame>> {
+        Ok(if self.is_open(project) { self.live(|l| l.frames.clone())?.unwrap_or_default() } else { vec![] })
+    }
+
+    fn run(&self, project: i64, frame: Option<&Frame>, expression: &str) -> Result<Option<Value>> {
+        if !self.is_open(project) {
+            return Ok(None);
         }
-        std::thread::sleep(DRAW_WAIT);
-        Ok(())
+        tauri::async_runtime::block_on(value_of(&self.0, frame, expression))
+    }
+
+    fn give(&self, project: i64, frame: Option<&Frame>, expression: &str, file: &Path) -> Result<bool> {
+        if !self.is_open(project) {
+            return Ok(false);
+        }
+        tauri::async_runtime::block_on(async {
+            let field = evaluated(&self.0, frame, expression, false).await?.unwrap_or_default();
+            if field["result"]["subtype"] != "node" {
+                return Ok(false);
+            }
+            let params = serde_json::json!({ "files": [file.to_string_lossy()], "objectId": field["result"]["objectId"] });
+            Ok(protocol(&self.0, frame.map(|f| f.session.clone()).unwrap_or_default(), "DOM.setFileInputFiles", params).await?.is_some())
+        })
+    }
+
+    fn dialog(&self, project: i64) -> Result<Option<Dialog>> {
+        Ok(if self.is_open(project) { self.live(|l| l.dialog.clone())?.flatten() } else { None })
+    }
+
+    fn answer(&self, project: i64, dialog: &Dialog, accept: bool, text: &str) -> Result<bool> {
+        if !self.is_open(project) {
+            return Ok(false);
+        }
+        let params = serde_json::json!({ "accept": accept, "promptText": text });
+        // The user may have answered it, and the page asked something else.
+        let same = {
+            let dialog = dialog.clone();
+            move |l: &preview_watch::Live| l.dialog.as_ref() == Some(&dialog)
+        };
+        Ok(tauri::async_runtime::block_on(protocol_if(&self.0, dialog.session.clone(), "Page.handleJavaScriptDialog", params, same))?.is_some())
+    }
+
+    fn settle(&self, project: i64) -> Result<()> {
+        std::thread::sleep(START_WAIT);
+        self.loaded(project)
     }
 
     fn look(&self, project: i64, with_image: bool) -> Result<Option<Seen>> {
@@ -420,14 +509,23 @@ impl WebPage for ForAgents {
                 Ok(minimized || with_page(|p| Ok(!p.shown))?.unwrap_or(false))
             }
         }))?;
+        // Its scripts do not answer meanwhile.
+        let stuck = self.dialog(project)?.is_some();
         let shown = with_image.then(|| {
+            if stuck {
+                return Err("the page waits for the answer to a dialog".into());
+            }
             if hidden {
                 return Err("the page is hidden, the window of Kryn is minimized or a dialog is above it".into());
             }
             tauri::async_runtime::block_on(image(app)).map_err(|e| e.to_string())
         });
-        let mut errors = tauri::async_runtime::block_on(preview_errors(app.clone()))?.text();
-        if tauri::async_runtime::block_on(not_loaded(app))? {
+        let mut errors = if stuck {
+            tauri::async_runtime::block_on(on_main(app, || with_page(|p| Ok(p.errors.lock().map(|e| e.text()).unwrap_or_default()))))?.unwrap_or_default()
+        } else {
+            tauri::async_runtime::block_on(preview_errors(app.clone()))?.text()
+        };
+        if !stuck && tauri::async_runtime::block_on(not_loaded(app))? {
             errors = format!("- The page could not be loaded: its server does not answer.\n{errors}").trim_end().to_owned();
         }
         // Last: what was read before is of this site, or is not given.

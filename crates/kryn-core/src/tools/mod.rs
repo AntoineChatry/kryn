@@ -36,7 +36,7 @@ use crate::delegation::{Ask, ASK_AGENT};
 use crate::plans::PROPOSE_PLAN;
 use crate::sensitive::{is_env_file, is_sensitive};
 use crate::skills::{Use, USE_SKILL};
-use crate::web_preview::{Look, WEB_PREVIEW};
+use crate::web_preview::{Act, Look, WEB_PREVIEW, WEB_PREVIEW_ACT};
 
 pub(crate) use command::chosen_program;
 pub use command::{installed_program, RunCommand};
@@ -52,7 +52,7 @@ pub struct ToolSpec {
     pub parameters: fn() -> Value,
 }
 
-pub const SPECS: &[ToolSpec] = &[fs::LIST_DIR, fs::READ_FILE, search::SEARCH_CODE, write::EDIT_FILE, write::WRITE_FILE, relocate::MOVE_FILE, relocate::DELETE_FILE, command::RUN_COMMAND, git::GIT_DIFF, git::GIT_COMMIT, ASK_AGENT, WEB_PREVIEW, READ_WEB_PAGE, SEARCH_WEB, USE_SKILL];
+pub const SPECS: &[ToolSpec] = &[fs::LIST_DIR, fs::READ_FILE, search::SEARCH_CODE, write::EDIT_FILE, write::WRITE_FILE, relocate::MOVE_FILE, relocate::DELETE_FILE, command::RUN_COMMAND, git::GIT_DIFF, git::GIT_COMMIT, ASK_AGENT, WEB_PREVIEW, WEB_PREVIEW_ACT, READ_WEB_PAGE, SEARCH_WEB, USE_SKILL];
 
 /// Whether this tool needs the folder of a project.
 pub fn needs_project(name: &str) -> bool {
@@ -130,6 +130,8 @@ pub enum Action {
     Agent(Ask),
     /// The page of the web preview. Not from `prepare` either.
     Page(Look),
+    /// Not from `prepare` either.
+    PageAct(Act),
     /// A page of the web. Not from `prepare` either: it needs no folder.
     Web(ReadPage),
     /// Not from `prepare` either.
@@ -163,6 +165,7 @@ impl Action {
             Self::Agent(a) if a.elsewhere() => Target::Elsewhere,
             Self::Agent(_) => Target::Other,
             Self::Page(_) => Target::Page,
+            Self::PageAct(_) => Target::PageAct,
             Self::Web(_) => Target::Web,
             Self::Search(_) => Target::Search,
             Self::Skill(_) => Target::Other,
@@ -185,6 +188,7 @@ impl Action {
             Self::External(c) => Some(c.target()),
             Self::Agent(a) => Some(a.target()),
             Self::Page(p) => Some(p.target()),
+            Self::PageAct(a) => Some(a.target()),
             Self::Web(w) => Some(w.target()),
             Self::Search(s) => Some(s.target()),
             _ => None,
@@ -195,6 +199,7 @@ impl Action {
     pub(crate) fn site(&self) -> Option<String> {
         match self {
             Self::Web(w) => Some(w.site()),
+            Self::PageAct(a) => Some(a.site()),
             Self::Search(s) => Some(s.site()),
             _ => None,
         }
@@ -242,6 +247,7 @@ impl Action {
             Self::External(c) => c.execute(stop).map(|r| r.text),
             Self::Agent(_) => Err(CoreError::Internal("an agent is not run here".into())),
             Self::Page(p) => p.execute().map(|(text, _)| text),
+            Self::PageAct(a) => a.execute(),
             Self::Web(w) => w.execute(stop),
             Self::Search(s) => s.execute(stop),
             Self::Skill(s) => s.execute(),
@@ -317,7 +323,7 @@ mod tests {
         let (_tmp, repo) = crate::git::tests::repo();
         crate::git::tests::write(&repo, "Cargo.toml", "x");
         // Those are prepared by `delegation`, `web_preview`, `web_page`, `web_search` and `skills`.
-        for s in SPECS.iter().filter(|s| ![ASK_AGENT.name, WEB_PREVIEW.name, READ_WEB_PAGE.name, SEARCH_WEB.name, USE_SKILL.name].contains(&s.name)) {
+        for s in SPECS.iter().filter(|s| ![ASK_AGENT.name, WEB_PREVIEW.name, WEB_PREVIEW_ACT.name, READ_WEB_PAGE.name, SEARCH_WEB.name, USE_SKILL.name].contains(&s.name)) {
             let schema = (s.parameters)();
             assert_eq!(schema["additionalProperties"], false, "{}", s.name);
             let props = schema["properties"].as_object().unwrap();

@@ -136,6 +136,8 @@ pub enum Target<'a> {
     Elsewhere,
     /// The page of the web preview.
     Page,
+    /// Same, to act in it.
+    PageAct,
     /// A page of the web.
     Web,
     /// The service that searches the web.
@@ -193,6 +195,7 @@ pub fn decide(level: PermissionLevel, policy: &ProjectPolicy, risk: Risk, target
             ask("Change to a file that probably contains secrets.")
         }
         (_, _) if target == Target::External => ask("Tool of an MCP server: Kryn does not know what it really does."),
+        (_, _) if target == Target::PageAct => ask("An action in a page can have real effects."),
         (_, Risk::Critical) => ask("Critical action: always confirmed."),
         (Confirm, Risk::Write) => ask("File change."),
         (Confirm | Edits, Risk::Execute) => ask("Runs with your own rights."),
@@ -247,6 +250,11 @@ mod tests {
             let d = decide(level, &ProjectPolicy::default(), Risk::Write, Target::Secret(Path::new(".env")));
             assert!(matches!(d, Decision::Ask { reason } if reason.contains("secrets")));
         }
+    }
+
+    #[test]
+    fn acting_in_a_page_is_always_asked() {
+        assert_eq!([ReadOnly, Confirm, Edits, Autonomous].map(|l| run(l, Risk::Execute, Target::PageAct)), [Deny, Ask, Ask, Ask]);
     }
 
     /// Every level × risk × kind of target.

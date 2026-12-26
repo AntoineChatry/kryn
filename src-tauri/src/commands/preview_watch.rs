@@ -2,9 +2,11 @@
 //! console. Both come from the developer tools protocol of WebView2: nothing is added to the
 //! page, and what it wrote is only data.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use kryn_core::web_preview::{Dialog, Frame};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -42,6 +44,59 @@ pub struct PageErrors {
 }
 
 pub type Watched = Arc<Mutex<PageErrors>>;
+
+/// Documents of the page and of its frames, and what it asks the user.
+#[derive(Debug, Default)]
+pub struct Live {
+    pub frames: Vec<Frame>,
+    pub dialog: Option<Dialog>,
+}
+
+/// Number of the last dialog, whatever the page: an answer is for one of them only.
+static DIALOGS: AtomicU64 = AtomicU64::new(0);
+
+pub type LiveNow = Arc<Mutex<Live>>;
+
+/// Documents kept: a page may make frames without end.
+const MAX_FRAMES: usize = 200;
+
+impl Live {
+    fn event(&mut self, name: &str, session: &str, v: &Value) {
+        let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+        match name {
+            CREATED if v["context"]["auxData"]["isDefault"] == true && self.frames.len() < MAX_FRAMES => {
+                let (context, origin) = (text(&v["context"]["uniqueId"]), text(&v["context"]["origin"]));
+                self.frames.push(Frame { session: session.into(), context, origin });
+            }
+            DESTROYED => self.frames.retain(|f| f.context != v["executionContextUniqueId"].as_str().unwrap_or_default()),
+            CLEARED => {
+                self.frames.retain(|f| f.session != session);
+                if session.is_empty() {
+                    self.dialog = None;
+                }
+            }
+            DETACHED => {
+                let gone = v["sessionId"].as_str().unwrap_or_default();
+                self.frames.retain(|f| f.session != gone);
+                self.dialog.take_if(|d| !d.session.is_empty() && d.session == gone);
+            }
+            // The page and its frames may both say it.
+            OPENING if self.dialog.is_none() => {
+                let cut = |v: &Value| cut(v.as_str().unwrap_or_default(), MAX_TEXT);
+                self.dialog = Some(Dialog {
+                    id: DIALOGS.fetch_add(1, Ordering::Relaxed) + 1,
+                    session: session.into(),
+                    kind: text(&v["type"]),
+                    message: cut(&v["message"]),
+                    default: cut(&v["defaultPrompt"]),
+                    address: text(&v["url"]),
+                });
+            }
+            CLOSED => self.dialog = None,
+            _ => {}
+        }
+    }
+}
 
 impl PageErrors {
     pub fn count(&self) -> usize {
@@ -132,6 +187,13 @@ const CLEARED: &str = "Runtime.executionContextsCleared";
 const LOGGED: &str = "Log.entryAdded";
 /// A frame of another site: it has its own process, and its own events.
 const ATTACHED: &str = "Target.attachedToTarget";
+const DETACHED: &str = "Target.detachedFromTarget";
+/// A document can run scripts, or no longer.
+const CREATED: &str = "Runtime.executionContextCreated";
+const DESTROYED: &str = "Runtime.executionContextDestroyed";
+/// `alert`, `confirm`, `prompt`: the browser shows them all the same.
+const OPENING: &str = "Page.javascriptDialogOpening";
+const CLOSED: &str = "Page.javascriptDialogClosed";
 
 fn cut(s: &str, max: usize) -> String {
     let mut out: String = s.chars().take(max).collect();
@@ -270,7 +332,7 @@ mod protocol {
     use windows_core::{Interface, PWSTR};
     use wry::{WebView, WebViewExtWindows};
 
-    use super::{Watched, ATTACHED, CLEARED, CONSOLE, LOGGED, THROWN};
+    use super::{LiveNow, Watched, ATTACHED, CLEARED, CLOSED, CONSOLE, CREATED, DESTROYED, DETACHED, LOGGED, MAX_EVENT, OPENING, THROWN};
 
     type Outcome = Result<(), String>;
 
@@ -298,15 +360,16 @@ mod protocol {
     fn listen(page: &ICoreWebView2, session: &str) -> Outcome {
         call(page, session, "Runtime.enable", "{}", |_| ())?;
         call(page, session, "Log.enable", "{}", |_| ())?;
+        call(page, session, "Page.enable", "{}", |_| ())?;
         let frames = r#"{"autoAttach":true,"waitForDebuggerOnStart":false,"flatten":true}"#;
         call(page, session, "Target.setAutoAttach", frames, |_| ())
     }
 
     /// To call before the first page.
-    pub fn watch(view: &WebView, errors: &Watched) -> Outcome {
+    pub fn watch(view: &WebView, errors: &Watched, live: &LiveNow) -> Outcome {
         let page = view.webview();
-        for name in [CONSOLE, THROWN, CLEARED, LOGGED, ATTACHED] {
-            let errors = errors.clone();
+        for name in [CONSOLE, THROWN, CLEARED, LOGGED, ATTACHED, DETACHED, CREATED, DESTROYED, OPENING, CLOSED] {
+            let (errors, live) = (errors.clone(), live.clone());
             let handler = DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |page, args| {
                 let (Some(page), Some(args)) = (page, args) else { return Ok(()) };
                 let (mut json, mut session) = (PWSTR::null(), PWSTR::null());
@@ -324,8 +387,17 @@ mod protocol {
                 if let Ok(args) = args.cast::<ICoreWebView2DevToolsProtocolEventReceivedEventArgs2>() {
                     unsafe { args.SessionId(&mut session)? };
                 }
-                if let Ok(mut errors) = errors.lock() {
-                    errors.event(name, &take_pwstr(session), &json);
+                let session = take_pwstr(session);
+                if ![CONSOLE, THROWN, LOGGED].contains(&name)
+                    && json.len() <= MAX_EVENT
+                    && let Ok(mut live) = live.lock()
+                {
+                    live.event(name, &session, &serde_json::from_str(&json).unwrap_or_default());
+                }
+                if [CONSOLE, THROWN, LOGGED, CLEARED].contains(&name)
+                    && let Ok(mut errors) = errors.lock()
+                {
+                    errors.event(name, &session, &json);
                 }
                 Ok(())
             }));
@@ -349,15 +421,20 @@ mod protocol {
     pub fn evaluate(view: &WebView, session: &str, params: &str, done: impl FnOnce(Result<String, String>) + 'static) -> Outcome {
         call(&view.webview(), session, "Runtime.evaluate", params, done)
     }
+
+    /// Any other method, such as those for a file field or a dialog.
+    pub fn ask(view: &WebView, session: &str, method: &str, params: &str, done: impl FnOnce(Result<String, String>) + 'static) -> Outcome {
+        call(&view.webview(), session, method, params, done)
+    }
 }
 
 #[cfg(not(windows))]
 mod protocol {
     use wry::WebView;
 
-    use super::Watched;
+    use super::{LiveNow, Watched};
 
-    pub fn watch(_: &WebView, _: &Watched) -> Result<(), String> {
+    pub fn watch(_: &WebView, _: &Watched, _: &LiveNow) -> Result<(), String> {
         Ok(())
     }
 
@@ -368,9 +445,13 @@ mod protocol {
     pub fn evaluate(_: &WebView, _: &str, _: &str, _: impl FnOnce(Result<String, String>) + 'static) -> Result<(), String> {
         Err("only on Windows".into())
     }
+
+    pub fn ask(_: &WebView, _: &str, _: &str, _: &str, _: impl FnOnce(Result<String, String>) + 'static) -> Result<(), String> {
+        Err("only on Windows".into())
+    }
 }
 
-pub use protocol::{capture, evaluate, watch};
+pub use protocol::{ask, capture, evaluate, watch};
 
 #[cfg(test)]
 mod tests {
@@ -419,6 +500,31 @@ mod tests {
                 ("404 (Not Found)", "http://a/x.png", 1),
             ]
         );
+    }
+
+    #[test]
+    fn frames_and_the_dialog_that_waits() {
+        let mut live = Live::default();
+        let made = |id: &str, main: bool| json!({ "context": { "uniqueId": id, "origin": "http://a", "auxData": { "isDefault": main } } });
+        for (session, id, main) in [("", "1", true), ("", "2", true), ("", "3", false), ("S", "4", true)] {
+            live.event(CREATED, session, &made(id, main));
+        }
+        let ids = |l: &Live| l.frames.iter().map(|f| f.context.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&live), ["1", "2", "4"]);
+        live.event(DESTROYED, "", &json!({ "executionContextUniqueId": "2" }));
+        let ask = json!({ "type": "confirm", "message": "Sure?", "url": "http://a/", "defaultPrompt": "" });
+        live.event(OPENING, "S", &ask);
+        let first = live.dialog.as_ref().unwrap().id;
+        live.event(OPENING, "", &ask);
+        assert_eq!(live.dialog.as_ref().map(|d| (d.id, d.session.as_str())), Some((first, "S")));
+        live.event(DETACHED, "", &json!({ "sessionId": "S" }));
+        assert!(live.dialog.is_none() && ids(&live) == ["1"]);
+        live.event(OPENING, "", &ask);
+        assert!(live.dialog.as_ref().unwrap().id > first);
+        live.event(CLOSED, "", &json!({}));
+        assert!(live.dialog.is_none());
+        live.event(CLEARED, "", &json!({}));
+        assert!(live.frames.is_empty());
     }
 
     #[test]

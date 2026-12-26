@@ -70,14 +70,18 @@ export interface PageTarget {
   address?: string;
   /** Search sent to the service at `site`. */
   query?: string;
+  /** Done in the page of the web preview; `element` is described by the page. */
+  action?: "click" | "fill" | "press" | "scroll" | "accept" | "dismiss" | "file";
+  element?: string | null;
+  value?: string | null;
 }
 
-/** Page that the agent looks at in the web preview, or what it reads or searches on the web; `null`: another tool, or the call was invalid. */
+/** Page that the agent looks at or acts in, in the web preview, or what it reads or searches on the web; `null`: another tool, or the call was invalid. */
 export function parsePage(call: { tool: string; target: string | null }): PageTarget | null {
-  return ["web_preview", "read_web_page", SEARCH_WEB].includes(call.tool) && call.target !== null ? (JSON.parse(call.target) as PageTarget) : null;
+  return ["web_preview", "web_preview_act", "read_web_page", SEARCH_WEB].includes(call.tool) && call.target !== null ? (JSON.parse(call.target) as PageTarget) : null;
 }
 
-export const pageText = (p: PageTarget) => p.address ?? p.query ?? p.site;
+export const pageText = (p: PageTarget) => p.address ?? p.query ?? (p.action ? [p.action, p.element, p.value != null && JSON.stringify(p.value)].filter(Boolean).join(" ") : p.site);
 
 /** Whether the agent of the session can load skills, once some are on. */
 export const hasSkills = (session: Session) => session.agent === null || session.agent.tools.includes("use_skill");

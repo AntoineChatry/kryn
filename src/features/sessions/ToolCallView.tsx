@@ -27,11 +27,12 @@ export const TOOL_TONE: Record<ToolCall["status"], StatusTone> = {
 };
 
 /** The usual reasons, which the text of the question already says (`permissions.rs`). */
-const WEB = ["The address is sent to its site, with all that it holds.", "The search is sent to an outside service."];
+const WEB = ["The address is sent to its site, with all that it holds.", "The search is sent to an outside service.", "An action in a page can have real effects."];
 /** Keys of the texts of the question. */
 const PAGE_TEXTS = {
   page: { question: "tools.pageQuestion", consequence: "tools.pageConsequence", session: "tools.allowPageSession", hint: "tools.allowPageSessionHint" },
   web: { question: "tools.webQuestion", consequence: "tools.webConsequence", session: "tools.allowPageSession", hint: "tools.allowWebSessionHint" },
+  act: { question: "tools.actQuestion", consequence: "tools.actConsequence", session: "tools.allowActSession", hint: "tools.allowActSessionHint" },
   search: { question: "tools.searchQuestion", consequence: "tools.searchConsequence", session: "tools.allowSearchSession", hint: "tools.allowSearchSessionHint" },
 } as const;
 
@@ -309,11 +310,13 @@ function ExternalConfirmation({ call, session }: { call: ToolCall; session: Sess
   );
 }
 
-/** The question asked before an agent looks at the page of the web preview, reads one of the web or searches it. */
-function PageConfirmation({ call, page: { site, address, query } }: { call: ToolCall; page: PageTarget }) {
+/** The question asked before an agent looks at the page of the web preview or acts in it, reads one of the web or searches it. */
+function PageConfirmation({ call, page }: { call: ToolCall; page: PageTarget }) {
+  const { site, address, query, action, element, value } = page;
   const { busy, error, answer } = useAnswer(call);
-  const sent = address ?? query;
-  const texts = PAGE_TEXTS[query !== undefined ? "search" : address !== undefined ? "web" : "page"];
+  const act = action && [t(`tools.act.${action}`), element, value === "" ? '""' : value].filter(Boolean).join("\n");
+  const sent = address ?? query ?? act;
+  const texts = PAGE_TEXTS[act ? "act" : query !== undefined ? "search" : address !== undefined ? "web" : "page"];
   // Only once at a time: what is sent may repeat a secret file.
   const eachTime = sent !== undefined && call.reason !== null && !WEB.includes(call.reason);
   const [ready, setReady] = useState(false);
@@ -335,7 +338,7 @@ function PageConfirmation({ call, page: { site, address, query } }: { call: Tool
         </span>
       </div>
       {sent !== undefined && (
-        <div className="max-h-40 overflow-auto rounded-md bg-accent/40 p-2 font-mono break-all select-text">{visibleText(sent)}</div>
+        <div className="max-h-40 overflow-auto rounded-md bg-accent/40 p-2 font-mono break-all whitespace-pre-wrap select-text">{act ? visibleLines(sent) : visibleText(sent)}</div>
       )}
       <p className="text-muted-foreground">
         <Rich text={t(texts.consequence, { destination: call.destination ?? "?" })} parts={{ site: <span className="font-mono">{visibleText(site)}</span> }} />

@@ -110,7 +110,8 @@ Each session has a level:
 - Back, forward, reload, and tablet or phone width.
 - Choose an element with the mouse: its selector, HTML and main styles go to the message box of the session, with its source file or its components when the development build gives them. You read the message before sending it.
 - Give the session a capture of the page as it is shown (for a model that reads images), or the errors of its console, with their place in your source files when the server gives source maps. Nothing of it leaves before you send the message.
-- The agent can look at the page by itself: it changes the code, sees the result and the errors of the console, and corrects. It asks you first, for each site, once or for the session. It cannot click, type or go to another address.
+- The agent can look at the page by itself: it changes the code, sees the result and the errors of the console, and corrects. It asks you first, for each site, once or for the session.
+- The agent can also use the page to test its work: click, fill a form, press a key, scroll, answer a question such as “Are you sure?”, also inside frames. It can give the page a file of the project: Kryn asks each time, and refuses those that probably hold secrets. It asks for each action, or once for all those on a site for the session, and shows you the element and the text. It does not take the keyboard while you write in Kryn.
 - The page has no access to Kryn, and downloads are refused.
 
 ### Monitoring and logs
@@ -197,7 +198,7 @@ With a paid API, what the agent reads and writes is sent to that provider. With 
 - **Updates only tried against a local server.** 0.3.0 is the first version published: no installed copy was updated from GitHub yet.
 - **Most paid APIs not tested with real keys.** Only Refuseless was used with a real key (tools and MCP tools included); the others were only tried against simulated servers.
 - **GitHub not tested with a real account.** Pull requests and issues were only tried against a simulated `gh`.
-- **In the web preview, agents only look**: they do not click or type, and get no image while the window of Kryn is minimized. The agents you made or that came with Kryn need the tool `web_preview` ticked; the assistant has it. Cookies and sign-ins are lost when it closes. It was only tried on small React, Vue and Svelte projects made with Vite.
+- **In the web preview, agents click and type by simulation**: a few pages may ignore it, and a file can only be given to a file field, not dropped on the page. A frame of another site is asked for apart. A click has real effects, so Kryn asks first. They get no image while the window of Kryn is minimized. The agents you made or that came with Kryn need the tools `web_preview` (look) and `web_preview_act` (act) ticked; the assistant has them. Cookies and sign-ins are lost when it closes. It was only tried on small React, Vue and Svelte projects made with Vite.
 - **The web search depends on a free service** (Parallel): its limit is not published, and it may change or stop. Tick `search_web` in Agents to use it, also for the assistant. The Researcher that came with Kryn is told that it has no internet access: change its instructions too.
 - **Web pages are only read**: no sign-in, and no text for the pages built by scripts. The agents you made or that came with Kryn need the tool `read_web_page` ticked; the assistant has it.
 - **External agents are paused.** Kryn does not run other agent programs for now.

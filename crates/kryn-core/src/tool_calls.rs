@@ -964,7 +964,7 @@ pub(crate) async fn run(
     let must_end = action.must_end();
     let watched = cx.root.filter(|_| external.is_some_and(Offered::acts_here));
     let before = match watched {
-        Some(root) => copy_files(cx, root, cx.cancel.clone()).await?,
+        Some(root) => copy_files(cx, root).await?,
         None => None,
     };
     if watched.is_some() && cx.cancel.is_cancelled() {
@@ -1020,18 +1020,23 @@ pub(crate) async fn run(
 
 /// Keeps what changed since `before`.
 async fn follow_files(cx: &Runner<'_>, root: &Path, call_id: i64, before: Arc<outside::Copy>) -> Result<()> {
-    let after = copy_files(cx, root, CancellationToken::new()).await?;
-    let after = after.ok_or_else(|| CoreError::Internal("too many files".into()))?;
-    let root = root.to_owned();
-    let files = blocking(move || Ok(outside::changes(&root, &before, &after))).await?;
+    let folder = root.to_owned();
+    let (after, files) = blocking(move || {
+        let after = outside::copy_after(&folder, &before).map(|after| outside::share(&folder, after));
+        let files = after.as_ref().map(|after| outside::changes(&folder, &before, after));
+        Ok((after, files))
+    })
+    .await?;
+    *cx.files.lock().unwrap_or_else(|e| e.into_inner()) = after;
+    let files = files.ok_or_else(|| CoreError::Internal("too many files".into()))?;
     keep_files(&mut *cx.db.conn()?, call_id, &files)
 }
 
-/// `None`: too many files, or `stop`.
-async fn copy_files(cx: &Runner<'_>, root: &Path, stop: CancellationToken) -> Result<Option<Arc<outside::Copy>>> {
+/// Before a call. `None`: too many files, or the user stopped.
+async fn copy_files(cx: &Runner<'_>, root: &Path) -> Result<Option<Arc<outside::Copy>>> {
     let last = || cx.files.lock().unwrap_or_else(|e| e.into_inner());
-    let (root, previous) = (root.to_owned(), last().clone());
-    let copy = blocking(move || Ok(outside::copy(&root, previous.as_deref(), &stop).map(Arc::new))).await?;
+    let (root, previous, stop) = (root.to_owned(), last().clone().or_else(|| outside::last(root)), cx.cancel.clone());
+    let copy = blocking(move || Ok(outside::copy(&root, previous.as_deref(), &stop).map(|copy| outside::share(&root, copy)))).await?;
     last().clone_from(&copy);
     Ok(copy)
 }

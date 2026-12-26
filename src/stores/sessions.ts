@@ -5,7 +5,7 @@ import { taken } from "@/lib/waiting";
 import { errorMessage, ipc, type AttachmentMeta, type Message, type PermissionLevel, type Session, type SessionEvent, type Summary, type ToolUpdate } from "@/lib/ipc";
 import { KEYS, settings } from "@/lib/settings";
 import { useAgents } from "./agents";
-import { applyDelta, upsertMessage } from "./session-messages";
+import { applyDelta, keepSessions, sameSessions, upsertMessage, withTheirAgents } from "./session-messages";
 import { closePanel, openPanel } from "./session-panels";
 import { useDrafts } from "./drafts";
 import { useSide } from "./side";
@@ -38,7 +38,7 @@ interface SessionsState {
   queued: ReadonlySet<number>;
   /** Those whose provider is busy: when it is asked again, and what it answered. */
   retries: Record<number, Retry>;
-  /** Messages by session id, loaded on demand. */
+  /** Messages by session id, loaded on demand, forgotten once the session is neither in a panel nor running. */
   messages: Record<number, Message[]>;
   /** Summaries sent in place of old messages, by session, loaded with its messages. */
   summaries: Record<number, Summary[]>;
@@ -127,8 +127,18 @@ export const useSessions = create<SessionsState>((set, get) => {
     const pid = get().projectId;
     if (pid === undefined) return;
     const sessions = await ipc.sessionsList(pid);
-    if (get().projectId === pid) set({ sessions });
+    if (get().projectId === pid) set((s) => ({ sessions: sameSessions(s.sessions, sessions) }));
   };
+
+  /** Sessions that work, any project: `sessions` only has those of the current one. */
+  const working = new Set<number>();
+  /** Frees the conversations neither in a panel nor running: read again when they are shown. */
+  const forgetHidden = () =>
+    set((s) => {
+      const running = s.sessions.filter((x) => x.status === "running").map((x) => x.id);
+      const kept = withTheirAgents(s.messages, [...s.panels, ...running, ...working, ...s.compacting]);
+      return { messages: keepSessions(s.messages, kept), summaries: keepSessions(s.summaries, kept), toolUpdates: keepSessions(s.toolUpdates, kept) };
+    });
 
   const giveBack = (id: number, text: string, attachments: AttachmentMeta[] = []) =>
     set((s) => {
@@ -187,7 +197,8 @@ export const useSessions = create<SessionsState>((set, get) => {
   };
   const reloadSummaries = async (id: number) => {
     const summaries = await ipc.sessionsSummaries(id);
-    set((s) => ({ summaries: { ...s.summaries, [id]: summaries } }));
+    changed(id);
+    if (get().messages[id]) set((s) => ({ summaries: { ...s.summaries, [id]: summaries } }));
   };
 
   type Piece = Extract<SessionEvent, { type: "delta" }>;
@@ -267,6 +278,7 @@ export const useSessions = create<SessionsState>((set, get) => {
     async loadProject(projectId) {
       if (projectId === get().projectId && get().sessions.length > 0) return;
       set({ projectId, sessions: [], selectedId: null, panels: [], error: null });
+      forgetHidden();
       try {
         const sessions = await ipc.sessionsList(projectId);
         if (get().projectId !== projectId) return;
@@ -283,9 +295,12 @@ export const useSessions = create<SessionsState>((set, get) => {
         panels: id === null ? s.panels : openPanel(s.panels, id, s.selectedId),
         error: s.error?.sessionId == null ? null : s.error,
       }));
+      forgetHidden();
       if (id !== null && !get().messages[id]) {
         try {
           await reloadMessages(id);
+          // Closed meanwhile.
+          forgetHidden();
         } catch (e) {
           fail(e, id);
         }
@@ -309,6 +324,7 @@ export const useSessions = create<SessionsState>((set, get) => {
       const { panels, next } = closePanel(get().panels, id);
       set({ panels });
       if (get().selectedId === id) void get().select(next);
+      else forgetHidden();
     },
 
     async create(providerId, model, agentId, ownCopy) {
@@ -372,6 +388,7 @@ export const useSessions = create<SessionsState>((set, get) => {
         // Without a summary, what was written meanwhile goes back to the box: sent now, the whole
         // conversation would go with it.
         turnEnded(id, done ? "idle" : "cancelled");
+        forgetHidden();
       }
     },
 
@@ -390,9 +407,16 @@ export const useSessions = create<SessionsState>((set, get) => {
         useSide.getState().forget(id);
         useDrafts.getState().forget((place) => place.session === id);
         set((s) => {
-          const { [id]: _gone, ...messages } = s.messages;
-          return { sessions: s.sessions.filter((x) => x.id !== id), messages, panels: s.panels.filter((x) => x !== id) };
+          const { [id]: _waiting, ...waiting } = s.waiting;
+          const { [id]: _back, ...givenBack } = s.givenBack;
+          return { sessions: s.sessions.filter((x) => x.id !== id), waiting, givenBack, panels: s.panels.filter((x) => x !== id) };
         });
+        later.delete(id);
+        answering.delete(id);
+        working.delete(id);
+        setQueued(id, false);
+        setRetry(id, null);
+        forgetHidden();
         if (get().selectedId === id) await get().select(get().panels[0] ?? get().sessions[0]?.id ?? null);
       } catch (e) {
         fail(e);
@@ -469,7 +493,8 @@ export const useSessions = create<SessionsState>((set, get) => {
         const s = await ipc.sessionsUpdateTools(id);
         set((st) => ({ sessions: st.sessions.map((x) => (x.id === id ? s : x)) }));
         const updates = await ipc.sessionsToolUpdates(id);
-        set((st) => ({ toolUpdates: { ...st.toolUpdates, [id]: updates } }));
+        changed(id);
+        if (get().messages[id]) set((st) => ({ toolUpdates: { ...st.toolUpdates, [id]: updates } }));
       } catch (e) {
         fail(e, id);
       }
@@ -571,15 +596,18 @@ export const useSessions = create<SessionsState>((set, get) => {
           setRetry(ev.sessionId, ev.seconds === null ? null : { at: Date.now() + ev.seconds * 1000, error: translateMessage(ev.error) });
           break;
         case "status":
-          if (ev.status !== "running") {
+          if (ev.status === "running") working.add(ev.sessionId);
+          else {
+            working.delete(ev.sessionId);
             setQueued(ev.sessionId, false);
             setRetry(ev.sessionId, null);
             if (!get().compacting.has(ev.sessionId)) turnEnded(ev.sessionId, ev.status);
           }
           set((s) => ({
             statusTick: s.statusTick + 1,
-            sessions: s.sessions.map((x) => (x.id === ev.sessionId ? { ...x, status: ev.status } : x)),
+            sessions: s.sessions.map((x) => (x.id === ev.sessionId && x.status !== ev.status ? { ...x, status: ev.status } : x)),
           }));
+          if (ev.status !== "running") forgetHidden();
           // Title (first message) and ordering change during a turn.
           void reloadList().catch(fail);
           // Nothing when no small model writes the titles. A failure only leaves the title.
@@ -590,12 +618,13 @@ export const useSessions = create<SessionsState>((set, get) => {
             );
           break;
         case "failed":
+          working.delete(ev.sessionId);
           setQueued(ev.sessionId, false);
           setRetry(ev.sessionId, null);
           turnEnded(ev.sessionId, "error");
           set({ error: { sessionId: ev.sessionId, text: translateMessage(ev.error) } });
           void reloadList().catch(fail);
-          if (msgs) void reloadMessages(ev.sessionId).catch(fail);
+          if (msgs) void reloadMessages(ev.sessionId).then(forgetHidden, fail);
           break;
       }
     },

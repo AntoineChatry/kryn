@@ -3,9 +3,10 @@
 //!
 //! The copy is in memory. Only the files that changed are stored afterwards, see `tool_calls`.
 
-use std::collections::BTreeMap;
-use std::path::Path;
-use std::sync::Arc;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
@@ -17,8 +18,10 @@ use crate::tools::search;
 
 /// Content of larger files is not kept.
 pub(super) const MAX_FILE: u64 = 1024 * 1024;
-/// Memory used by a copy. Beyond, the changes are seen but cannot be undone.
+/// Memory used by the copies of all the sessions. Beyond, the changes are seen but cannot be undone.
 const MAX_TOTAL: u64 = 200 * 1024 * 1024;
+/// Used by them now.
+static HELD: AtomicU64 = AtomicU64::new(0);
 /// Beyond, no copy is made.
 const MAX_FILES: usize = 50_000;
 const MAX_TIME: Duration = Duration::from_secs(20);
@@ -30,8 +33,34 @@ const MAX_STORED: usize = 20 * 1024 * 1024;
 struct File {
     size: u64,
     modified: Option<SystemTime>,
-    /// `None`: too large, not readable, or may hold secrets.
-    content: Option<Arc<[u8]>>,
+    /// `None`: too large, no room left, not readable, or may hold secrets.
+    content: Option<Content>,
+}
+
+/// Shared by the copies that follow each other: counted once.
+#[derive(Clone)]
+struct Content {
+    bytes: Arc<[u8]>,
+    _room: Arc<Room>,
+}
+
+/// Memory taken in `held`, given back with the last copy that has the content.
+struct Room {
+    held: &'static AtomicU64,
+    size: u64,
+}
+
+impl Room {
+    fn take(held: &'static AtomicU64, size: u64, max: u64) -> Option<Self> {
+        let more = |used: u64| used.checked_add(size).filter(|total| *total <= max);
+        held.fetch_update(Ordering::Relaxed, Ordering::Relaxed, more).ok().map(|_| Self { held, size })
+    }
+}
+
+impl Drop for Room {
+    fn drop(&mut self) {
+        self.held.fetch_sub(self.size, Ordering::Relaxed);
+    }
 }
 
 /// Files of a folder, by path relative to it.
@@ -55,14 +84,38 @@ pub struct Changed {
     pub after: Option<Arc<[u8]>>,
 }
 
+/// The last copy of each folder, as long as a session has it: another session or agent of the folder starts from it.
+static LAST: Mutex<BTreeMap<PathBuf, Weak<Copy>>> = Mutex::new(BTreeMap::new());
+
+pub fn last(root: &Path) -> Option<Arc<Copy>> {
+    LAST.lock().unwrap_or_else(|e| e.into_inner()).get(root)?.upgrade()
+}
+
+pub fn share(root: &Path, copy: Copy) -> Arc<Copy> {
+    let copy = Arc::new(copy);
+    let mut all = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|_, c| c.strong_count() > 0);
+    all.insert(root.to_owned(), Arc::downgrade(&copy));
+    copy
+}
+
 /// `None`: the folder has too many files, or `stop`. `previous`: an older copy of the same folder, so
 /// that only the files whose size or date changed are read again.
 ///
 /// Leaves out what `search_code` does: files ignored by Git, `.git`, installed packages.
 pub fn copy(root: &Path, previous: Option<&Copy>, stop: &CancellationToken) -> Option<Copy> {
+    copy_within(root, previous, false, &HELD, stop)
+}
+
+/// After a call: what it changed has some room of its own, or a project that takes all of it could never be undone.
+pub fn copy_after(root: &Path, before: &Copy) -> Option<Copy> {
+    copy_within(root, Some(before), true, &HELD, &CancellationToken::new())
+}
+
+fn copy_within(root: &Path, previous: Option<&Copy>, after: bool, held: &'static AtomicU64, stop: &CancellationToken) -> Option<Copy> {
     let began = Instant::now();
     let mut files = BTreeMap::new();
-    let mut total = 0;
+    let max = if after { MAX_TOTAL + MAX_STORED as u64 } else { MAX_TOTAL };
     for entry in search::walk(root, root.to_owned()) {
         if files.len() >= MAX_FILES || began.elapsed() > MAX_TIME || stop.is_cancelled() {
             return None;
@@ -75,13 +128,18 @@ pub fn copy(root: &Path, previous: Option<&Copy>, stop: &CancellationToken) -> O
         // Not from the folder: NTFS updates it later.
         let Ok(meta) = std::fs::metadata(entry.path()) else { continue };
         let (path, size, modified) = (display_rel(rel), meta.len(), meta.modified().ok());
-        let known = previous.and_then(|p| p.0.get(&path)).filter(|f| f.size == size && f.modified == modified && modified.is_some());
-        let content = if size > MAX_FILE || total + size > MAX_TOTAL || is_sensitive(rel) {
+        let old = previous.and_then(|p| p.0.get(&path));
+        let known = old.filter(|f| f.size == size && f.modified == modified && modified.is_some()).and_then(|f| f.content.clone());
+        // Without what it held before, it could not be put back.
+        let useless = after && old.is_some_and(|f| f.content.is_none());
+        let content = if size > MAX_FILE || useless || is_sensitive(rel) {
             None
         } else {
-            known.and_then(|f| f.content.clone()).or_else(|| std::fs::read(entry.path()).ok().map(Into::into))
+            known.or_else(|| {
+                let room = Arc::new(Room::take(held, size, max)?);
+                Some(Content { bytes: std::fs::read(entry.path()).ok()?.into(), _room: room })
+            })
         };
-        total += content.as_ref().map_or(0, |c| c.len() as u64);
         files.insert(path, File { size, modified, content });
     }
     Some(Copy(files))
@@ -102,7 +160,7 @@ pub fn changes(root: &Path, before: &Copy, after: &Copy) -> Vec<Changed> {
                 (_, None) => Kind::Deleted,
                 (Some(b), Some(a)) => {
                     let same = match (&b.content, &a.content) {
-                        (Some(x), Some(y)) => x == y,
+                        (Some(x), Some(y)) => x.bytes == y.bytes,
                         _ => b.size == a.size && b.modified == a.modified,
                     };
                     if same {
@@ -111,7 +169,7 @@ pub fn changes(root: &Path, before: &Copy, after: &Copy) -> Vec<Changed> {
                     Kind::Changed
                 }
             };
-            let content = |f: Option<&File>| f.and_then(|f| f.content.clone());
+            let content = |f: Option<&File>| f.and_then(|f| f.content.as_ref()).map(|c| c.bytes.clone());
             let kept = [b, a].iter().flatten().all(|f| f.content.is_some());
             let (before, after) = if kept { (content(b), content(a)) } else { (None, None) };
             Some(Changed { path: path.clone(), kind, kept, before, after })
@@ -121,7 +179,7 @@ pub fn changes(root: &Path, before: &Copy, after: &Copy) -> Vec<Changed> {
     let rules = |p: &str| matches!(p.rsplit('/').next(), Some(".gitignore" | ".ignore"));
     let unhidden = out.iter().any(|c| rules(&c.path));
     // Only the case of the name changed: for Windows, both are the same file.
-    let mut names = std::collections::HashMap::new();
+    let mut names = HashMap::new();
     for c in &out {
         *names.entry(c.path.to_lowercase()).or_insert(0) += 1;
     }
@@ -210,5 +268,48 @@ mod tests {
         assert!(many.len() == MAX_CHANGED && many.iter().all(|c| !c.kept));
         go.cancel();
         assert!(copy(None).is_none());
+    }
+
+    #[test]
+    fn the_copies_of_all_the_sessions_share_the_memory() {
+        // Room for 10 bytes.
+        static HELD: AtomicU64 = AtomicU64::new(MAX_TOTAL - 10);
+        let used = || HELD.load(Ordering::Relaxed) - (MAX_TOTAL - 10);
+        let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let put = |dir: &tempfile::TempDir, name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+        let copy = |dir: &tempfile::TempDir, previous: Option<&Copy>, after| {
+            copy_within(dir.path(), previous, after, &HELD, &CancellationToken::new()).unwrap()
+        };
+        let kept = |dir: &tempfile::TempDir, a: &Copy, b: &Copy| changes(dir.path(), a, b).iter().map(|c| c.kept).collect::<Vec<_>>();
+        put(&one, "a", "12345678");
+        put(&two, "b", "1234");
+
+        let first = copy(&one, None, false);
+        let other = copy(&two, None, false);
+        assert_eq!(used(), 8);
+        // What a call changes has its own room, but not a file that was not kept before it.
+        put(&one, "a", "123456789");
+        put(&two, "b", "12345");
+        let (first_after, other_after) = (copy(&one, Some(&first), true), copy(&two, Some(&other), true));
+        assert_eq!((kept(&one, &first, &first_after), kept(&two, &other, &other_after)), (vec![true], vec![false]));
+        assert_eq!(used(), 17);
+        drop(first);
+        assert_eq!(used(), 9);
+        // A content in two copies counts once, and what is freed serves the others.
+        let again = copy(&one, Some(&first_after), false);
+        assert_eq!(used(), 9);
+        drop((first_after, again));
+        let other = copy(&two, Some(&other_after), false);
+        put(&two, "b", "1");
+        assert_eq!(kept(&two, &other, &copy(&two, Some(&other), true)), [true]);
+        drop((other, other_after));
+        assert_eq!(used(), 0);
+
+        // Another session of the folder starts from the copy of the first one, as long as it is there.
+        let mine = share(one.path(), copy(&one, None, false));
+        let theirs = copy(&one, last(one.path()).as_deref(), false);
+        assert_eq!((used(), last(two.path()).is_none()), (9, true));
+        drop((mine, theirs));
+        assert!(last(one.path()).is_none() && used() == 0);
     }
 }

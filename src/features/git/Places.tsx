@@ -1,4 +1,5 @@
 import { useEffect, useMemo, type ReactNode } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { t } from "@/i18n";
 import { sessionTitle } from "@/lib/format";
 import type { GitPlace } from "@/lib/ipc";
@@ -7,8 +8,10 @@ import { useUi } from "@/stores/ui";
 
 /** The folder of the project and the copies of its sessions: `children` shows the one chosen. */
 export function Places({ project, children }: { project: number; children: (place: GitPlace) => ReactNode }) {
-  const { sessions, projectId, loadProject } = useSessions();
-  const { gitSession, setGitSession } = useUi();
+  const { sessions, projectId, loadProject } = useSessions(
+    useShallow((s) => ({ sessions: s.sessions, projectId: s.projectId, loadProject: s.loadProject })),
+  );
+  const { gitSession, setGitSession } = useUi(useShallow((s) => ({ gitSession: s.gitSession, setGitSession: s.setGitSession })));
   useEffect(() => void loadProject(project), [project, loadProject]);
   const copies = projectId === project ? sessions.filter((s) => s.worktree) : [];
   const session = copies.some((s) => s.id === gitSession) ? gitSession : null;

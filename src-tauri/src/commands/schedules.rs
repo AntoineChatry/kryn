@@ -60,7 +60,7 @@ async fn start(app: &AppHandle, id: i64) -> Result<i64> {
         Ok((session, schedule.prompt))
     })
     .await?;
-    if let Err(e) = send(app, session, prompt, vec![], None).await {
+    if let Err(e) = send(app, session, prompt, vec![], None, None).await {
         // Nothing was said in it.
         with(app, move |s| sessions::delete(&s.data, session, false)).await?;
         return Err(e);

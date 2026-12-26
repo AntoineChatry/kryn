@@ -89,7 +89,7 @@ async fn launch_one(app: &AppHandle, launch: Launch, run: i64) -> Result<()> {
     if !with(app, move |s| duels::sending(&s.data, session, run)).await? {
         return Err(stopped());
     }
-    send(app, session, launch.text, vec![], None).await
+    send(app, session, launch.text, vec![], None, None).await
 }
 
 fn stopped() -> CoreError {

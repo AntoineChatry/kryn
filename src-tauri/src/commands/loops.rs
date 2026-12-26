@@ -1,14 +1,21 @@
 //! "Until it passes": the check of the project runs after each answer of a session, and its
 //! failure goes back to the agent (`kryn_core::loops`).
 
+use std::time::Duration;
+
 use kryn_core::checks::CheckRun;
-use kryn_core::loops::{self, Loop, Texts};
+use kryn_core::llm::{self, Endpoint};
+use kryn_core::loops::{self, Loop, Step, Texts};
+use kryn_core::{model_params, providers};
 use kryn_core::storage::Storage;
 use kryn_core::{CoreError, Result};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use super::sessions::send;
 use crate::state::{with_storage, AppState};
+
+/// Longest wait for each server of a relay, all asked at the same time when it starts.
+const RELAY_WAIT: Duration = Duration::from_secs(3);
 
 /// The loop of a session changed.
 const LOOP_EVENT: &str = "kryn://loop";
@@ -25,8 +32,22 @@ fn change<T>(app: &AppHandle, session: i64, f: impl FnOnce(&mut Loop) -> T) -> R
 
 /// The loop waits for the next answer of the session, or runs its check at once (`now`).
 #[tauri::command]
-pub async fn loops_start(app: AppHandle, state: State<'_, AppState>, session: i64, max_fixes: u32, now: bool, texts: Texts) -> Result<()> {
-    let new = with_storage(&state, move |s| loops::start(&s.data, session, max_fixes, texts)).await?;
+pub async fn loops_start(app: AppHandle, state: State<'_, AppState>, session: i64, max_fixes: u32, now: bool, relay: Vec<Step>, texts: Texts) -> Result<()> {
+    if !relay.is_empty() {
+        let (relay, texts) = (relay.clone(), texts.clone());
+        let relay = with_storage(&state, move |s| {
+            let relay = loops::start(s, session, max_fixes, relay, texts)?.relay.into_iter().map(|step| {
+                let provider = providers::get(&s.config, step.provider_id)?;
+                let tools = model_params::get(&s.config, step.provider_id, &step.model)?.tools;
+                Ok((Endpoint::new(&provider, providers::key(&provider)?), step.model, tools))
+            });
+            relay.collect::<Result<Vec<_>>>()
+        })
+        .await?;
+        check_tools(&state, relay).await?;
+    }
+    // After the wait: the session may have changed.
+    let new = with_storage(&state, move |s| loops::start(s, session, max_fixes, relay, texts)).await?;
     if state.runs()?.contains_key(&session) {
         return Err(CoreError::InvalidInput("An answer is already in progress in this session.".into()));
     }
@@ -39,6 +60,35 @@ pub async fn loops_start(app: AppHandle, state: State<'_, AppState>, session: i6
     }
     if let Some(run) = change(&app, session, |l| now.then(|| l.check_now()))?.flatten() {
         check(&app, session, run);
+    }
+    Ok(())
+}
+
+/// Refuses a model that could not change the files.
+async fn check_tools(state: &AppState, relay: Vec<(Endpoint, String, Option<bool>)>) -> Result<()> {
+    // All at the same time: one that hangs does not hide the others.
+    let asked = relay.into_iter().map(|(ep, model, tools)| {
+        let http = state.http.clone();
+        tauri::async_runtime::spawn(async move {
+            let able = match tools {
+                Some(t) => t,
+                // Slow or without an answer: asked again when the turn of the model comes.
+                None => match tokio::time::timeout(RELAY_WAIT, llm::supports_tools(&http, &ep, &model)).await {
+                    Ok(Ok(t)) => t == Some(true),
+                    _ => true,
+                },
+            };
+            (model, able)
+        })
+    });
+    for answer in asked.collect::<Vec<_>>() {
+        let (model, able) = answer.await.map_err(|e| CoreError::Internal(e.to_string()))?;
+        if !able {
+            return Err(CoreError::InvalidInput(format!(
+                "Nothing says that the model “{}” can use tools: it could not change the files. They can be turned on in Providers, by clicking on the model.",
+                model
+            )));
+        }
     }
     Ok(())
 }
@@ -142,10 +192,10 @@ async fn check_and_go_on(app: &AppHandle, session: i64, run: u64) -> Result<()> 
     let busy = state.runs()?.contains_key(&session);
     let next = change(app, session, |l| {
         l.tests_changed = tests;
-        l.checked(run, result, busy).map(|text| (text, l.agent_id))
+        l.checked(run, result, busy).map(|text| (text, l.agent_id, l.step().cloned()))
     })?;
-    let Some((text, agent)) = next.flatten() else { return Ok(()) };
-    if let Err(e) = send(app, session, text, vec![], agent).await {
+    let Some((text, agent, model)) = next.flatten() else { return Ok(()) };
+    if let Err(e) = send(app, session, text, vec![], agent, model).await {
         // The user was quicker: the end of that answer is checked.
         return if state.runs()?.contains_key(&session) { Ok(()) } else { Err(e) };
     }

@@ -1,15 +1,17 @@
-import { CircleCheck, CircleX, Repeat, Square, TriangleAlert, X } from "lucide-react";
+import { CircleCheck, CircleX, Plus, Repeat, Square, TriangleAlert, X } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
-import { errorMessage, ipc, type CheckLoop, type Session } from "@/lib/ipc";
+import { errorMessage, ipc, type CheckLoop, type RelayStep, type Session } from "@/lib/ipc";
 import { useChecks } from "@/stores/checks";
 import { atWork, useLoops } from "@/stores/loops";
+import { ModelPicker } from "./ModelPicker";
 import { Output, shownOutput } from "./ProjectCheck";
 
 const DEFAULT_FIXES = 5;
 const MAX_FIXES = 20;
+const MAX_RELAY = 3;
 
 /** Button of the composer: opens the form, or asks for the command of the project if there is none. */
 export function LoopButton({ session, onOpen, onEdit, onError }: { session: Session; onOpen(command: string): void; onEdit(): void; onError(text: string): void }) {
@@ -47,12 +49,13 @@ export function LoopForm({
   onClose(): void;
 }) {
   const [fixes, setFixes] = useState(DEFAULT_FIXES);
+  const [relay, setRelay] = useState<{ key: number; step: RelayStep | null }[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { start, stop, dismiss } = useLoops.getState();
   const go = async () => {
     setBusy(true);
-    const why = await start(session.id, fixes, !withMessage);
+    const why = await start(session.id, fixes, !withMessage, relay.flatMap((r) => r.step ?? []));
     if (why !== null) {
       setError(why);
       setBusy(false);
@@ -83,12 +86,29 @@ export function LoopForm({
           className="h-6 w-16 rounded-md border border-input bg-input/30 px-1.5 text-foreground outline-none focus:border-ring"
         />
       </label>
+      <div className="flex flex-col items-start gap-1.5">
+        {relay.map((r, i) => (
+          <div key={r.key} className="flex max-w-full items-center gap-2 text-muted-foreground">
+            <span className="shrink-0">{t(i === 0 ? "loop.ifStuck" : "loop.thenModel")}</span>
+            <ModelPicker value={r.step} onChange={(step) => setRelay((all) => all.map((x) => (x.key === r.key ? { ...x, step } : x)))} className="h-6" />
+            <Button type="button" size="icon-sm" variant="ghost" aria-label={t("loop.removeModel")} title={t("loop.removeModel")} onClick={() => setRelay((all) => all.filter((x) => x.key !== r.key))}>
+              <X />
+            </Button>
+          </div>
+        ))}
+        {relay.length < MAX_RELAY && (
+          <Button type="button" size="sm" variant="ghost" onClick={() => setRelay((all) => [...all, { key: (all.at(-1)?.key ?? 0) + 1, step: null }])}>
+            <Plus /> {t("loop.addModel")}
+          </Button>
+        )}
+        {relay.length > 0 && <p className="text-muted-foreground">{t("loop.relayHint")}</p>}
+      </div>
       {error && <p className="whitespace-pre-wrap text-destructive select-text">{error}</p>}
       <div className="flex flex-wrap gap-2">
-        <Button type="button" size="sm" onClick={() => void go()} disabled={busy}>
+        <Button type="button" size="sm" onClick={() => void go()} disabled={busy || relay.some((r) => r.step === null)}>
           {t(withMessage ? "loop.send" : "loop.checkNow")}
         </Button>
-        <Button type="button" size="sm" variant="ghost" onClick={onClose}>
+        <Button type="button" size="sm" variant="ghost" onClick={onClose} disabled={busy}>
           {t("common.cancel")}
         </Button>
       </div>
@@ -97,15 +117,16 @@ export function LoopForm({
 }
 
 function label(l: CheckLoop): string {
+  const fixes = l.earlierFixes + l.fixes;
   switch (l.state) {
     case "answering":
       return l.fixes === 0 ? t("loop.answering") : t("loop.fixing", { fixes: l.fixes, max: l.maxFixes });
     case "checking":
       return t("check.running");
     case "passed":
-      return l.fixes === 0 ? t("loop.passedAtOnce") : t("loop.passed", { count: l.fixes });
+      return fixes === 0 ? t("loop.passedAtOnce") : t("loop.passed", { count: fixes });
     case "limitReached":
-      return t("loop.limitReached", { count: l.fixes });
+      return t("loop.limitReached", { count: fixes });
     case "stuck":
       return t("loop.stuck");
     case "stopped":
@@ -144,6 +165,11 @@ export function LoopPanel({ session }: { session: Session }) {
           </Button>
         )}
       </div>
+      {loop.taken > 0 && (
+        <p className="border-t border-border px-2.5 py-1.5 text-muted-foreground select-text">
+          {t("loop.relayed", { model: loop.relay[loop.taken - 1].model, taken: loop.taken, total: loop.relay.length })}
+        </p>
+      )}
       {loop.testsChanged.length > 0 && (
         <p className="flex items-start gap-2 border-t border-border px-2.5 py-1.5 text-warn select-text">
           <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />

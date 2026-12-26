@@ -1202,6 +1202,13 @@
     "stopped": "Detenido antes de que pasara la verificación",
     "failed": "Kryn no pudo continuar",
     "testsChanged": "El agente cambió pruebas o sus ajustes, míralos: {{files}}",
+    "ifStuck": "Si se atasca, pasar a",
+    "thenModel": "Después a",
+    "removeModel": "Quitar este modelo",
+    "addModel": "Añadir un modelo que tome el relevo",
+    "relayHint": "Un modelo toma el relevo cuando el anterior obtiene el mismo fallo tres veces seguidas o ha usado sus correcciones. Cada uno tiene el número de correcciones de arriba, recibe toda la conversación y se factura a su propio precio. La sesión conserva su modelo.",
+    "relayed": "{{model}} tomó el relevo ({{taken}} de {{total}})",
+    "takeOver": "Tomas el relevo de otro modelo, que no consiguió que la verificación pasara. Busca de nuevo la causa desde el principio, teniendo en cuenta lo que intentó, en lugar de seguir con la misma idea.",
     "toAgent": "La verificación `{{command}}` falló ({{ending}}). Esta es su salida:\n\n{{fence}}\n{{output}}\n{{fence}}\n\nEncuentra la causa y corrígela en el código. No cambies, omitas ni elimines pruebas para que la verificación pase, salvo que la petición trate de ellas: si una prueba está mal, dilo y explica por qué."
   },
   "check": {

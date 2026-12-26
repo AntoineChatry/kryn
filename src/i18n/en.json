@@ -1201,6 +1201,13 @@
     "stopped": "Stopped before the check passed",
     "failed": "Kryn could not go on",
     "testsChanged": "The agent changed tests or their settings, look at them: {{files}}",
+    "ifStuck": "If it gets stuck, hand over to",
+    "thenModel": "Then to",
+    "removeModel": "Remove this model",
+    "addModel": "Add a model that takes over",
+    "relayHint": "A model takes over when the one before gets the same failure three times in a row, or has used its fixes. Each one has the number of fixes above, receives the whole conversation, and is billed at its own price. The session keeps its model.",
+    "relayed": "{{model}} took over ({{taken}} of {{total}})",
+    "takeOver": "You take over from another model, which did not manage to make the check pass. Look for the cause again from the start, with what it tried in mind, rather than going on with the same idea.",
     "toAgent": "The check `{{command}}` failed ({{ending}}). Here is its output:\n\n{{fence}}\n{{output}}\n{{fence}}\n\nFind the cause and fix it in the code. Do not change, skip or remove tests to make the check pass, unless the request is about them: if a test is wrong, say so and why."
   },
   "check": {

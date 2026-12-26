@@ -12,10 +12,12 @@ use serde::{Deserialize, Serialize};
 use crate::checks::{self, Check, CheckRun, Ending};
 use crate::error::{CoreError, Result};
 use crate::permissions::PermissionLevel;
-use crate::sessions;
-use crate::storage::Db;
+use crate::storage::{Db, Storage};
+use crate::{providers, sessions};
 
 pub const MAX_FIXES: u32 = 20;
+/// Models that can take over, one after the other.
+const MAX_RELAY: usize = 3;
 /// The same failure this many times in a row: the agent makes no progress.
 const SAME_FAILURE: usize = 3;
 /// Characters of output given to the agent: the end, where the errors usually are.
@@ -44,6 +46,16 @@ pub struct Texts {
     pub message: String,
     pub exit_code: String,
     pub timed_out: String,
+    /// Before the failure, for a model that takes over.
+    pub take_over: String,
+}
+
+/// A model that takes over when the one before makes no progress, or used its fixes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Step {
+    pub provider_id: i64,
+    pub model: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -53,9 +65,14 @@ pub struct Loop {
     /// The one of the project when the loop started.
     pub check: Check,
     pub state: State,
-    /// Failures given to the agent so far.
+    /// Failures given so far to the model at work, `max_fixes` at most for each.
     pub fixes: u32,
     pub max_fixes: u32,
+    /// Those given to the models before it.
+    pub earlier_fixes: u32,
+    pub relay: Vec<Step>,
+    /// How many of `relay` took over: 0, the model of the session is at work.
+    pub taken: usize,
     pub result: Option<CheckRun>,
     pub error: Option<String>,
     /// Tests and settings of tests the agent changed meanwhile.
@@ -80,7 +97,8 @@ fn bad(msg: impl Into<String>) -> CoreError {
 }
 
 /// A loop that waits for the next answer of this session.
-pub fn start(db: &Db, session: i64, max_fixes: u32, texts: Texts) -> Result<Loop> {
+pub fn start(st: &Storage, session: i64, max_fixes: u32, relay: Vec<Step>, texts: Texts) -> Result<Loop> {
+    let db = &st.data;
     if !(1..=MAX_FIXES).contains(&max_fixes) {
         return Err(bad(format!("From 1 to {MAX_FIXES} fixes.")));
     }
@@ -89,6 +107,18 @@ pub fn start(db: &Db, session: i64, max_fixes: u32, texts: Texts) -> Result<Loop
     let project = s.project_id.ok_or_else(sessions::no_project)?;
     if s.permission_level == PermissionLevel::ReadOnly {
         return Err(bad("The agent can only read in this session: let it change files first."));
+    }
+    if relay.len() > MAX_RELAY {
+        return Err(bad(format!("{MAX_RELAY} models at most can take over.")));
+    }
+    for (i, step) in relay.iter().enumerate() {
+        providers::check_enabled(&providers::get(&st.config, step.provider_id)?)?;
+        if step.model.trim().is_empty() {
+            return Err(bad("Choose a model."));
+        }
+        if (step.provider_id, &step.model) == (s.provider_id, &s.model) || relay[..i].contains(step) {
+            return Err(bad(format!("The model “{}” is there twice: it would not do better the second time.", step.model)));
+        }
     }
     let check = checks::get(db, project)?.ok_or_else(|| bad("No check command for this project."))?;
     let conn = db.conn()?;
@@ -108,6 +138,9 @@ pub fn start(db: &Db, session: i64, max_fixes: u32, texts: Texts) -> Result<Loop
         state: State::Answering,
         fixes: 0,
         max_fixes,
+        earlier_fixes: 0,
+        relay,
+        taken: 0,
         result: None,
         error: None,
         tests_changed: vec![],
@@ -127,6 +160,11 @@ pub fn status(db: &Db, session: i64) -> Result<Option<String>> {
 impl Loop {
     pub fn active(&self) -> bool {
         matches!(self.state, State::Answering | State::Checking)
+    }
+
+    /// The model at work, if it is not that of the session.
+    pub fn step(&self) -> Option<&Step> {
+        self.taken.checked_sub(1).and_then(|i| self.relay.get(i))
     }
 
     pub fn stop(&mut self) {
@@ -197,17 +235,23 @@ impl Loop {
         }
         self.failures.push(signature(&r));
         let last = &self.failures[self.failures.len().saturating_sub(SAME_FAILURE)..];
-        if last.len() == SAME_FAILURE && last.iter().all(|f| *f == last[0]) {
-            self.state = State::Stuck;
-            return None;
-        }
-        if self.fixes >= self.max_fixes {
-            self.state = State::LimitReached;
-            return None;
+        let stuck = last.len() == SAME_FAILURE && last.iter().all(|f| *f == last[0]);
+        let mut text = message(&self.texts, &r);
+        if stuck || self.fixes >= self.max_fixes {
+            if self.taken == self.relay.len() {
+                self.state = if stuck { State::Stuck } else { State::LimitReached };
+                return None;
+            }
+            self.taken += 1;
+            self.earlier_fixes += self.fixes;
+            self.fixes = 0;
+            // The next one finds this failure: it counts as its first.
+            self.failures.drain(..self.failures.len() - 1);
+            text = format!("{}\n\n{text}", self.texts.take_over);
         }
         self.fixes += 1;
         self.state = State::Answering;
-        Some(message(&self.texts, &r))
+        Some(text)
     }
 
     /// Tests, and files that decide which tests run, changed since the loop started: by the agent
@@ -296,7 +340,7 @@ mod tests {
     use super::*;
 
     fn texts() -> Texts {
-        Texts { message: "{command} ({ending})\n{fence}\n{output}\n{fence}".into(), exit_code: "code {code}".into(), timed_out: "too long".into() }
+        Texts { message: "{command} ({ending})\n{fence}\n{output}\n{fence}".into(), exit_code: "code {code}".into(), timed_out: "too long".into(), take_over: "Your turn.".into() }
     }
 
     fn new(max_fixes: u32) -> Loop {
@@ -306,6 +350,9 @@ mod tests {
             state: State::Answering,
             fixes: 0,
             max_fixes,
+            earlier_fixes: 0,
+            relay: vec![],
+            taken: 0,
             result: None,
             error: None,
             tests_changed: vec![],
@@ -353,6 +400,28 @@ mod tests {
         assert_eq!((l.state, l.fixes), (State::Stuck, 2));
         // Another value is progress.
         assert_ne!(signature(&run(1, "expected 3 got 4").unwrap()), signature(&run(1, "expected 3 got 5").unwrap()));
+    }
+
+    #[test]
+    fn the_next_model_takes_over_when_one_is_stuck_or_used_its_fixes() {
+        let step = |model: &str| Step { provider_id: 1, model: model.into() };
+        let mut l = Loop { relay: vec![step("b"), step("c")], ..new(3) };
+        let mut turn = |out: &str| {
+            let n = l.answered(Some("idle"), None, false).unwrap();
+            let text = l.checked(n, run(1, out), false);
+            (text.map(|t| t.starts_with("Your turn.\n\nnpm test (code 1)")), l.step().map(|s| s.model.clone()), l.fixes, l.earlier_fixes, l.state)
+        };
+        let (b, c) = (Some("b".to_owned()), Some("c".to_owned()));
+        assert_eq!(turn("same"), (Some(false), None, 1, 0, State::Answering));
+        assert_eq!(turn("same"), (Some(false), None, 2, 0, State::Answering));
+        // Stuck after two fixes: the next one has all of its own, and two without progress too.
+        assert_eq!(turn("same"), (Some(true), b.clone(), 1, 2, State::Answering));
+        assert_eq!(turn("same"), (Some(false), b.clone(), 2, 2, State::Answering));
+        assert_eq!(turn("new"), (Some(false), b, 3, 2, State::Answering));
+        // Its fixes are used.
+        assert_eq!(turn("other"), (Some(true), c.clone(), 1, 5, State::Answering));
+        assert_eq!(turn("other"), (Some(false), c.clone(), 2, 5, State::Answering));
+        assert_eq!(turn("other"), (None, c, 2, 5, State::Stuck));
     }
 
     #[test]
@@ -405,19 +474,39 @@ mod tests {
     #[test]
     fn it_starts_only_where_the_agent_can_work_and_tells_the_tests_it_changed() {
         let dir = tempfile::tempdir().unwrap();
-        let db = crate::storage::Storage::open(dir.path()).unwrap().data;
+        let st = Storage::open(dir.path()).unwrap();
+        let db = &st.data;
         let sql = |s: &str| db.conn().unwrap().execute_batch(s).unwrap();
         sql(
             "INSERT INTO projects (id, name, path) VALUES (1, 'p', 'C:/p');
              INSERT INTO sessions (id, project_id, provider_id, provider_name, model, title) VALUES (1, 1, 1, 'x', 'm', 't'), (2, NULL, 1, 'x', 'm', 't');",
         );
-        let begin = |session, max| start(&db, session, max, texts()).map_err(|e| e.to_string());
+        let with = |session, max, relay| start(&st, session, max, relay, texts()).map_err(|e| e.to_string());
+        let begin = |session, max| with(session, max, vec![]);
         assert!(begin(1, 5).unwrap_err().contains("No check command"));
-        checks::set(&db, 1, Some(Check { command: "npm test".into(), timeout_s: 60 })).unwrap();
+        checks::set(db, 1, Some(Check { command: "npm test".into(), timeout_s: 60 })).unwrap();
         assert!(begin(1, 0).unwrap_err().contains("From 1 to 20"));
         assert!(begin(2, 5).is_err());
         let l = begin(1, 5).unwrap();
-        assert_eq!(l.find_tests_changed(&db).unwrap(), Vec::<String>::new());
+        assert_eq!(l.find_tests_changed(db).unwrap(), Vec::<String>::new());
+        let provider = |name: &str, enabled| {
+            let input = providers::ProviderInput { id: None, kind: providers::ProviderKind::Ollama, name: name.into(), base_url: "http://127.0.0.1:1".into(), enabled, max_parallel: None };
+            providers::upsert(&st.config, &input).unwrap().id
+        };
+        let (on, off) = (provider("on", true), provider("off", false));
+        sql(&format!("UPDATE sessions SET provider_id = {on} WHERE id = 1"));
+        let step = |provider_id, model: &str| Step { provider_id, model: model.into() };
+        assert_eq!(with(1, 5, vec![step(on, "b"), step(on, "c")]).unwrap().relay.len(), 2);
+        for (relay, why) in [
+            (vec![step(off, "b")], "turned off"),
+            (vec![step(99, "b")], "not found"),
+            (vec![step(on, "m")], "there twice"),
+            (vec![step(on, "b"), step(on, "b")], "there twice"),
+            (vec![step(on, " ")], "Choose a model"),
+            ((0..4).map(|i| step(on, &i.to_string())).collect(), "3 models at most"),
+        ] {
+            assert!(with(1, 5, relay).unwrap_err().contains(why), "{why}");
+        }
         sql(
             "INSERT INTO messages (id, session_id, role, content, status) VALUES (1, 1, 'assistant', '', 'done');
              INSERT INTO tool_calls (id, session_id, message_id, call_id, tool, args, status) VALUES (1, 1, 1, 'a', 'write_file', '{}', 'done'), (2, 1, 1, 'b', 'write_file', '{}', 'done'),
@@ -425,9 +514,9 @@ mod tests {
              INSERT INTO file_changes (tool_call_id, path, after_text) VALUES (1, 'src/a.ts', ''), (2, 'src/a.test.ts', ''), (3, 'src/refused.test.ts', ''), (4, 'scripts/verify.js', '');
              INSERT INTO call_files (tool_call_id, path, kind, kept) VALUES (5, 'src/b.test.ts', 'changed', 0);",
         );
-        assert_eq!(l.find_tests_changed(&db).unwrap(), ["src/a.test.ts", "src/b.test.ts"]);
+        assert_eq!(l.find_tests_changed(db).unwrap(), ["src/a.test.ts", "src/b.test.ts"]);
         let l = Loop { check: Check { command: "node ./scripts/Verify.js".into(), timeout_s: 60 }, ..l };
-        assert_eq!(l.find_tests_changed(&db).unwrap(), ["scripts/verify.js", "src/a.test.ts", "src/b.test.ts"]);
+        assert_eq!(l.find_tests_changed(db).unwrap(), ["scripts/verify.js", "src/a.test.ts", "src/b.test.ts"]);
         sql("UPDATE sessions SET permission_level = 'readonly' WHERE id = 1");
         assert!(begin(1, 5).unwrap_err().contains("only read"));
     }

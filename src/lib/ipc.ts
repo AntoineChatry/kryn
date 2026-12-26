@@ -38,14 +38,25 @@ export interface CheckRun {
   output: string;
 }
 
+/** A model that takes over when the one before makes no progress, or used its fixes. */
+export interface RelayStep {
+  providerId: number;
+  model: string;
+}
+
 /** "Until it passes": the check runs after each answer, and its failure goes back to the agent. */
 export interface CheckLoop {
   sessionId: number;
   check: { command: string; timeoutS: number };
   state: "answering" | "checking" | "passed" | "limitReached" | "stuck" | "stopped" | "failed";
-  /** Failures given to the agent so far. */
+  /** Failures given so far to the model at work, `maxFixes` at most for each. */
   fixes: number;
   maxFixes: number;
+  /** Those given to the models before it. */
+  earlierFixes: number;
+  relay: RelayStep[];
+  /** How many of `relay` took over: 0, the model of the session is at work. */
+  taken: number;
   result: CheckRun | null;
   error: string | null;
   /** Tests and settings of tests the agent changed meanwhile. */
@@ -1463,8 +1474,8 @@ export const ipc = {
     invoke<CheckRun>("checks_run", { session, channel: new Channel(onOutput) }),
   checksStop: (session: number) => invoke<void>("checks_stop", { session }),
   /** `now`: checks at once; otherwise waits for the end of the next answer. */
-  loopsStart: (session: number, maxFixes: number, now: boolean, texts: { message: string; exitCode: string; timedOut: string }) =>
-    invoke<void>("loops_start", { session, maxFixes, now, texts }),
+  loopsStart: (session: number, maxFixes: number, now: boolean, relay: RelayStep[], texts: { message: string; exitCode: string; timedOut: string; takeOver: string }) =>
+    invoke<void>("loops_start", { session, maxFixes, now, relay, texts }),
   loopsStop: (session: number) => invoke<void>("loops_stop", { session }),
   loopsList: () => invoke<CheckLoop[]>("loops_list"),
   loopsDismiss: (session: number) => invoke<void>("loops_dismiss", { session }),

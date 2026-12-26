@@ -1,4 +1,8 @@
 {
+  "{MAX_RELAY} models at most can take over.": "{MAX_RELAY} modelos como máximo pueden tomar el relevo.",
+  "The model “{}” is there twice: it would not do better the second time.": "El modelo «{}» está dos veces: no lo haría mejor la segunda vez.",
+  "Nothing says that the model “{}” can use tools: it could not change the files. They can be turned on in Providers, by clicking on the model.": "Nada indica que el modelo «{}» pueda usar herramientas: no podría cambiar los archivos. Se activan en Proveedores, haciendo clic en el modelo.",
+  "The provider of “{}”, which had to take over, no longer exists.": "El proveedor de «{}», que debía tomar el relevo, ya no existe.",
   "From 1 to {MAX_FIXES} fixes.": "De 1 a {MAX_FIXES} correcciones.",
   "The agent can only read in this session: let it change files first.": "El agente solo puede leer en esta sesión: permítele primero cambiar archivos.",
   "This session is at work for a duel or a plan: wait for its end.": "Esta sesión trabaja para un duelo o un plan: espera a que termine.",

@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use kryn_core::git::worktree::WorktreeState;
 use kryn_core::llm::Endpoint;
+use kryn_core::loops::Step;
 use kryn_core::mcp::offers;
 use kryn_core::sessions::{
     self, AttachmentMeta, CancellationToken, LeftBehind, Message, ProjectInstructions, Session, SessionEvent,
@@ -408,13 +409,14 @@ pub async fn sessions_send(
     attachments: Vec<String>,
     agent_id: Option<i64>,
 ) -> Result<()> {
-    send(&app, id, text, attachments, agent_id).await?;
+    send(&app, id, text, attachments, agent_id, None).await?;
     loops::answered_by(&app.state::<AppState>(), id, agent_id)
 }
 
 /// Also used for the tasks of a plan and for duels. Returns once the answer has started. `agent_id`: who
-/// answers this message, when the user chose another agent than that of the session.
-pub async fn send(app: &AppHandle, id: i64, text: String, attachments: Vec<String>, agent_id: Option<i64>) -> Result<()> {
+/// answers this message, when the user chose another agent than that of the session. `relay`: with this
+/// model, for this answer only.
+pub async fn send(app: &AppHandle, id: i64, text: String, attachments: Vec<String>, agent_id: Option<i64>, relay: Option<Step>) -> Result<()> {
     let state = app.state::<AppState>();
     let mut resources = offers::read_all(&state.mcp, &attachments).await?;
     let (project, ep, params, atts, provider, model, by) = with_storage(&state, move |s| {
@@ -422,6 +424,14 @@ pub async fn send(app: &AppHandle, id: i64, text: String, attachments: Vec<Strin
         sessions::check_own(&session)?;
         let project = session.project_id.map(|p| projects::get(&s.data, p)).transpose()?;
         let by = agent_id.map(|a| sessions::answerer(s, &session, a)).transpose()?.flatten();
+        let by = match relay {
+            Some(step) => {
+                let provider = providers::get(&s.config, step.provider_id)
+                    .map_err(|_| CoreError::InvalidInput(format!("The provider of “{}”, which had to take over, no longer exists.", step.model)))?;
+                Some(sessions::with_model(by, provider.id, provider.name, step.model))
+            }
+            None => by,
+        };
         let (provider_id, model) = by.as_ref().map_or((session.provider_id, session.model.clone()), |b| (b.provider_id, b.model.clone()));
         let cfg = providers::get(&s.config, provider_id).map_err(|_| {
             CoreError::InvalidInput(format!(

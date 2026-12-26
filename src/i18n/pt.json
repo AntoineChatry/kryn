@@ -1202,6 +1202,13 @@
     "stopped": "Parado antes que a verificação passasse",
     "failed": "O Kryn não conseguiu continuar",
     "testsChanged": "O agente alterou testes ou suas configurações, veja-os: {{files}}",
+    "ifStuck": "Se travar, passar para",
+    "thenModel": "Depois para",
+    "removeModel": "Remover este modelo",
+    "addModel": "Adicionar um modelo que assume",
+    "relayHint": "Um modelo assume quando o anterior tem a mesma falha três vezes seguidas ou usou suas correções. Cada um tem o número de correções acima, recebe toda a conversa e é cobrado pelo seu próprio preço. A sessão mantém o seu modelo.",
+    "relayed": "{{model}} assumiu ({{taken}} de {{total}})",
+    "takeOver": "Você assume o lugar de outro modelo, que não conseguiu fazer a verificação passar. Procure de novo a causa desde o início, levando em conta o que ele tentou, em vez de continuar com a mesma ideia.",
     "toAgent": "A verificação `{{command}}` falhou ({{ending}}). Esta é a saída:\n\n{{fence}}\n{{output}}\n{{fence}}\n\nEncontre a causa e corrija-a no código. Não altere, ignore nem remova testes para que a verificação passe, a menos que o pedido trate deles: se um teste estiver errado, diga isso e explique por quê."
   },
   "check": {

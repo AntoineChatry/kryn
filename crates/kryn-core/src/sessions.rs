@@ -260,7 +260,10 @@ pub struct MessageAgent {
 /// keeps its own.
 #[derive(Debug)]
 pub struct Answerer {
-    agent: SessionAgent,
+    /// `None`: that of the session.
+    agent: Option<SessionAgent>,
+    /// Its model takes over from the one that should have answered.
+    relay: bool,
     only_reads: bool,
     pub provider_id: i64,
     pub provider_name: String,
@@ -279,7 +282,13 @@ pub fn answerer(st: &Storage, session: &Session, agent_id: i64) -> Result<Option
         None => (session.provider_id, session.provider_name.clone(), session.model.clone()),
     };
     let only_reads = agent.spec.permission_level == PermissionLevel::ReadOnly;
-    Ok(Some(Answerer { agent: SessionAgent::from(&agent), only_reads, provider_id, provider_name, model }))
+    Ok(Some(Answerer { agent: Some(SessionAgent::from(&agent)), relay: false, only_reads, provider_id, provider_name, model }))
+}
+
+/// The same one (`None`: the agent of the session) with this model in place of its own.
+pub fn with_model(by: Option<Answerer>, provider_id: i64, provider_name: String, model: String) -> Answerer {
+    let (agent, only_reads) = by.map_or((None, false), |b| (b.agent, b.only_reads));
+    Answerer { agent, relay: true, only_reads, provider_id, provider_name, model }
 }
 
 /// Events sent to the UI during a turn.
@@ -321,7 +330,7 @@ const SESSION_COLUMNS: &str =
           ELSE (SELECT p.permission_level FROM sessions p WHERE p.id = sessions.root_id) END, \
      agent, COALESCE(worktree, (SELECT p.worktree FROM sessions p WHERE p.id = sessions.root_id)), mcp_tools, root_id, pinned, archived, snoozed_until";
 const MESSAGE_COLUMNS: &str = "id, session_id, role, content, reasoning, attachments, status, error, \
-     provider_name, model, metrics, created_at, finished_at, reasoning_details, agent";
+     provider_name, model, metrics, created_at, finished_at, reasoning_details, agent, relayed";
 
 fn session_from_row(r: &Row<'_>) -> rusqlite::Result<Session> {
     Ok(Session {
@@ -359,6 +368,8 @@ pub(crate) struct Stored {
     reasoning: Option<ReasoningDetails>,
     /// Changes of the agents asked by this answer that the user undid: path, when.
     undone: Vec<(String, String)>,
+    /// Answer of a model that took over from that of the session.
+    relayed: bool,
 }
 
 impl Stored {
@@ -381,7 +392,7 @@ impl Stored {
             tool_calls: vec![],
             agent: None,
         };
-        Self { msg, attachments: vec![], reasoning: None, undone: vec![] }
+        Self { msg, attachments: vec![], reasoning: None, undone: vec![], relayed: false }
     }
 }
 
@@ -424,6 +435,7 @@ fn stored_from_row(r: &Row<'_>) -> rusqlite::Result<Stored> {
         attachments,
         reasoning: r.get::<_, Option<String>>(13)?.map(|s| json_col(13, &s)).transpose()?,
         undone: vec![],
+        relayed: r.get(15)?,
     })
 }
 
@@ -1506,15 +1518,15 @@ fn leave_out(history: &mut [Stored], calls: &HashMap<i64, String>) {
 /// When agents of several model servers answer in a conversation, the answers that may quote a
 /// secret file allowed for another server than `destination` are not sent: they come from the
 /// same provider, after it was read. `all`: also those of the agent of the session, which are
-/// for an agent that the user chose.
+/// for an agent that the user chose, or for a model of a relay.
 fn withhold_answers(db: &Db, history: &mut [Stored], destination: &str, all: bool) -> Result<()> {
-    if !all && history.iter().all(|s| s.msg.agent.is_none()) {
+    if !all && history.iter().all(|s| s.msg.agent.is_none() && !s.relayed) {
         return Ok(());
     }
     let mut know: Vec<Option<String>> = vec![];
     for s in history.iter_mut().filter(|s| s.msg.role == "assistant") {
         let m = &mut s.msg;
-        if (all || m.agent.is_some()) && !m.content.trim().is_empty() && know.contains(&m.provider_name) {
+        if (all || m.agent.is_some() || s.relayed) && !m.content.trim().is_empty() && know.contains(&m.provider_name) {
             m.content = "[Answer not given by Kryn: it may quote a secret file that the user allowed for another model server only.]".into();
         }
         for c in &m.tool_calls {
@@ -1825,13 +1837,16 @@ async fn turn(
     let passing = by.is_some_and(|b| (b.provider_id, &b.model) != (session.provider_id, &session.model));
     if let Some(by) = by {
         // For this turn only. Its tools and its model, never more rights than the session.
-        session.agent = Some(by.agent.clone());
+        if by.agent.is_some() {
+            session.agent = by.agent.clone();
+        }
         (session.provider_id, session.provider_name, session.model) = (by.provider_id, by.provider_name.clone(), by.model.clone());
         if by.only_reads {
             session.permission_level = PermissionLevel::ReadOnly;
         }
     }
-    let by = by.map(|b| MessageAgent { id: b.agent.id, name: b.agent.name.clone() });
+    let relay = by.is_some_and(|b| b.relay);
+    let by = by.and_then(|b| b.agent.as_ref()).map(|a| MessageAgent { id: a.id, name: a.name.clone() });
     let provider_version = slots.version(session.provider_id);
     let root = place(db, &session)?;
     let instr = project.and_then(|p| instructions(p).ok());
@@ -1848,9 +1863,9 @@ async fn turn(
     // An answer that could not be asked, with the reason.
     let refused = |error: String| -> Result<()> {
         let id: i64 = db.conn()?.query_row(
-            "INSERT INTO messages (session_id, role, content, status, error, provider_name, model, agent, finished_at)
-             VALUES (?1, 'assistant', '', 'error', ?2, ?3, ?4, ?5, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) RETURNING id",
-            (session_id, error, &session.provider_name, &session.model, by.as_ref().map(serde_json::to_string).transpose()?),
+            "INSERT INTO messages (session_id, role, content, status, error, provider_name, model, agent, relayed, finished_at)
+             VALUES (?1, 'assistant', '', 'error', ?2, ?3, ?4, ?5, ?6, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) RETURNING id",
+            (session_id, error, &session.provider_name, &session.model, by.as_ref().map(serde_json::to_string).transpose()?, relay),
             |r| r.get(0),
         )?;
         emit(SessionEvent::Message { session_id, message: Box::new(message(db, id)?) });
@@ -1866,6 +1881,13 @@ async fn turn(
         Ok(o) => o,
         Err(e) => return refused(e),
     };
+    // It would be paid to talk about files it cannot change.
+    if relay && !offer.with_tools && !cancel.is_cancelled() {
+        return refused(format!(
+            "Nothing says that the model “{}” can use tools: it could not change the files. They can be turned on in Providers, by clicking on the model.",
+            session.model
+        ));
+    }
     let output = |call_id: i64, text: String| emit(SessionEvent::Output { session_id, call_id, text });
     let runner = Runner {
         db,
@@ -1895,6 +1917,7 @@ async fn turn(
         Ok(())
     };
     let mut requests = Requests::new(db, client, ep, params, project, instr.as_ref(), &session, &own, by.as_ref(), &offer, cancel)?;
+    requests.relay = relay;
     // A server that did not say whether the model reads images may refuse them: asked again
     // once without them, the refusal staying visible.
     let mut retried = false;
@@ -1934,7 +1957,7 @@ async fn turn(
             history = requests.history()?;
         }
         let req = requests.build(history).await?;
-        let (asst_id, answer_status) = stream_answer(db, client, ep, &session, by.as_ref(), &req, requests.summary.as_ref().map(|s| s.id), cancel, &check_provider, emit).await?;
+        let (asst_id, answer_status) = stream_answer(db, client, ep, &session, by.as_ref(), relay, &req, requests.summary.as_ref().map(|s| s.id), cancel, &check_provider, emit).await?;
         drop(slot);
         status = answer_status;
         if answer_status == "error"
@@ -2106,6 +2129,8 @@ struct Requests<'a> {
     own: &'a str,
     /// The one that answers, if it is another one.
     by: Option<&'a MessageAgent>,
+    /// Its model takes over from that of the session.
+    relay: bool,
     offer: &'a Offer,
     cancel: &'a CancellationToken,
     /// Results left out of these requests only: id of the call, since when.
@@ -2143,7 +2168,7 @@ impl<'a> Requests<'a> {
     ) -> Result<Self> {
         let images = images(db, session.id)?;
         let (left_out, call_images) = (HashMap::new(), HashMap::new());
-        Ok(Self { db, client, ep, params, project, instr, session, own, by, offer, cancel, left_out, images, call_images, blind: None, sees: None, size: None, asked: 0, summary: None })
+        Ok(Self { db, client, ep, params, project, instr, session, own, by, relay: false, offer, cancel, left_out, images, call_images, blind: None, sees: None, size: None, asked: 0, summary: None })
     }
 
     /// The whole conversation: `build` leaves out what is summarized.
@@ -2226,7 +2251,7 @@ impl<'a> Requests<'a> {
             put_images(&mut history, &self.images);
             put_call_images(&mut history, &self.call_images);
         }
-        withhold_answers(db, &mut history, &ep.base_url, self.by.is_some())?;
+        withhold_answers(db, &mut history, &ep.base_url, self.by.is_some() || self.relay)?;
         tell_who_answers(&mut history, self.own, self.by);
         if let Some(s) = &self.summary {
             summary::apply(db, s, &mut history)?;
@@ -2345,6 +2370,7 @@ async fn stream_answer(
     ep: &Endpoint,
     session: &Session,
     by: Option<&MessageAgent>,
+    relay: bool,
     req: &ChatRequest,
     summary: Option<i64>,
     cancel: &CancellationToken,
@@ -2354,9 +2380,9 @@ async fn stream_answer(
     let session_id = session.id;
     let params = &req.params;
     let asst_id: i64 = db.conn()?.query_row(
-        "INSERT INTO messages (session_id, role, content, status, provider_name, model, agent)
-         VALUES (?1, 'assistant', '', 'streaming', ?2, ?3, ?4) RETURNING id",
-        (session_id, &session.provider_name, &session.model, by.map(serde_json::to_string).transpose()?),
+        "INSERT INTO messages (session_id, role, content, status, provider_name, model, agent, relayed)
+         VALUES (?1, 'assistant', '', 'streaming', ?2, ?3, ?4, ?5) RETURNING id",
+        (session_id, &session.provider_name, &session.model, by.map(serde_json::to_string).transpose()?, relay),
         |r| r.get(0),
     )?;
     emit(SessionEvent::Message { session_id, message: Box::new(message(db, asst_id)?) });
@@ -2665,6 +2691,7 @@ mod tests {
             attachments: att,
             reasoning: None,
             undone: vec![],
+            relayed: false,
         };
         let att = Attachment { name: "a.rs".into(), path: "C:\\p\\a.rs".into(), size: 3, content: "abc".into(), ..Default::default() };
         let history = vec![
@@ -6307,6 +6334,70 @@ mod tests {
         let sent = seen.lock().unwrap().last().unwrap().to_string();
         assert!(sent.contains("Answer not given by Kryn") && sent.contains("PLAIN_MARK") && !sent.contains("SECRET_MARK"), "{sent}");
         assert!(messages(db, id).unwrap().iter().any(|m| m.content.contains("SECRET_MARK")), "the user still reads it");
+    }
+
+    /// The same agent with another model for one answer: nothing changes in the session, and what a secret file
+    /// may have told is not given to its server.
+    #[tokio::test]
+    async fn another_model_takes_over_for_one_answer() {
+        let e = env();
+        let db = &e.st.data;
+        std::fs::write(Path::new(&e.project.path).join(".env"), "KEY=SECRET_MARK").unwrap();
+        let (here, seen) = agents_server(0, |_, n| match n {
+            0 => answer("", &[("read_file", json!({"path": ".env"}))]),
+            1 => answer("It is SECRET_MARK.", &[]),
+            _ => answer("BACK_MARK", &[]),
+        })
+        .await;
+        let (there, there_seen) = agents_server(0, |_, _| answer("THERE_MARK", &[])).await;
+        let id = plain(&e).id;
+        let before = get(db, id).unwrap();
+        let conf = Confirmations::default();
+        let emit = |ev: SessionEvent| {
+            if let SessionEvent::Message { message, .. } = ev {
+                message.tool_calls.iter().filter(|c| c.status == "awaiting").for_each(|c| conf.answer(c.id, Answer::Once, None).unwrap());
+            }
+        };
+        let by = with_model(None, before.provider_id + 100, "There".into(), "big".into());
+        for (server, by) in [(&here, None), (&there, Some(&by)), (&here, None)] {
+            run_turn(&e.st, &http_client(), &ollama_ep(server), &ModelParams::default(), &e.project, id, "x", vec![], by, &conf, &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit).await.unwrap();
+        }
+        let sent = there_seen.lock().unwrap()[0].clone();
+        assert_eq!((&sent["model"], &sent["tools"]), (&json!("big"), &seen.lock().unwrap()[0]["tools"]));
+        let text = sent.to_string();
+        assert!(text.contains("Answer not given by Kryn") && !text.contains("SECRET_MARK") && !text.contains("Note from Kryn"), "{text}");
+        assert!(seen.lock().unwrap().last().unwrap().to_string().contains("THERE_MARK"));
+        let last: Vec<_> = messages(db, id).unwrap().into_iter().filter(|m| m.role == "assistant").skip(2).map(|m| (m.provider_name, m.model, m.agent.map(|a| a.name))).collect();
+        assert_eq!(last, [(Some("There".into()), Some("big".into()), None), (Some(before.provider_name.clone()), Some(before.model.clone()), None)]);
+        let after = get(db, id).unwrap();
+        assert_eq!((after.provider_id, after.model), (before.provider_id, before.model));
+
+        // The other way: what the one that took over quotes stays with its server, even once the session has its model back.
+        let (there, _) = agents_server(0, |_, n| match n {
+            0 => answer("", &[("read_file", json!({"path": ".env"}))]),
+            _ => answer("Now SECRET_MARK.", &[]),
+        })
+        .await;
+        let id = plain(&e).id;
+        for (server, by) in [(&there, Some(&by)), (&here, None)] {
+            run_turn(&e.st, &http_client(), &ollama_ep(server), &ModelParams::default(), &e.project, id, "x", vec![], by, &conf, &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit).await.unwrap();
+        }
+        let sent = seen.lock().unwrap().last().unwrap().to_string();
+        assert!(messages(db, id).unwrap().iter().any(|m| m.content == "Now SECRET_MARK."), "the user still reads it");
+        assert!(sent.contains("Answer not given by Kryn") && !sent.contains("SECRET_MARK"), "{sent}");
+
+        // Without tools it is not asked.
+        let (plain_model, asked) = tool_server(json!([]), vec![STREAM.to_owned()]).await;
+        run_turn(&e.st, &http_client(), &ollama_ep(&plain_model), &ModelParams::default(), &e.project, id, "x", vec![], Some(&by), &conf, &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit).await.unwrap();
+        assert!(asked.lock().unwrap().is_empty());
+        assert_eq!(get(db, id).unwrap().status, "error");
+        assert!(messages(db, id).unwrap().last().unwrap().error.as_ref().unwrap().contains("“big” can use tools"));
+
+        // The agent chosen for the message keeps what it is, except its model.
+        let far = crate::providers::upsert(&e.st.config, &crate::providers::ProviderInput { id: None, kind: ProviderKind::Ollama, name: "Far".into(), base_url: here.uri(), enabled: true, max_parallel: None }).unwrap().id;
+        let reader = agent(&e, "Reader", PermissionLevel::ReadOnly, &["read_file"], Some((far, "small")));
+        let by = with_model(answerer(&e.st, &get(db, id).unwrap(), reader.id).unwrap(), 7, "There".into(), "big".into());
+        assert_eq!((by.agent.map(|a| a.name), by.only_reads, by.model.as_str()), (Some("Reader".into()), true, "big"));
     }
 
     /// Two that only read work at the same time; those that change files follow each other.

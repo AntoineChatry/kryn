@@ -1,13 +1,13 @@
 import { create } from "zustand";
 import { t } from "@/i18n";
-import { errorMessage, ipc, type CheckLoop } from "@/lib/ipc";
+import { errorMessage, ipc, type CheckLoop, type RelayStep } from "@/lib/ipc";
 
 interface LoopsState {
   bySession: Record<number, CheckLoop>;
   load(): Promise<void>;
   apply(loop: CheckLoop): void;
   /** Returns why it did not start. */
-  start(session: number, maxFixes: number, now: boolean): Promise<string | null>;
+  start(session: number, maxFixes: number, now: boolean, relay: RelayStep[]): Promise<string | null>;
   stop(session: number): Promise<void>;
   dismiss(session: number): Promise<void>;
 }
@@ -25,13 +25,14 @@ export const useLoops = create<LoopsState>((set, get) => ({
     set((s) => ({ bySession: { ...Object.fromEntries(all.map((l) => [l.sessionId, l])), ...s.bySession } }));
   },
   apply: (loop) => set((s) => ({ bySession: { ...s.bySession, [loop.sessionId]: loop } })),
-  async start(session, maxFixes, now) {
+  async start(session, maxFixes, now, relay) {
     try {
       // Completed by the engine, in the language of the interface.
-      await ipc.loopsStart(session, maxFixes, now, {
+      await ipc.loopsStart(session, maxFixes, now, relay, {
         message: t("loop.toAgent", { command: "{command}", ending: "{ending}", output: "{output}", fence: "{fence}" }),
         exitCode: t("check.exitCode", { code: "{code}" }),
         timedOut: t("check.timedOut").toLowerCase(),
+        takeOver: t("loop.takeOver"),
       });
       return null;
     } catch (e) {

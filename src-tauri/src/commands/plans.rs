@@ -118,7 +118,7 @@ async fn send_task(app: &AppHandle, launch: Launch) -> Result<()> {
     let session = launch.session_id;
     // A task goes on in a session where the user had asked for a loop.
     super::loops::stop(app, session)?;
-    if let Err(e) = send(app, session, launch.text, vec![], None).await {
+    if let Err(e) = send(app, session, launch.text, vec![], None, None).await {
         let error = e.to_string();
         with(app, move |s| plans::session_ended(&s.data, session, Some(&error))).await?;
     }
@@ -148,7 +148,7 @@ pub async fn plans_create(
 ) -> Result<Plan> {
     let (plan, launch) =
         with(&app, move |s| plans::create(s, project_id, agent_id, provider_id, &model, &request)).await?;
-    if let Err(e) = send(&app, launch.session_id, launch.text, vec![], None).await {
+    if let Err(e) = send(&app, launch.session_id, launch.text, vec![], None, None).await {
         let (id, session) = (plan.id, launch.session_id);
         with(&app, move |s| {
             plans::delete(&s.data, id)?;

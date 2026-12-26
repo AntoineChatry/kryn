@@ -1202,6 +1202,13 @@
     "stopped": "Arrêté avant que la vérification passe",
     "failed": "Kryn n'a pas pu continuer",
     "testsChanged": "L'agent a modifié des tests ou leurs réglages, regardez-les : {{files}}",
+    "ifStuck": "En cas de blocage, passer à",
+    "thenModel": "Puis à",
+    "removeModel": "Retirer ce modèle",
+    "addModel": "Ajouter un modèle qui prend le relais",
+    "relayHint": "Un modèle prend le relais quand le précédent obtient trois fois de suite le même échec, ou a utilisé ses corrections. Chacun a droit au nombre de corrections ci-dessus, reçoit toute la conversation et est facturé à son propre prix. La session garde son modèle.",
+    "relayed": "{{model}} a pris le relais ({{taken}} sur {{total}})",
+    "takeOver": "Tu prends le relais d'un autre modèle, qui n'a pas réussi à faire passer la vérification. Cherche de nouveau la cause depuis le début, en tenant compte de ce qu'il a essayé, plutôt que de continuer sur la même idée.",
     "toAgent": "La vérification `{{command}}` a échoué ({{ending}}). Voici sa sortie :\n\n{{fence}}\n{{output}}\n{{fence}}\n\nTrouve la cause et corrige-la dans le code. Ne modifie pas, n'ignore pas et ne supprime pas de tests pour que la vérification passe, sauf si la demande porte sur eux : si un test est faux, dis-le et explique pourquoi."
   },
   "check": {

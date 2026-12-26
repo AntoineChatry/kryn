@@ -899,6 +899,10 @@ pub fn delete(db: &Db, id: i64, lose_changes: bool) -> Result<()> {
     }
     // Nothing would end its task any more.
     db.conn()?.execute("UPDATE tasks SET status = 'interrupted' WHERE session_id = ?1 AND status = 'running'", [id])?;
+    db.conn()?.execute(
+        "UPDATE contestants SET status = 'interrupted', started_at = NULL WHERE session_id = ?1 AND status IN ('running', 'checking')",
+        [id],
+    )?;
     db.conn()?.execute("DELETE FROM sessions WHERE id = ?1", [id])?;
     events::append(db, None, "session.deleted", &json!({ "id": id, "title": s.title }))?;
     Ok(())

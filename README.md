@@ -29,6 +29,7 @@ Kryn works with models that run on your computer: Ollama, LM Studio, or any Open
 - **You stay in control.** The agent asks before it runs a command. File changes are shown as a diff, and you can undo them later.
 - **Several agents at once.** A session can work in its own copy of the project (a Git worktree, on its own branch). You compare the results and merge only what you want.
 - **Plans.** An agent splits a big request into tasks. You edit and approve the tasks, then agents do them in order.
+- **Duels.** Give the same request to 2 to 4 models, each in its own copy of the project. Your check command runs on each result, and you keep the one you prefer.
 - **Try again.** Regenerate the last answer, or start again from any of your messages, with the file changes of the agent undone if you want.
 - **Scheduled tasks.** A message sent to an agent at the time you choose, once or on days of the week, while Kryn is open. A time missed is offered to you, never started late.
 - **Updates.** Kryn tells you when a new version is published on GitHub and installs it when you ask, after checking its signature. The check can be turned off in the settings.
@@ -86,7 +87,8 @@ Each session has a level:
 - Several sessions at once, up to 8 side by side.
 - Each provider has a limit of answers at the same time (by default 1 for a local server, 8 for the others). The other sessions wait for their turn. When a provider refuses because it is busy, Kryn asks it again by itself, up to 5 times.
 - In a plan, each task runs in its own copy of the project, in the order of their dependencies. A Reviewer agent can read what the others changed. You compare the results and merge the ones you choose into your branch, after a preview.
-- A copy only holds what Git tracks. A command you set for the project (`npm install`...) prepares each new copy: in a terminal you see for the sessions you create, and before the task starts for the tasks of a plan.
+- In a duel, 2 to 4 models get the same request, each in its own copy. A table compares the check, the files changed, the duration, the tokens and the estimated cost; you look at the changes and merge the one you keep. Local models take turns. The check command runs by itself there, on code the models wrote, and each paid model is billed. A check that passes does not prove that the code is good.
+- A copy only holds what Git tracks. A command you set for the project (`npm install`...) prepares each new copy: in a terminal you see for the sessions you create, and before the work starts for the tasks of a plan and the contestants of a duel.
 - The Projects screen lists the copies that no session uses any more, and deletes them after a warning if files would be lost.
 - The Dashboard shows the sessions at work, with the agents they asked, and the plans under way.
 

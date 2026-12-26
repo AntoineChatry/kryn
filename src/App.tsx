@@ -11,6 +11,7 @@ import { useAgents } from "@/stores/agents";
 import { useCosts } from "@/stores/costs";
 import { useShortcutKeys } from "@/lib/shortcuts";
 import { useMcp } from "@/stores/mcp";
+import { useDuels } from "@/stores/duels";
 import { usePlans } from "@/stores/plans";
 import { usePreview } from "@/stores/preview";
 import { useProjects } from "@/stores/projects";
@@ -96,6 +97,7 @@ export default function App() {
       if (e.payload.type === "status") void usePlans.getState().refresh();
     });
     const offPlans = listen("kryn://plan", () => void usePlans.getState().refresh());
+    const offDuels = listen("kryn://duel", () => void useDuels.getState().refresh());
     const offSchedules = listen<ScheduleEvent>("kryn://schedule", (e) => {
       notifySchedule(e.payload);
       void useSchedules.getState().refresh();
@@ -105,6 +107,7 @@ export default function App() {
     return () => {
       void off.then((f) => f());
       void offPlans.then((f) => f());
+      void offDuels.then((f) => f());
       void offMcp.then((f) => f());
       void offBackup.then((f) => f());
       void offSchedules.then((f) => f());

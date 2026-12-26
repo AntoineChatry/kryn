@@ -27,6 +27,7 @@ import { ipc, type Plan, type PlanTask, type TaskInput } from "@/lib/ipc";
 import { blockers, content, hasFailed, needs, planState, removeTask, toInput, type PlanState } from "@/lib/plans";
 import { cn } from "@/lib/utils";
 import { useAgents } from "@/stores/agents";
+import { useDuels } from "@/stores/duels";
 import { usePlans } from "@/stores/plans";
 import { useCurrentProject, useProjects } from "@/stores/projects";
 import { type LastModel, useSessions } from "@/stores/sessions";
@@ -51,6 +52,7 @@ const doneCount = (p: Plan) => p.tasks.filter((x) => x.status === "done").length
 async function openSession(projectId: number, id: number) {
   await useSessions.getState().loadProject(projectId);
   await useSessions.getState().select(id);
+  useDuels.getState().show(null);
   useUi.getState().setView("sessions");
 }
 

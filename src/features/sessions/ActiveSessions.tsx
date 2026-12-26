@@ -6,6 +6,7 @@ import { t } from "@/i18n";
 import { formatElapsed, sessionTitle } from "@/lib/format";
 import { errorMessage, ipc, type Session } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
+import { useDuels } from "@/stores/duels";
 import { useProjects } from "@/stores/projects";
 import { useSessions } from "@/stores/sessions";
 import { useWaits } from "./waits";
@@ -16,6 +17,7 @@ export async function openSession(s: Pick<Session, "id" | "projectId">) {
   await useProjects.getState().open(s.projectId);
   await useSessions.getState().loadProject(s.projectId);
   await useSessions.getState().select(s.id);
+  useDuels.getState().show(null);
   useUi.getState().setView("sessions");
 }
 

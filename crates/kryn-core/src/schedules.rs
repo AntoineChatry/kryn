@@ -138,7 +138,8 @@ pub fn list(db: &Db) -> Result<Vec<Schedule>> {
     Ok(all)
 }
 
-fn uses(db: &Db, session: i64) -> Result<Vec<SideUse>> {
+/// The answers of a session and of the agents it asked.
+pub(crate) fn uses(db: &Db, session: i64) -> Result<Vec<SideUse>> {
     let conn = db.conn()?;
     let mut st = conn.prepare_cached(
         "SELECT COALESCE(m.provider_name, ''), COALESCE(m.model, ''), m.metrics FROM messages m JOIN sessions s ON s.id = m.session_id

@@ -6,6 +6,7 @@ pub mod assist;
 pub mod attachments;
 pub mod backup;
 pub mod checks;
+pub mod duels;
 pub mod events;
 pub mod files;
 pub mod git;

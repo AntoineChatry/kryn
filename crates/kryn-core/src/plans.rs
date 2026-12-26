@@ -253,7 +253,7 @@ pub(crate) fn made_by(db: &Db, session: i64) -> Result<Option<i64>> {
     Ok(db.conn()?.query_row("SELECT id FROM plans WHERE session_id = ?1", [session], |r| r.get(0)).optional()?)
 }
 
-fn changes_files(tools: &[String]) -> bool {
+pub(crate) fn changes_files(tools: &[String]) -> bool {
     tools.iter().filter_map(|t| tools::spec(t)).any(|t| t.risk == Risk::Write)
 }
 
@@ -333,7 +333,7 @@ fn check_repository(project: &Path) -> Result<()> {
     Ok(())
 }
 
-fn short(s: &str, max: usize) -> String {
+pub(crate) fn short(s: &str, max: usize) -> String {
     let s = s.trim();
     if s.chars().count() <= max { s.to_owned() } else { format!("{}…", s.chars().take(max - 1).collect::<String>()) }
 }
@@ -816,19 +816,33 @@ fn task_text(plan: &Plan, task: &Task, before: &str) -> String {
 /// session of another one does not make it done.
 pub fn session_ended(db: &Db, session: i64, failed: Option<&str>) -> Result<Option<i64>> {
     let conn = db.conn()?;
-    let found: Option<(i64, i64, String, Option<String>, bool)> = conn
-        .query_row(
-            &format!(
-                "SELECT tasks.plan_id, tasks.number, s.status, (SELECT m.content {LAST_ANSWER}),
-                        COALESCE((SELECT m.metrics ->> '$.finishReason' {LAST_ANSWER}) = 'length', 0)
-                 FROM tasks JOIN sessions s ON s.id = tasks.session_id WHERE tasks.session_id = ?1"
-            ),
-            [session],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-        )
+    let found: Option<(i64, i64)> = conn
+        .query_row("SELECT plan_id, number FROM tasks WHERE session_id = ?1", [session], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?;
-    let Some((plan, number, status, answer, cut)) = found else { return Ok(None) };
-    let (status, error) = match (failed, status.as_str()) {
+    let Some((plan, number)) = found else { return Ok(None) };
+    let (status, error) = outcome(&conn, session, failed)?;
+    conn.execute(
+        &format!(
+            "UPDATE tasks SET status = ?1, error = ?2, ended_at = {NOW}
+             WHERE plan_id = ?3 AND number = ?4 AND status = 'running'"
+        ),
+        (status, error, plan, number),
+    )?;
+    Ok(Some(plan))
+}
+
+/// How the work given to a session ended: done | error | cancelled | interrupted, and why.
+pub(crate) fn outcome(conn: &Connection, session: i64, failed: Option<&str>) -> Result<(&'static str, Option<String>)> {
+    const LAST: &str = "FROM messages m WHERE m.session_id = s.id AND m.role = 'assistant' ORDER BY m.id DESC LIMIT 1";
+    let (status, answer, cut): (String, Option<String>, bool) = conn.query_row(
+        &format!(
+            "SELECT s.status, (SELECT m.content {LAST}), COALESCE((SELECT m.metrics ->> '$.finishReason' {LAST}) = 'length', 0)
+             FROM sessions s WHERE s.id = ?1"
+        ),
+        [session],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    Ok(match (failed, status.as_str()) {
         (Some(e), _) => ("error", Some(e.to_owned())),
         (None, "idle") if cut => {
             let cut = bad("The answer was cut at the limit of tokens: the task may not be finished.".into());
@@ -842,15 +856,7 @@ pub fn session_ended(db: &Db, session: i64, failed: Option<&str>) -> Result<Opti
         (None, "cancelled") => ("cancelled", None),
         (None, "interrupted") => ("interrupted", None),
         (None, _) => ("error", None),
-    };
-    conn.execute(
-        &format!(
-            "UPDATE tasks SET status = ?1, error = ?2, ended_at = {NOW}
-             WHERE plan_id = ?3 AND number = ?4 AND status = 'running'"
-        ),
-        (status, error, plan, number),
-    )?;
-    Ok(Some(plan))
+    })
 }
 
 /// After a restart nothing goes on by itself. To call after `sessions::recover_interrupted`.

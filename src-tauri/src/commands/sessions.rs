@@ -23,7 +23,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
-use super::plans;
+use super::{duels, plans};
 use crate::state::{with_storage, AppState};
 
 /// Event channel listened to by the frontend.
@@ -197,7 +197,7 @@ pub async fn sessions_set_model(
 
 /// Deletes a session and its copy of the project (stops its generation first).
 #[tauri::command]
-pub async fn sessions_delete(state: State<'_, AppState>, id: i64, lose_changes: bool) -> Result<()> {
+pub async fn sessions_delete(app: AppHandle, state: State<'_, AppState>, id: i64, lose_changes: bool) -> Result<()> {
     if let Some(t) = state.runs()?.get(&id) {
         t.cancel();
     }
@@ -211,7 +211,17 @@ pub async fn sessions_delete(state: State<'_, AppState>, id: i64, lose_changes: 
     }
     super::checks::stop_and_wait(&state, id).await?;
     super::side::stop_and_wait(&state, id).await?;
-    with_storage(&state, move |s| sessions::delete(&s.data, id, lose_changes)).await
+    let duel = with_storage(&state, move |s| {
+        let duel = kryn_core::duels::of_session(&s.data, id)?;
+        sessions::delete(&s.data, id, lose_changes)?;
+        Ok(duel)
+    })
+    .await?;
+    if let Some(duel) = duel {
+        // Apart: the copies of the others may be long to make.
+        tauri::async_runtime::spawn(async move { duels::session_deleted(&app, duel).await });
+    }
+    Ok(())
 }
 
 /// What stays if the conversation starts again from this message of the user.
@@ -394,7 +404,7 @@ pub async fn sessions_send(
     send(&app, id, text, attachments, agent_id).await
 }
 
-/// Also used for the tasks of a plan. Returns once the answer has started. `agent_id`: who
+/// Also used for the tasks of a plan and for duels. Returns once the answer has started. `agent_id`: who
 /// answers this message, when the user chose another agent than that of the session.
 pub async fn send(app: &AppHandle, id: i64, text: String, attachments: Vec<String>, agent_id: Option<i64>) -> Result<()> {
     let state = app.state::<AppState>();
@@ -474,11 +484,15 @@ pub async fn send(app: &AppHandle, id: i64, text: String, attachments: Vec<Strin
             emit(SessionEvent::Failed { session_id: id, error });
         }
         // Before the session is free: it may be deleted as soon as it is.
-        let plan = plans::session_ended(&app, id, failed).await;
+        let plan = plans::session_ended(&app, id, failed.clone()).await;
+        let duel = duels::session_ended(&app, id, failed).await;
         if let Ok(mut runs) = app.state::<AppState>().runs() {
             runs.remove(&id);
         }
         if let Err(e) = plans::go_on(&app, plan).await {
+            emit(SessionEvent::Failed { session_id: id, error: e.to_string() });
+        }
+        if let Err(e) = duels::go_on(&app, id, duel).await {
             emit(SessionEvent::Failed { session_id: id, error: e.to_string() });
         }
     });

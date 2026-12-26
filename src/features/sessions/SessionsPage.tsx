@@ -1,5 +1,5 @@
-import { AlarmClock, AlarmClockOff, Archive, ArchiveRestore, ChevronRight, Columns2, GitBranch, MessageSquarePlus, Pin, PinOff, Square, Trash2 } from "lucide-react";
-import { useEffect, useLayoutEffect, useState } from "react";
+import { AlarmClock, AlarmClockOff, Archive, ArchiveRestore, ChevronRight, Columns2, GitBranch, MessageSquarePlus, Pin, PinOff, Square, Swords, Trash2 } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { Group, Panel, Separator, usePanelRef, type Layout } from "react-resizable-panels";
 import {
@@ -19,9 +19,12 @@ import { formatDateTime, t } from "@/i18n";
 import { agentModel } from "@/lib/agent-model";
 import { relativeTime, sessionTitle } from "@/lib/format";
 import { UnsavedTexts } from "@/features/files/UnsavedTexts";
+import { DuelView } from "@/features/duels/DuelView";
+import { NewDuel } from "@/features/duels/NewDuel";
 import { useRequest } from "@/features/git/files";
-import { ipc, type Agent, type Session, type Worktree, type WorktreeState } from "@/lib/ipc";
+import { ipc, type Agent, type Duel, type Session, type Worktree, type WorktreeState } from "@/lib/ipc";
 import { useArrangement } from "@/lib/arrangement";
+import { endedCount, isOver, withDuels } from "@/lib/duels";
 import { KEYS, settings } from "@/lib/settings";
 import { SNOOZE_CHOICES, snoozeTime } from "@/lib/snooze";
 import { cn } from "@/lib/utils";
@@ -30,6 +33,7 @@ import { useCurrentProject, useProjects } from "@/stores/projects";
 import { columns } from "@/stores/session-panels";
 import { type LastModel, useSessions } from "@/stores/sessions";
 import { useAgents } from "@/stores/agents";
+import { useDuels } from "@/stores/duels";
 import { useTerminals } from "@/stores/terminals";
 import { useUi } from "@/stores/ui";
 import { Conversation } from "./Conversation";
@@ -49,7 +53,7 @@ const STATUS_DOT: Record<Session["status"], string> = {
 /** Will run, does not yet. */
 const QUEUED_DOT = "bg-ok/40";
 
-function NewSession({ onCancel }: { onCancel?: () => void }) {
+function NewSession({ onCancel, onStarted }: { onCancel?: () => void; onStarted(): void }) {
   const create = useSessions((s) => s.create);
   const { agents, routes } = useAgents();
   const [agent, setAgent] = useState<Agent | null>(null);
@@ -61,6 +65,7 @@ function NewSession({ onCancel }: { onCancel?: () => void }) {
   const git = useProjects((s) => (s.currentId === null ? undefined : s.git[s.currentId]));
   const repo = git && !git.loading && "status" in git && git.status.state === "repo" && git.status.head !== null ? git.status : null;
   const [ownCopy, setOwnCopy] = useState(false);
+  const [duel, setDuel] = useState(false);
   const project = useCurrentProject();
   const setView = useUi((s) => s.setView);
   const [busy, setBusy] = useState(false);
@@ -75,9 +80,37 @@ function NewSession({ onCancel }: { onCancel?: () => void }) {
     if (made?.worktree && project?.id === made.projectId && project.setupCommand)
       useTerminals.getState().prepare(project, made.id, project.setupCommand);
   };
+  const title = (
+    <div className="flex items-center gap-3">
+      <h2 className="text-[15px] font-semibold">{t(duel ? "duels.new" : "sessions.new")}</h2>
+      {repo && (
+        <div className="flex rounded-md border border-border p-0.5">
+          {[false, true].map((on) => (
+            <button
+              key={String(on)}
+              type="button"
+              aria-pressed={duel === on}
+              title={on ? t("duels.intro") : undefined}
+              onClick={() => setDuel(on)}
+              className={cn("flex items-center gap-1.5 rounded px-2.5 py-0.5 text-xs text-muted-foreground hover:text-foreground", duel === on && "bg-accent text-foreground")}
+            >
+              {on && <Swords className="size-3.5" />} {t(on ? "duels.duel" : "duels.oneSession")}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+  if (duel && repo)
+    return (
+      <div className="flex h-full flex-col gap-3 p-6">
+        {title}
+        <NewDuel onCancel={onCancel} onStarted={onStarted} />
+      </div>
+    );
   return (
     <div className="flex h-full flex-col gap-3 p-6">
-      <h2 className="text-[15px] font-semibold">{t("sessions.new")}</h2>
+      {title}
       {!project && (
         <p className="rounded-lg border border-border bg-card/60 px-3 py-2">
           {t("sessions.withoutProject")}{" "}
@@ -199,6 +232,8 @@ function SessionList({ view, onView, onNew }: { view: View; onView(v: View): voi
   );
   const waits = useWaits();
   const { select, remove, setPinned, setArchived, setSnoozed } = useSessions.getState();
+  const { duels, shownId } = useDuels(useShallow((s) => ({ duels: s.duels, shownId: s.shownId })));
+  const [foldedDuels, setFoldedDuels] = useState<ReadonlySet<number>>(new Set());
   const [confirm, setConfirm] = useState<Session | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [showSnoozed, setShowSnoozed] = useState(false);
@@ -221,11 +256,42 @@ function SessionList({ view, onView, onNew }: { view: View; onView(v: View): voi
   );
   const action = "rounded p-0.5 text-muted-foreground hover:text-foreground disabled:opacity-40";
 
+  const duelRow = (d: Duel, own: Session[]) => {
+    const open = !foldedDuels.has(d.id);
+    const winner = d.contestants.find((c) => c.number === d.winner);
+    const asks = own.some((s) => s.awaiting);
+    return (
+      <li key={`duel ${d.id}`}>
+        <div className={cn("flex items-start hover:bg-accent/60", shownId === d.id && "bg-primary/10")}>
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-label={t("duels.fold")}
+            onClick={() => setFoldedDuels((all) => new Set(open ? [...all, d.id] : [...all].filter((id) => id !== d.id)))}
+            className="mt-1.5 ml-1 rounded text-muted-foreground hover:text-foreground"
+          >
+            <ChevronRight className={cn("size-3.5 transition-transform", open && "rotate-90")} />
+          </button>
+          <button type="button" title={d.title} onClick={() => useDuels.getState().show(d.id)} className="flex min-w-0 flex-1 flex-col gap-0.5 py-1.5 pr-3 pl-1 text-left">
+            <span className="flex w-full items-center gap-1.5">
+              <Swords className={cn("size-3.5 shrink-0", isOver(d) ? "text-muted-foreground" : asks ? "animate-pulse text-warn" : "animate-pulse text-ok")} />
+              <span className="truncate">{d.title}</span>
+            </span>
+            <span className="w-full truncate text-[11px] text-muted-foreground">
+              {t("duels.duel")} · {winner ? t("duels.won", { model: winner.model }) : t("duels.progress", { done: endedCount(d), total: d.contestants.length })}
+            </span>
+          </button>
+        </div>
+        {open && own.length > 0 && <ul className="ml-3 border-l border-border">{own.map(row)}</ul>}
+      </li>
+    );
+  };
   const row = (s: Session) => (
     <li key={s.id} className="group relative">
       <button
         type="button"
         onClick={() => {
+          useDuels.getState().show(null);
           void select(s.id);
           // Already selected, its panel may have been scrolled away.
           if (s.id === selectedId) document.querySelector(`[data-conversation="${s.id}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -233,7 +299,7 @@ function SessionList({ view, onView, onNew }: { view: View; onView(v: View): voi
         title={`${sessionTitle(s.title)}\n${agentName(s.agent)} · ${s.model} · ${waits(s.id) ?? t(`sessions.status.${s.status}`)}`}
         className={cn(
           "flex w-full flex-col gap-0.5 px-3 py-1.5 text-left hover:bg-accent/60",
-          s.id === selectedId ? "bg-primary/10" : view === "grid" && panels.includes(s.id) && "bg-accent/40",
+          s.id === selectedId && shownId === null ? "bg-primary/10" : view === "grid" && panels.includes(s.id) && "bg-accent/40",
         )}
       >
         <span className="flex items-center gap-2">
@@ -342,7 +408,10 @@ function SessionList({ view, onView, onNew }: { view: View; onView(v: View): voi
       </div>
       <Counts />
       <ul className="min-h-0 flex-1 overflow-y-auto py-1">
-        {sessions.filter((s) => !s.archived && s.snoozedUntil === null).map(row)}
+        {withDuels(
+          sessions.filter((s) => !s.archived && s.snoozedUntil === null),
+          duels,
+        ).map((x) => ("duel" in x ? duelRow(x.duel, x.sessions) : row(x.session)))}
         {snoozed.length > 0 && folded(t("sessions.snoozed", { count: snoozed.length }), showSnoozed, () => setShowSnoozed((x) => !x))}
         {showSnoozed && snoozed.map(row)}
         {archived.length > 0 && folded(t("sessions.archived", { count: archived.length }), showArchived, () => setShowArchived((x) => !x))}
@@ -416,8 +485,16 @@ export function SessionsPage() {
 
   useEffect(() => {
     void loadProject(project?.id ?? null);
+    void useDuels.getState().loadProject(project?.id ?? null);
   }, [project?.id, loadProject]);
-  useEffect(() => setCreating(false), [selectedId]);
+  const duel = useDuels((s) => s.duels.find((d) => d.id === s.shownId));
+  useEffect(() => setCreating(false), [selectedId, duel?.id]);
+  // Another session chosen elsewhere (dashboard, search…) takes the place of the duel.
+  const before = useRef(selectedId);
+  useEffect(() => {
+    if (before.current !== null && selectedId !== null && before.current !== selectedId) useDuels.getState().show(null);
+    before.current = selectedId;
+  }, [selectedId]);
 
   const separator = <Separator className="w-px bg-border transition-colors data-[separator]:hover:bg-primary/60" />;
   const list = (
@@ -433,7 +510,7 @@ export function SessionsPage() {
     <>
       {inspectorSide === "right" && separator}
       <Panel id="inspector" panelRef={inspectorRef} defaultSize={settings.get(KEYS.inspectorWidth, 300)} minSize={220} maxSize={560} groupResizeBehavior="preserve-pixel-size">
-        <Inspector session={creating ? null : selected} />
+        <Inspector session={creating || duel ? null : selected} />
       </Panel>
       {inspectorSide === "left" && separator}
     </>
@@ -456,8 +533,22 @@ export function SessionsPage() {
       {listSide === "left" && list}
       {inspectorSide === "left" && inspector}
       <Panel id="conversation" minSize={380}>
-        {creating || !selected ? (
-          <NewSession onCancel={selected ? () => setCreating(false) : undefined} />
+        {duel && !creating ? (
+          <DuelView
+            key={duel.id}
+            duel={duel}
+            onOpen={(id) => {
+              useDuels.getState().show(null);
+              void select(id);
+            }}
+            onTogether={(ids) => {
+              useDuels.getState().show(null);
+              changeView("grid");
+              void useSessions.getState().showTogether(ids);
+            }}
+          />
+        ) : creating || !selected ? (
+          <NewSession onCancel={selected || duel ? () => setCreating(false) : undefined} onStarted={() => setCreating(false)} />
         ) : (
           <div
             className={cn(

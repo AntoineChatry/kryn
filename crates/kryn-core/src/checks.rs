@@ -1,5 +1,6 @@
 //! Check of a project: one command chosen by the user (its tests, its build…), run only when
-//! they click "Check", in the folder of the session. Kryn never runs it by itself.
+//! they click "Check", in the folder of the session. Kryn only runs one by itself in a duel, where
+//! the user agrees to it for the copies of the contestants (`duels`).
 
 use std::path::Path;
 
@@ -29,7 +30,7 @@ pub struct Check {
     pub timeout_s: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Ending {
     Exited,
@@ -37,7 +38,7 @@ pub enum Ending {
     Stopped,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CheckRun {
     pub command: String,
@@ -88,7 +89,7 @@ pub fn words(command: &str) -> Result<Vec<String>> {
     Ok(words)
 }
 
-fn validate(check: &Check) -> Result<()> {
+pub(crate) fn validate(check: &Check) -> Result<()> {
     words(&check.command)?;
     if !(1..=MAX_TIMEOUT).contains(&check.timeout_s) {
         return Err(bad(format!("Time limit from 1 to {MAX_TIMEOUT} seconds.")));

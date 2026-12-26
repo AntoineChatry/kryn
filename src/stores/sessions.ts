@@ -6,7 +6,7 @@ import { errorMessage, ipc, type AttachmentMeta, type Message, type PermissionLe
 import { KEYS, settings } from "@/lib/settings";
 import { useAgents } from "./agents";
 import { applyDelta, keepSessions, sameSessions, upsertMessage, withTheirAgents } from "./session-messages";
-import { closePanel, openPanel } from "./session-panels";
+import { closePanel, MAX_PANELS, openPanel } from "./session-panels";
 import { useDrafts } from "./drafts";
 import { useSide } from "./side";
 
@@ -62,6 +62,10 @@ interface SessionsState {
   /** Loads the messages of a session that is not in the list: an agent asked by another one. */
   load(id: number): Promise<void>;
   closePanel(id: number): void;
+  /** Shows these sessions, and only them, side by side. */
+  showTogether(ids: number[]): Promise<void>;
+  /** Reads the list again: a session was made elsewhere. */
+  refresh(): Promise<void>;
   create(providerId: number, model: string, agentId: number | null, ownCopy: boolean): Promise<Session | null>;
   send(id: number, text: string, attachments: AttachmentMeta[]): Promise<boolean>;
   /** Sessions whose message is on its way: reading a resource of an MCP server may take time. */
@@ -326,6 +330,15 @@ export const useSessions = create<SessionsState>((set, get) => {
       if (get().selectedId === id) void get().select(next);
       else forgetHidden();
     },
+
+    async showTogether(ids) {
+      if (ids.length === 0) return;
+      set({ panels: ids.slice(0, MAX_PANELS), selectedId: ids[0] });
+      for (const id of get().panels) await get().select(id);
+      await get().select(ids[0]);
+    },
+
+    refresh: reloadList,
 
     async create(providerId, model, agentId, ownCopy) {
       const pid = get().projectId;

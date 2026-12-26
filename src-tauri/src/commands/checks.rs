@@ -3,6 +3,7 @@
 use kryn_core::checks::{self, Check, CheckRun};
 use kryn_core::project_file;
 use kryn_core::sessions::{self, CancellationToken};
+use kryn_core::storage::Storage;
 use kryn_core::{projects, CoreError, Result};
 use serde::Serialize;
 use tauri::ipc::Channel;
@@ -53,12 +54,28 @@ pub async fn stop_and_wait(state: &AppState, session: i64) -> Result<()> {
     Ok(())
 }
 
-/// Runs the check in the folder of the session (its copy of the project if it has one).
-/// The output so far arrives on `channel`. A check of this session still running (the
-/// interface was reloaded and no longer shows it) is stopped first.
+/// Runs the check of the project in the folder of the session. The output so far arrives on `channel`.
 #[tauri::command]
 pub async fn checks_run(state: State<'_, AppState>, session: i64, channel: Channel<String>) -> Result<CheckRun> {
-    stop_and_wait(&state, session).await?;
+    let live = move |text| {
+        let _ = channel.send(text);
+    };
+    run(&state, session, live, |s, project| {
+        checks::get(&s.data, project)?.ok_or_else(|| CoreError::InvalidInput("No check command for this project.".into()))
+    })
+    .await
+}
+
+/// Runs the command that `choose` gives (for this project) in the folder of the session: its copy of
+/// the project if it has one. A check of this session still running (the interface was reloaded and
+/// no longer shows it) is stopped first.
+pub async fn run(
+    state: &AppState,
+    session: i64,
+    live: impl Fn(String) + Send + 'static,
+    choose: impl FnOnce(&Storage, i64) -> Result<Check> + Send + 'static,
+) -> Result<CheckRun> {
+    stop_and_wait(state, session).await?;
     let stop = CancellationToken::new();
     {
         let mut running = state.checks()?;
@@ -67,19 +84,16 @@ pub async fn checks_run(state: State<'_, AppState>, session: i64, channel: Chann
         }
         running.insert(session, stop.clone());
     }
-    let prepared = with_storage(&state, move |s| {
+    let prepared = with_storage(state, move |s| {
         let project = sessions::get(&s.data, session)?.project_id.ok_or_else(sessions::no_project)?;
-        let check = checks::get(&s.data, project)?
-            .ok_or_else(|| CoreError::InvalidInput("No check command for this project.".into()))?;
+        let check = choose(s, project)?;
         let env = project_file::applied(&s.data, project)?;
         Ok((check, sessions::folder(&s.data, project, Some(session))?, env))
     })
     .await;
     let result = match prepared {
         Ok((check, dir, env)) => tauri::async_runtime::spawn_blocking(move || {
-            checks::run(&check, &dir, &env, &stop, &|text| {
-                let _ = channel.send(text);
-            })
+            checks::run(&check, &dir, &env, &stop, &live)
         })
         .await
         .map_err(|e| CoreError::Internal(format!("check task failed: {e}")))
@@ -89,7 +103,7 @@ pub async fn checks_run(state: State<'_, AppState>, session: i64, channel: Chann
     state.checks()?.remove(&session);
     let run = result?;
     // The result counts more than its line in the journal.
-    let _ = with_storage(&state, {
+    let _ = with_storage(state, {
         let run = run.clone();
         move |s| {
             kryn_core::storage::events::append(

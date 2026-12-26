@@ -9,6 +9,7 @@ pub mod checks;
 pub mod delegation;
 pub mod diff;
 pub mod documents;
+pub mod duels;
 pub mod error;
 pub mod files;
 pub mod git;

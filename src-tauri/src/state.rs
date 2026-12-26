@@ -8,7 +8,7 @@ use kryn_core::backup::{self, Restored};
 use kryn_core::llm::{self, HttpClient, ProviderRuntime};
 use kryn_core::mcp::client::Servers;
 use kryn_core::sessions::{self, CancellationToken};
-use kryn_core::plans;
+use kryn_core::{duels, plans};
 use kryn_core::slots::Slots;
 use kryn_core::storage::Storage;
 use kryn_core::system::Monitor;
@@ -73,6 +73,10 @@ pub struct AppState {
     pub monitor: Arc<Mutex<Monitor>>,
     /// Held while tasks of plans start or stop.
     pub plans: tauri::async_runtime::Mutex<()>,
+    /// Held while contestants of duels start or stop.
+    pub duels: tauri::async_runtime::Mutex<()>,
+    /// Held while the command of a duel runs.
+    pub duel_checks: tauri::async_runtime::Mutex<()>,
     /// Texts of the Files screen are not saved: only the interface has them.
     pub unsaved_files: AtomicBool,
 }
@@ -90,6 +94,7 @@ impl AppState {
             // What was generating when the app stopped is marked interrupted, never resumed.
             sessions::recover_interrupted(&s.data)?;
             plans::recover_interrupted(&s.data)?;
+            duels::recover_interrupted(&s.data)?;
             Ok(s)
         });
         Self {
@@ -112,6 +117,8 @@ impl AppState {
             terminals: Arc::default(),
             monitor: Arc::default(),
             plans: tauri::async_runtime::Mutex::new(()),
+            duels: tauri::async_runtime::Mutex::new(()),
+            duel_checks: tauri::async_runtime::Mutex::new(()),
             unsaved_files: AtomicBool::new(false),
         }
     }

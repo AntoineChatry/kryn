@@ -64,7 +64,7 @@ async fn launch_task(app: &AppHandle, launch: Launch) -> Result<()> {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let session = launch.session_id;
-        let sent = match prepare_copy(&app, session, command).await {
+        let sent = match prepare_copy(&app, session, command, |_| Ok(())).await {
             Ok(()) => {
                 let state = app.state::<AppState>();
                 let _turn = state.plans.lock().await;
@@ -87,11 +87,18 @@ async fn launch_task(app: &AppHandle, launch: Launch) -> Result<()> {
 
 /// Runs the command of preparation in the copy of `session`, as a check: stopping the plan
 /// or deleting the session stops it.
-async fn prepare_copy(app: &AppHandle, session: i64, command: String) -> Result<()> {
+/// `wanted` is asked once it can be stopped: an error if it no longer has to run.
+pub(super) async fn prepare_copy(
+    app: &AppHandle,
+    session: i64,
+    command: String,
+    wanted: impl FnOnce(&Storage) -> Result<()> + Send + 'static,
+) -> Result<()> {
     let state = app.state::<AppState>();
     let stop = CancellationToken::new();
     state.checks()?.insert(session, stop.clone());
     let place = with(app, move |s| {
+        wanted(s)?;
         let project = sessions::get(&s.data, session)?.project_id.ok_or_else(sessions::no_project)?;
         Ok((sessions::folder(&s.data, project, Some(session))?, project_file::applied(&s.data, project)?))
     })
@@ -181,7 +188,7 @@ pub async fn plans_stop(app: AppHandle, state: State<'_, AppState>, id: i64) -> 
 }
 
 /// Their answers, and the preparation of their copies.
-fn cancel(state: &AppState, sessions: &[i64]) -> Result<()> {
+pub(super) fn cancel(state: &AppState, sessions: &[i64]) -> Result<()> {
     let runs = state.runs()?;
     sessions.iter().filter_map(|s| runs.get(s)).for_each(|t| t.cancel());
     let checks = state.checks()?;

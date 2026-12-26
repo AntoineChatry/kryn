@@ -1020,6 +1020,55 @@ export interface Plan {
   tasks: PlanTask[];
 }
 
+/** One request given to several models, each in its own copy of the project. */
+export interface Duel {
+  id: number;
+  projectId: number;
+  title: string;
+  request: string;
+  autonomous: boolean;
+  /** Command run in each copy after the answer. */
+  check: ProjectCheck["check"];
+  /** Number of the contestant whose work was merged. */
+  winner: number | null;
+  createdAt: string;
+  contestants: Contestant[];
+}
+
+export interface Contestant extends ContestantInput {
+  number: number;
+  agentName: string | null;
+  providerName: string;
+  status: "waiting" | "running" | "checking" | "done" | "error" | "cancelled" | "interrupted";
+  error: string | null;
+  /** `null`: not started, or deleted. */
+  sessionId: number | null;
+  /** While it answers. */
+  startedAt: string | null;
+  /** What it worked before. */
+  workedMs: number;
+  /** Result of the command. */
+  check: CheckRun | null;
+  /** Why the command could not run. */
+  checkError: string | null;
+  uses: SideUse[];
+}
+
+export interface ContestantInput {
+  /** `null`: the general assistant. */
+  agentId: number | null;
+  providerId: number;
+  model: string;
+}
+
+export interface DuelInput {
+  projectId: number;
+  request: string;
+  autonomous: boolean;
+  check: ProjectCheck["check"];
+  contestants: ContestantInput[];
+}
+
 export interface TaskInput {
   title: string;
   instructions: string;
@@ -1382,6 +1431,14 @@ export const ipc = {
   schedulesDismiss: (id: number) => invoke<void>("schedules_dismiss", { id }),
   schedulesDelete: (id: number) => invoke<void>("schedules_delete", { id }),
   plansDelete: (id: number) => invoke<void>("plans_delete", { id }),
+  duelsList: (projectId: number) => invoke<Duel[]>("duels_list", { projectId }),
+  /** Starts it too: what follows arrives through `kryn://duel`. */
+  duelsCreate: (input: DuelInput) => invoke<number>("duels_create", { input }),
+  duelsStop: (id: number) => invoke<void>("duels_stop", { id }),
+  duelsRetry: (id: number, number: number) => invoke<void>("duels_retry", { id, number }),
+  duelsCheck: (id: number, number: number) => invoke<void>("duels_check", { id, number }),
+  duelsSetWinner: (id: number, number: number) => invoke<void>("duels_set_winner", { id, number }),
+  duelsDelete: (id: number) => invoke<void>("duels_delete", { id }),
 
   checksGet: (project: number) => invoke<ProjectCheck>("checks_get", { project }),
   /** `null` removes the command. */

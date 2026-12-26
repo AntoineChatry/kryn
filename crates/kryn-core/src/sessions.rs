@@ -937,6 +937,8 @@ fn gives_images(messages: &[ChatMessage]) -> bool {
 /// Images given by tools sent in a request, the most recent ones: those of screenshots
 /// would otherwise add up at each step.
 const MAX_TOOL_IMAGES: usize = 10;
+/// Their bytes: servers refuse a request too heavy, and would refuse the next ones too.
+const MAX_TOOL_IMAGE_BYTES: usize = 15 * 1024 * 1024;
 
 /// Bytes of the images of the visible messages, by (message, place in its attachments).
 type Images = HashMap<(i64, usize), Arc<[u8]>>;
@@ -963,7 +965,7 @@ fn put_images(history: &mut [Stored], images: &Images) {
     }
 }
 
-/// Images given by MCP servers and the web preview, by call: those not loaded yet are added (they come during
+/// Images given by MCP servers, the web preview and `read_file`, by call: those not loaded yet are added (they come during
 /// the turn, each once).
 fn load_call_images(db: &Db, session_id: i64, loaded: &mut HashMap<i64, Vec<Image>>) -> Result<()> {
     let conn = db.conn()?;
@@ -984,13 +986,17 @@ fn load_call_images(db: &Db, session_id: i64, loaded: &mut HashMap<i64, Vec<Imag
     Ok(())
 }
 
-/// The most recent first, up to `MAX_TOOL_IMAGES`: the older ones are told as left out.
+/// The most recent first, up to `MAX_TOOL_IMAGES` and `MAX_TOOL_IMAGE_BYTES` (those of the last call
+/// always go): the older ones are told as left out.
 fn put_call_images(history: &mut [Stored], loaded: &HashMap<i64, Vec<Image>>) {
     let mut left = MAX_TOOL_IMAGES;
+    let mut bytes = 0;
     for c in history.iter_mut().rev().flat_map(|s| s.msg.tool_calls.iter_mut().rev()) {
         if let Some(images) = loaded.get(&c.id).filter(|i| !i.is_empty()) {
-            if images.len() <= left {
+            let size: usize = images.iter().map(|i| i.data.len()).sum();
+            if images.len() <= left && (bytes == 0 || bytes + size <= MAX_TOOL_IMAGE_BYTES) {
                 left -= images.len();
+                bytes += size;
                 c.image_data = images.clone();
             } else {
                 left = 0;
@@ -1273,7 +1279,7 @@ pub fn image_type(bytes: &[u8]) -> Option<&'static str> {
     match bytes {
         [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
         [0xFF, 0xD8, 0xFF, ..] => Some("image/jpeg"),
-        [b'G', b'I', b'F', b'8', ..] => Some("image/gif"),
+        [b'G', b'I', b'F', b'8', b'7' | b'9', b'a', ..] => Some("image/gif"),
         [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
         _ => None,
     }
@@ -1941,7 +1947,10 @@ async fn turn(
         }
         if retried && answer_status != "error" {
             retried = false;
-            if let Ok(mut l) = REFUSE_IMAGES.lock() {
+            // If the server says that the model reads images, only one of these was wrong.
+            if requests.sees != Some(true)
+                && let Ok(mut l) = REFUSE_IMAGES.lock()
+            {
                 l.push((ep.base_url.clone(), session.model.clone()));
             }
         }
@@ -2101,6 +2110,8 @@ struct Requests<'a> {
     cancel: &'a CancellationToken,
     /// Results left out of these requests only: id of the call, since when.
     left_out: HashMap<i64, String>,
+    /// What the server says of the model and images, once asked.
+    sees: Option<bool>,
     /// Images of the conversation (none is added meanwhile). For a model that says it does
     /// not read them (chosen afterwards): told as text, which the server would refuse.
     images: Images,
@@ -2132,7 +2143,7 @@ impl<'a> Requests<'a> {
     ) -> Result<Self> {
         let images = images(db, session.id)?;
         let (left_out, call_images) = (HashMap::new(), HashMap::new());
-        Ok(Self { db, client, ep, params, project, instr, session, own, by, offer, cancel, left_out, images, call_images, blind: None, size: None, asked: 0, summary: None })
+        Ok(Self { db, client, ep, params, project, instr, session, own, by, offer, cancel, left_out, images, call_images, blind: None, sees: None, size: None, asked: 0, summary: None })
     }
 
     /// The whole conversation: `build` leaves out what is summarized.
@@ -2202,13 +2213,14 @@ impl<'a> Requests<'a> {
         load_call_images(db, session.id, &mut self.call_images)?;
         let with_images = !self.images.is_empty() || !self.call_images.is_empty();
         if with_images && self.blind.is_none() {
-            self.blind = Some(
-                refuses_images(ep, &session.model)
-                    || tokio::select! {
-                        _ = self.cancel.cancelled() => false,
-                        s = llm::sees_images(self.client, ep, &session.model) => s == Some(false),
-                    },
-            );
+            let refused = refuses_images(ep, &session.model);
+            if !refused {
+                self.sees = tokio::select! {
+                    _ = self.cancel.cancelled() => None,
+                    s = llm::sees_images(self.client, ep, &session.model) => s,
+                };
+            }
+            self.blind = Some(refused || self.sees == Some(false));
         }
         if self.blind == Some(false) {
             put_images(&mut history, &self.images);
@@ -2913,6 +2925,46 @@ mod tests {
     }
 
     #[test]
+    fn images_of_tools_do_not_make_a_request_too_heavy() {
+        let e = env();
+        let (s, calls) = read_files(&e, &[10, 10, 10, 10], 100);
+        let mb = |n: usize| vec![Image { mime: "image/png".into(), data: vec![0; n * 1024 * 1024].into() }];
+        let kept = |sizes: [usize; 4]| {
+            let mut history = stored(&e.st.data, s).unwrap();
+            put_call_images(&mut history, &calls.iter().copied().zip(sizes.map(mb)).collect());
+            history.iter().flat_map(|m| &m.msg.tool_calls).map(|c| !c.image_data.is_empty()).collect::<Vec<_>>()
+        };
+        assert_eq!(kept([5, 5, 5, 5]), [false, true, true, true]);
+        assert_eq!(kept([1, 1, 1, 20]), [false, false, false, true]);
+    }
+
+    /// One damaged image must not make a model that reads images blind to the next ones.
+    #[tokio::test]
+    async fn a_damaged_image_is_not_a_model_without_images() {
+        let e = env();
+        let server = MockServer::start().await;
+        Mock::given(method("POST")).and(path("/api/show"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "capabilities": ["completion", "vision"] })))
+            .mount(&server).await;
+        Mock::given(method("POST")).and(path("/api/chat"))
+            .respond_with(|r: &Request| {
+                let body: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+                if body["messages"].as_array().unwrap().iter().any(|m| m.get("images").is_some()) {
+                    ResponseTemplate::new(400).set_body_json(json!({"error": "could not process image"}))
+                } else {
+                    ResponseTemplate::new(200).set_body_raw(STREAM, "application/x-ndjson")
+                }
+            })
+            .mount(&server).await;
+        let img = Attachment { name: "a.png".into(), mime: Some("image/png".into()), data: vec![1].into(), ..Default::default() };
+        let s = create(&e.st.data, e.project.id, 1, "Ollama", "damaged-image", None).unwrap();
+        let ep = ollama_ep(&server);
+        run_turn(&e.st, &http_client(), &ep, &ModelParams::default(), &e.project, s.id, "look", vec![img], None, &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {}).await.unwrap();
+        assert_eq!(get(&e.st.data, s.id).unwrap().status, "idle");
+        assert!(!refuses_images(&ep, "damaged-image"));
+    }
+
+    #[test]
     fn only_refusals_about_images_go_without_them() {
         assert!(refused_request("http://x answered HTTP 400: this model does not support images"));
         assert!(refused_request("http://x answered HTTP 400: Vision is not enabled"));
@@ -3333,6 +3385,34 @@ mod tests {
         let calls = messages(&e.st.data, id).unwrap().into_iter().skip(before).flat_map(|m| m.tool_calls).collect();
         let last = seen.lock().unwrap().last().unwrap()["messages"].to_string();
         (calls, waiting.into_inner().unwrap(), last)
+    }
+
+    #[tokio::test]
+    async fn an_image_of_the_project_is_seen_by_the_model() {
+        for (sees, capabilities) in [(true, json!(["tools", "vision"])), (false, json!(["tools"]))] {
+            let e = env();
+            std::fs::write(Path::new(&e.project.path).join("shot.png"), b"\x89PNG").unwrap();
+            let s = create(&e.st.data, e.project.id, 1, "Ollama", "m", None).unwrap();
+            let (server, seen) = tool_server(capabilities, vec![call_stream("read_file", json!({ "path": "shot.png" })), STREAM.into()]).await;
+            let (_evs, emit) = collect();
+            run_turn(&e.st, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, s.id, "x", vec![], None, &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &emit).await.unwrap();
+            let sent = seen.lock().unwrap()[1]["messages"].clone();
+            let images: Vec<_> = sent.as_array().unwrap().iter().filter_map(|m| m.get("images").cloned()).collect();
+            assert_eq!(images, if sees { vec![json!(["iVBORw=="])] } else { vec![] }, "{sent}");
+            assert_eq!(sent.to_string().contains("this model does not read images"), !sees, "{sent}");
+            assert!(sent.to_string().contains("shot.png\\n[image 1: image/png, 1 KB]"), "{sent}");
+        }
+    }
+
+    #[tokio::test]
+    async fn hidden_values_never_leave_as_an_image() {
+        let e = env();
+        std::fs::write(Path::new(&e.project.path).join(".env"), "GIF89a=1\nTOKEN=abc123\n").unwrap();
+        let s = create(&e.st.data, e.project.id, 1, "Ollama", "m", None).unwrap();
+        let (server, _) = tool_server(json!(["tools"]), vec![]).await;
+        let (calls, _, sent) = reading_turn(&e, &server, s.id, &[".env"], &[Answer::Masked]).await;
+        assert_eq!((calls[0].images, calls[0].status.as_str()), (0, "done"));
+        assert!(sent.contains("TOKEN=<masked>") && !sent.contains("abc123"), "{sent}");
     }
 
     #[test]

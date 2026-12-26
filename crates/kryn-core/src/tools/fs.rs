@@ -1,5 +1,6 @@
 //! Tools that read folders and files.
 
+use std::io::Read;
 use std::path::Path;
 
 use serde::Deserialize;
@@ -9,9 +10,11 @@ use tokio_util::sync::CancellationToken;
 use super::ToolSpec;
 use crate::documents;
 use crate::error::{CoreError, Result};
+use crate::llm::chat::Image;
 use crate::paths::{resolve_existing, ProjectPath};
 use crate::permissions::Risk;
 use crate::sensitive::mask_env;
+use crate::sessions::{image_type, MAX_IMAGE_BYTES};
 
 /// Entries returned at most: beyond, the model is told how many are missing.
 const MAX_ENTRIES: usize = 500;
@@ -95,7 +98,7 @@ const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
 
 pub const READ_FILE: ToolSpec = ToolSpec {
     name: "read_file",
-    description: "Read a text file of the project, or the text of a Word, Excel, PowerPoint or PDF file. The first line of the result tells which lines are shown; \
+    description: "Read a text file of the project, or the text of a Word, Excel, PowerPoint or PDF file, or look at an image (PNG, JPEG, GIF, WebP). The first line of the result tells which lines are shown; \
                   long files are read in several calls with start_line.",
     risk: Risk::Read,
     parameters: || {
@@ -138,6 +141,23 @@ impl ReadFile {
             return Err(CoreError::InvalidInput("Invalid arguments: start_line and line_count start at 1.".into()));
         }
         Ok(Self { file, start, count: count.min(MAX_READ_LINES) })
+    }
+
+    /// For an image: what the result says of it, and the image. `None`: another file.
+    pub fn image(&self) -> Result<Option<(String, Image)>> {
+        let mut start = Vec::new();
+        let mut file = std::fs::File::open(&self.file.abs)?;
+        file.by_ref().take(16).read_to_end(&mut start)?;
+        let Some(mime) = image_type(&start) else { return Ok(None) };
+        let name = self.file.display();
+        // One more byte than allowed: it may have grown meanwhile.
+        let mut data = start;
+        file.take(MAX_IMAGE_BYTES + 1 - data.len() as u64).read_to_end(&mut data)?;
+        if data.len() as u64 > MAX_IMAGE_BYTES {
+            return Err(CoreError::InvalidInput(format!("“{name}” is too large for an image (maximum {} MB).", MAX_IMAGE_BYTES / 1024 / 1024)));
+        }
+        let text = format!("{name}\n[image 1: {mime}, {} KB]", data.len().div_ceil(1024));
+        Ok(Some((text, Image { mime: mime.into(), data: data.into() })))
     }
 
     pub fn execute(&self, masked: bool, stop: &CancellationToken) -> Result<String> {
@@ -283,6 +303,32 @@ mod tests {
         for f in ["bin", "latin1.txt"] {
             assert!(err(json!({"path": f})).contains("UTF-8"), "{f}");
         }
+    }
+
+    #[test]
+    fn images_are_known_by_their_content() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let image = |f: &str| match prepare("read_file", &json!({ "path": f }), root, &Default::default()).unwrap().action {
+            crate::tools::Action::ReadFile(r) => r.image(),
+            _ => unreachable!(),
+        };
+        std::fs::write(root.join("a.jpg"), [0xFF, 0xD8, 0xFF, 1]).unwrap();
+        // Named as a text, still an image; named as an image, still a text.
+        std::fs::write(root.join("b.txt"), b"\x89PNG").unwrap();
+        std::fs::write(root.join("c.png"), "text").unwrap();
+        std::fs::write(root.join("empty.png"), "").unwrap();
+        let (text, i) = image("a.jpg").unwrap().unwrap();
+        assert_eq!((text.as_str(), i.mime.as_str(), &i.data[..]), ("a.jpg\n[image 1: image/jpeg, 1 KB]", "image/jpeg", &[0xFF, 0xD8, 0xFF, 1][..]));
+        assert_eq!(image("b.txt").unwrap().unwrap().1.mime, "image/png");
+        assert!(image("c.png").unwrap().is_none() && image("empty.png").unwrap().is_none());
+        let mut big = vec![0; crate::sessions::MAX_IMAGE_BYTES as usize];
+        big[..3].copy_from_slice(&[0xFF, 0xD8, 0xFF]);
+        std::fs::write(root.join("big.jpg"), &big).unwrap();
+        assert_eq!(image("big.jpg").unwrap().unwrap().1.data.len(), big.len());
+        big.push(0);
+        std::fs::write(root.join("big.jpg"), &big).unwrap();
+        assert!(image("big.jpg").unwrap_err().to_string().contains("maximum 5 MB"));
     }
 
     #[test]

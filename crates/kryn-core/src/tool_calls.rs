@@ -407,7 +407,7 @@ pub struct ToolCallRecord {
     pub copied: Option<bool>,
     /// Since when the result is no longer sent to the model, to make room (see `history`).
     pub removed_at: Option<String>,
-    /// Images given by an MCP server or the web preview with the result (marked in it as `[image n: …]`).
+    /// Images given by an MCP server, the web preview or `read_file` with the result (marked in it as `[image n: …]`).
     pub images: usize,
     /// Conversation of the agent asked by this call.
     pub asked_session: Option<i64>,
@@ -689,7 +689,7 @@ pub(crate) fn interrupt_session(conn: &Connection, session_id: i64) -> Result<()
     Ok(())
 }
 
-/// Done, with the images given by an MCP server or the web preview.
+/// Done, with the images given by an MCP server, the web preview or `read_file`.
 fn finish_with_images(db: &Db, id: i64, result: &str, images: &[Image]) -> Result<()> {
     let mut conn = db.conn()?;
     let tx = conn.transaction()?;
@@ -986,6 +986,11 @@ pub(crate) async fn run(
         tools::Action::External(_) | tools::Action::Page(_) if masked => Err(CoreError::Internal("this action cannot hide values".into())),
         tools::Action::External(c) => c.execute(&stop).map(|r| (r.text, r.images)),
         tools::Action::Page(p) => p.execute(),
+        // Never an image when the values must be hidden, whatever its first bytes.
+        tools::Action::ReadFile(r) if !masked => match r.image()? {
+            Some((text, image)) => Ok((text, vec![image])),
+            None => r.execute(masked, &stop).map(|text| (text, vec![])),
+        },
         a => a.execute(masked, &stop, &|text| {
             let _ = live.send(text);
         })

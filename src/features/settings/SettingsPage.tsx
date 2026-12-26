@@ -3,8 +3,9 @@ import { useState, type ReactNode } from "react";
 import { SectionCard } from "@/components/layout/SectionCard";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
-import { LANGUAGES, isLanguage, setLanguage, systemLanguage, t } from "@/i18n";
+import { formatNumber, LANGUAGES, isLanguage, setLanguage, systemLanguage, t } from "@/i18n";
 import { KEYS, settings } from "@/lib/settings";
+import { DEFAULT_SUMMARY_AT, readSummaryAt, SUMMARY_SIZES, type SummaryAt } from "@/lib/summary";
 import { THEMES, type ThemeChoice } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { useTerminals } from "@/stores/terminals";
@@ -50,6 +51,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 export function SettingsPage() {
   const { density, setDensity, theme, setTheme, bumpLayout, language } = useUi();
   const [maxRounds, setMaxRounds] = useState(() => settings.get(KEYS.maxRounds, DEFAULT_ROUNDS));
+  const [summaryAt, setSummaryAt] = useState(() => readSummaryAt(settings.get<unknown>(KEYS.summaryAt, null)));
   const [notifications, setNotifications] = useState(() => settings.get(KEYS.notifications, true));
 
   const changeLanguage = (value: string) => {
@@ -75,6 +77,13 @@ export function SettingsPage() {
     setMaxRounds(n);
     if (n === DEFAULT_ROUNDS) void settings.remove(KEYS.maxRounds);
     else settings.set(KEYS.maxRounds, n);
+  };
+
+  const changeSummaryAt = (value: string) => {
+    const at: SummaryAt = value === "never" || value === "full" ? value : Number(value);
+    setSummaryAt(at);
+    if (at === DEFAULT_SUMMARY_AT) void settings.remove(KEYS.summaryAt);
+    else settings.set(KEYS.summaryAt, at);
   };
 
   const resetLayout = async () => {
@@ -183,6 +192,23 @@ export function SettingsPage() {
           </select>
         </Row>
         <p className="text-xs text-muted-foreground">{t("settings.maxRoundsHint")}</p>
+        <Row label={t("settings.summaryAt")}>
+          <select
+            name="summary-at"
+            value={summaryAt}
+            onChange={(e) => changeSummaryAt(e.target.value)}
+            className="h-7 rounded-md border border-input bg-input/30 px-2 text-xs outline-none focus-visible:border-ring"
+          >
+            <option value="never">{t("settings.summaryNever")}</option>
+            <option value="full">{t("settings.summaryFull")}</option>
+            {SUMMARY_SIZES.map((n) => (
+              <option key={n} value={n}>
+                {t(n === DEFAULT_SUMMARY_AT ? "settings.summaryFromDefault" : "settings.summaryFrom", { n: formatNumber(n) })}
+              </option>
+            ))}
+          </select>
+        </Row>
+        <p className="text-xs text-muted-foreground">{t("settings.summaryAtHint")}</p>
       </Section>
 
       <SmallModelSection />

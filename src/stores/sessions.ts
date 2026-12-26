@@ -3,6 +3,7 @@ import { translateMessage } from "@/i18n/messages";
 import { named } from "@/lib/mention";
 import { taken } from "@/lib/waiting";
 import { errorMessage, ipc, type AttachmentMeta, type Message, type PermissionLevel, type Session, type SessionEvent, type Summary, type ToolUpdate } from "@/lib/ipc";
+import type { SummaryAnswered } from "@/lib/summary";
 import { KEYS, settings } from "@/lib/settings";
 import { useAgents } from "./agents";
 import { applyDelta, keepSessions, sameSessions, upsertMessage, withTheirAgents } from "./session-messages";
@@ -44,6 +45,8 @@ interface SessionsState {
   summaries: Record<number, Summary[]>;
   /** The oldest first. */
   toolUpdates: Record<number, ToolUpdate[]>;
+  /** What was answered to the proposal of a summary, by session. */
+  summaryAnswered: Record<number, SummaryAnswered>;
   /** Sessions being summarized. */
   compacting: ReadonlySet<number>;
   /** Output of the commands in progress, by tool call id. */
@@ -71,8 +74,8 @@ interface SessionsState {
   /** Sessions whose message is on its way: reading a resource of an MCP server may take time. */
   sending: ReadonlySet<number>;
   cancel(id: number): Promise<void>;
-  /** `/compact`: the next requests start from a summary of the conversation. */
-  compact(id: number): Promise<void>;
+  /** `/compact`: the next requests start from a summary of the conversation. `instruction`: what to keep. Whether it is done. */
+  compact(id: number, instruction?: string): Promise<boolean>;
   removeSummary(id: number, summary: number): Promise<void>;
   /** `loseChanges`: what is not committed in its copy of the project. */
   remove(id: number, loseChanges: boolean): Promise<void>;
@@ -272,6 +275,7 @@ export const useSessions = create<SessionsState>((set, get) => {
     messages: {},
     summaries: {},
     toolUpdates: {},
+    summaryAnswered: {},
     compacting: new Set<number>(),
     outputs: {},
     error: null,
@@ -386,23 +390,28 @@ export const useSessions = create<SessionsState>((set, get) => {
       }
     },
 
-    async compact(id) {
-      if (get().compacting.has(id)) return;
+    async compact(id, instruction = "") {
+      if (get().compacting.has(id)) {
+        if (instruction) giveBack(id, `/compact ${instruction}`);
+        return false;
+      }
       get().clearError(id);
       set((s) => ({ compacting: new Set(s.compacting).add(id) }));
       let done = false;
       try {
-        done = (await ipc.sessionsCompact(id)) !== null;
+        done = (await ipc.sessionsCompact(id, instruction)) !== null;
         if (done) await reloadSummaries(id);
       } catch (e) {
         fail(e, id);
       } finally {
         set((s) => ({ compacting: new Set([...s.compacting].filter((x) => x !== id)) }));
+        if (!done && instruction) giveBack(id, `/compact ${instruction}`);
         // Without a summary, what was written meanwhile goes back to the box: sent now, the whole
         // conversation would go with it.
         turnEnded(id, done ? "idle" : "cancelled");
         forgetHidden();
       }
+      return done;
     },
 
     async removeSummary(id, summary) {

@@ -19,6 +19,7 @@ import { errorMessage, ipc, type AttachmentMeta, type ExportFormat, type PickedA
 import { mentioned, named } from "@/lib/mention";
 import { pastedPaths, type PastedPaths } from "@/lib/pasted-paths";
 import { expand, written, type SlashCommand } from "@/lib/slash";
+import { summaryInstruction } from "@/lib/summary";
 import { useChecks } from "@/stores/checks";
 import { atWork, useLoops } from "@/stores/loops";
 import { ASK_AGENT, hasSkills, isExternal } from "@/lib/tool-calls";
@@ -47,7 +48,7 @@ import { pasted, useFileDrop } from "@/features/sessions/incoming";
 import { useFound, useFoundPlace } from "@/features/sessions/found";
 import { useShownMessages } from "@/features/sessions/shown";
 import { SideButton, SideChat } from "./SideChat";
-import { Summarizing, SummaryMark } from "./Summary";
+import { Summarizing, SummaryMark, SummaryProposal } from "./Summary";
 import { ToolCallView } from "./ToolCallView";
 import { useSupportsTools } from "./useChatModels";
 import { retryLabel } from "./waits";
@@ -228,12 +229,16 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
   const looping = useLoops((s) => atWork(s.bySession[session.id]));
   const checking = useChecks((s) => s.bySession[session.id]?.running ?? false) || looping;
   /** An action of Kryn chosen with `/`. */
-  const act = (command: SlashCommand) => {
+  const act = (command: SlashCommand, args = "") => {
     if (command.name === "compact") {
-      if (running || looping) setNotice(t("slash.compactNotNow"));
-      else {
+      if (running || looping) {
+        setNotice(t("slash.compactNotNow"));
+        if (args) setText(`/compact${args}`);
+      } else {
         setNotice(null);
-        void useSessions.getState().compact(session.id);
+        const { instruction, rest } = summaryInstruction(args);
+        setText(rest);
+        void useSessions.getState().compact(session.id, instruction);
       }
       return;
     }
@@ -262,11 +267,10 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
     // `/name arguments` written in full: its text is sent, or its action done.
     const typed = written(text, slash.commands);
     if (typed?.command.text === null) {
-      if (typed.command.name === "compact" && typed.args) setNotice(t("slash.compactAlone"));
-      else {
-        setText("");
-        act(typed.command);
-      }
+      // Only `/compact` takes something: the rest stays in the box.
+      setText(typed.command.name === "compact" ? "" : typed.args);
+      // As written: an empty line right after the name counts.
+      act(typed.command, text.trim().slice(typed.command.name.length + 1));
       return false;
     }
     const message = typed?.command.text != null ? expand(typed.command.text, typed.args).text : text;
@@ -376,6 +380,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
         />
       )}
       <LoopPanel session={session} />
+      {!running && !looping && <SummaryProposal session={session} />}
       {waiting && waiting.length > 0 && (
         <div className="mb-2 flex flex-col gap-1" title={t("chat.queuedHint")}>
           {waiting.map((w, i) => (

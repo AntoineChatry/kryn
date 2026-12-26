@@ -4596,7 +4596,11 @@ mod tests {
     }
 
     async fn compact(e: &Env, server: &MockServer, id: i64, cancel: &CancellationToken) -> Result<Option<summary::Summary>> {
-        summary::write(&e.st, &http_client(), &ollama_ep(server), &small(), &e.project, id, &Servers::default(), &Slots::default(), cancel, &|_| {}).await
+        compact_with(e, server, id, "", cancel).await
+    }
+
+    async fn compact_with(e: &Env, server: &MockServer, id: i64, instruction: &str, cancel: &CancellationToken) -> Result<Option<summary::Summary>> {
+        summary::write(&e.st, &http_client(), &ollama_ep(server), &small(), &e.project, id, instruction, &Servers::default(), &Slots::default(), cancel, &|_| {}).await
     }
 
     async fn next(e: &Env, server: &MockServer, id: i64, text: &str) {
@@ -4644,6 +4648,27 @@ mod tests {
         summary::remove(db, s.id).unwrap();
         next(&e, &server, id, "again").await;
         assert_eq!(sent(&seen, 3)[0], old);
+    }
+
+    #[tokio::test]
+    async fn the_user_says_what_a_summary_keeps() {
+        let e = env();
+        let id = plain(&e).id;
+        said(&e, id, "user", &"old ".repeat(1500));
+        said(&e, id, "assistant", "done");
+        let (server, seen) = tool_server(json!(["tools"]), vec![STREAM.into()]).await;
+        let never = CancellationToken::new();
+        // Refused before anything is sent.
+        assert!(compact_with(&e, &server, id, &"é".repeat(2001), &never).await.unwrap_err().to_string().contains("too long"));
+        assert!(seen.lock().unwrap().is_empty() && get(&e.st.data, id).unwrap().status == "idle");
+        compact_with(&e, &server, id, "  keep the names of the tables ", &never).await.unwrap().unwrap();
+        let asked = sent(&seen, 0).pop().unwrap();
+        assert!(asked.starts_with("[Request from Kryn") && asked.ends_with("<instruction>\nkeep the names of the tables\n</instruction>"), "{asked}");
+        // Only for this summary: it is not sent again.
+        next(&e, &server, id, &"new ".repeat(1500)).await;
+        assert!(!format!("{:?}", sent(&seen, 1)).contains("names of the tables"));
+        compact(&e, &server, id, &never).await.unwrap().unwrap();
+        assert!(!sent(&seen, 2).pop().unwrap().contains("<instruction>"));
     }
 
     #[tokio::test]

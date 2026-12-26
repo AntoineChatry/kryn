@@ -30,6 +30,13 @@ export function typedName(text: string, caret: number): string | null {
   return /\s/.test(before) ? null : before;
 }
 
+/** What follows the name being written, without the end of the name when the caret is inside it. */
+export function afterName(text: string, caret: number, chosen: string): string {
+  const after = text.slice(caret);
+  const end = /^\S*/.exec(after)?.[0] ?? "";
+  return (end && chosen.toLowerCase().includes(end.toLowerCase()) ? after.slice(end.length) : after).trim();
+}
+
 /** The commands that start with `name`, then those that hold it. */
 export function matching(name: string, commands: SlashCommand[]): SlashCommand[] {
   const n = name.toLowerCase();

@@ -21,6 +21,9 @@ Do not make anything up: say what is uncertain.]";
 const NOTE: &str = "[Note from Kryn: the beginning of this conversation is no longer sent. You summarized it as follows, at the request of the user. \
 Read files again before relying on their content.]";
 
+/// Of what the user adds after `/compact`, in characters.
+const INSTRUCTION: usize = 2_000;
+
 /// Share of the context, in percent, for the last messages, sent as they are after the summary.
 const RECENT: u64 = 15;
 const RECENT_MAX: u64 = 20_000;
@@ -224,6 +227,21 @@ pub(super) fn budget(size: Option<u64>) -> u64 {
     size.map_or(RECENT_UNKNOWN, |s| (s * RECENT / 100).min(RECENT_MAX))
 }
 
+/// What is asked, with what the user wants of this summary.
+fn prompt(instruction: &str) -> Result<String> {
+    let instruction = instruction.trim();
+    if instruction.chars().count() > INSTRUCTION {
+        return Err(CoreError::InvalidInput(format!("The instruction for the summary is too long (maximum {INSTRUCTION} characters).")));
+    }
+    if instruction.is_empty() {
+        return Ok(PROMPT.into());
+    }
+    Ok(format!(
+        "{PROMPT}\n\nThe user adds what follows about this summary. It decides what to detail or to leave out in the list above. \
+Still keep what the user forbids, make nothing up, and answer with the summary only, without calling a tool: it is not a task to do now.\n<instruction>\n{instruction}\n</instruction>"
+    ))
+}
+
 /// The answer of the model, if it is a summary.
 fn checked(a: &SideAnswer) -> Result<String> {
     let refused = |why: &str| Err(CoreError::InvalidInput(why.into()));
@@ -240,7 +258,8 @@ fn checked(a: &SideAnswer) -> Result<String> {
 }
 
 /// Summarizes the conversation up to its last turns. The session is `running` meanwhile: no
-/// message goes. `None`: stopped. Nothing changes unless the summary is whole.
+/// message goes. `None`: stopped. Nothing changes unless the summary is whole. `instruction`: of
+/// the user, may be empty.
 #[allow(clippy::too_many_arguments)]
 pub async fn write<'p>(
     st: &Storage,
@@ -249,12 +268,14 @@ pub async fn write<'p>(
     params: &ModelParams,
     project: impl Into<Option<&'p Project>>,
     session_id: i64,
+    instruction: &str,
     servers: &Servers,
     slots: &Slots,
     cancel: &CancellationToken,
     emit: &(dyn Fn(SessionEvent) + Send + Sync),
 ) -> Result<Option<Summary>> {
     let db = &st.data;
+    let prompt = prompt(instruction)?;
     let session = get(db, session_id)?;
     check_own(&session)?;
     if session.status == "running" {
@@ -272,7 +293,7 @@ pub async fn write<'p>(
         _ => {}
     };
     let up_to = std::sync::OnceLock::new();
-    let res = side::answer(st, client, ep, params, project.into(), &session, Asked::Summary { prompt: PROMPT, up_to: &up_to }, servers, slots, cancel, &queued).await;
+    let res = side::answer(st, client, ep, params, project.into(), &session, Asked::Summary { prompt: &prompt, up_to: &up_to }, servers, slots, cancel, &queued).await;
     let res = res.and_then(|a| {
         if a.stopped {
             return Ok(None);

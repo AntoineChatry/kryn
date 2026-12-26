@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type R
 import { t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
 import { ipc, type SkillInfo, type Templates } from "@/lib/ipc";
-import { allCommands, expand, matching, typedName, type SlashCommand } from "@/lib/slash";
+import { afterName, allCommands, ARGUMENTS, expand, matching, typedName, type SlashCommand } from "@/lib/slash";
 import { cn } from "@/lib/utils";
 
 /** An action, also without a project. */
@@ -72,15 +72,18 @@ export function useSlashCommands(
   }, [current]);
 
   const close = () => setCaret(null);
-  const choose = (c: SlashCommand) => {
+  /** `complete`: an action is only written. */
+  const choose = (c: SlashCommand, complete = false) => {
     const el = box.current;
     close();
-    if (c.text === null) {
+    // Written after the name: not lost, nor run without being seen.
+    const after = afterName(text, caret ?? text.length, c.name);
+    if (c.text === null && !after && !complete) {
       setText("");
       run(c);
       return;
     }
-    const { text: filled, caret: at } = expand(c.text, "");
+    const { text: filled, caret: at } = c.text === null ? expand(`/${c.name} ${ARGUMENTS}`, after) : expand(c.text, after);
     setText(filled);
     el?.focus();
     requestAnimationFrame(() => el?.setSelectionRange(at, at));
@@ -100,7 +103,7 @@ export function useSlashCommands(
       const n = found.length;
       if (e.key === "ArrowDown") setIndex((current + 1) % n);
       else if (e.key === "ArrowUp") setIndex((current + n - 1) % n);
-      else if ((e.key === "Enter" && !e.shiftKey) || (e.key === "Tab" && !e.shiftKey)) choose(found[current]);
+      else if ((e.key === "Enter" && !e.shiftKey) || (e.key === "Tab" && !e.shiftKey)) choose(found[current], e.key === "Tab");
       else if (e.key === "Escape") close();
       else return false;
       e.preventDefault();

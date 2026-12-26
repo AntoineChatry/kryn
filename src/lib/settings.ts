@@ -63,6 +63,8 @@ export const KEYS = {
   smallModel: "models.small",
   /** Answers with tool calls in one turn at most, read by the Rust side. Absent: 25. */
   maxRounds: "models.maxRounds",
+  /** When Kryn proposes to summarize a conversation (src/lib/summary.ts). Absent: the default. */
+  summaryAt: "ui.summaryAt",
   /** Whether the assistant can ask the agents, read by the Rust side. Absent: yes. */
   assistantAsks: "agents.assistantAsks",
 } as const;

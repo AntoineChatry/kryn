@@ -53,3 +53,17 @@ test("what is written during a summary goes only once there is one", async () =>
     expect([send.mock.calls.length, store().takeGivenBack(20)?.text]).toEqual([sent, sent ? undefined : "and then?"]);
   }
 });
+
+test("the instruction of a summary that is not done goes back to the box, before what was written meanwhile", async () => {
+  await store().loadProject(2);
+  let end = (_: null) => {};
+  compact.mockReset().mockImplementation(() => new Promise((r) => (end = r)));
+  const work = store().compact(20, "keep X");
+  store().apply({ type: "status", sessionId: 20, status: "running" });
+  await store().tell(20, "and then?");
+  expect(await store().compact(20)).toBe(false);
+  end(null);
+  expect(await work).toBe(false);
+  expect(compact.mock.calls).toEqual([[20, "keep X"]]);
+  expect(store().takeGivenBack(20)?.text).toBe("/compact keep X\n\nand then?");
+});

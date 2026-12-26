@@ -11,11 +11,49 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
 import { formatNumber, t } from "@/i18n";
-import { currentSummary, sizeAfter } from "@/lib/summary";
+import { KEYS, settings } from "@/lib/settings";
+import { currentSummary, proposesSummary, readSummaryAt, sizeAfter } from "@/lib/summary";
 import type { Message, Session, Summary } from "@/lib/ipc";
 import { useProviders } from "@/stores/providers";
 import { useSessions } from "@/stores/sessions";
+import { useContextUse } from "./ContextGauge";
+
+/** Above the message box, once the conversation is long. */
+export function SummaryProposal({ session }: { session: Session }) {
+  const use = useContextUse(session);
+  const destination = useProviders((s) => s.providers.find((p) => p.id === session.providerId)?.baseUrl);
+  const summary = useSessions((s) => currentSummary(s.summaries[session.id], destination));
+  const messages = useSessions((s) => s.messages[session.id]);
+  const answered = useSessions((s) => s.summaryAnswered[session.id]);
+  const at = readSummaryAt(settings.get<unknown>(KEYS.summaryAt, null));
+  if (!use || !proposesSummary(use, at, summary ? sizeAfter(messages ?? [], summary) : null, answered, summary?.id)) return null;
+  const answer = () =>
+    useSessions.setState((s) => ({ summaryAnswered: { ...s.summaryAnswered, [session.id]: { used: use.used, size: use.size, summary: summary?.id } } }));
+  return (
+    <div role="status" className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md border border-border px-2 py-1.5 text-xs">
+      <ScrollText className="size-3.5 shrink-0 text-muted-foreground" />
+      <span className="min-w-40 flex-1">
+        {t("summary.propose", { used: formatNumber(use.used) })} <span className="text-muted-foreground">{t("summary.proposeHint")}</span>
+      </span>
+      <span className="flex gap-1.5">
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          // Failed or stopped: proposed again. Done, then removed: not at once.
+          onClick={() => void useSessions.getState().compact(session.id).then((done) => done && answer())}
+        >
+          {t("summary.accept")}
+        </Button>
+        <Button type="button" size="sm" variant="ghost" onClick={answer}>
+          {t("summary.later")}
+        </Button>
+      </span>
+    </div>
+  );
+}
 
 /** At the end of the conversation: while `/compact` works, then until the next message, as the mark may be far above. */
 export function Summarizing({ session }: { session: Session }) {

@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { formatNumber, formatPercent, t } from "@/i18n";
 import { contextUse, NEARLY_FULL } from "@/lib/context";
 import { formatContext } from "@/lib/format";
@@ -14,14 +15,20 @@ export const useContextLength = (session: Session) =>
     return e && !e.loading && "data" in e ? (e.data.find((m) => m.id === session.model)?.contextLength ?? null) : null;
   });
 
-/** How much of the context of the model the conversation takes, next to the message being written. */
-export function ContextGauge({ session, compact }: { session: Session; compact: boolean }) {
+/** `null` until a server has counted the conversation. */
+export function useContextUse(session: Session) {
   const messages = useSessions((s) => s.messages[session.id]);
   const runtime = useProviders((s) => s.runtime?.find((r) => r.id === session.providerId));
   const maximum = useContextLength(session);
   const destination = useProviders((s) => s.providers.find((p) => p.id === session.providerId)?.baseUrl);
   const summary = useSessions((s) => currentSummary(s.summaries[session.id], destination)?.id);
-  const use = contextUse(messages ?? [], session.model, runtime, maximum, summary);
+  // Read at each key typed in the box.
+  return useMemo(() => contextUse(messages ?? [], session.model, runtime, maximum, summary), [messages, session.model, runtime, maximum, summary]);
+}
+
+/** How much of the context of the model the conversation takes, next to the message being written. */
+export function ContextGauge({ session, compact }: { session: Session; compact: boolean }) {
+  const use = useContextUse(session);
   if (!use) return null;
   const { used, size, percent, cut, uncounted } = use;
   const full = cut || (percent !== null && percent >= NEARLY_FULL);

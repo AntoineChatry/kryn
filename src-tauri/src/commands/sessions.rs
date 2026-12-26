@@ -290,8 +290,9 @@ pub async fn sessions_tell(state: State<'_, AppState>, id: i64, text: String) ->
 }
 
 /// Summarizes the conversation: the next requests start from the summary. `null`: stopped (`sessions_cancel`).
+/// `instruction`: what the user wants of it, may be empty.
 #[tauri::command]
-pub async fn sessions_compact(app: AppHandle, state: State<'_, AppState>, id: i64) -> Result<Option<Summary>> {
+pub async fn sessions_compact(app: AppHandle, state: State<'_, AppState>, id: i64, instruction: String) -> Result<Option<Summary>> {
     let (project, provider, ep, params) = with_storage(&state, move |s| {
         let (_, project, provider, ep, params) = super::side::endpoint(s, id)?;
         Ok((project, provider, ep, params))
@@ -309,7 +310,7 @@ pub async fn sessions_compact(app: AppHandle, state: State<'_, AppState>, id: i6
     state.slots.set_limit(provider.id, provider.parallel());
     let written = async {
         let storage = state.storage()?;
-        summary::write(&storage, &state.http, &ep, &params, project.as_ref(), id, &state.mcp, &state.slots, &token, &|ev| {
+        summary::write(&storage, &state.http, &ep, &params, project.as_ref(), id, &instruction, &state.mcp, &state.slots, &token, &|ev| {
             let _ = app.emit(SESSION_EVENT, ev);
         })
         .await

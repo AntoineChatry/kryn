@@ -140,6 +140,7 @@
   "Look for updates first.": "Procure primeiro uma atualização.",
   "The change of “{name}” could not be undone. The conversation stays as it is. Changes undone: {done} of {total}.": "Não foi possível desfazer a mudança de “{name}”. A conversa fica como está. Mudanças desfeitas: {done} de {total}.",
   "The name is empty.": "O nome está vazio.",
+  "The instruction for the summary is too long (maximum {INSTRUCTION} characters).": "A instrução para o resumo é longa demais (máximo {INSTRUCTION} caracteres).",
   "Name too long (maximum {MAX_NAME} characters).": "Nome longo demais (máximo de {MAX_NAME} caracteres).",
   "The message is empty.": "A mensagem está vazia.",
   "Message too long (maximum {MAX_PROMPT} characters).": "Mensagem longa demais (máximo de {MAX_PROMPT} caracteres).",

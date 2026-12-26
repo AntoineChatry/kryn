@@ -1370,7 +1370,7 @@ export const ipc = {
   skillsRevoke: (project: number, folder: string) => invoke<void>("skills_revoke", { project, folder }),
   skillsOpenFolder: (project: number | null, folder: string) => invoke<void>("skills_open_folder", { project, folder }),
   /** `null`: stopped. */
-  sessionsCompact: (id: number) => invoke<Summary | null>("sessions_compact", { id }),
+  sessionsCompact: (id: number, instruction: string) => invoke<Summary | null>("sessions_compact", { id, instruction }),
   /** The oldest first. */
   sessionsSummaries: (id: number) => invoke<Summary[]>("sessions_summaries", { id }),
   sessionsSummaryRemove: (id: number) => invoke<void>("sessions_summary_remove", { id }),

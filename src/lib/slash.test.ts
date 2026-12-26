@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { allCommands, expand, matching, typedName, written, type SlashCommand } from "./slash";
+import { afterName, allCommands, expand, matching, typedName, written, type SlashCommand } from "./slash";
 
 const kryn = (name: string, text: string | null = `Do ${name}`): SlashCommand => ({ name, description: name, text, from: "kryn" });
 const builtIn = [kryn("review"), kryn("check", null), kryn("explain")];
@@ -41,4 +41,11 @@ it("places the arguments", () => {
   expect(expand("Test $ARGUMENTS well.", "")).toEqual({ text: "Test  well.", caret: 5 });
   expect(expand("Review.", "src")).toEqual({ text: "Review.\n\nsrc", caret: 12 });
   expect(expand("Review.", "")).toEqual({ text: "Review.", caret: 7 });
+});
+
+it("keeps what follows the name of an action", () => {
+  expect(afterName("/comp", 5, "compact")).toBe("");
+  expect(afterName("/compct keep X", 5, "compact")).toBe("keep X");
+  expect(afterName("/comp keep X", 3, "compact")).toBe("keep X");
+  expect(afterName("/compacthello world", 8, "compact")).toBe("hello world");
 });

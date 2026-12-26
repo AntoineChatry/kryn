@@ -28,21 +28,36 @@ pub async fn post_json<T: DeserializeOwned>(
     send_json(client.post(url).json(body), url, ep).await
 }
 
-/// Same, for a question that changes nothing on the server: asked again once if the connection
-/// breaks, as one kept open may have just been closed by the server. `None`: the server has no
-/// such address, or nothing there for this body.
+/// A question that changes nothing on the server: asked again once if the connection breaks, as
+/// one kept open may have just been closed by the server.
+async fn ask(req: impl Fn() -> reqwest::RequestBuilder, url: &str, ep: &Endpoint) -> Result<reqwest::Response> {
+    let send = || ep.authorize(req()).timeout(META_TIMEOUT).send();
+    match send().await {
+        Err(e) if !e.is_timeout() && !e.is_connect() => send().await,
+        r => r,
+    }
+    .map_err(|e| request_error(url, &e))
+}
+
+/// `None`: the server answers, but not that. An error: it could not be asked.
+pub async fn get_json_if_known<T: DeserializeOwned>(client: &reqwest::Client, url: &str, ep: &Endpoint) -> Result<Option<T>> {
+    let resp = ask(|| client.get(url), url, ep).await?;
+    if !resp.status().is_success() {
+        return Ok(None);
+    }
+    let bytes = resp.bytes().await.map_err(|e| request_error(url, &e))?;
+    Ok(serde_json::from_slice(&bytes).ok())
+}
+
+/// Same as `post_json`, for a question (see `ask`). `None`: the server has no such address, or
+/// nothing there for this body.
 pub async fn post_json_if_known<T: DeserializeOwned>(
     client: &reqwest::Client,
     url: &str,
     ep: &Endpoint,
     body: &serde_json::Value,
 ) -> Result<Option<T>> {
-    let ask = || ep.authorize(client.post(url).json(body)).timeout(META_TIMEOUT).send();
-    let resp = match ask().await {
-        Err(e) if !e.is_timeout() && !e.is_connect() => ask().await,
-        r => r,
-    }
-    .map_err(|e| request_error(url, &e))?;
+    let resp = ask(|| client.post(url).json(body), url, ep).await?;
     if matches!(resp.status().as_u16(), 404 | 405 | 501) {
         return Ok(None);
     }

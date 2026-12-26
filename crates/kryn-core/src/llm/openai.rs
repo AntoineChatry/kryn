@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use serde::Deserialize;
 
-use super::http::get_json;
+use super::http::{get_json, get_json_if_known};
 use super::{is_deepseek, Endpoint, LoadedModel, ModelInfo, ModelKind};
 use crate::error::Result;
 
@@ -94,11 +94,9 @@ pub async fn health(client: &reqwest::Client, ep: &Endpoint) -> Result<(Option<S
     Ok((None, m.data.len()))
 }
 
-async fn lmstudio(client: &reqwest::Client, ep: &Endpoint) -> Option<Vec<LmsModel>> {
-    get_json::<LmsModels>(client, &lmstudio_url(ep), ep)
-        .await
-        .ok()
-        .map(|m| m.models)
+/// `None`: another server.
+async fn lmstudio(client: &reqwest::Client, ep: &Endpoint) -> Result<Option<Vec<LmsModel>>> {
+    Ok(get_json_if_known::<LmsModels>(client, &lmstudio_url(ep), ep).await?.map(|m| m.models))
 }
 
 fn capability(caps: &serde_json::Value, list_name: &str, object_name: &str) -> Option<bool> {
@@ -140,6 +138,8 @@ pub async fn list_models(client: &reqwest::Client, ep: &Endpoint) -> Result<Vec<
     let m: Models = get_json(client, &models_url(ep), ep).await?;
     let extra: HashMap<String, LmsModel> = lmstudio(client, ep)
         .await
+        .ok()
+        .flatten()
         .unwrap_or_default()
         .into_iter()
         .map(|m| (m.key.clone(), m))
@@ -165,7 +165,7 @@ pub async fn list_models(client: &reqwest::Client, ep: &Endpoint) -> Result<Vec<
 pub async fn loaded_models(client: &reqwest::Client, ep: &Endpoint) -> Result<Option<Vec<LoadedModel>>> {
     // Reachability is judged on the standard endpoint.
     let _: Models = get_json(client, &models_url(ep), ep).await?;
-    Ok(lmstudio(client, ep).await.map(|models| {
+    Ok(lmstudio(client, ep).await.ok().flatten().map(|models| {
         models
             .into_iter()
             .filter(|m| m.loaded_instances.as_ref().is_some_and(|l| !l.is_empty()))
@@ -186,7 +186,7 @@ pub async fn supports_tools(client: &reqwest::Client, ep: &Endpoint, model: &str
     if is_deepseek(&ep.base_url) {
         return Ok(Some(true));
     }
-    if let Some(models) = lmstudio(client, ep).await {
+    if let Some(models) = lmstudio(client, ep).await? {
         let caps = models.into_iter().find(|m| m.key == model).and_then(|m| m.capabilities);
         return Ok(caps.and_then(|c| capability(&c, "tool_use", "trained_for_tool_use")));
     }
@@ -309,6 +309,35 @@ mod tests {
         for (m, t) in [("deepseek/v4", Some(true)), ("no-tools", Some(false)), ("Kimi", None), ("odd", None), ("absent", None)] {
             assert_eq!(supports_tools(&c, &ep, m).await.unwrap(), t, "{m}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_broken_connection_does_not_hide_lm_studio() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ep = Endpoint { kind: ProviderKind::Openai, base_url: format!("http://{}/v1", listener.local_addr().unwrap()), api_key: None };
+        // What the details of LM Studio get in turn (`None`: closed without a word). The plain list always answers.
+        let lms = r#"{"models":[{"key":"m","capabilities":{"trained_for_tool_use":true}}]}"#;
+        let mut answers = [None, Some(lms), None, None, Some("<html>"), Some(r#"{"error":"Unexpected endpoint"}"#)].into_iter();
+        let server = tokio::spawn(async move {
+            loop {
+                let (mut s, _) = listener.accept().await.unwrap();
+                let mut buf = [0; 4096];
+                let n = s.read(&mut buf).await.unwrap();
+                let body = if buf[..n].starts_with(b"GET /v1/models") { Some(r#"{"data":[{"id":"m"}]}"#) } else { answers.next().unwrap() };
+                if let Some(body) = body {
+                    let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len());
+                    s.write_all(format!("{head}{body}").as_bytes()).await.unwrap();
+                }
+            }
+        });
+        let c = http_client();
+        assert_eq!(supports_tools(&c, &ep, "m").await.unwrap(), Some(true), "asked again");
+        assert!(supports_tools(&c, &ep, "m").await.unwrap_err().to_string().contains("/api/v1/models"));
+        // Another server: whatever it answers there, it says nothing of the tools.
+        assert_eq!(supports_tools(&c, &ep, "m").await.unwrap(), None);
+        assert_eq!(supports_tools(&c, &ep, "m").await.unwrap(), None);
+        server.abort();
     }
 
     #[test]

@@ -8,6 +8,7 @@ use kryn_core::backup::{self, Restored};
 use kryn_core::llm::{self, HttpClient, ProviderRuntime};
 use kryn_core::mcp::client::Servers;
 use kryn_core::sessions::{self, CancellationToken};
+use kryn_core::loops::Loop;
 use kryn_core::{duels, plans};
 use kryn_core::slots::Slots;
 use kryn_core::storage::Storage;
@@ -53,6 +54,8 @@ pub struct AppState {
     runs: Mutex<HashMap<i64, CancellationToken>>,
     /// Checks of the project running, by session id.
     checks: Mutex<HashMap<i64, CancellationToken>>,
+    /// "Until it passes", by session id: at work or ended.
+    loops: Mutex<HashMap<i64, Loop>>,
     /// Questions asked beside a session being answered, by session id.
     sides: Mutex<HashMap<i64, CancellationToken>>,
     /// Last known state of the remote providers, by id (see `runtime_status`).
@@ -107,6 +110,7 @@ impl AppState {
             http: llm::http_client(),
             runs: Mutex::new(HashMap::new()),
             checks: Mutex::default(),
+            loops: Mutex::default(),
             sides: Mutex::default(),
             remote_runtime: Mutex::default(),
             confirmations: Arc::default(),
@@ -137,13 +141,18 @@ impl AppState {
         self.checks.lock().map_err(|_| CoreError::Internal("checks lock poisoned".into()))
     }
 
+    pub fn loops(&self) -> Result<MutexGuard<'_, HashMap<i64, Loop>>> {
+        self.loops.lock().map_err(|_| CoreError::Internal("loops lock poisoned".into()))
+    }
+
     pub fn sides(&self) -> Result<MutexGuard<'_, HashMap<i64, CancellationToken>>> {
         self.sides.lock().map_err(|_| CoreError::Internal("sides lock poisoned".into()))
     }
 
     /// No session nor check at work: Kryn may close by itself.
     pub fn idle(&self) -> Result<bool> {
-        Ok(self.runs()?.is_empty() && self.checks()?.is_empty())
+        // A loop has moments between an answer and a check.
+        Ok(self.runs()?.is_empty() && self.checks()?.is_empty() && !self.loops()?.values().any(Loop::active))
     }
 
     /// To call before Kryn closes by itself.

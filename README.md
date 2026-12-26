@@ -30,6 +30,7 @@ Kryn works with models that run on your computer: Ollama, LM Studio, or any Open
 - **Several agents at once.** A session can work in its own copy of the project (a Git worktree, on its own branch). You compare the results and merge only what you want.
 - **Plans.** An agent splits a big request into tasks. You edit and approve the tasks, then agents do them in order.
 - **Duels.** Give the same request to 2 to 4 models, each in its own copy of the project. Your check command runs on each result, and you keep the one you prefer.
+- **Until it passes.** The agent works, Kryn runs your tests and gives it the failures, until they pass or a limit you set is reached.
 - **Try again.** Regenerate the last answer, or start again from any of your messages, with the file changes of the agent undone if you want.
 - **Scheduled tasks.** A message sent to an agent at the time you choose, once or on days of the week, while Kryn is open. A time missed is offered to you, never started late.
 - **Updates.** Kryn tells you when a new version is published on GitHub and installs it when you ask, after checking its signature. The check can be turned off in the settings.
@@ -67,6 +68,7 @@ Kryn works with models that run on your computer: Ollama, LM Studio, or any Open
 - Reading a file that holds secrets (`.env`, keys...) needs your approval.
 - The agent runs commands, each one after your approval. "Stop" ends the command and everything it started.
 - A **Check** button runs the command you chose for the project (its tests, its build...) in the folder of the session. A failure can be given to the agent, after you read it.
+- **Until it passes**: Kryn runs that command by itself after each answer and gives the failure back to the agent, until it passes, the number of fixes you allowed is reached, or the same failure comes back three times. The end of the output goes to the model without you reading it first, and each fix costs tokens. Kryn tells you which tests the agent changed, as far as it sees them. A check that passes does not prove that the code is good. Closing Kryn ends the loop.
 - A `.kryn/project.toml` file sets the environment of the commands (a conda environment, folders of PATH, variables). It applies once you approve its content, and again after each change.
 - Skills: folders of instructions (`SKILL.md`, the format of Claude Code) that an agent loads only when the work matches. Yours work in every project, and you turn them on one by one. Those of a project are used once you approved them, and again after each change of their files.
 - The agent reads a public web page (documentation, an issue...) at an address you give or that it found. Kryn shows you the whole address first, and you agree once or for this site in the session. It sends no cookie nor account, and refuses the addresses of your local network.

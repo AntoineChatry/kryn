@@ -745,6 +745,8 @@
     "add": "Add a model"
   },
   "notify": {
+    "loopPassed": "The check passes",
+    "loopEnded": "The check does not pass",
     "done": "The agent has finished.",
     "failed": "The agent stopped on an error.",
     "awaiting": "An action awaits your decision.",
@@ -1180,11 +1182,32 @@
     "written": "{{written}} written",
     "usageHint": "The whole conversation is read again for each question. These tokens are counted in the statistics and costs of Kryn."
   },
+  "loop": {
+    "button": "Until it passes",
+    "hint": "The agent works, Kryn runs the check of the project and gives it the failure, until the check passes.",
+    "title": "Until this passes:",
+    "about": "After each answer Kryn runs this command by itself, with your rights, on the code as the agent left it. If it fails, the end of its output goes to the model without you reading it first, with any secret it prints. Each fix costs tokens. The agent still asks you what it asks usually. A check that passes does not prove that the work is right: look at the changes.",
+    "max": "Fixes at most",
+    "send": "Send, then check",
+    "checkNow": "Check now",
+    "answering": "The agent works, the check comes next",
+    "fixing": "The agent fixes the failure ({{fixes}} of {{max}} at most)",
+    "passedAtOnce": "The check passes, without any fix",
+    "passed_one": "The check passes after {{count}} fix",
+    "passed_other": "The check passes after {{count}} fixes",
+    "limitReached_one": "Still failing after {{count}} fix",
+    "limitReached_other": "Still failing after {{count}} fixes",
+    "stuck": "Same failure three times in a row: the agent makes no progress",
+    "stopped": "Stopped before the check passed",
+    "failed": "Kryn could not go on",
+    "testsChanged": "The agent changed tests or their settings, look at them: {{files}}",
+    "toAgent": "The check `{{command}}` failed ({{ending}}). Here is its output:\n\n{{fence}}\n{{output}}\n{{fence}}\n\nFind the cause and fix it in the code. Do not change, skip or remove tests to make the check pass, unless the request is about them: if a test is wrong, say so and why."
+  },
   "check": {
     "button": "Check",
     "hint": "Runs the command that checks this project (its tests, its build…) in the folder of this session.",
     "commandLabel": "Command that checks this project",
-    "commandHint": "Run in the folder of the session, only when you click Check, with your rights: the scripts and tests run as they are there, changes of the agent included. One program and its arguments, without a shell: for example npm test or cargo test.",
+    "commandHint": "Run in the folder of the session, when you click Check or with “Until it passes”, with your rights: the scripts and tests run as they are there, changes of the agent included. One program and its arguments, without a shell: for example npm test or cargo test.",
     "timeout": "Time limit (seconds)",
     "saveAndRun": "Save and check",
     "remove": "Remove the command",

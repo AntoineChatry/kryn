@@ -15,6 +15,7 @@ pub mod files;
 pub mod git;
 mod history;
 pub mod llm;
+pub mod loops;
 pub mod mcp;
 pub mod model_params;
 pub mod paths;

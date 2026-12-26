@@ -3,8 +3,9 @@
 import { t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
 import { sessionTitle } from "@/lib/format";
-import { ipc, type ScheduleEvent, type SessionEvent } from "@/lib/ipc";
+import { ipc, type CheckLoop, type ScheduleEvent, type SessionEvent } from "@/lib/ipc";
 import { KEYS, settings } from "@/lib/settings";
+import { atWork, looping } from "@/stores/loops";
 
 /** Sessions of the user at work, all projects, with their title. */
 const working = new Map<number, string>();
@@ -38,12 +39,21 @@ export function notifySchedule(ev: ScheduleEvent) {
   void ipc.notify(ev.name, ev.missed ? t("notify.missed") : translateMessage(ev.error ?? "")).catch(() => {});
 }
 
+/** The work ended with the last check, not with each answer. */
+export function notifyLoop(l: CheckLoop) {
+  if (atWork(l)) return;
+  const title = working.get(l.sessionId) ?? "Kryn";
+  working.delete(l.sessionId);
+  if (l.state !== "stopped") show(title, t(l.state === "passed" ? "notify.loopPassed" : "notify.loopEnded"));
+}
+
 export function notifyFor(ev: SessionEvent) {
   if (ev.type === "status" && ev.status === "running") {
     void remember();
     return;
   }
   if (ev.type === "status" || ev.type === "failed") {
+    if (looping(ev.sessionId)) return;
     const title = working.get(ev.sessionId);
     // Not one of the user (an asked agent), or already told.
     if (title === undefined) return;

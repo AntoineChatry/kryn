@@ -4,19 +4,20 @@ import { isLanguage, setLanguage, systemLanguage, t } from "@/i18n";
 import { startWelcome } from "@/features/welcome/first-steps";
 import { useArrangement } from "@/lib/arrangement";
 import { errorMessage, ipc } from "@/lib/ipc";
-import { notifyFor, notifySchedule, notifyWoken } from "@/lib/notify";
+import { notifyFor, notifyLoop, notifySchedule, notifyWoken } from "@/lib/notify";
 import { KEYS, settings } from "@/lib/settings";
 import { applyTheme, isThemeChoice } from "@/lib/theme";
 import { useAgents } from "@/stores/agents";
 import { useCosts } from "@/stores/costs";
 import { useShortcutKeys } from "@/lib/shortcuts";
+import { useLoops } from "@/stores/loops";
 import { useMcp } from "@/stores/mcp";
 import { useDuels } from "@/stores/duels";
 import { usePlans } from "@/stores/plans";
 import { usePreview } from "@/stores/preview";
 import { useProjects } from "@/stores/projects";
 import { listen } from "@tauri-apps/api/event";
-import type { AutoBackup, ScheduleEvent, SessionEvent } from "@/lib/ipc";
+import type { AutoBackup, CheckLoop, ScheduleEvent, SessionEvent } from "@/lib/ipc";
 import { RUNTIME_REFRESH_MS, useProviders } from "@/stores/providers";
 import { useSchedules } from "@/stores/schedules";
 import { useSessions } from "@/stores/sessions";
@@ -98,6 +99,11 @@ export default function App() {
     });
     const offPlans = listen("kryn://plan", () => void usePlans.getState().refresh());
     const offDuels = listen("kryn://duel", () => void useDuels.getState().refresh());
+    const offLoops = listen<CheckLoop>("kryn://loop", (e) => {
+      useLoops.getState().apply(e.payload);
+      notifyLoop(e.payload);
+    });
+    void useLoops.getState().load().catch(() => {});
     const offSchedules = listen<ScheduleEvent>("kryn://schedule", (e) => {
       notifySchedule(e.payload);
       void useSchedules.getState().refresh();
@@ -108,6 +114,7 @@ export default function App() {
       void off.then((f) => f());
       void offPlans.then((f) => f());
       void offDuels.then((f) => f());
+      void offLoops.then((f) => f());
       void offMcp.then((f) => f());
       void offBackup.then((f) => f());
       void offSchedules.then((f) => f());

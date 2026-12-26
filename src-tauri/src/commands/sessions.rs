@@ -23,7 +23,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
-use super::{duels, plans};
+use super::{duels, loops, plans};
 use crate::state::{with_storage, AppState};
 
 /// Event channel listened to by the frontend.
@@ -198,6 +198,7 @@ pub async fn sessions_set_model(
 /// Deletes a session and its copy of the project (stops its generation first).
 #[tauri::command]
 pub async fn sessions_delete(app: AppHandle, state: State<'_, AppState>, id: i64, lose_changes: bool) -> Result<()> {
+    loops::stop(&app, id)?;
     if let Some(t) = state.runs()?.get(&id) {
         t.cancel();
     }
@@ -217,6 +218,7 @@ pub async fn sessions_delete(app: AppHandle, state: State<'_, AppState>, id: i64
         Ok(duel)
     })
     .await?;
+    state.loops()?.remove(&id);
     if let Some(duel) = duel {
         // Apart: the copies of the others may be long to make.
         tauri::async_runtime::spawn(async move { duels::session_deleted(&app, duel).await });
@@ -234,6 +236,10 @@ pub async fn sessions_restart_preview(state: State<'_, AppState>, id: i64, messa
 /// puts back the files changed since, or hides nothing if one cannot be.
 #[tauri::command]
 pub async fn sessions_restart(app: AppHandle, state: State<'_, AppState>, id: i64, message_id: i64, undo: bool) -> Result<Message> {
+    // Its next failure would go to a conversation that no longer holds the request.
+    if loops::stop(&app, id)? {
+        super::checks::stop_and_wait(&state, id).await?;
+    }
     // Holds the place of a turn meanwhile: a message sent now waits for the end, rather than
     // being stored between the check and the hiding, and hidden with the others.
     {
@@ -296,6 +302,7 @@ pub async fn sessions_compact(app: AppHandle, state: State<'_, AppState>, id: i6
         if runs.contains_key(&id) {
             return Err(CoreError::InvalidInput("An answer is already in progress in this session.".into()));
         }
+        loops::check_none(&state, id)?;
         runs.insert(id, token.clone());
     }
     state.slots.set_limit(provider.id, provider.parallel());
@@ -401,7 +408,8 @@ pub async fn sessions_send(
     attachments: Vec<String>,
     agent_id: Option<i64>,
 ) -> Result<()> {
-    send(&app, id, text, attachments, agent_id).await
+    send(&app, id, text, attachments, agent_id).await?;
+    loops::answered_by(&app.state::<AppState>(), id, agent_id)
 }
 
 /// Also used for the tasks of a plan and for duels. Returns once the answer has started. `agent_id`: who
@@ -485,7 +493,7 @@ pub async fn send(app: &AppHandle, id: i64, text: String, attachments: Vec<Strin
         }
         // Before the session is free: it may be deleted as soon as it is.
         let plan = plans::session_ended(&app, id, failed.clone()).await;
-        let duel = duels::session_ended(&app, id, failed).await;
+        let duel = duels::session_ended(&app, id, failed.clone()).await;
         if let Ok(mut runs) = app.state::<AppState>().runs() {
             runs.remove(&id);
         }
@@ -493,6 +501,9 @@ pub async fn send(app: &AppHandle, id: i64, text: String, attachments: Vec<Strin
             emit(SessionEvent::Failed { session_id: id, error: e.to_string() });
         }
         if let Err(e) = duels::go_on(&app, id, duel).await {
+            emit(SessionEvent::Failed { session_id: id, error: e.to_string() });
+        }
+        if let Err(e) = loops::session_ended(&app, id, failed, token.is_cancelled()).await {
             emit(SessionEvent::Failed { session_id: id, error: e.to_string() });
         }
     });

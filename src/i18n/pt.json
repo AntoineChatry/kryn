@@ -746,6 +746,8 @@
     "add": "Adicionar um modelo"
   },
   "notify": {
+    "loopPassed": "A verificação passa",
+    "loopEnded": "A verificação não passa",
     "done": "O agente terminou.",
     "failed": "O agente parou por um erro.",
     "awaiting": "Uma ação aguarda sua decisão.",
@@ -1181,11 +1183,32 @@
     "written": "{{written}} escritos",
     "usageHint": "Toda a conversa é lida de novo a cada pergunta. Esses tokens são contados nas estatísticas e nos custos do Kryn."
   },
+  "loop": {
+    "button": "Até passar",
+    "hint": "O agente trabalha, o Kryn executa a verificação do projeto e lhe dá a falha, até que ela passe.",
+    "title": "Até que isto passe:",
+    "about": "Depois de cada resposta, o Kryn executa sozinho este comando, com suas permissões, no código como o agente o deixou. Se falhar, o final da saída vai para o modelo sem que você a leia antes, com os segredos que ela mostrar. Cada correção custa tokens. O agente continua perguntando o que pergunta normalmente. Uma verificação que passa não prova que o trabalho está certo: veja as alterações.",
+    "max": "Correções no máximo",
+    "send": "Enviar e depois verificar",
+    "checkNow": "Verificar agora",
+    "answering": "O agente trabalha, a verificação vem depois",
+    "fixing": "O agente corrige a falha ({{fixes}} de {{max}} no máximo)",
+    "passedAtOnce": "A verificação passa, sem correções",
+    "passed_one": "A verificação passa após {{count}} correção",
+    "passed_other": "A verificação passa após {{count}} correções",
+    "limitReached_one": "Ainda falha após {{count}} correção",
+    "limitReached_other": "Ainda falha após {{count}} correções",
+    "stuck": "A mesma falha três vezes seguidas: o agente não avança",
+    "stopped": "Parado antes que a verificação passasse",
+    "failed": "O Kryn não conseguiu continuar",
+    "testsChanged": "O agente alterou testes ou suas configurações, veja-os: {{files}}",
+    "toAgent": "A verificação `{{command}}` falhou ({{ending}}). Esta é a saída:\n\n{{fence}}\n{{output}}\n{{fence}}\n\nEncontre a causa e corrija-a no código. Não altere, ignore nem remova testes para que a verificação passe, a menos que o pedido trate deles: se um teste estiver errado, diga isso e explique por quê."
+  },
   "check": {
     "button": "Verificar",
     "hint": "Roda o comando que verifica este projeto (seus testes, sua compilação…) na pasta desta sessão.",
     "commandLabel": "Comando que verifica este projeto",
-    "commandHint": "Roda na pasta da sessão, só quando você clica em Verificar, com os seus direitos: os scripts e os testes rodam como estão lá, mudanças do agente incluídas. Um programa e seus argumentos, sem shell: por exemplo npm test ou cargo test.",
+    "commandHint": "Roda na pasta da sessão, quando você clica em Verificar ou com “Até passar”, com os seus direitos: os scripts e os testes rodam como estão lá, mudanças do agente incluídas. Um programa e seus argumentos, sem shell: por exemplo npm test ou cargo test.",
     "timeout": "Limite de tempo (segundos)",
     "saveAndRun": "Salvar e verificar",
     "remove": "Remover o comando",

@@ -44,12 +44,14 @@ pub async fn projects_add(state: State<'_, AppState>, path: String) -> Result<Pr
 
 /// Removes a project from the list. Files on disk are never touched.
 #[tauri::command]
-pub async fn projects_remove(state: State<'_, AppState>, id: i64) -> Result<()> {
+pub async fn projects_remove(app: AppHandle, state: State<'_, AppState>, id: i64) -> Result<()> {
     // Its sessions go with it: stop their answers first (one may be waiting for the user).
     let sessions = with_storage(&state, move |s| sessions::list(&s.data, id)).await?;
     // Removal will be refused: nothing to stop.
     let refused = sessions.iter().any(|s| s.worktree.is_some());
     for s in sessions.iter().filter(|_| !refused) {
+        super::loops::stop(&app, s.id)?;
+        state.loops()?.remove(&s.id);
         if let Some(t) = state.runs()?.get(&s.id) {
             t.cancel();
         }

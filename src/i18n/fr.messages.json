@@ -1,4 +1,9 @@
 {
+  "From 1 to {MAX_FIXES} fixes.": "De 1 à {MAX_FIXES} corrections.",
+  "The agent can only read in this session: let it change files first.": "L'agent peut seulement lire dans cette session : autorisez-le d'abord à modifier des fichiers.",
+  "This session is at work for a duel or a plan: wait for its end.": "Cette session travaille pour un duel ou un plan : attendez sa fin.",
+  "The answer did not end well.": "La réponse ne s'est pas bien terminée.",
+  "Kryn already checks the answers of this session.": "Kryn vérifie déjà les réponses de cette session.",
   "{folder}: {FILE} cannot be read ({e}).": "{folder} : {FILE} ne peut pas être lu ({e}).",
   "{folder}: this folder leads out of the project.": "{folder} : ce dossier mène hors du projet.",
   "{folder}: {FILE} is larger than {} KB.": "{folder} : {FILE} fait plus de {} Ko.",

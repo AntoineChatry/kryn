@@ -98,6 +98,7 @@ fn stopped() -> CoreError {
 
 /// One at a time, whatever the duel: they would slow each other down.
 fn check(app: &AppHandle, duel: i64, session: i64, number: i64) {
+    let _ = super::loops::stop(app, session);
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
@@ -150,6 +151,7 @@ pub async fn duels_retry(app: AppHandle, id: i64, number: u32) -> Result<()> {
         let state = app.state::<AppState>();
         let _turn = state.duels.lock().await;
         if let Some(session) = with(&app, move |s| duels::retry(&s.data, id, number)).await? {
+            super::loops::stop(&app, session)?;
             super::checks::stop_and_wait(&state, session).await?;
         }
     }

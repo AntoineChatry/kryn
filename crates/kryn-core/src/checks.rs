@@ -1,6 +1,6 @@
 //! Check of a project: one command chosen by the user (its tests, its build…), run only when
-//! they click "Check", in the folder of the session. Kryn only runs one by itself in a duel, where
-//! the user agrees to it for the copies of the contestants (`duels`).
+//! they click "Check", in the folder of the session. Kryn only runs one by itself where the user
+//! agreed to it: in the copies of a duel (`duels`), and "until it passes" (`loops`).
 
 use std::path::Path;
 

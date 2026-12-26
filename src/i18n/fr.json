@@ -746,6 +746,8 @@
     "add": "Ajouter un modèle"
   },
   "notify": {
+    "loopPassed": "La vérification passe",
+    "loopEnded": "La vérification ne passe pas",
     "done": "L'agent a terminé.",
     "failed": "L'agent s'est arrêté sur une erreur.",
     "awaiting": "Une action attend votre décision.",
@@ -1181,11 +1183,32 @@
     "written": "{{written}} écrits",
     "usageHint": "Toute la conversation est relue à chaque question. Ces tokens sont comptés dans les statistiques et les coûts de Kryn."
   },
+  "loop": {
+    "button": "Jusqu'au vert",
+    "hint": "L'agent travaille, Kryn lance la vérification du projet et lui donne l'échec, jusqu'à ce qu'elle passe.",
+    "title": "Jusqu'à ce que ceci passe :",
+    "about": "Après chaque réponse, Kryn lance lui-même cette commande, avec vos droits, sur le code tel que l'agent l'a laissé. Si elle échoue, la fin de sa sortie part au modèle sans que vous la lisiez avant, avec les secrets qu'elle afficherait. Chaque correction coûte des tokens. L'agent vous demande toujours ce qu'il demande d'habitude. Une vérification qui passe ne prouve pas que le travail est juste : regardez les modifications.",
+    "max": "Corrections au maximum",
+    "send": "Envoyer, puis vérifier",
+    "checkNow": "Vérifier maintenant",
+    "answering": "L'agent travaille, la vérification vient ensuite",
+    "fixing": "L'agent corrige l'échec ({{fixes}} sur {{max}} au maximum)",
+    "passedAtOnce": "La vérification passe, sans correction",
+    "passed_one": "La vérification passe après {{count}} correction",
+    "passed_other": "La vérification passe après {{count}} corrections",
+    "limitReached_one": "Toujours en échec après {{count}} correction",
+    "limitReached_other": "Toujours en échec après {{count}} corrections",
+    "stuck": "Même échec trois fois de suite : l'agent n'avance plus",
+    "stopped": "Arrêté avant que la vérification passe",
+    "failed": "Kryn n'a pas pu continuer",
+    "testsChanged": "L'agent a modifié des tests ou leurs réglages, regardez-les : {{files}}",
+    "toAgent": "La vérification `{{command}}` a échoué ({{ending}}). Voici sa sortie :\n\n{{fence}}\n{{output}}\n{{fence}}\n\nTrouve la cause et corrige-la dans le code. Ne modifie pas, n'ignore pas et ne supprime pas de tests pour que la vérification passe, sauf si la demande porte sur eux : si un test est faux, dis-le et explique pourquoi."
+  },
   "check": {
     "button": "Vérifier",
     "hint": "Lance la commande qui vérifie ce projet (ses tests, sa compilation…) dans le dossier de cette session.",
     "commandLabel": "Commande qui vérifie ce projet",
-    "commandHint": "Lancée dans le dossier de la session, seulement quand vous cliquez sur Vérifier, avec vos droits : les scripts et les tests tournent tels qu'ils y sont, modifications de l'agent comprises. Un programme et ses arguments, sans shell : par exemple npm test ou cargo test.",
+    "commandHint": "Lancée dans le dossier de la session, quand vous cliquez sur Vérifier ou avec « Jusqu'au vert », avec vos droits : les scripts et les tests tournent tels qu'ils y sont, modifications de l'agent comprises. Un programme et ses arguments, sans shell : par exemple npm test ou cargo test.",
     "timeout": "Limite de temps (secondes)",
     "saveAndRun": "Enregistrer et vérifier",
     "remove": "Retirer la commande",

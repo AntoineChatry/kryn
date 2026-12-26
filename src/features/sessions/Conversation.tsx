@@ -20,6 +20,7 @@ import { mentioned, named } from "@/lib/mention";
 import { pastedPaths, type PastedPaths } from "@/lib/pasted-paths";
 import { expand, written, type SlashCommand } from "@/lib/slash";
 import { useChecks } from "@/stores/checks";
+import { atWork, useLoops } from "@/stores/loops";
 import { ASK_AGENT, hasSkills, isExternal } from "@/lib/tool-calls";
 import { cn } from "@/lib/utils";
 import { useAgents } from "@/stores/agents";
@@ -41,6 +42,7 @@ import { PasswordOffer } from "./PasswordOffer";
 import { PathOffer } from "./PathOffer";
 import { RestartFrom } from "./RestartFrom";
 import { CheckButton, CheckPanel, startCheck } from "./ProjectCheck";
+import { LoopButton, LoopForm, LoopPanel } from "./UntilPasses";
 import { pasted, useFileDrop } from "@/features/sessions/incoming";
 import { useFound, useFoundPlace } from "@/features/sessions/found";
 import { useShownMessages } from "@/features/sessions/shown";
@@ -191,6 +193,8 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
   useEffect(() => keepUnsent(session.id, { text, attachments }), [session.id, text, attachments]);
   const [notice, setNotice] = useState<string | null>(null);
   const [editingCheck, setEditingCheck] = useState(false);
+  /** Command of the form "until it passes", when it is open. */
+  const [loopForm, setLoopForm] = useState<string | null>(null);
   const ref = useRef<HTMLTextAreaElement>(null);
   const selected = useSessions((s) => s.selectedId === session.id);
   const running = session.status === "running";
@@ -221,11 +225,12 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
     if (!running) void attach(() => ipc.attachmentsDropped([path]));
   });
   const context = useContextLength(session);
-  const checking = useChecks((s) => s.bySession[session.id]?.running ?? false);
+  const looping = useLoops((s) => atWork(s.bySession[session.id]));
+  const checking = useChecks((s) => s.bySession[session.id]?.running ?? false) || looping;
   /** An action of Kryn chosen with `/`. */
   const act = (command: SlashCommand) => {
     if (command.name === "compact") {
-      if (running) setNotice(t("slash.compactNotNow"));
+      if (running || looping) setNotice(t("slash.compactNotNow"));
       else {
         setNotice(null);
         void useSessions.getState().compact(session.id);
@@ -252,27 +257,32 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
     setAttachments((cur) => [...back.attachments, ...cur.filter((a) => !back.attachments.some((b) => b.path === a.path))]);
   }, [givenBack, session.id, takeGivenBack]);
 
-  const submit = async () => {
+  /** Returns whether the message left. */
+  const submit = async (): Promise<boolean> => {
     // `/name arguments` written in full: its text is sent, or its action done.
     const typed = written(text, slash.commands);
     if (typed?.command.text === null) {
-      if (typed.command.name === "compact" && typed.args) return setNotice(t("slash.compactAlone"));
-      setText("");
-      act(typed.command);
-      return;
+      if (typed.command.name === "compact" && typed.args) setNotice(t("slash.compactAlone"));
+      else {
+        setText("");
+        act(typed.command);
+      }
+      return false;
     }
     const message = typed?.command.text != null ? expand(typed.command.text, typed.args).text : text;
     if (running) {
       // Read by the model after the current step; attachments wait for the end of the turn.
       // The box empties at once: Enter twice must not give it twice.
       const told = text;
-      if (!told.trim()) return;
+      if (!told.trim()) return false;
       setText("");
       if (!(await tell(session.id, message))) setText((cur) => (cur.trim() ? `${told}\n\n${cur}` : told));
-      return;
+      return false;
     }
-    if (reading > 0 || (!text.trim() && attachments.length === 0)) return;
+    if (reading > 0 || (!text.trim() && attachments.length === 0)) return false;
     if (await send(session.id, message, attachments)) {
+      // How the last loop ended is not about this message.
+      void useLoops.getState().dismiss(session.id);
       // What was written or attached meanwhile stays.
       const restText = (cur: string) => {
         if (cur.startsWith(text)) return cur.slice(text.length);
@@ -287,7 +297,9 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
       keepUnsent(session.id, { text: restText(box.text), attachments: restFiles(box.attachments) });
       void saveUnsent(session.id);
       setNotice(null);
+      return true;
     }
+    return false;
   };
 
   const add = (more: string) => {
@@ -353,6 +365,17 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
         onEditing={setEditingCheck}
         onGiveToAgent={add}
       />
+      {/* Not for `/compact` or `/check`: there would be no answer to wait for. */}
+      {loopForm !== null && !running && written(text, slash.commands)?.command.text !== null && (
+        <LoopForm
+          session={session}
+          command={loopForm}
+          withMessage={text.trim() !== "" || attachments.length > 0}
+          send={submit}
+          onClose={() => setLoopForm(null)}
+        />
+      )}
+      <LoopPanel session={session} />
       {waiting && waiting.length > 0 && (
         <div className="mb-2 flex flex-col gap-1" title={t("chat.queuedHint")}>
           {waiting.map((w, i) => (
@@ -434,6 +457,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
           </Button>
           <McpOffers onText={add} onAttach={(f) => join([f])} onClosed={() => ref.current?.focus()} />
           {alone ? <GiveProject session={session} /> : <CheckButton session={session} onEdit={() => setEditingCheck(true)} />}
+          {!alone && tools && <LoopButton session={session} onOpen={setLoopForm} onEdit={() => setEditingCheck(true)} onError={setNotice} />}
           <SideButton session={session} />
           <UpdateTools session={session} />
           <span

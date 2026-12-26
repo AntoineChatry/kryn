@@ -5,6 +5,7 @@ import { formatNumber, t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
 import { errorMessage, ipc, type CheckRun, type Session } from "@/lib/ipc";
 import { outputForAgent, useChecks } from "@/stores/checks";
+import { atWork, useLoops } from "@/stores/loops";
 
 /** Text proposed to the agent after a failed check: the user reads it before sending. */
 export function failureMessage(r: CheckRun): string {
@@ -48,6 +49,7 @@ export async function startCheck(session: Session, onEdit: () => void) {
 
 export function CheckButton({ session, onEdit }: { session: Session; onEdit(): void }) {
   const state = useChecks((s) => s.bySession[session.id]);
+  const looping = useLoops((s) => atWork(s.bySession[session.id]));
   const [busy, setBusy] = useState(false);
   const click = async () => {
     setBusy(true);
@@ -55,7 +57,7 @@ export function CheckButton({ session, onEdit }: { session: Session; onEdit(): v
     setBusy(false);
   };
   return (
-    <Button type="button" size="sm" variant="ghost" onClick={click} disabled={busy || state?.running || session.status === "running"} title={t("check.hint")}>
+    <Button type="button" size="sm" variant="ghost" onClick={click} disabled={busy || looping || state?.running || session.status === "running"} title={t("check.hint")}>
       <ListChecks /> {t("check.button")}
     </Button>
   );
@@ -133,7 +135,7 @@ export function CheckPanel({
   );
 }
 
-function Output({ text, follow }: { text: string; follow: boolean }) {
+export function Output({ text, follow }: { text: string; follow: boolean }) {
   const ref = useRef<HTMLPreElement>(null);
   useEffect(() => {
     if (follow && ref.current) ref.current.scrollTop = ref.current.scrollHeight;

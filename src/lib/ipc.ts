@@ -38,6 +38,20 @@ export interface CheckRun {
   output: string;
 }
 
+/** "Until it passes": the check runs after each answer, and its failure goes back to the agent. */
+export interface CheckLoop {
+  sessionId: number;
+  check: { command: string; timeoutS: number };
+  state: "answering" | "checking" | "passed" | "limitReached" | "stuck" | "stopped" | "failed";
+  /** Failures given to the agent so far. */
+  fixes: number;
+  maxFixes: number;
+  result: CheckRun | null;
+  error: string | null;
+  /** Tests and settings of tests the agent changed meanwhile. */
+  testsChanged: string[];
+}
+
 export function errorMessage(e: unknown): string {
   if (e && typeof e === "object" && "message" in e) return translateMessage(String((e as AppError).message));
   return String(e);
@@ -1448,6 +1462,12 @@ export const ipc = {
   checksRun: (session: number, onOutput: (output: string) => void) =>
     invoke<CheckRun>("checks_run", { session, channel: new Channel(onOutput) }),
   checksStop: (session: number) => invoke<void>("checks_stop", { session }),
+  /** `now`: checks at once; otherwise waits for the end of the next answer. */
+  loopsStart: (session: number, maxFixes: number, now: boolean, texts: { message: string; exitCode: string; timedOut: string }) =>
+    invoke<void>("loops_start", { session, maxFixes, now, texts }),
+  loopsStop: (session: number) => invoke<void>("loops_stop", { session }),
+  loopsList: () => invoke<CheckLoop[]>("loops_list"),
+  loopsDismiss: (session: number) => invoke<void>("loops_dismiss", { session }),
   /** A question answered with the conversation of the session, which keeps no trace of it. `earlier`: those before it. */
   sideAsk: (session: number, question: string, earlier: SideExchange[], onEvent: (ev: SideEvent) => void) =>
     invoke<SideAnswer>("side_ask", { session, question, earlier, channel: new Channel(onEvent) }),

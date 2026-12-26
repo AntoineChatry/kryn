@@ -16,6 +16,7 @@ import { errorMessage, ipc, type LeftBehind, type Message, type Session } from "
 import { leftBehindLines } from "@/lib/restart";
 import { erasesSummary } from "@/lib/summary";
 import { cn } from "@/lib/utils";
+import { atWork, useLoops } from "@/stores/loops";
 import { useSessions } from "@/stores/sessions";
 
 /**
@@ -35,11 +36,12 @@ export function RestartFrom({
 }) {
   const { restart, send } = useSessions.getState();
   const erases = useSessions((s) => erasesSummary(s.summaries[session.id], m.id));
+  const looping = useLoops((s) => atWork(s.bySession[session.id]));
   const [undo, setUndo] = useState(false);
   const [busy, setBusy] = useState(false);
   const [left, setLeft] = useState<LeftBehind | null>(null);
   const [error, setError] = useState<string | null>(null);
-  if (session.status === "running" || session.rootId !== null) return null;
+  if (session.status === "running" || looping || session.rootId !== null) return null;
 
   const go = async (undoFirst: boolean) => {
     setBusy(true);

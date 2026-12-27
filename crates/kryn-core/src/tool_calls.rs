@@ -16,12 +16,13 @@ use tokio_util::sync::CancellationToken;
 use crate::delegation::{self, Ask, Helper, ASK_AGENT};
 use crate::diff::{file_diff, FileDiff};
 use crate::error::{CoreError, Result};
+use crate::folders;
 use crate::llm::chat::{Image, ToolCall};
 use crate::llm::{Endpoint, HttpClient};
 use crate::mcp;
 use crate::mcp::client::{Call, Offered, Servers};
 use crate::model_params::ModelParams;
-use crate::paths::display_rel;
+use crate::paths::{display_rel, Reach};
 use crate::permissions::{allow_command, decide, effective_risk, Decision, PermissionLevel, ProjectPolicy, Risk, Target};
 use crate::plans::{self, PROPOSE_PLAN};
 use crate::project_file;
@@ -216,6 +217,7 @@ pub fn undo(db: &Db, call_id: i64, removed: &Path) -> Result<Message> {
             (project, copy, session),
             |r| r.get(0),
         )?;
+        // A whole path is outside the project: any session may have changed it.
         // The content is not enough to know: a later change may have given back the same one.
         let later: Option<String> = conn.query_row(
             &format!(
@@ -226,7 +228,7 @@ pub fn undo(db: &Db, call_id: i64, removed: &Path) -> Result<Message> {
                    UNION ALL
                    SELECT tool_call_id, path FROM call_files WHERE kept = 1 AND undone_at IS NULL)
                  SELECT f.path FROM f JOIN tool_calls c ON c.id = f.id JOIN sessions s ON s.id = c.session_id
-                 WHERE {same_folder} AND c.id > ?4
+                 WHERE (({same_folder}) OR f.path GLOB '?:*' OR f.path GLOB '\\\\*') AND c.id > ?4
                    AND EXISTS (SELECT 1 FROM f AS own WHERE own.id = ?4 AND own.path = f.path COLLATE NOCASE)
                  LIMIT 1"
             ),
@@ -241,18 +243,18 @@ pub fn undo(db: &Db, call_id: i64, removed: &Path) -> Result<Message> {
             "An answer is in progress in this project: wait for its end, or stop it, before undoing a change.".into(),
         ));
     }
-    let root = crate::sessions::folder(db, project, copy.then_some(session))?;
+    let reach = folders::reach(db, project, &crate::sessions::folder(db, project, copy.then_some(session))?)?;
     if let Some(path) = later {
         return Err(changed_since(&path));
     }
     if !call.files.is_empty() {
         // The content of a file that was moved goes back to its first place.
         let removed = call.is_external().then(|| removed.join(call_id.to_string()));
-        undo_files(db, call_id, &root, removed.as_deref())?;
+        undo_files(db, call_id, &reach, removed.as_deref())?;
         return message(db, call.message_id);
     }
     let (path, before, after) = kept_change(db, call_id)?;
-    if !tools::write::undo(&root, &path, before.as_deref().map(str::as_bytes), Some(after.as_bytes()))? {
+    if !tools::write::undo(&reach, &path, before.as_deref().map(str::as_bytes), Some(after.as_bytes()))? {
         return Err(changed_since(&path));
     }
     db.conn()?.execute(&format!("UPDATE file_changes SET undone_at = {NOW} WHERE tool_call_id = ?1"), [call_id])?;
@@ -303,14 +305,14 @@ fn changed_since(path: &str) -> CoreError {
 
 /// All the files that a call changed, or none. Those it created go to `removed`, if given: they
 /// may have been moved from a place that Kryn does not see.
-fn undo_files(db: &Db, call_id: i64, root: &Path, removed: Option<&Path>) -> Result<()> {
+fn undo_files(db: &Db, call_id: i64, reach: &Reach, removed: Option<&Path>) -> Result<()> {
     let files: Vec<StoredFile> = db
         .conn()?
         .prepare("SELECT path, before_content, after_content FROM call_files WHERE tool_call_id = ?1 AND kept = 1 ORDER BY kind = 'created'")?
         .query_map([call_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
     for (path, before, after) in &files {
-        if !tools::write::can_undo(root, path, before.as_deref(), after.as_deref())? {
+        if !tools::write::can_undo(reach, path, before.as_deref(), after.as_deref())? {
             return Err(changed_since(path));
         }
     }
@@ -321,7 +323,7 @@ fn undo_files(db: &Db, call_id: i64, root: &Path, removed: Option<&Path>) -> Res
             std::fs::write(aside, content)?;
         }
         // A failure leaves the rest to do: the same request goes on from there.
-        if !tools::write::undo(root, path, before.as_deref(), after.as_deref())? {
+        if !tools::write::undo(reach, path, before.as_deref(), after.as_deref())? {
             return Err(changed_since(path));
         }
     }
@@ -842,7 +844,7 @@ pub(crate) async fn run(
         }
         .map(|u| (tools::Prepared { risk: Risk::Read, action: tools::Action::Skill(u) }, None))
     } else if let Some((project, root)) = place {
-        let (name, args, root) = (call.tool.clone(), call.args.clone(), PathBuf::from(root));
+        let (name, args, reach) = (call.tool.clone(), call.args.clone(), folders::reach(db, project.id, root)?);
         // Read at each command: the user may have just approved the file.
         let env = if name == "run_command" {
             match project_file::applied(db, project.id) {
@@ -855,7 +857,7 @@ pub(crate) async fn run(
         tokio::select! {
             _ = cx.cancel.cancelled() => return Ok(()),
             r = blocking(move || {
-                let p = tools::prepare(&name, &args, &root, &env)?;
+                let p = tools::prepare(&name, &args, reach, &env)?;
                 let secret = matches!(p.action.target(), Target::Secret(_));
                 let diff = p.action.change().filter(|_| secret).map(|c| c.diff());
                 let diff = diff.or_else(|| p.action.relocation().and_then(|r| r.diff()));

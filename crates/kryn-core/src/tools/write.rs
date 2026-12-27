@@ -4,7 +4,7 @@
 //! `execute` applies it only if the file is still the one they saw.
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::Deserialize;
 use serde_json::json;
@@ -13,7 +13,7 @@ use super::text_edit::{main_ending, replace_once, with_ending, EditError, MAX_MA
 use super::ToolSpec;
 use crate::diff::{file_diff, FileDiff};
 use crate::error::{CoreError, Result};
-use crate::paths::{resolve_existing, resolve_for_write, ProjectPath};
+use crate::paths::{ProjectPath, Reach};
 use crate::permissions::Risk;
 use crate::sensitive::{is_sensitive, TEMP_PREFIX, TEMP_SUFFIX};
 
@@ -75,7 +75,7 @@ pub struct EditFileArgs {
 /// A change ready to be shown, then applied.
 #[derive(Debug)]
 pub struct Change {
-    root: PathBuf,
+    reach: Reach,
     /// As given by the model, to resolve it again when writing.
     input: String,
     pub file: ProjectPath,
@@ -119,7 +119,7 @@ fn current_text(file: &ProjectPath) -> Result<Option<String>> {
 
 impl Change {
     fn new(
-        root: &Path,
+        reach: &Reach,
         input: String,
         file: ProjectPath,
         before: Option<String>,
@@ -136,12 +136,12 @@ impl Change {
                 return Err(invalid(format!("“{name}” already has this text: nothing to change.")));
             }
         }
-        Ok(Self { root: root.to_owned(), input, file, before, after, approximate })
+        Ok(Self { reach: reach.clone(), input, file, before, after, approximate })
     }
 
-    pub fn write(args: WriteFileArgs, root: &Path) -> Result<Self> {
+    pub fn write(args: WriteFileArgs, reach: &Reach) -> Result<Self> {
         check_text(&args.content)?;
-        let file = resolve_for_write(root, &args.path)?;
+        let file = reach.resolve_for_write(&args.path)?;
         let before = current_text(&file)?;
         if before.is_some() && is_sensitive(&file.rel) {
             return Err(invalid(format!(
@@ -160,12 +160,13 @@ impl Change {
                 with_ending(content, if ext == "bat" || ext == "cmd" { "\r\n" } else { "\n" })
             }
         };
-        Self::new(root, args.path, file, before, after, false)
+        Self::new(reach, args.path, file, before, after, false)
     }
 
-    pub fn edit(args: EditFileArgs, root: &Path) -> Result<Self> {
+    pub fn edit(args: EditFileArgs, reach: &Reach) -> Result<Self> {
         check_text(&args.new_text)?;
-        let file = resolve_existing(root, &args.path)?;
+        let file = reach.resolve_existing(&args.path)?;
+        reach.check_write(&file)?;
         let name = file.display();
         let before = current_text(&file)?.ok_or_else(|| invalid(format!("“{name}” was not found.")))?;
         let edited = replace_once(&before, &args.old_text, &args.new_text).map_err(|e| {
@@ -187,7 +188,7 @@ impl Change {
                 ),
             })
         })?;
-        Self::new(root, args.path, file, Some(before), edited.text, edited.approximate)
+        Self::new(reach, args.path, file, Some(before), edited.text, edited.approximate)
     }
 
     pub fn risk(&self) -> Risk {
@@ -201,7 +202,7 @@ impl Change {
     pub fn execute(&self) -> Result<String> {
         let name = self.file.display();
         // The user may have taken hours to answer: the path may lead elsewhere now.
-        if resolve_for_write(&self.root, &self.input)? != self.file {
+        if self.reach.resolve_for_write(&self.input)? != self.file {
             return Err(changed(&name));
         }
         replace(&self.file, self.before.as_deref().map(str::as_bytes), self.after.as_bytes())?;
@@ -235,11 +236,11 @@ pub(super) fn risk_of(file: &ProjectPath) -> Risk {
 /// it is left as it is.
 ///
 /// `path`: as `ProjectPath::display` gave it.
-pub(crate) fn undo(root: &Path, path: &str, before: Option<&[u8]>, after: Option<&[u8]>) -> Result<bool> {
-    if !can_undo(root, path, before, after)? {
+pub(crate) fn undo(reach: &Reach, path: &str, before: Option<&[u8]>, after: Option<&[u8]>) -> Result<bool> {
+    if !can_undo(reach, path, before, after)? {
         return Ok(false);
     }
-    let file = resolve_for_write(root, path)?;
+    let file = reach.resolve_for_write(path)?;
     if read_current(&file)?.as_deref() == before {
         return Ok(true);
     }
@@ -250,8 +251,8 @@ pub(crate) fn undo(root: &Path, path: &str, before: Option<&[u8]>, after: Option
     Ok(true)
 }
 
-pub(crate) fn can_undo(root: &Path, path: &str, before: Option<&[u8]>, after: Option<&[u8]>) -> Result<bool> {
-    let file = resolve_for_write(root, path)?;
+pub(crate) fn can_undo(reach: &Reach, path: &str, before: Option<&[u8]>, after: Option<&[u8]>) -> Result<bool> {
+    let file = reach.resolve_for_write(path)?;
     if file.display() != path || file.abs.is_dir() {
         return Ok(false);
     }
@@ -305,6 +306,7 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
+    use crate::paths::resolve_for_write;
     use crate::tools::{prepare, Action};
 
     fn change(root: &Path, tool: &str, args: Value) -> Result<Change> {
@@ -326,7 +328,7 @@ mod tests {
     #[test]
     fn undo_only_touches_what_was_written() {
         let undo = |root: &Path, path: &str, before: Option<&str>, after: &str| {
-            undo(root, path, before.map(str::as_bytes), Some(after.as_bytes()))
+            super::undo(&root.into(), path, before.map(str::as_bytes), Some(after.as_bytes()))
         };
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
@@ -370,7 +372,7 @@ mod tests {
         let (link, target) = (root.join("src"), root.join("other"));
         let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&target).output().unwrap();
         assert!(made.status.success());
-        assert!(!undo(root, "src/a.txt", Some(b"old"), Some(b"new")).unwrap());
+        assert!(!undo(&root.into(), "src/a.txt", Some(b"old"), Some(b"new")).unwrap());
         assert_eq!(std::fs::read_to_string(root.join("other/a.txt")).unwrap(), "new");
     }
 

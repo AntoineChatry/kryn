@@ -3,7 +3,7 @@
 //! Its content is kept before (`tool_calls::run`), so that the user can put it back. A file
 //! that cannot be kept, too large or that may hold secrets, is refused.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::Deserialize;
 use serde_json::json;
@@ -13,7 +13,7 @@ use super::write::{changed, read_current, risk_of};
 use super::ToolSpec;
 use crate::diff::{file_diff, FileDiff};
 use crate::error::{CoreError, Result};
-use crate::paths::{can_be_created, is_link, resolve_existing, resolve_for_write, ProjectPath};
+use crate::paths::{can_be_created, is_link, ProjectPath, Reach};
 use crate::permissions::Risk;
 use crate::sensitive::is_sensitive;
 
@@ -67,7 +67,7 @@ pub struct MoveFileArgs {
 /// A file that leaves its place, ready to be shown, then done.
 #[derive(Debug)]
 pub struct Relocation {
-    root: PathBuf,
+    reach: Reach,
     /// As given by the model, to resolve them again.
     input: String,
     input_to: String,
@@ -92,14 +92,14 @@ fn refuse_secret(file: &ProjectPath) -> Result<()> {
 }
 
 impl Relocation {
-    pub fn delete(args: DeleteFileArgs, root: &Path) -> Result<Self> {
-        let (file, content) = Self::source(root, &args.path)?;
-        Ok(Self { root: root.to_owned(), input: args.path, input_to: String::new(), file, to: None, content })
+    pub fn delete(args: DeleteFileArgs, reach: &Reach) -> Result<Self> {
+        let (file, content) = Self::source(reach, &args.path)?;
+        Ok(Self { reach: reach.clone(), input: args.path, input_to: String::new(), file, to: None, content })
     }
 
-    pub fn rename(args: MoveFileArgs, root: &Path) -> Result<Self> {
-        let (file, content) = Self::source(root, &args.from)?;
-        let to = resolve_for_write(root, &args.to)?;
+    pub fn rename(args: MoveFileArgs, reach: &Reach) -> Result<Self> {
+        let (file, content) = Self::source(reach, &args.from)?;
+        let to = reach.resolve_for_write(&args.to)?;
         refuse_secret(&to)?;
         if to == file {
             return Err(invalid(format!(
@@ -113,14 +113,15 @@ impl Relocation {
         if to.abs.exists() {
             return Err(invalid(format!("“{}” already exists: it is not replaced.", to.display())));
         }
-        Ok(Self { root: root.to_owned(), input: args.from, input_to: args.to, file, to: Some(to), content })
+        Ok(Self { reach: reach.clone(), input: args.from, input_to: args.to, file, to: Some(to), content })
     }
 
-    fn source(root: &Path, input: &str) -> Result<(ProjectPath, Vec<u8>)> {
-        let file = resolve_existing(root, input)?;
+    fn source(reach: &Reach, input: &str) -> Result<(ProjectPath, Vec<u8>)> {
+        let file = reach.resolve_existing(input)?;
+        reach.check_write(&file)?;
         let name = file.display();
         refuse_secret(&file)?;
-        if is_link(root, input) {
+        if is_link(&reach.root, input) {
             return Err(invalid(format!("“{input}” is a link to “{name}”: give the path of the file itself.")));
         }
         if !can_be_created(&file.rel) {
@@ -169,14 +170,14 @@ impl Relocation {
     pub fn execute(&self) -> Result<String> {
         let name = self.file.display();
         // The user may have taken hours to answer: see `Change::execute`.
-        if resolve_for_write(&self.root, &self.input)? != self.file || read_current(&self.file)?.as_ref() != Some(&self.content) {
+        if self.reach.resolve_for_write(&self.input)? != self.file || read_current(&self.file)?.as_ref() != Some(&self.content) {
             return Err(changed(&name));
         }
         let Some(to) = &self.to else {
             std::fs::remove_file(&self.file.abs)?;
             return Ok(format!("{name} deleted."));
         };
-        if resolve_for_write(&self.root, &self.input_to)? != *to {
+        if self.reach.resolve_for_write(&self.input_to)? != *to {
             return Err(changed(&to.display()));
         }
         if let Some(folder) = to.abs.parent() {

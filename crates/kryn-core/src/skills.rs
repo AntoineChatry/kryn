@@ -406,7 +406,7 @@ impl Use {
         let file = match file.filter(|f| f != FILE) {
             None => None,
             Some(path) => {
-                let file = ReadFile::prepare(ReadFileArgs { path, start_line, line_count: None }, &skill.path)?;
+                let file = ReadFile::prepare(ReadFileArgs { path, start_line, line_count: None }, &skill.path.as_path().into())?;
                 if is_sensitive(&file.file.rel) {
                     return Err(bad(format!("“{}” probably contains secrets: it is not read from a skill.", file.file.display())));
                 }

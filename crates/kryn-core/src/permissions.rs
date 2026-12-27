@@ -122,7 +122,7 @@ pub fn forget_command(db: &Db, id: i64) -> Result<()> {
 /// What the action acts on.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Target<'a> {
-    /// A file or folder, as a canonical path relative to the project root.
+    /// A file or folder, as a canonical path relative to the project root, or whole in an added folder.
     Path(&'a Path),
     /// Same, for the content of a file that usually holds secrets (see `sensitive.rs`).
     Secret(&'a Path),
@@ -169,6 +169,15 @@ fn is_protected(rel: &Path, policy: &ProjectPolicy) -> bool {
         || rel.components().any(|c| NAMES.iter().any(|n| c.as_os_str().eq_ignore_ascii_case(n)))
 }
 
+/// In a folder that the user added to the project: Git does not follow it.
+fn is_outside(target: Target<'_>) -> bool {
+    match target {
+        Target::Path(p) => p.is_absolute(),
+        Target::Move(from, to) => from.is_absolute() || to.is_absolute(),
+        _ => false,
+    }
+}
+
 /// Risk of an action on its target: writing in a protected folder is critical.
 pub fn effective_risk(policy: &ProjectPolicy, risk: Risk, target: Target<'_>) -> Risk {
     match (risk, target) {
@@ -197,6 +206,7 @@ pub fn decide(level: PermissionLevel, policy: &ProjectPolicy, risk: Risk, target
         (_, _) if target == Target::External => ask("Tool of an MCP server: Kryn does not know what it really does."),
         (_, _) if target == Target::PageAct => ask("An action in a page can have real effects."),
         (_, Risk::Critical) => ask("Critical action: always confirmed."),
+        (_, Risk::Write) if is_outside(target) => ask("File outside the project: always confirmed."),
         (Confirm, Risk::Write) => ask("File change."),
         (Confirm | Edits, Risk::Execute) => ask("Runs with your own rights."),
         (Edits | Autonomous, Risk::Write) => match target {
@@ -218,7 +228,7 @@ pub fn decide(level: PermissionLevel, policy: &ProjectPolicy, risk: Risk, target
 mod tests {
     use super::*;
 
-    #[derive(Debug, PartialEq)]
+    #[derive(Debug, Clone, Copy, PartialEq)]
     enum D {
         Allow,
         Ask,
@@ -317,6 +327,16 @@ mod tests {
                 assert_eq!(run(level, risk, target), want, "{level:?} {risk:?} {target:?}");
             }
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_change_outside_the_project_is_always_asked() {
+        let (inside, outside) = (Path::new("a.txt"), Path::new(r"\\NAS\file\a.txt"));
+        for target in [Target::Path(outside), Target::Move(inside, outside), Target::Move(outside, inside)] {
+            assert_eq!([ReadOnly, Confirm, Edits, Autonomous].map(|l| run(l, Risk::Write, target)), [Deny, Ask, Ask, Ask], "{target:?}");
+        }
+        assert_eq!([ReadOnly, Confirm, Edits, Autonomous].map(|l| run(l, Risk::Read, Target::Path(outside))), [Allow; 4]);
     }
 
     #[test]

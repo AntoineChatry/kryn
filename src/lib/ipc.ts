@@ -557,6 +557,14 @@ export interface GitPlace {
   session: number | null;
 }
 
+/** Folder outside a project that its agents can reach. */
+export interface ProjectFolder {
+  id: number;
+  path: string;
+  /** Otherwise only read. */
+  canWrite: boolean;
+}
+
 export interface AllowedCommand {
   id: number;
   /** Program, then its arguments. */
@@ -1315,7 +1323,7 @@ export const ipc = {
   modelUsage: (hours: number | null) => invoke<ModelUse[]>("model_usage", { hours }),
   activityLog: (filter: LogFilter, limit: number) => invoke<LogEntry[]>("activity_log", { filter, limit }),
   projectsList: () => invoke<Project[]>("projects_list"),
-  projectsPickFolder: () => invoke<string | null>("projects_pick_folder", { title: t("dialogs.addProject") }),
+  projectsPickFolder: (title = t("dialogs.addProject")) => invoke<string | null>("projects_pick_folder", { title }),
   projectsAdd: (path: string) => invoke<Project>("projects_add", { path }),
   projectsRemove: (id: number) => invoke<void>("projects_remove", { id }),
   projectsMarkOpened: (id: number) => invoke<Project>("projects_mark_opened", { id }),
@@ -1466,6 +1474,10 @@ export const ipc = {
   worktreesRemoveLeftover: (projectId: number, top: string, loseChanges: boolean) =>
     invoke<void>("worktrees_remove_leftover", { projectId, top, loseChanges }),
   sessionsOpenFolder: (id: number) => invoke<void>("sessions_open_folder", { id }),
+  foldersList: (project: number) => invoke<ProjectFolder[]>("folders_list", { project }),
+  foldersAdd: (project: number, path: string) => invoke<ProjectFolder>("folders_add", { project, path }),
+  foldersSetWrite: (id: number, on: boolean) => invoke<void>("folders_set_write", { id, on }),
+  foldersRemove: (id: number) => invoke<void>("folders_remove", { id }),
   allowedCommandsList: (project: number) => invoke<AllowedCommand[]>("allowed_commands_list", { project }),
   allowedCommandsRemove: (id: number) => invoke<void>("allowed_commands_remove", { id }),
   /** Message templates of the project, `.kryn/commands/<name>.md`. */

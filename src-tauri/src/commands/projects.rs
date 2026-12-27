@@ -1,5 +1,6 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use kryn_core::folders::{self, ProjectFolder};
 use kryn_core::git::{self, GitStatus};
 use kryn_core::permissions::{self, AllowedCommand};
 use kryn_core::project_file::{self, Status};
@@ -127,6 +128,27 @@ pub async fn projects_git_status(state: State<'_, AppState>, id: i64) -> Result<
     tauri::async_runtime::spawn_blocking(move || git::status(&PathBuf::from(project.path)))
         .await
         .map_err(|e| CoreError::Internal(format!("git task failed: {e}")))
+}
+
+/// Folders outside the project that its agents can reach.
+#[tauri::command]
+pub async fn folders_list(state: State<'_, AppState>, project: i64) -> Result<Vec<ProjectFolder>> {
+    with_storage(&state, move |s| folders::list(&s.data, project)).await
+}
+
+#[tauri::command]
+pub async fn folders_add(state: State<'_, AppState>, project: i64, path: String) -> Result<ProjectFolder> {
+    with_storage(&state, move |s| folders::add(&s.data, project, Path::new(path.trim()))).await
+}
+
+#[tauri::command]
+pub async fn folders_set_write(state: State<'_, AppState>, id: i64, on: bool) -> Result<()> {
+    with_storage(&state, move |s| folders::set_write(&s.data, id, on)).await
+}
+
+#[tauri::command]
+pub async fn folders_remove(state: State<'_, AppState>, id: i64) -> Result<()> {
+    with_storage(&state, move |s| folders::remove(&s.data, id)).await
 }
 
 /// Commands the agents run without asking in this project, at the Autonomous level.

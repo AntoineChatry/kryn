@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::ToolSpec;
 use crate::error::{CoreError, Result};
-use crate::paths::{display_rel, resolve_existing, ProjectPath};
+use crate::paths::{display_rel, resolve_existing, ProjectPath, Reach};
 use crate::permissions::Risk;
 use crate::sensitive::is_sensitive;
 
@@ -65,7 +65,7 @@ pub struct SearchCode {
 }
 
 impl SearchCode {
-    pub fn prepare(args: SearchArgs, root: &Path) -> Result<Self> {
+    pub fn prepare(args: SearchArgs, reach: &Reach) -> Result<Self> {
         if args.pattern.trim().is_empty() {
             return Err(CoreError::InvalidInput("The text to find is empty.".into()));
         }
@@ -75,8 +75,9 @@ impl SearchCode {
             .case_insensitive(!has_uppercase(&args.pattern, args.regex.unwrap_or(false)))
             .build()
             .map_err(|e| CoreError::InvalidInput(format!("Invalid regular expression: {e}")))?;
-        let start = resolve_existing(root, args.path.as_deref().unwrap_or("."))?;
-        let root = resolve_existing(root, ".")?.abs;
+        let start = reach.resolve_existing(args.path.as_deref().unwrap_or("."))?;
+        // Outside the project, only the .gitignore files from the requested folder on apply.
+        let root = if start.rel.is_absolute() { start.abs.clone() } else { resolve_existing(&reach.root, ".")?.abs };
         Ok(Self { root, start, pattern })
     }
 
@@ -101,7 +102,12 @@ impl SearchCode {
             if !entry.file_type().is_some_and(|t| t.is_file()) {
                 continue;
             }
-            let rel = entry.path().strip_prefix(&self.root).unwrap_or(entry.path());
+            let below = entry.path().strip_prefix(&self.root).unwrap_or(entry.path());
+            let whole = self.start.rel.is_absolute().then(|| match below.as_os_str().is_empty() {
+                true => self.start.rel.clone(),
+                false => self.start.rel.join(below),
+            });
+            let rel = whole.as_deref().unwrap_or(below);
             if is_sensitive(rel) {
                 secrets += 1;
                 continue;

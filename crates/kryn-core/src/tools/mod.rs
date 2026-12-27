@@ -33,6 +33,7 @@ use crate::error::{CoreError, Result};
 use crate::mcp::client::{Call, Offered};
 use crate::permissions::{PermissionLevel, Risk, Target};
 use crate::delegation::{Ask, ASK_AGENT};
+use crate::paths::Reach;
 use crate::plans::PROPOSE_PLAN;
 use crate::sensitive::{is_env_file, is_sensitive};
 use crate::skills::{Use, USE_SKILL};
@@ -260,8 +261,9 @@ pub fn spec(name: &str) -> Option<&'static ToolSpec> {
     SPECS.iter().chain([&PROPOSE_PLAN]).find(|s| s.name == name)
 }
 
+/// `reach`: the folder of the session, enough for commands and Git, and the folders added to the project.
 /// `env`: that of `.kryn/project.toml`, for `run_command`.
-pub fn prepare(name: &str, args: &Value, root: &Path, env: &crate::project_file::Applied) -> Result<Prepared> {
+pub fn prepare(name: &str, args: &Value, reach: impl Into<Reach>, env: &crate::project_file::Applied) -> Result<Prepared> {
     let Some(spec) = SPECS.iter().find(|s| s.name == name) else {
         let known: Vec<&str> = SPECS.iter().map(|s| s.name).collect();
         return Err(CoreError::InvalidInput(format!(
@@ -269,14 +271,16 @@ pub fn prepare(name: &str, args: &Value, root: &Path, env: &crate::project_file:
             known.join(", ")
         )));
     };
+    let reach = reach.into();
+    let root = reach.root.as_path();
     let action = match spec.name {
-        "list_dir" => Action::ListDir(fs::ListDir::prepare(parse(args)?, root)?),
-        "read_file" => Action::ReadFile(fs::ReadFile::prepare(parse(args)?, root)?),
-        "search_code" => Action::SearchCode(search::SearchCode::prepare(parse(args)?, root)?),
-        "edit_file" => Action::Change(write::Change::edit(parse(args)?, root)?),
-        "write_file" => Action::Change(write::Change::write(parse(args)?, root)?),
-        "move_file" => Action::Relocate(relocate::Relocation::rename(parse(args)?, root)?),
-        "delete_file" => Action::Relocate(relocate::Relocation::delete(parse(args)?, root)?),
+        "list_dir" => Action::ListDir(fs::ListDir::prepare(parse(args)?, &reach)?),
+        "read_file" => Action::ReadFile(fs::ReadFile::prepare(parse(args)?, &reach)?),
+        "search_code" => Action::SearchCode(search::SearchCode::prepare(parse(args)?, &reach)?),
+        "edit_file" => Action::Change(write::Change::edit(parse(args)?, &reach)?),
+        "write_file" => Action::Change(write::Change::write(parse(args)?, &reach)?),
+        "move_file" => Action::Relocate(relocate::Relocation::rename(parse(args)?, &reach)?),
+        "delete_file" => Action::Relocate(relocate::Relocation::delete(parse(args)?, &reach)?),
         "run_command" => Action::Command(command::RunCommand::prepare(parse(args)?, root, env)?),
         "git_diff" => Action::GitDiff(git::Diff::prepare(parse(args)?, root)?),
         "git_commit" => Action::GitCommit(git::Commit::prepare(parse(args)?, root)?),

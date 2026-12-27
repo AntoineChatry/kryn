@@ -144,6 +144,7 @@ function ProjectDetail({ project, onRemove }: { project: Project; onRemove(): vo
       <PreferredChoice key={`preferred-${project.id}`} project={project} />
       <SetupCommand key={`setup-${project.id}`} project={project} />
       <OwnCommands key={`run-${project.id}`} project={project.id} />
+      <OutsideFolders key={`folders-${project.id}`} project={project.id} />
       <AllowedCommands key={project.id} project={project.id} />
       <ProjectFile key={`file-${project.id}`} project={project.id} />
     </SectionCard>
@@ -318,6 +319,87 @@ function OwnCommands({ project }: { project: number }) {
         </Button>
       </div>
       {failure && <p className="text-xs text-destructive select-text">{translateMessage(failure)}</p>}
+    </div>
+  );
+}
+
+/** Folders that the agents can reach besides the project. */
+function OutsideFolders({ project }: { project: number }) {
+  const [epoch, setEpoch] = useState(0);
+  const [path, setPath] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const { data, error } = useRequest(() => ipc.foldersList(project), [project, epoch]);
+  const run = async (action: () => Promise<unknown>) => {
+    setBusy(true);
+    try {
+      await action();
+      setFailure(null);
+    } catch (e) {
+      setFailure(errorMessage(e));
+    } finally {
+      setBusy(false);
+      setEpoch((e) => e + 1);
+    }
+  };
+  const add = (chosen: string) => run(() => ipc.foldersAdd(project, chosen).then(() => setPath("")));
+  const browse = () =>
+    run(async () => {
+      const chosen = await ipc.projectsPickFolder(t("projects.foldersPick"));
+      if (chosen) await ipc.foldersAdd(project, chosen);
+    });
+  return (
+    <div className="space-y-1.5 border-t border-border px-3 py-3">
+      <label className="block text-muted-foreground" htmlFor={`folders-${project}`}>
+        {t("projects.foldersTitle")}
+      </label>
+      {!!data?.length && (
+        <ul className="flex flex-col gap-1">
+          {data.map((f) => (
+            <li key={f.id} className="flex items-center gap-2">
+              <span className="min-w-0 flex-1 font-mono text-xs break-all select-text">{f.path}</span>
+              <label className="flex shrink-0 items-center gap-1.5 text-xs">
+                <input
+                  type="checkbox"
+                  checked={f.canWrite}
+                  disabled={busy}
+                  onChange={(e) => void run(() => ipc.foldersSetWrite(f.id, e.target.checked))}
+                  className="accent-primary"
+                />
+                {t("projects.foldersWrite")}
+              </label>
+              <button
+                type="button"
+                title={t("projects.foldersForget")}
+                aria-label={t("projects.foldersForget")}
+                disabled={busy}
+                onClick={() => void run(() => ipc.foldersRemove(f.id))}
+                className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-destructive"
+              >
+                <X className="size-3.5" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex gap-2">
+        <input
+          id={`folders-${project}`}
+          value={path}
+          placeholder="\\NAS\docs"
+          onChange={(e) => setPath(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && path.trim() && !busy && void add(path)}
+          className="h-7 w-full rounded-md border border-input bg-input/30 px-2 font-mono text-xs outline-none select-text focus:border-ring"
+        />
+        <Button size="sm" variant="outline" disabled={busy || !path.trim()} onClick={() => void add(path)}>
+          {t("projects.foldersAdd")}
+        </Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => void browse()}>
+          {t("projects.foldersBrowse")}
+        </Button>
+      </div>
+      <p className="text-xs text-muted-foreground">{t("projects.foldersHint")}</p>
+      {(error || failure) && <p className="text-xs text-destructive select-text">{error ?? failure}</p>}
     </div>
   );
 }

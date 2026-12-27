@@ -29,6 +29,7 @@ use crate::antigravity::Program;
 use crate::delegation::{self, Helper, ASK_AGENT};
 use crate::documents;
 use crate::error::{CoreError, Result};
+use crate::folders;
 use crate::history;
 use crate::llm::chat::{chat_stream, ChatMessage, ChatOutcome, ChatRequest, Delta, Finish, Image, ToolCall, Usage, UserContent};
 use crate::llm::repeat::{in_block, keep_one, limit_of, IN_REASONING, IN_TEXT, REPEATED};
@@ -2309,6 +2310,11 @@ impl<'a> Requests<'a> {
         }
         let level = self.offer.with_tools.then_some(session.permission_level);
         let mut messages = build_context(self.project, self.instr, session, &history, level, ep, &session.model);
+        if self.offer.declarations.iter().any(|d| folders::USED_BY.contains(&d["function"]["name"].as_str().unwrap_or_default()))
+            && let Some(ChatMessage::System(prompt)) = messages.first_mut()
+        {
+            prompt.push_str(&folders::note(db, session.project_id)?);
+        }
         if self.offer.skills
             && let Some(ChatMessage::System(prompt)) = messages.first_mut()
         {
@@ -5928,6 +5934,46 @@ mod tests {
         let last = done.last().unwrap();
         assert_eq!((last.status.as_str(), last.undoable, last.files.len()), ("error", false, 0), "{last:?}");
         assert!(root.join("1.txt").exists() && root.join("2.txt").exists());
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_change_outside_the_project_is_always_asked_then_undone() {
+        let e = env();
+        let db = &e.st.data;
+        let outside = tempfile::tempdir().unwrap();
+        let folder = folders::add(db, e.project.id, outside.path()).unwrap();
+        let file = Path::new(&folder.path).join("notes.txt");
+        std::fs::write(&file, "old").unwrap();
+        let path = file.display().to_string();
+        let calls = [("read_file", json!({"path": path})), ("write_file", json!({"path": path, "content": "new"}))];
+        let asked = Mutex::new(Vec::new());
+        let accept = |conf: &Confirmations, c: &ToolCallRecord| {
+            asked.lock().unwrap().push((c.target.clone().unwrap(), c.reason.clone().unwrap()));
+            conf.answer(c.id, Answer::Once, None).unwrap();
+        };
+        let id = plain(&e).id;
+        set_permission_level(db, id, PermissionLevel::Edits).unwrap();
+
+        // Only read at first.
+        let server = MockServer::start().await;
+        let (done, sent) = writing_turn(&e, &server, id, &calls, &CancellationToken::new(), &accept).await;
+        assert_eq!((done[0].status.as_str(), done[1].status.as_str()), ("done", "error"), "{done:?}");
+        assert!(sent["messages"][0]["content"].as_str().unwrap().contains(&format!("- {} (read only)", folder.path)));
+        assert!(asked.lock().unwrap().is_empty());
+
+        folders::set_write(db, folder.id, true).unwrap();
+        let server = MockServer::start().await;
+        let (done, _) = writing_turn(&e, &server, id, &calls[1..], &CancellationToken::new(), &accept).await;
+        assert_eq!(*asked.lock().unwrap(), [(path.clone(), "File outside the project: always confirmed.".to_owned())]);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
+        let call = done.last().unwrap();
+        folders::remove(db, folder.id).unwrap();
+        assert!(tool_calls::undo(db, call.id, Path::new("")).is_err());
+        let again = folders::add(db, e.project.id, outside.path()).unwrap();
+        folders::set_write(db, again.id, true).unwrap();
+        tool_calls::undo(db, call.id, Path::new("")).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "old");
     }
 
     #[tokio::test]

@@ -14,6 +14,7 @@ pub mod documents;
 pub mod duels;
 pub mod error;
 pub mod files;
+pub mod folders;
 pub mod git;
 mod history;
 pub mod llm;

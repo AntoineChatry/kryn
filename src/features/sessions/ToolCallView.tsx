@@ -82,7 +82,8 @@ function ChangeConfirmation({ call, session }: { call: ToolCall; session: Sessio
     const t = setTimeout(() => setShown(true), 400);
     return () => clearTimeout(t);
   }, [loaded]);
-  const sensitive = call.risk === "critical" || call.reason?.includes("secrets");
+  // Asked at every level: accepting all edits would not change it.
+  const sensitive = call.risk === "critical" || call.reason?.includes("secrets") || call.reason?.startsWith("File outside the project");
 
   return (
     <div ref={box} className="flex flex-col gap-2 rounded-md border border-warn/40 bg-warn/8 px-3 py-2 text-xs">

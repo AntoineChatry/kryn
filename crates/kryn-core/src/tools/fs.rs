@@ -1,7 +1,6 @@
 //! Tools that read folders and files.
 
 use std::io::Read;
-use std::path::Path;
 
 use serde::Deserialize;
 use serde_json::json;
@@ -11,7 +10,7 @@ use super::ToolSpec;
 use crate::documents;
 use crate::error::{CoreError, Result};
 use crate::llm::chat::Image;
-use crate::paths::{resolve_existing, ProjectPath};
+use crate::paths::{ProjectPath, Reach};
 use crate::permissions::Risk;
 use crate::sensitive::mask_env;
 use crate::sessions::{image_type, MAX_IMAGE_BYTES};
@@ -51,8 +50,8 @@ pub struct ListDir {
 }
 
 impl ListDir {
-    pub fn prepare(args: ListDirArgs, root: &Path) -> Result<Self> {
-        let dir = resolve_existing(root, &args.path)?;
+    pub fn prepare(args: ListDirArgs, reach: &Reach) -> Result<Self> {
+        let dir = reach.resolve_existing(&args.path)?;
         if !dir.abs.is_dir() {
             return Err(CoreError::InvalidInput(format!("“{}” is not a folder.", dir.display())));
         }
@@ -131,8 +130,8 @@ pub struct ReadFile {
 }
 
 impl ReadFile {
-    pub fn prepare(args: ReadFileArgs, root: &Path) -> Result<Self> {
-        let file = resolve_existing(root, &args.path)?;
+    pub fn prepare(args: ReadFileArgs, reach: &Reach) -> Result<Self> {
+        let file = reach.resolve_existing(&args.path)?;
         if !file.abs.is_file() {
             return Err(CoreError::InvalidInput(format!("“{}” is not a file.", file.display())));
         }

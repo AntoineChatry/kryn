@@ -13,17 +13,17 @@ use std::path::{Component, Path, PathBuf, Prefix};
 
 use crate::error::{CoreError, Result};
 
-/// A path inside the project. It exists, unless it comes from `resolve_for_write`.
+/// A path inside the project, or a folder added to it. It exists, unless it comes from `resolve_for_write`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProjectPath {
     /// Canonical path (verbatim form on Windows), to access the disk.
     pub abs: PathBuf,
-    /// Path from the project root, empty for the root itself.
+    /// Path from the project root, empty for the root itself. In an added folder: the whole path.
     pub rel: PathBuf,
 }
 
 impl ProjectPath {
-    /// Relative path with `/` separators ("." for the root).
+    /// Relative path with `/` separators ("." for the root), or the whole path in an added folder.
     pub fn display(&self) -> String {
         display_rel(&self.rel)
     }
@@ -32,6 +32,9 @@ impl ProjectPath {
 pub fn display_rel(rel: &Path) -> String {
     if rel.as_os_str().is_empty() {
         return ".".into();
+    }
+    if rel.is_absolute() {
+        return rel.display().to_string();
     }
     rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/")
 }
@@ -142,7 +145,7 @@ pub(crate) fn is_invisible(c: char) -> bool {
 /// Whether `resolve_for_write` would accept this path if nothing was there any more: some
 /// existing files have names that Kryn does not create.
 pub(crate) fn can_be_created(rel: &Path) -> bool {
-    rel.components().all(|c| {
+    rel.components().filter(|c| matches!(c, Component::Normal(_))).all(|c| {
         c.as_os_str().to_str().is_some_and(|n| check_name(n, n).is_ok() && !n.chars().any(is_invisible))
     })
 }
@@ -184,6 +187,89 @@ pub fn resolve_for_write(root: &Path, input: &str) -> Result<ProjectPath> {
         rel.push(name);
     }
     Ok(ProjectPath { abs, rel })
+}
+
+/// A folder outside the project that the user added to it (see `folders.rs`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct OutsideFolder {
+    /// As `projects::normalize_dir` gives it.
+    pub path: PathBuf,
+    pub can_write: bool,
+}
+
+/// Where the tools can go: the project, and the folders added to it, by their whole path.
+#[derive(Debug, Clone)]
+pub struct Reach {
+    pub root: PathBuf,
+    pub folders: Vec<OutsideFolder>,
+}
+
+impl<P: AsRef<Path> + ?Sized> From<&P> for Reach {
+    fn from(root: &P) -> Self {
+        Self { root: root.as_ref().to_owned(), folders: vec![] }
+    }
+}
+
+impl Reach {
+    /// The added folder that this path names, without reading the disk, and the path written as
+    /// this folder is: Windows keeps the case given for a server. `None`: for the project.
+    fn folder(&self, input: &str) -> Option<(&OutsideFolder, String)> {
+        let given = Path::new(input);
+        if !given.is_absolute() {
+            return None;
+        }
+        let path = std::path::absolute(given).ok()?;
+        if starts_with_ignore_case(&path, &self.root) {
+            return None;
+        }
+        let found = self.folders.iter().filter(|f| starts_with_ignore_case(&path, &f.path)).max_by_key(|f| f.path.components().count())?;
+        if !starts_with_ignore_case(given, &found.path) {
+            return Some((found, input.to_owned()));
+        }
+        let rest: PathBuf = given.components().skip(found.path.components().count()).collect();
+        Some((found, found.path.join(rest).to_string_lossy().into_owned()))
+    }
+
+    /// What `resolve` found in this folder, named by its whole path.
+    fn named(&self, folder: &OutsideFolder, found: ProjectPath) -> ProjectPath {
+        // The folder may hold the project: its files keep their usual name, and their rules.
+        if let Ok(rel) = std::fs::canonicalize(&self.root).map_err(|_| ()).and_then(|r| found.abs.strip_prefix(r).map(Path::to_path_buf).map_err(|_| ())) {
+            return ProjectPath { abs: found.abs, rel };
+        }
+        let rel = if found.rel.as_os_str().is_empty() { folder.path.clone() } else { folder.path.join(found.rel) };
+        ProjectPath { abs: found.abs, rel }
+    }
+
+    /// As the function of the same name.
+    pub fn resolve_existing(&self, input: &str) -> Result<ProjectPath> {
+        match self.folder(input) {
+            Some((f, input)) => Ok(self.named(f, resolve_existing(&f.path, &input)?)),
+            None => resolve_existing(&self.root, input),
+        }
+    }
+
+    /// As the function of the same name. Refused in a folder that is only read.
+    pub fn resolve_for_write(&self, input: &str) -> Result<ProjectPath> {
+        let Some((f, input)) = self.folder(input) else { return resolve_for_write(&self.root, input) };
+        let file = self.named(f, resolve_for_write(&f.path, &input)?);
+        self.check_write(&file)?;
+        Ok(file)
+    }
+
+    /// The closest folder decides, once the links are followed.
+    pub fn check_write(&self, file: &ProjectPath) -> Result<()> {
+        if !file.rel.is_absolute() {
+            return Ok(());
+        }
+        // The folders were stored as Windows resolves them: no need to read them again, one may be
+        // on a share that does not answer.
+        let real = crate::projects::strip_verbatim(file.abs.clone());
+        let closest = self.folders.iter().filter(|f| starts_with_ignore_case(&real, &f.path)).max_by_key(|f| f.path.components().count());
+        if closest.is_some_and(|f| f.can_write) {
+            return Ok(());
+        }
+        Err(refuse(&file.display(), "the user only allows reading in this folder"))
+    }
 }
 
 pub(crate) fn starts_with_ignore_case(path: &Path, root: &Path) -> bool {

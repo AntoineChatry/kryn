@@ -1,11 +1,10 @@
-//! "Until it passes": the check of the project runs after each answer of a session, and its
-//! failure goes back to the agent (`kryn_core::loops`).
+//! "Until it passes": the check of the project runs, and tests of its page are played, after each
+//! answer of a session; the failure goes back to the agent (`kryn_core::loops`).
 
 use std::time::Duration;
 
-use kryn_core::checks::CheckRun;
 use kryn_core::llm::{self, Endpoint};
-use kryn_core::loops::{self, Loop, Step, Texts};
+use kryn_core::loops::{self, Checked, Chosen, Loop, PageRun, Step, Texts};
 use kryn_core::{model_params, providers};
 use kryn_core::storage::Storage;
 use kryn_core::{CoreError, Result};
@@ -32,11 +31,12 @@ fn change<T>(app: &AppHandle, session: i64, f: impl FnOnce(&mut Loop) -> T) -> R
 
 /// The loop waits for the next answer of the session, or runs its check at once (`now`).
 #[tauri::command]
-pub async fn loops_start(app: AppHandle, state: State<'_, AppState>, session: i64, max_fixes: u32, now: bool, relay: Vec<Step>, texts: Texts) -> Result<()> {
+#[allow(clippy::too_many_arguments)]
+pub async fn loops_start(app: AppHandle, state: State<'_, AppState>, session: i64, max_fixes: u32, now: bool, chosen: Chosen, relay: Vec<Step>, texts: Texts) -> Result<()> {
     if !relay.is_empty() {
-        let (relay, texts) = (relay.clone(), texts.clone());
+        let (chosen, relay, texts) = (chosen.clone(), relay.clone(), texts.clone());
         let relay = with_storage(&state, move |s| {
-            let relay = loops::start(s, session, max_fixes, relay, texts)?.relay.into_iter().map(|step| {
+            let relay = loops::start(s, session, max_fixes, &chosen, relay, texts)?.relay.into_iter().map(|step| {
                 let provider = providers::get(&s.config, step.provider_id)?;
                 let tools = model_params::get(&s.config, step.provider_id, &step.model)?.tools;
                 Ok((Endpoint::new(&provider, providers::key(&provider)?), step.model, tools))
@@ -47,7 +47,7 @@ pub async fn loops_start(app: AppHandle, state: State<'_, AppState>, session: i6
         check_tools(&state, relay).await?;
     }
     // After the wait: the session may have changed.
-    let new = with_storage(&state, move |s| loops::start(s, session, max_fixes, relay, texts)).await?;
+    let new = with_storage(&state, move |s| loops::start(s, session, max_fixes, &chosen, relay, texts)).await?;
     if state.runs()?.contains_key(&session) {
         return Err(CoreError::InvalidInput("An answer is already in progress in this session.".into()));
     }
@@ -172,20 +172,44 @@ fn check(app: &AppHandle, session: i64, run: u64) {
     });
 }
 
+/// Asked again once it can be stopped: the loop may have been, just before.
+fn wanted(app: &AppHandle, session: i64, run: u64) -> Result<()> {
+    if app.state::<AppState>().loops()?.get(&session).is_some_and(|l| l.wants(run)) {
+        Ok(())
+    } else {
+        Err(CoreError::InvalidInput("The check was stopped.".into()))
+    }
+}
+
+/// What the user chose, up to the first failure.
+async fn run_all(app: &AppHandle, session: i64, run: u64) -> Result<Checked> {
+    let state = app.state::<AppState>();
+    let mut done = Checked::default();
+    let Some((command, tests)) = state.loops()?.get(&session).map(|l| (l.check.clone(), l.page_tests.clone())) else { return Ok(done) };
+    if let Some(command) = command {
+        let own = app.clone();
+        let choose = move |_: &Storage, _| wanted(&own, session, run).map(|()| command);
+        let ran = super::checks::run(&state, session, |_| {}, choose).await?;
+        let passed = ran.passed;
+        done.command = Some(ran);
+        if !passed {
+            return Ok(done);
+        }
+    }
+    for test in tests {
+        let result = super::page_tests::play_in(app, session, &test, || wanted(app, session, run)).await?;
+        let passed = result.passed;
+        done.page = Some(PageRun { test, result });
+        if !passed {
+            break;
+        }
+    }
+    Ok(done)
+}
+
 async fn check_and_go_on(app: &AppHandle, session: i64, run: u64) -> Result<()> {
     let state = app.state::<AppState>();
-    let Some(command) = state.loops()?.get(&session).map(|l| l.check.clone()) else { return Ok(()) };
-    let own = app.clone();
-    // Asked again once it can be stopped: the loop may have been, just before.
-    let choose = move |_: &Storage, _| {
-        if own.state::<AppState>().loops()?.get(&session).is_some_and(|l| l.wants(run)) {
-            Ok(command)
-        } else {
-            Err(CoreError::InvalidInput("The check was stopped.".into()))
-        }
-    };
-    let result: std::result::Result<CheckRun, String> =
-        super::checks::run(&state, session, |_| {}, choose).await.map_err(|e| e.to_string());
+    let result = run_all(app, session, run).await.map_err(|e| e.to_string());
     let seen = state.loops()?.get(&session).cloned();
     let Some(seen) = seen else { return Ok(()) };
     let tests = with_storage(&state, move |s| seen.find_tests_changed(&s.data)).await?;

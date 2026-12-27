@@ -25,6 +25,8 @@ pub enum Why {
     NotLoaded,
     /// The page is now on another site.
     Elsewhere,
+    /// The step before led to another page, or changed the address: not this time.
+    NotMoved,
     /// The page was closed.
     Closed,
     NotFound,
@@ -84,12 +86,26 @@ fn never<T>(why: Why, detail: Option<String>) -> Result<Try<T>> {
     Ok(Err(Miss::Now((why, detail))))
 }
 
+/// A test stopped before it began.
+pub fn stopped() -> Replay {
+    Replay { passed: false, failure: Some(Failure { step: None, why: Why::Stopped, detail: None, missing: vec![] }), duration_ms: 0 }
+}
+
 struct Player<'a> {
     page: Arc<dyn WebPage>,
     project: i64,
     root: &'a Path,
     patience: Duration,
     stop: &'a CancellationToken,
+}
+
+/// What must be true before a step, besides its element.
+#[derive(Clone, Copy, Default)]
+struct Before<'a> {
+    /// The page has to leave this address.
+    from: Option<&'a str>,
+    /// The first step: what the end must show is not there yet, now that the page shows its element.
+    first: Option<&'a NewPageTest>,
 }
 
 /// Blocking. `at`: told the number of each step as it begins, from 0; that of the last one plus
@@ -103,12 +119,18 @@ impl Player<'_> {
         let start = Instant::now();
         let failed = |step: Option<usize>, (why, detail): Stop, missing: Vec<String>| Failure { step, why, detail, missing };
         let mut failure = self.begin(test)?.map(|s| failed(None, s, vec![]));
+        let mut from = String::new();
         for (i, step) in test.steps.iter().enumerate() {
             if failure.is_some() {
                 break;
             }
             at(i);
-            failure = self.step(step)?.map(|s| failed(Some(i), s, vec![]));
+            let moved = i.checked_sub(1).and_then(|b| test.steps[b].page.as_ref()).zip(step.page.as_ref()).is_some_and(|(a, b)| a != b);
+            let before = Before { from: moved.then_some(&*from), first: (i == 0).then_some(test) };
+            let stop = self.step(step, before)?;
+            // Where it was done.
+            from = stop.1;
+            failure = stop.0.map(|s| failed((s.0 != Why::Already).then_some(i), s, vec![]));
         }
         if failure.is_none() {
             at(test.steps.len());
@@ -145,6 +167,28 @@ impl Player<'_> {
         if self.page.address(self.project)?.is_none() {
             return Ok(Some((Why::Closed, None)));
         }
+        let mut stop = self.load(test)?;
+        if test.fresh && stop.is_none() {
+            let mut sites = vec![site(&test.address)];
+            for s in &test.steps {
+                for s in [Some(&s.site), s.frame_of.as_ref()].into_iter().flatten() {
+                    if !sites.contains(s) {
+                        sites.push(s.clone());
+                    }
+                }
+            }
+            self.page.forget(self.project, &sites)?;
+            stop = self.load(test)?;
+        }
+        if stop.is_some() {
+            return Ok(stop);
+        }
+        let there = self.page.dialog(self.project)?.is_none() && self.missing(test)?.is_empty();
+        Ok(there.then_some((Why::Already, None)))
+    }
+
+    /// Loads its first page again.
+    fn load(&self, test: &NewPageTest) -> Result<Option<Stop>> {
         // It does not answer under a dialog.
         let before = if self.page.dialog(self.project)?.is_some() { None } else { self.document()?.map(|d| d.0) };
         self.page.open(self.project, &test.address)?;
@@ -166,11 +210,7 @@ impl Player<'_> {
                 _ => later(Why::NotLoaded, None),
             }
         })?;
-        if let Err(stop) = loaded {
-            return Ok(Some(stop));
-        }
-        let there = self.page.dialog(self.project)?.is_none() && self.missing(test)?.is_empty();
-        Ok(there.then_some((Why::Already, None)))
+        Ok(loaded.err())
     }
 
     fn look(&self, site: &str) -> Look {
@@ -191,15 +231,24 @@ impl Player<'_> {
         Act { look, action, element: None, name: None, address: String::new(), value: step.value.clone(), inside: None, file: None, dialog: None }
     }
 
-    fn step(&self, step: &Step) -> Result<Option<Stop>> {
-        let done = self.insist(|| self.attempt(step))?;
+    /// And the address of the page just before.
+    fn step(&self, step: &Step, before: Before<'_>) -> Result<(Option<Stop>, String)> {
+        let mut at = String::new();
+        let done = self.insist(|| {
+            at = self.page.address(self.project)?.unwrap_or_default();
+            // It may have been there already: a page can go by itself where it was left.
+            if before.from == Some(&*at) && step.page.as_ref() != Some(&at) && self.page.dialog(self.project)?.is_none() {
+                return later(Why::NotMoved, None);
+            }
+            self.attempt(step, before.first)
+        })?;
         if done.is_ok() {
             self.page.settle(self.project)?;
         }
-        Ok(done.err())
+        Ok((done.err(), at))
     }
 
-    fn attempt(&self, step: &Step) -> Result<Try<()>> {
+    fn attempt(&self, step: &Step, first: Option<&NewPageTest>) -> Result<Try<()>> {
         let mut act = self.act(step);
         let dialog = self.page.dialog(self.project)?;
         if matches!(act.action, Action::Accept | Action::Dismiss) {
@@ -215,6 +264,11 @@ impl Player<'_> {
             }
             if let Err(why) = self.aim(step, &mut act)? {
                 return Ok(Err(why));
+            }
+            if let Some(test) = first
+                && self.missing(test)?.is_empty()
+            {
+                return never(Why::Already, None);
             }
         }
         let before = if act.dialog.is_some() { None } else { self.document()?.map(|d| d.0) };
@@ -383,7 +437,12 @@ mod tests {
         stuck: bool,
         /// What it shows from the start.
         full: bool,
+        /// Shows it once it was asked for an element: late.
+        late: bool,
+        /// Its address does not change.
+        still: bool,
         opened: Mutex<u64>,
+        asked: Mutex<bool>,
         dialog: Mutex<Option<Dialog>>,
         said: Mutex<Vec<String>>,
     }
@@ -393,7 +452,8 @@ mod tests {
             !self.closed
         }
         fn address(&self, _: i64) -> Result<Option<String>> {
-            Ok((!self.closed).then(|| format!("{SITE}/list")))
+            let clicks = self.said.lock().unwrap().iter().filter(|s| s.starts_with("click")).count();
+            Ok((!self.closed).then(|| format!("{SITE}/list{}", if self.still || clicks == 0 { "".into() } else { format!("?{clicks}") })))
         }
         fn reload(&self, _: i64) -> Result<()> {
             Ok(())
@@ -401,6 +461,10 @@ mod tests {
         fn open(&self, _: i64, address: &str) -> Result<()> {
             self.said.lock().unwrap().push(format!("open {address}"));
             *self.opened.lock().unwrap() += 1;
+            Ok(())
+        }
+        fn forget(&self, _: i64, sites: &[String]) -> Result<()> {
+            self.said.lock().unwrap().push(format!("forget {}", sites.join(",")));
             Ok(())
         }
         fn look(&self, _: i64, _: bool) -> Result<Option<Seen>> {
@@ -416,6 +480,7 @@ mod tests {
             Ok(Some(match todo {
                 "where" => json!({ "site": if self.down { Value::Null } else { json!(SITE) }, "doc": *self.opened.lock().unwrap() }),
                 "locate" => {
+                    *self.asked.lock().unwrap() = true;
                     let found = names.iter().find(|n| r["expected"] == n.1);
                     let count = found.map_or(0, |n| if n.0 == 1 { self.adds } else { 1 });
                     json!({ "count": count, "element": found.filter(|_| count == 1).map(|n| n.0), "like": if r["expected"].as_str().unwrap().starts_with("button \"Empty\"") { json!("button \"Empty\"") } else { Value::Null } })
@@ -423,7 +488,7 @@ mod tests {
                 "find" => json!({ "name": names.iter().find(|n| r["element"] == n.0).map(|n| n.1), "file": false }),
                 "texts" => {
                     let list = r["value"].as_array().unwrap();
-                    json!({ "found": list.iter().map(|t| (self.full || self.said.lock().unwrap().len() > 1) && t == "Total : 3 €").collect::<Vec<_>>() })
+                    json!({ "found": list.iter().map(|t| (self.full || (self.late && *self.asked.lock().unwrap()) || self.said.lock().unwrap().len() > 1) && t == "Total : 3 €").collect::<Vec<_>>() })
                 }
                 _ => {
                     self.said.lock().unwrap().push(format!("{todo} {} {}", r["element"], r["value"]));
@@ -458,11 +523,11 @@ mod tests {
     }
 
     fn step(action: StepAction, element: &str, value: Option<&str>) -> Step {
-        Step { action, site: SITE.into(), element: Some(element.into()), frame_of: None, value: value.map(Into::into) }
+        Step { action, site: SITE.into(), element: Some(element.into()), frame_of: None, value: value.map(Into::into), page: None }
     }
 
     fn run(shop: &Arc<Shop>, steps: Vec<Step>, expected: &str) -> (Replay, usize) {
-        let test = NewPageTest { name: "t".into(), address: format!("{SITE}/list"), steps, expected: vec!["Total : 3 €".into(), expected.into()] };
+        let test = NewPageTest { name: "t".into(), address: format!("{SITE}/list"), steps, expected: vec!["Total : 3 €".into(), expected.into()], fresh: false };
         let last = Mutex::new(0);
         let stop = CancellationToken::new();
         let player = Player { page: shop.clone(), project: 1, root: &PathBuf::from("."), patience: Duration::ZERO, stop: &stop };
@@ -508,6 +573,22 @@ mod tests {
         assert_eq!(why(&stuck, vec![add()], "Total : 3 €"), (Some(0), Why::Silent, 0));
         assert_eq!(stuck.said.lock().unwrap().len(), 2);
         assert_eq!(why(&Arc::new(Shop { adds: 1, full: true, ..Default::default() }), vec![add()], "Total : 3 €"), (None, Why::Already, 0));
+
+        assert_eq!(why(&Arc::new(Shop { adds: 1, late: true, ..Default::default() }), vec![add()], "Total : 3 €"), (None, Why::Already, 0));
+
+        // The address changed between the two steps.
+        let on = |s: Step, page: &str| Step { page: Some(format!("{SITE}/{page}")), ..s };
+        let moves = || vec![on(add(), "list"), on(name(), "order/7")];
+        assert!(run(&Arc::new(Shop { adds: 1, ..Default::default() }), moves(), "Total : 3 €").0.passed);
+        assert_eq!(why(&Arc::new(Shop { adds: 1, still: true, ..Default::default() }), moves(), ""), (Some(1), Why::NotMoved, 0));
+        // It was there from the start.
+        let there = vec![on(add(), "order/7"), on(name(), "list")];
+        assert!(run(&Arc::new(Shop { adds: 1, still: true, ..Default::default() }), there, "Total : 3 €").0.failure.is_none_or(|f| f.why != Why::NotMoved));
+
+        let clean = Arc::new(Shop { adds: 1, ..Default::default() });
+        let test = NewPageTest { name: "t".into(), address: format!("{SITE}/list"), steps: vec![Step { site: "http://b.test".into(), ..add() }], expected: vec!["x".into()], fresh: true };
+        play(clean.clone(), 1, &PathBuf::from("."), &test, &CancellationToken::new(), |_| {}).unwrap();
+        assert_eq!(clean.said.lock().unwrap()[..3], ["open http://a.test/list", "forget http://a.test,http://b.test", "open http://a.test/list"]);
 
         let two = Arc::new(Shop { adds: 2, ..Default::default() });
         assert_eq!(why(&two, vec![add()], ""), (Some(0), Why::Several, 0));

@@ -478,7 +478,7 @@ impl WebPage for ForAgents {
     fn address(&self, project: i64) -> Result<Option<String>> {
         // Each would change what the other expects.
         if self.1.is_none() && page_tests::playing() {
-            return Err(CoreError::InvalidInput("The user is playing a test in the page: try again in a moment.".into()));
+            return Err(CoreError::InvalidInput("A test is being played in the page: try again in a moment.".into()));
         }
         Ok(self.state(project)?.map(|s| s.url))
     }
@@ -511,6 +511,23 @@ impl WebPage for ForAgents {
             std::thread::sleep(START_WAIT);
         }
         self.reload(project)
+    }
+
+    fn forget(&self, project: i64, sites: &[String]) -> Result<()> {
+        if !self.is_open(project) {
+            return Ok(());
+        }
+        tauri::async_runtime::block_on(async {
+            // Not part of the rest.
+            evaluated(&self.0, None, "sessionStorage.clear()", true).await?;
+            for site in sites {
+                let params = serde_json::json!({ "origin": site, "storageTypes": "all" });
+                if protocol(&self.0, String::new(), "Storage.clearDataForOrigin", params).await?.is_none() {
+                    return Err(CoreError::InvalidInput("What the page keeps could not be erased.".into()));
+                }
+            }
+            Ok(())
+        })
     }
 
     fn frames(&self, project: i64) -> Result<Vec<Frame>> {

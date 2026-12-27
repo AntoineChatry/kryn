@@ -122,6 +122,8 @@ pub trait WebPage: Send + Sync {
     fn reload(&self, project: i64) -> Result<()>;
     /// Same, for another address of the page already open.
     fn open(&self, project: i64, address: &str) -> Result<()>;
+    /// Erases what the browser keeps for these sites: cookies, storage, caches.
+    fn forget(&self, project: i64, sites: &[String]) -> Result<()>;
     /// The address is read last.
     fn look(&self, project: i64, image: bool) -> Result<Option<Seen>>;
     fn frames(&self, project: i64) -> Result<Vec<Frame>>;
@@ -787,6 +789,9 @@ pub(crate) mod tests {
         fn open(&self, _: i64, _: &str) -> Result<()> {
             Ok(())
         }
+        fn forget(&self, _: i64, _: &[String]) -> Result<()> {
+            Ok(())
+        }
         fn look(&self, project: i64, image: bool) -> Result<Option<Seen>> {
             let seen = |address| Seen { address, title: "Shop".into(), errors: "- boom".into(), image: image.then(|| Ok(PNG.to_vec())) };
             Ok(self.address(project)?.map(seen))
@@ -897,6 +902,9 @@ pub(crate) mod tests {
             Ok(())
         }
         fn open(&self, _: i64, _: &str) -> Result<()> {
+            Ok(())
+        }
+        fn forget(&self, _: i64, _: &[String]) -> Result<()> {
             Ok(())
         }
         fn look(&self, _: i64, _: bool) -> Result<Option<Seen>> {

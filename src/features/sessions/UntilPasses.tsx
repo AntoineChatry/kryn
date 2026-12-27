@@ -1,27 +1,47 @@
 import { CircleCheck, CircleX, Plus, Repeat, Square, TriangleAlert, X } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Result } from "@/features/preview/PageTests";
 import { t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
-import { errorMessage, ipc, type CheckLoop, type RelayStep, type Session } from "@/lib/ipc";
+import { errorMessage, ipc, type CheckLoop, type PageTest, type RelayStep, type Session } from "@/lib/ipc";
 import { useChecks } from "@/stores/checks";
 import { atWork, useLoops } from "@/stores/loops";
+import { usePreview } from "@/stores/preview";
 import { ModelPicker } from "./ModelPicker";
 import { Output, shownOutput } from "./ProjectCheck";
 
 const DEFAULT_FIXES = 5;
 const MAX_FIXES = 20;
 const MAX_RELAY = 3;
+const OPEN_WAIT_MS = 15_000;
+
+/** What can be chosen in the form. `command`: that of the project. */
+export interface LoopOffer {
+  command: string | null;
+  tests: PageTest[];
+}
+
+/** Opens the preview if no page is there. Returns whether there is one. */
+async function pageOpen(project: number, address: string): Promise<boolean> {
+  if (await ipc.previewState()) return true;
+  usePreview.getState().visit(project, address, null);
+  for (const end = Date.now() + OPEN_WAIT_MS; Date.now() < end; ) {
+    await new Promise((r) => window.setTimeout(r, 200));
+    if (await ipc.previewState()) return true;
+  }
+  return false;
+}
 
 /** Button of the composer: opens the form, or asks for the command of the project if there is none. */
-export function LoopButton({ session, onOpen, onEdit, onError }: { session: Session; onOpen(command: string): void; onEdit(): void; onError(text: string): void }) {
+export function LoopButton({ session, onOpen, onEdit, onError }: { session: Session; onOpen(offer: LoopOffer): void; onEdit(): void; onError(text: string): void }) {
   const active = useLoops((s) => atWork(s.bySession[session.id]));
   const checking = useChecks((s) => s.bySession[session.id]?.running ?? false);
   const click = async () => {
     if (session.projectId === null) return;
     try {
-      const c = await ipc.checksGet(session.projectId);
-      if (c.check) onOpen(c.check.command);
+      const [c, tests] = await Promise.all([ipc.checksGet(session.projectId), ipc.pageTestsList(session.projectId)]);
+      if (c.check || tests.length > 0) onOpen({ command: c.check?.command ?? null, tests });
       else onEdit();
     } catch (e) {
       onError(errorMessage(e));
@@ -37,30 +57,38 @@ export function LoopButton({ session, onOpen, onEdit, onError }: { session: Sess
 /** `withMessage`: something is written, sent first. `send`: whether it left. */
 export function LoopForm({
   session,
-  command,
+  offer,
   withMessage,
   send,
   onClose,
 }: {
   session: Session;
-  command: string;
+  offer: LoopOffer;
   withMessage: boolean;
   send(): Promise<boolean>;
   onClose(): void;
 }) {
   const [fixes, setFixes] = useState(DEFAULT_FIXES);
   const [relay, setRelay] = useState<{ key: number; step: RelayStep | null }[]>([]);
+  const [command, setCommand] = useState(offer.command !== null);
+  const [tests, setTests] = useState<number[]>(offer.command === null ? offer.tests.map((x) => x.id) : []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { start, stop, dismiss } = useLoops.getState();
   const go = async () => {
     setBusy(true);
-    const why = await start(session.id, fixes, !withMessage, relay.flatMap((r) => r.step ?? []));
-    if (why !== null) {
+    const refuse = (why: string) => {
       setError(why);
       setBusy(false);
-      return;
+    };
+    const first = offer.tests.find((x) => tests.includes(x.id));
+    try {
+      if (first && !(await pageOpen(first.projectId, first.address))) return refuse(t("preview.tests.why.notLoaded"));
+    } catch (e) {
+      return refuse(errorMessage(e));
     }
+    const why = await start(session.id, fixes, !withMessage, { command, pageTests: tests }, relay.flatMap((r) => r.step ?? []));
+    if (why !== null) return refuse(why);
     useChecks.getState().dismiss(session.id);
     onClose();
     // Nothing left: there is no answer to wait for.
@@ -71,10 +99,30 @@ export function LoopForm({
   };
   return (
     <div data-loop-form className="mb-2 space-y-2 rounded-lg border border-border bg-card/60 p-2.5 text-xs">
-      <p className="font-medium">
-        {t("loop.title")} <code className="ml-1 font-normal text-muted-foreground">{command}</code>
-      </p>
+      <fieldset className="flex flex-col items-start gap-1">
+        <legend className="mb-1 font-medium">{t("loop.title")}</legend>
+        {offer.command !== null && (
+          <label className="flex max-w-full items-center gap-1.5">
+            <input type="checkbox" checked={command} onChange={(e) => setCommand(e.target.checked)} className="accent-primary" />
+            <code className="min-w-0 truncate text-muted-foreground">{offer.command}</code>
+          </label>
+        )}
+        {offer.tests.map((x) => (
+          <label key={x.id} className="flex max-w-full items-center gap-1.5">
+            <input
+              type="checkbox"
+              checked={tests.includes(x.id)}
+              // In their order, whatever that of the clicks.
+              onChange={(e) => setTests(offer.tests.map((o) => o.id).filter((id) => (id === x.id ? e.target.checked : tests.includes(id))))}
+              className="accent-primary"
+            />
+            <span className="min-w-0 truncate">{t("loop.pageTest", { name: x.name })}</span>
+          </label>
+        ))}
+      </fieldset>
       <p className="text-muted-foreground">{t("loop.about")}</p>
+      {tests.length > 0 && <p className="text-muted-foreground">{t("loop.aboutPage")}</p>}
+      {tests.length > 0 && session.worktree && <p className="text-warn">{t("loop.pageCopy")}</p>}
       <label className="flex items-center gap-2 text-muted-foreground">
         {t("loop.max")}
         <input
@@ -105,7 +153,7 @@ export function LoopForm({
       </div>
       {error && <p className="whitespace-pre-wrap text-destructive select-text">{error}</p>}
       <div className="flex flex-wrap gap-2">
-        <Button type="button" size="sm" onClick={() => void go()} disabled={busy || relay.some((r) => r.step === null)}>
+        <Button type="button" size="sm" onClick={() => void go()} disabled={busy || (!command && tests.length === 0) || relay.some((r) => r.step === null)}>
           {t(withMessage ? "loop.send" : "loop.checkNow")}
         </Button>
         <Button type="button" size="sm" variant="ghost" onClick={onClose} disabled={busy}>
@@ -153,7 +201,9 @@ export function LoopPanel({ session }: { session: Session }) {
           <CircleX className="size-4 text-destructive" />
         )}
         <span className="min-w-0 flex-1 truncate">
-          {label(loop)} <code className="ml-2 text-muted-foreground">{loop.check.command}</code>
+          {label(loop)}
+          {loop.check && <code className="ml-2 text-muted-foreground">{loop.check.command}</code>}
+          {loop.pageTests.length > 0 && <span className="ml-2 text-muted-foreground">{loop.pageTests.map((x) => x.name).join(", ")}</span>}
         </span>
         {active ? (
           <Button type="button" size="sm" variant="destructive" onClick={() => void stop(session.id)}>
@@ -178,6 +228,11 @@ export function LoopPanel({ session }: { session: Session }) {
       )}
       {loop.error && <p className="border-t border-border px-2.5 py-1.5 whitespace-pre-wrap text-destructive select-text">{translateMessage(loop.error)}</p>}
       {!active && loop.result && !loop.result.passed && <Output text={shownOutput(loop.result.output)} follow={false} />}
+      {!active && !loop.error && loop.page && !loop.page.result.passed && (
+        <div className="max-h-48 overflow-auto border-t border-border px-2.5 py-1.5">
+          <Result {...loop.page} />
+        </div>
+      )}
     </div>
   );
 }

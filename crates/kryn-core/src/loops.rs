@@ -1,7 +1,9 @@
-//! "Until it passes": after each answer Kryn runs the check of the project, and gives its failure
-//! back to the agent, until it passes or a limit is reached. Only kept in memory: nothing goes on
+//! "Until it passes": after each answer Kryn runs the check of the project, plays tests of its page
+//! (`page_tests`), or both, and gives the first failure back to the agent, until all pass or a
+//! limit is reached. Only kept in memory: nothing goes on
 //! after a restart.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::LazyLock;
 
@@ -11,8 +13,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::checks::{self, Check, CheckRun, Ending};
 use crate::error::{CoreError, Result};
+use crate::page_tests::{self, PageTest};
 use crate::permissions::PermissionLevel;
 use crate::storage::{Db, Storage};
+use crate::web_preview::replay::{Failure, Replay, Why};
 use crate::{providers, sessions};
 
 pub const MAX_FIXES: u32 = 20;
@@ -48,6 +52,37 @@ pub struct Texts {
     pub timed_out: String,
     /// Before the failure, for a model that takes over.
     pub take_over: String,
+    /// For a test of the page: holds `{name}`, `{fence}` and `{report}`.
+    pub page: String,
+    /// Where it failed: `page_step` holds `{n}` and `{total}`.
+    pub page_start: String,
+    pub page_step: String,
+    pub page_end: String,
+    /// Why, by the name of `replay::Why`.
+    pub whys: HashMap<String, String>,
+}
+
+/// What the user chose to check: first the command of the project, then tests of its page.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Chosen {
+    pub command: bool,
+    pub page_tests: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageRun {
+    pub test: PageTest,
+    pub result: Replay,
+}
+
+/// What was run, in this order, up to the first failure.
+#[derive(Debug, Clone, Default)]
+pub struct Checked {
+    pub command: Option<CheckRun>,
+    /// The last one played.
+    pub page: Option<PageRun>,
 }
 
 /// A model that takes over when the one before makes no progress, or used its fixes.
@@ -62,8 +97,10 @@ pub struct Step {
 #[serde(rename_all = "camelCase")]
 pub struct Loop {
     pub session_id: i64,
-    /// The one of the project when the loop started.
-    pub check: Check,
+    /// The one of the project when the loop started, if it is part of what must pass.
+    pub check: Option<Check>,
+    /// As they were when the loop started.
+    pub page_tests: Vec<PageTest>,
     pub state: State,
     /// Failures given so far to the model at work, `max_fixes` at most for each.
     pub fixes: u32,
@@ -74,6 +111,7 @@ pub struct Loop {
     /// How many of `relay` took over: 0, the model of the session is at work.
     pub taken: usize,
     pub result: Option<CheckRun>,
+    pub page: Option<PageRun>,
     pub error: Option<String>,
     /// Tests and settings of tests the agent changed meanwhile.
     pub tests_changed: Vec<String>,
@@ -97,7 +135,7 @@ fn bad(msg: impl Into<String>) -> CoreError {
 }
 
 /// A loop that waits for the next answer of this session.
-pub fn start(st: &Storage, session: i64, max_fixes: u32, relay: Vec<Step>, texts: Texts) -> Result<Loop> {
+pub fn start(st: &Storage, session: i64, max_fixes: u32, chosen: &Chosen, relay: Vec<Step>, texts: Texts) -> Result<Loop> {
     let db = &st.data;
     if !(1..=MAX_FIXES).contains(&max_fixes) {
         return Err(bad(format!("From 1 to {MAX_FIXES} fixes.")));
@@ -120,7 +158,14 @@ pub fn start(st: &Storage, session: i64, max_fixes: u32, relay: Vec<Step>, texts
             return Err(bad(format!("The model “{}” is there twice: it would not do better the second time.", step.model)));
         }
     }
-    let check = checks::get(db, project)?.ok_or_else(|| bad("No check command for this project."))?;
+    if !chosen.command && chosen.page_tests.is_empty() {
+        return Err(bad("Choose what must pass."));
+    }
+    let check = if chosen.command { Some(checks::get(db, project)?.ok_or_else(|| bad("No check command for this project."))?) } else { None };
+    let page_tests = chosen.page_tests.iter().map(|id| page_tests::get(db, *id)).collect::<Result<Vec<_>>>()?;
+    if page_tests.iter().any(|t| t.project_id != project) {
+        return Err(bad("This test is that of another project."));
+    }
     let conn = db.conn()?;
     let elsewhere: bool = conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM contestants WHERE session_id = ?1 AND status IN ('running', 'checking'))
@@ -135,6 +180,7 @@ pub fn start(st: &Storage, session: i64, max_fixes: u32, relay: Vec<Step>, texts
     Ok(Loop {
         session_id: session,
         check,
+        page_tests,
         state: State::Answering,
         fixes: 0,
         max_fixes,
@@ -142,6 +188,7 @@ pub fn start(st: &Storage, session: i64, max_fixes: u32, relay: Vec<Step>, texts
         relay,
         taken: 0,
         result: None,
+        page: None,
         error: None,
         tests_changed: vec![],
         agent_id: None,
@@ -213,7 +260,7 @@ impl Loop {
 
     /// The end of check `run`. `busy`: the user sent a message meanwhile, whose answer changes
     /// what was checked. Returns the message to send to the agent, if it has to go on.
-    pub fn checked(&mut self, run: u64, result: std::result::Result<CheckRun, String>, busy: bool) -> Option<String> {
+    pub fn checked(&mut self, run: u64, result: std::result::Result<Checked, String>, busy: bool) -> Option<String> {
         if !self.wants(run) {
             return None;
         }
@@ -228,17 +275,38 @@ impl Loop {
                 return None;
             }
         };
-        self.result = Some(r.clone());
-        if r.passed || r.ending == Ending::Stopped {
-            self.state = if r.passed { State::Passed } else { State::Stopped };
-            return None;
-        }
-        self.failures.push(signature(&r));
+        (self.result, self.page) = (r.command, r.page);
+        let command = self.result.as_ref().filter(|c| !c.passed);
+        let page = self.page.as_ref().and_then(|p| Some((&p.test, p.result.failure.as_ref()?)));
+        // Maybe its server is down: another model would not start it either.
+        let down = page.is_some_and(|(_, f)| f.why == Why::NotLoaded && f.step.is_none());
+        let (failure, mut text) = match (command, page) {
+            (Some(c), _) if c.ending == Ending::Stopped => {
+                self.state = State::Stopped;
+                return None;
+            }
+            (Some(c), _) => (signature(c), message(&self.texts, c)),
+            (None, Some((_, f))) if f.why == Why::Stopped => {
+                self.state = State::Stopped;
+                return None;
+            }
+            (None, Some((test, f))) => {
+                if let Some(why) = not_the_code(test, f, self.fixes + self.earlier_fixes == 0) {
+                    self.fail(why.to_string());
+                    return None;
+                }
+                (format!("{} {f:?}", test.id), page_message(&self.texts, test, f))
+            }
+            (None, None) => {
+                self.state = State::Passed;
+                return None;
+            }
+        };
+        self.failures.push(failure);
         let last = &self.failures[self.failures.len().saturating_sub(SAME_FAILURE)..];
         let stuck = last.len() == SAME_FAILURE && last.iter().all(|f| *f == last[0]);
-        let mut text = message(&self.texts, &r);
         if stuck || self.fixes >= self.max_fixes {
-            if self.taken == self.relay.len() {
+            if down || self.taken == self.relay.len() {
                 self.state = if stuck { State::Stuck } else { State::LimitReached };
                 return None;
             }
@@ -257,6 +325,8 @@ impl Loop {
     /// Tests, and files that decide which tests run, changed since the loop started: by the agent
     /// or those it asked. What a command changes is only known when Kryn kept its files.
     pub fn find_tests_changed(&self, db: &Db) -> Result<Vec<String>> {
+        // The tests of the page are not files.
+        let Some(check) = &self.check else { return Ok(vec![]) };
         let conn = db.conn()?;
         let mut st = conn.prepare(
             "SELECT DISTINCT f.path FROM tool_calls c JOIN sessions s ON s.id = c.session_id
@@ -268,7 +338,7 @@ impl Loop {
         )?;
         let paths = st.query_map([self.after_call, self.session_id], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
         // A script named by the command decides by itself.
-        let named: Vec<String> = checks::words(&self.check.command)?.iter().map(|w| w.replace('\\', "/").trim_start_matches("./").to_lowercase()).collect();
+        let named: Vec<String> = checks::words(&check.command)?.iter().map(|w| w.replace('\\', "/").trim_start_matches("./").to_lowercase()).collect();
         Ok(paths.into_iter().filter(|p| about_tests(p) || named.contains(&p.replace('\\', "/").to_lowercase())).collect())
     }
 }
@@ -318,20 +388,59 @@ fn end_of(output: &str) -> String {
     format!("[…]\n{end}")
 }
 
+/// What the agent cannot do anything about. `first`: it was not given any failure yet.
+fn not_the_code(test: &PageTest, f: &Failure, first: bool) -> Option<CoreError> {
+    let name = &test.test.name;
+    match f.why {
+        Why::Closed => Some(bad(format!("The web preview was closed during the test “{name}”: open it on this project, then start again."))),
+        Why::Already => Some(bad(format!("The page shows what the test “{name}” expects before its first step: it would prove nothing. Let it start from a clean page, or keep another one."))),
+        Why::NotLoaded if first && f.step.is_none() => Some(bad(format!("The page of the test “{name}” does not load: start its server, then start again."))),
+        _ => None,
+    }
+}
+
+fn page_message(texts: &Texts, test: &PageTest, f: &Failure) -> String {
+    let t = &test.test;
+    let steps = t.steps.iter().enumerate().map(|(i, s)| format!("{}. {}", i + 1, s.told()));
+    let place = match f.step {
+        None => texts.page_start.clone(),
+        Some(i) if i < t.steps.len() => texts.page_step.replace("{n}", &(i + 1).to_string()).replace("{total}", &t.steps.len().to_string()),
+        Some(_) => texts.page_end.clone(),
+    };
+    let why = serde_json::to_value(f.why).ok().and_then(|w| texts.whys.get(w.as_str()?).cloned()).unwrap_or_else(|| format!("{:?}", f.why));
+    // What follows ? may hold a secret.
+    let address = match t.address.split_once('?') {
+        Some((page, rest)) => format!("{page}?…{}", rest.find('#').map_or("", |i| &rest[i..])),
+        None => t.address.clone(),
+    };
+    let mut report = vec![address];
+    report.extend(steps);
+    report.extend([String::new(), place, why]);
+    report.extend(f.missing.iter().cloned());
+    report.extend(f.detail.clone());
+    let report = report.join("\n");
+    // Written by the page for a part: last, as what it holds is not replaced.
+    texts.page.replace("{name}", &t.name).replace("{fence}", &fence(&report)).replace("{report}", &report)
+}
+
+/// Longer than any run of backticks of the text, which would end the block.
+fn fence(text: &str) -> String {
+    let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    "`".repeat(longest.max(2) + 1)
+}
+
 fn message(texts: &Texts, r: &CheckRun) -> String {
     let ending = match r.exit_code {
         Some(code) => texts.exit_code.replace("{code}", &code.to_string()),
         None => texts.timed_out.clone(),
     };
     let output = end_of(&r.output);
-    // Longer than any run of backticks of the output, which would end the block.
-    let longest = output.split(|c| c != '`').map(str::len).max().unwrap_or(0);
     // The output last: what it holds is not replaced.
     texts
         .message
         .replace("{command}", &r.command)
         .replace("{ending}", &ending)
-        .replace("{fence}", &"`".repeat(longest.max(2) + 1))
+        .replace("{fence}", &fence(&output))
         .replace("{output}", &output)
 }
 
@@ -340,13 +449,14 @@ mod tests {
     use super::*;
 
     fn texts() -> Texts {
-        Texts { message: "{command} ({ending})\n{fence}\n{output}\n{fence}".into(), exit_code: "code {code}".into(), timed_out: "too long".into(), take_over: "Your turn.".into() }
+        Texts { message: "{command} ({ending})\n{fence}\n{output}\n{fence}".into(), exit_code: "code {code}".into(), timed_out: "too long".into(), take_over: "Your turn.".into(), page: "{name}\n{fence}\n{report}\n{fence}".into(), page_start: "start".into(), page_step: "step {n}/{total}".into(), page_end: "end".into(), whys: HashMap::from([("missing".into(), "Not shown:".into())]) }
     }
 
     fn new(max_fixes: u32) -> Loop {
         Loop {
             session_id: 1,
-            check: Check { command: "npm test".into(), timeout_s: 60 },
+            check: Some(Check { command: "npm test".into(), timeout_s: 60 }),
+            page_tests: vec![],
             state: State::Answering,
             fixes: 0,
             max_fixes,
@@ -354,6 +464,7 @@ mod tests {
             relay: vec![],
             taken: 0,
             result: None,
+            page: None,
             error: None,
             tests_changed: vec![],
             agent_id: None,
@@ -364,8 +475,62 @@ mod tests {
         }
     }
 
-    fn run(code: i32, output: &str) -> std::result::Result<CheckRun, String> {
-        Ok(CheckRun { command: "npm test".into(), passed: code == 0, ending: Ending::Exited, exit_code: Some(code), duration_ms: 5, output: output.into() })
+    fn run(code: i32, output: &str) -> std::result::Result<Checked, String> {
+        Ok(Checked { command: Some(ran(code, output)), page: None })
+    }
+
+    fn ran(code: i32, output: &str) -> CheckRun {
+        CheckRun { command: "npm test".into(), passed: code == 0, ending: Ending::Exited, exit_code: Some(code), duration_ms: 5, output: output.into() }
+    }
+
+    #[test]
+    fn a_test_of_the_page_is_given_to_the_agent_unless_the_code_is_not_the_cause() {
+        use crate::page_tests::{NewPageTest, Step, StepAction};
+        let step = |action, element: &str, value: &str| Step { action, site: "http://a".into(), element: Some(element.into()), frame_of: None, value: Some(value.into()), page: None };
+        let steps = vec![step(StepAction::Fill, "text field \"Name\"", "Bread"), step(StepAction::Fill, "password field \"Code\"", "hunter2")];
+        let test = NewPageTest { name: "Add".into(), address: "http://a/?token=abc#/cart".into(), steps, expected: vec!["Total ```".into()], fresh: false };
+        let test = PageTest { id: 7, project_id: 1, test };
+        let played = |step, why, missing: &[&str]| {
+            let failure = Some(Failure { step, why, detail: None, missing: missing.iter().map(|m| m.to_string()).collect() });
+            let result = Replay { passed: false, failure, duration_ms: 5 };
+            Ok(Checked { command: Some(ran(0, "ok")), page: Some(PageRun { test: test.clone(), result }) })
+        };
+        let mut l = new(9);
+        let mut turn = |r| {
+            let n = l.answered(Some("idle"), None, false).unwrap();
+            (l.checked(n, r, false), l.state, l.error.clone())
+        };
+        let (text, state, _) = turn(played(Some(2), Why::Missing, &["Total ```"]));
+        let text = text.unwrap();
+        assert_eq!(text, "Add\n````\nhttp://a/?…#/cart\n1. fill text field \"Name\" \"Bread\"\n2. fill password field \"Code\" •••\n\nend\nNot shown:\nTotal ```\n````");
+        assert_eq!(state, State::Answering);
+        // The agent may have broken it since.
+        assert!(turn(played(None, Why::NotLoaded, &[])).0.unwrap().contains("start\nNotLoaded"));
+        assert!(turn(played(Some(0), Why::NotFound, &[])).0.unwrap().contains("step 1/2"));
+        let passed = Replay { passed: true, failure: None, duration_ms: 5 };
+        assert_eq!(turn(Ok(Checked { command: None, page: Some(PageRun { test: test.clone(), result: passed }) })), (None, State::Passed, None));
+
+        for (step, why, said) in [(None, Why::NotLoaded, "start its server"), (None, Why::Already, "prove nothing"), (Some(1), Why::Closed, "was closed")] {
+            let mut l = new(9);
+            let n = l.check_now();
+            assert_eq!(l.checked(n, played(step, why, &[]), false), None);
+            assert!(l.state == State::Failed && l.error.unwrap().contains(said), "{said}");
+        }
+        // Its server is down: no other model.
+        let mut l = Loop { relay: vec![super::Step { provider_id: 1, model: "b".into() }], ..new(9) };
+        let n = l.check_now();
+        assert!(l.checked(n, played(Some(2), Why::Missing, &["x"]), false).is_some());
+        for i in 0..3 {
+            let n = l.check_now();
+            assert_eq!(l.checked(n, played(None, Why::NotLoaded, &[]), false).is_some(), i < 2);
+        }
+        assert!(l.state == State::Stuck && l.taken == 0);
+        let mut l = new(9);
+        for i in 0..3 {
+            let n = l.check_now();
+            assert_eq!(l.checked(n, played(Some(2), Why::Missing, &["x"]), false).is_some(), i < 2);
+        }
+        assert_eq!(l.state, State::Stuck);
     }
 
     #[test]
@@ -399,7 +564,7 @@ mod tests {
         }
         assert_eq!((l.state, l.fixes), (State::Stuck, 2));
         // Another value is progress.
-        assert_ne!(signature(&run(1, "expected 3 got 4").unwrap()), signature(&run(1, "expected 3 got 5").unwrap()));
+        assert_ne!(signature(&ran(1, "expected 3 got 4")), signature(&ran(1, "expected 3 got 5")));
     }
 
     #[test]
@@ -481,13 +646,19 @@ mod tests {
             "INSERT INTO projects (id, name, path) VALUES (1, 'p', 'C:/p');
              INSERT INTO sessions (id, project_id, provider_id, provider_name, model, title) VALUES (1, 1, 1, 'x', 'm', 't'), (2, NULL, 1, 'x', 'm', 't');",
         );
-        let with = |session, max, relay| start(&st, session, max, relay, texts()).map_err(|e| e.to_string());
+        let with = |session, max, relay| start(&st, session, max, &Chosen { command: true, page_tests: vec![] }, relay, texts()).map_err(|e| e.to_string());
         let begin = |session, max| with(session, max, vec![]);
         assert!(begin(1, 5).unwrap_err().contains("No check command"));
         checks::set(db, 1, Some(Check { command: "npm test".into(), timeout_s: 60 })).unwrap();
         assert!(begin(1, 0).unwrap_err().contains("From 1 to 20"));
         assert!(begin(2, 5).is_err());
         let l = begin(1, 5).unwrap();
+        sql("INSERT INTO projects (id, name, path) VALUES (2, 'q', 'C:/q');
+             INSERT INTO page_tests (id, project_id, name, address, steps, expected) VALUES (1, 1, 'a', 'http://a/', '[]', '[]'), (2, 2, 'b', 'http://a/', '[]', '[]')");
+        let page = |page_tests: &[i64]| start(&st, 1, 5, &Chosen { command: false, page_tests: page_tests.to_vec() }, vec![], texts()).map_err(|e| e.to_string());
+        assert!(page(&[]).unwrap_err().contains("Choose what") && page(&[2]).unwrap_err().contains("another project") && page(&[9]).is_err());
+        let only = page(&[1]).unwrap();
+        assert!(only.check.is_none() && only.page_tests.len() == 1 && only.find_tests_changed(db).unwrap().is_empty());
         assert_eq!(l.find_tests_changed(db).unwrap(), Vec::<String>::new());
         let provider = |name: &str, enabled| {
             let input = providers::ProviderInput { id: None, kind: providers::ProviderKind::Ollama, name: name.into(), base_url: "http://127.0.0.1:1".into(), enabled, max_parallel: None };
@@ -515,7 +686,7 @@ mod tests {
              INSERT INTO call_files (tool_call_id, path, kind, kept) VALUES (5, 'src/b.test.ts', 'changed', 0);",
         );
         assert_eq!(l.find_tests_changed(db).unwrap(), ["src/a.test.ts", "src/b.test.ts"]);
-        let l = Loop { check: Check { command: "node ./scripts/Verify.js".into(), timeout_s: 60 }, ..l };
+        let l = Loop { check: Some(Check { command: "node ./scripts/Verify.js".into(), timeout_s: 60 }), ..l };
         assert_eq!(l.find_tests_changed(db).unwrap(), ["scripts/verify.js", "src/a.test.ts", "src/b.test.ts"]);
         sql("UPDATE sessions SET permission_level = 'readonly' WHERE id = 1");
         assert!(begin(1, 5).unwrap_err().contains("only read"));

@@ -43,6 +43,9 @@ pub struct Step {
     /// Site of the page, when the element is in one of its frames.
     pub frame_of: Option<String>,
     pub value: Option<String>,
+    /// Address of the page before it: when it is not that of the step before, the page has to change.
+    #[serde(default)]
+    pub page: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -52,6 +55,9 @@ pub struct NewPageTest {
     pub address: String,
     pub steps: Vec<Step>,
     pub expected: Vec<String>,
+    /// What the browser keeps for its sites is erased first.
+    #[serde(default)]
+    pub fresh: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -70,6 +76,19 @@ impl Step {
         let Some(e) = &self.element else { return self.action == StepAction::Scroll };
         let ranked = e.rsplit_once(", number ").is_some_and(|(_, n)| n.split_once(" of ").is_some_and(|(a, b)| [a, b].iter().all(|n| n.parse::<u32>().is_ok())));
         !ranked && !e.ends_with(" \"\"") && !(e == "page" && self.frame_of.is_some())
+    }
+
+    /// In one line, without what was typed in a password field.
+    pub fn told(&self) -> String {
+        let action = format!("{:?}", self.action).to_lowercase();
+        let element = self.element.as_deref().filter(|e| *e != "page").unwrap_or_default();
+        let value = match &self.value {
+            // A key such as Enter says nothing of it.
+            Some(v) if element.starts_with("password field ") && (self.action != StepAction::Press || v.chars().count() == 1) => "•••".into(),
+            Some(v) => json!(v).to_string(),
+            None => String::new(),
+        };
+        [&action, element, &value].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
     }
 }
 
@@ -101,6 +120,7 @@ fn step(target: &str) -> Option<(Step, String)> {
         element,
         frame_of,
         value: t["value"].as_str().map(str::to_owned),
+        page: Some(address.clone()),
     };
     Some((step, address))
 }
@@ -190,7 +210,7 @@ fn validate(t: NewPageTest) -> Result<NewPageTest> {
     if let Some(n) = t.steps.iter().position(|s| !s.sure()) {
         return Err(bad(format!("Step {n} cannot be kept: nothing tells its element from the others.", n = n + 1)));
     }
-    if !web(&t.address) || t.steps.iter().any(|s| !web(&s.site) || s.frame_of.as_ref().is_some_and(|f| !web(f)) || long(&s.element) || long(&s.value)) {
+    if !web(&t.address) || t.steps.iter().any(|s| !web(&s.site) || [&s.frame_of, &s.page].into_iter().flatten().any(|a| !web(a)) || long(&s.element) || long(&s.value)) {
         return Err(bad("This test is not valid."));
     }
     Ok(NewPageTest { name, expected, ..t })
@@ -200,11 +220,11 @@ fn read(r: &Row<'_>) -> rusqlite::Result<PageTest> {
     fn parsed<T: serde::de::DeserializeOwned>(r: &Row<'_>, i: usize) -> rusqlite::Result<T> {
         serde_json::from_str(&r.get::<_, String>(i)?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, Box::new(e)))
     }
-    let test = NewPageTest { name: r.get(2)?, address: r.get(3)?, steps: parsed(r, 4)?, expected: parsed(r, 5)? };
+    let test = NewPageTest { name: r.get(2)?, address: r.get(3)?, steps: parsed(r, 4)?, expected: parsed(r, 5)?, fresh: r.get(6)? };
     Ok(PageTest { id: r.get(0)?, project_id: r.get(1)?, test })
 }
 
-const COLUMNS: &str = "id, project_id, name, address, steps, expected";
+const COLUMNS: &str = "id, project_id, name, address, steps, expected, fresh";
 
 pub fn list(db: &Db, project: i64) -> Result<Vec<PageTest>> {
     let conn = db.conn()?;
@@ -231,13 +251,18 @@ pub fn save(db: &Db, session: i64, test: NewPageTest) -> Result<PageTest> {
     let id = {
         let conn = db.conn()?;
         conn.execute(
-            "INSERT INTO page_tests (project_id, name, address, steps, expected) VALUES (?1, ?2, ?3, ?4, ?5)",
-            (project, &test.name, &test.address, serde_json::to_string(&test.steps)?, serde_json::to_string(&test.expected)?),
+            "INSERT INTO page_tests (project_id, name, address, steps, expected, fresh) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            (project, &test.name, &test.address, serde_json::to_string(&test.steps)?, serde_json::to_string(&test.expected)?, test.fresh),
         )?;
         conn.last_insert_rowid()
     };
     events::append(db, None, "page_test.kept", &json!({ "id": id, "project": project, "name": test.name, "steps": test.steps.len() }))?;
     Ok(PageTest { id, project_id: project, test })
+}
+
+pub fn set_fresh(db: &Db, id: i64, fresh: bool) -> Result<PageTest> {
+    db.conn()?.execute("UPDATE page_tests SET fresh = ?1 WHERE id = ?2", (fresh, id))?;
+    get(db, id)
 }
 
 pub fn remove(db: &Db, id: i64) -> Result<()> {
@@ -297,7 +322,7 @@ mod tests {
         assert_eq!(d.steps[0].value.as_deref(), Some("Bread"));
         assert_eq!(d.suggestions, ["Bread", "Total : 3 €"]);
 
-        let test = NewPageTest { name: " Add ".into(), address: d.address, steps: d.steps, expected: vec![" Total :\n3 € ".into(), "".into()] };
+        let test = NewPageTest { name: " Add ".into(), address: d.address, steps: d.steps, expected: vec![" Total :\n3 € ".into(), "".into()], fresh: false };
         let on = |element: &str, frame_of: Option<&str>| {
             let element = Some(element.to_owned());
             NewPageTest { steps: vec![Step { element, frame_of: frame_of.map(Into::into), ..test.steps[0].clone() }], ..test.clone() }
@@ -316,7 +341,12 @@ mod tests {
         for ok in [on("page", None), on("button \"\", in: \"Bread\"", None), on("button \"a, number 2 of 5\"", None)] {
             remove(db, save(db, session, ok).unwrap().id).unwrap();
         }
+        let typed = |element: &str| Step { action: StepAction::Fill, element: Some(element.into()), value: Some("a\"b".into()), ..test.steps[0].clone() }.told();
+        assert_eq!([typed("text field \"Name\""), typed("password field \"Code\"")], ["fill text field \"Name\" \"a\\\"b\"", "fill password field \"Code\" •••"]);
+        let pressed = |key: &str| Step { action: StepAction::Press, element: Some("password field \"Code\"".into()), value: Some(key.into()), ..test.steps[0].clone() }.told();
+        assert_eq!([pressed("Enter"), pressed("h")], ["press password field \"Code\" \"Enter\"", "press password field \"Code\" •••"]);
         let kept = save(db, session, test).unwrap();
+        assert!(set_fresh(db, kept.id, true).unwrap().test.fresh && !set_fresh(db, kept.id, false).unwrap().test.fresh);
         assert_eq!((kept.test.name.as_str(), &kept.test.expected[..]), ("Add", &["Total : 3 €".to_owned()][..]));
         assert_eq!(get(db, kept.id).unwrap(), kept);
         assert_eq!(list(db, project).unwrap(), std::slice::from_ref(&kept));

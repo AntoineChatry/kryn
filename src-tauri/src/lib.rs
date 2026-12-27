@@ -89,6 +89,7 @@ pub fn run() {
             commands::projects::projects_git_status,
             commands::page_tests::page_tests_draft,
             commands::page_tests::page_tests_list,
+            commands::page_tests::page_tests_set_fresh,
             commands::page_tests::page_tests_save,
             commands::page_tests::page_tests_remove,
             commands::page_tests::page_tests_run,

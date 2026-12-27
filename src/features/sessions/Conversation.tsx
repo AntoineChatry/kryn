@@ -43,7 +43,7 @@ import { PasswordOffer } from "./PasswordOffer";
 import { PathOffer } from "./PathOffer";
 import { RestartFrom } from "./RestartFrom";
 import { CheckButton, CheckPanel, startCheck } from "./ProjectCheck";
-import { LoopButton, LoopForm, LoopPanel } from "./UntilPasses";
+import { LoopButton, LoopForm, LoopPanel, type LoopOffer } from "./UntilPasses";
 import { pasted, useFileDrop } from "@/features/sessions/incoming";
 import { useFound, useFoundPlace } from "@/features/sessions/found";
 import { useShownMessages } from "@/features/sessions/shown";
@@ -195,7 +195,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
   const [notice, setNotice] = useState<string | null>(null);
   const [editingCheck, setEditingCheck] = useState(false);
   /** Command of the form "until it passes", when it is open. */
-  const [loopForm, setLoopForm] = useState<string | null>(null);
+  const [loopForm, setLoopForm] = useState<LoopOffer | null>(null);
   const ref = useRef<HTMLTextAreaElement>(null);
   const selected = useSessions((s) => s.selectedId === session.id);
   const running = session.status === "running";
@@ -373,7 +373,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
       {loopForm !== null && !running && written(text, slash.commands)?.command.text !== null && (
         <LoopForm
           session={session}
-          command={loopForm}
+          offer={loopForm}
           withMessage={text.trim() !== "" || attachments.length > 0}
           send={submit}
           onClose={() => setLoopForm(null)}

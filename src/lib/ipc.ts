@@ -27,6 +27,8 @@ export interface PageStep {
   element: string | null;
   frameOf: string | null;
   value: string | null;
+  /** Address of the page before it; `null`: not known. */
+  page: string | null;
 }
 
 export interface NewPageTest {
@@ -35,6 +37,8 @@ export interface NewPageTest {
   steps: PageStep[];
   /** Texts the page must show at the end. */
   expected: string[];
+  /** What the browser keeps for its sites is erased first, sign-ins included. */
+  fresh: boolean;
 }
 
 export interface PageTest extends NewPageTest {
@@ -54,7 +58,7 @@ export interface PageReplay {
   failure: {
     /** From 0; `null`: before the first one; the number of steps: once all are done. */
     step: number | null;
-    why: "notLoaded" | "silent" | "changed" | "already" | "elsewhere" | "closed" | "notFound" | "several" | "asks" | "asksNothing" | "file" | "refused" | "missing" | "stopped";
+    why: "notLoaded" | "notMoved" | "silent" | "changed" | "already" | "elsewhere" | "closed" | "notFound" | "several" | "asks" | "asksNothing" | "file" | "refused" | "missing" | "stopped";
     detail: string | null;
     missing: string[];
   } | null;
@@ -88,7 +92,10 @@ export interface RelayStep {
 /** "Until it passes": the check runs after each answer, and its failure goes back to the agent. */
 export interface CheckLoop {
   sessionId: number;
-  check: { command: string; timeoutS: number };
+  /** `null`: only tests of the page. */
+  check: { command: string; timeoutS: number } | null;
+  /** Played after the command, as they were when the loop started. */
+  pageTests: PageTest[];
   state: "answering" | "checking" | "passed" | "limitReached" | "stuck" | "stopped" | "failed";
   /** Failures given so far to the model at work, `maxFixes` at most for each. */
   fixes: number;
@@ -99,9 +106,30 @@ export interface CheckLoop {
   /** How many of `relay` took over: 0, the model of the session is at work. */
   taken: number;
   result: CheckRun | null;
+  /** Last test of the page played. */
+  page: { test: PageTest; result: PageReplay } | null;
   error: string | null;
   /** Tests and settings of tests the agent changed meanwhile. */
   testsChanged: string[];
+}
+
+/** What must pass: the command of the project first, then tests of its page. */
+export interface LoopChoice {
+  command: boolean;
+  pageTests: number[];
+}
+
+/** Of the messages to the agent, completed by the engine. */
+export interface LoopTexts {
+  message: string;
+  exitCode: string;
+  timedOut: string;
+  takeOver: string;
+  page: string;
+  pageStart: string;
+  pageStep: string;
+  pageEnd: string;
+  whys: Record<string, string>;
 }
 
 export function errorMessage(e: unknown): string {
@@ -1510,6 +1538,7 @@ export const ipc = {
   pageTestsDraft: (session: number) => invoke<PageTestDraft | null>("page_tests_draft", { session }),
   pageTestsList: (project: number) => invoke<PageTest[]>("page_tests_list", { project }),
   pageTestsSave: (session: number, test: NewPageTest) => invoke<PageTest>("page_tests_save", { session, test }),
+  pageTestsSetFresh: (id: number, fresh: boolean) => invoke<PageTest>("page_tests_set_fresh", { id, fresh }),
   pageTestsRemove: (id: number) => invoke<void>("page_tests_remove", { id }),
   /** In the page of the preview, which must be open. `onStep`: the number of the step that begins. */
   pageTestsRun: (id: number, onStep: (step: number) => void) => invoke<PageReplay>("page_tests_run", { id, channel: new Channel(onStep) }),
@@ -1524,8 +1553,8 @@ export const ipc = {
     invoke<CheckRun>("checks_run", { session, channel: new Channel(onOutput) }),
   checksStop: (session: number) => invoke<void>("checks_stop", { session }),
   /** `now`: checks at once; otherwise waits for the end of the next answer. */
-  loopsStart: (session: number, maxFixes: number, now: boolean, relay: RelayStep[], texts: { message: string; exitCode: string; timedOut: string; takeOver: string }) =>
-    invoke<void>("loops_start", { session, maxFixes, now, relay, texts }),
+  loopsStart: (session: number, maxFixes: number, now: boolean, chosen: LoopChoice, relay: RelayStep[], texts: LoopTexts) =>
+    invoke<void>("loops_start", { session, maxFixes, now, chosen, relay, texts }),
   loopsStop: (session: number) => invoke<void>("loops_stop", { session }),
   loopsList: () => invoke<CheckLoop[]>("loops_list"),
   loopsDismiss: (session: number) => invoke<void>("loops_dismiss", { session }),

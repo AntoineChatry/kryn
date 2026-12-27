@@ -1,4 +1,4 @@
-import { CircleCheck, CircleX, LoaderCircle, Play, Square, Trash2, X } from "lucide-react";
+import { CircleCheck, CircleX, Eraser, LoaderCircle, Play, Square, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { formatNumber, t } from "@/i18n";
@@ -12,7 +12,7 @@ const OPEN_WAIT_MS = 15_000;
 
 /** One line; the element was described by the page. */
 const stepText = (s: PageStep) =>
-  visibleText([t(`tools.act.${s.action}`), s.element === "page" ? null : s.element, s.value !== null && JSON.stringify(s.value)].filter(Boolean).join(" "));
+  visibleText([t(`tools.act.${s.action}`), s.element === "page" ? null : s.element, s.value !== null && (s.element?.startsWith("password field ") && (s.action !== "press" || s.value.length === 1) ? "•••" : JSON.stringify(s.value))].filter(Boolean).join(" "));
 
 /** Above the page, which would hide a dialog. `onOpen`: shows this address, `ready` once there is a page. */
 export function PageTests({ project, session, ready, onOpen }: { project: number; session: Session | null; ready: boolean; onOpen(address: string): void }) {
@@ -79,6 +79,14 @@ export function PageTests({ project, session, ready, onOpen }: { project: number
       setNote(errorMessage(e));
     }
   };
+  const setFresh = async (test: PageTest) => {
+    try {
+      const changed = await ipc.pageTestsSetFresh(test.id, !test.fresh);
+      setTests((all) => all.map((x) => (x.id === test.id ? changed : x)));
+    } catch (e) {
+      setNote(errorMessage(e));
+    }
+  };
   const busy = playing !== null || next !== null;
 
   return (
@@ -132,6 +140,18 @@ export function PageTests({ project, session, ready, onOpen }: { project: number
                   <Button
                     type="button"
                     size="xs"
+                    variant={test.fresh ? "secondary" : "ghost"}
+                    disabled={busy}
+                    aria-pressed={test.fresh}
+                    aria-label={t("preview.tests.freshOf", { name: test.name })}
+                    title={t(test.fresh ? "preview.tests.freshOn" : "preview.tests.freshOff")}
+                    onClick={() => void setFresh(test)}
+                  >
+                    <Eraser />
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
                     variant={removing === test.id ? "destructive" : "ghost"}
                     disabled={busy}
                     aria-label={t("preview.tests.removeOf", { name: test.name })}
@@ -164,7 +184,7 @@ function progress(test: PageTest, step: number | null): string {
   return `${t("preview.tests.step", { n: step + 1, total: test.steps.length })} · ${stepText(test.steps[step])}`;
 }
 
-function Result({ test, result }: { test: PageTest; result: PageReplay }) {
+export function Result({ test, result }: { test: PageTest; result: PageReplay }) {
   const f = result.failure;
   if (!f)
     return (
@@ -197,11 +217,12 @@ function Keep({ session, content, onClose, onKept }: { session: number; content:
   const [name, setName] = useState("");
   const [steps, setSteps] = useState(content.steps);
   const [expected, setExpected] = useState("");
+  const [fresh, setFresh] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const lines = expected.split("\n").map((l) => l.trim()).filter(Boolean);
   const save = async () => {
     try {
-      await ipc.pageTestsSave(session, { name, address: content.address, steps, expected: lines });
+      await ipc.pageTestsSave(session, { name, address: content.address, steps, expected: lines, fresh });
       onKept();
     } catch (e) {
       setError(errorMessage(e));
@@ -245,6 +266,10 @@ function Keep({ session, content, onClose, onKept }: { session: number; content:
             ))}
         </div>
       )}
+      <label className="flex items-start gap-1.5">
+        <input type="checkbox" checked={fresh} onChange={(e) => setFresh(e.target.checked)} className="mt-0.5 accent-primary" />
+        {t("preview.tests.fresh")}
+      </label>
       {error && <p className="text-destructive">{error}</p>}
       <div className="flex gap-2">
         <Button type="submit" size="xs" disabled={!name.trim() || steps.length === 0 || lines.length === 0}>

@@ -34,7 +34,7 @@ function Usage({ q }: { q: SideQuestion }) {
   if (!a || a.promptTokens === null) return null;
   const read = formatNumber(a.promptTokens);
   return (
-    <div className="text-[11px] text-muted-foreground" title={t("side.usageHint")}>
+    <div className="text-[0.6875rem] text-muted-foreground" title={t("side.usageHint")}>
       {a.cachedTokens === null ? t("side.read", { read }) : t("side.readCached", { read, cached: formatNumber(a.cachedTokens) })}
       {a.completionTokens !== null && ` · ${t("side.written", { written: formatNumber(a.completionTokens) })}`}
     </div>

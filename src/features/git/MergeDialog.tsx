@@ -117,7 +117,7 @@ export function MergeDialog({ project, sessions, title, onClose, onDone }: {
               onChange={(e) => setMessage(e.target.value)}
               placeholder={t("git.message")}
               aria-label={t("git.message")}
-              className="shrink-0 resize-none rounded-md border border-input bg-input/20 px-2 py-1.5 text-[13px] outline-none select-text focus:border-ring"
+              className="shrink-0 resize-none rounded-md border border-input bg-input/20 px-2 py-1.5 text-[0.8125rem] outline-none select-text focus:border-ring"
             />
           )}
         </div>

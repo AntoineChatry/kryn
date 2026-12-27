@@ -187,7 +187,7 @@ function Rows({ duel, c, epoch, onOpen }: { duel: Duel; c: Contestant; epoch: nu
           {merged && <p className="mt-1 text-ok">{merged}</p>}
           {shown === "files" && work && <Files work={work} project={duel.projectId} />}
           {shown === "output" && c.check && (
-            <pre className="mt-1 max-h-72 overflow-auto rounded-md border border-border px-2.5 py-1.5 font-mono text-[11px] whitespace-pre-wrap text-muted-foreground select-text">
+            <pre className="mt-1 max-h-72 overflow-auto rounded-md border border-border px-2.5 py-1.5 font-mono text-[0.6875rem] whitespace-pre-wrap text-muted-foreground select-text">
               {shownOutput(c.check.output) || "…"}
             </pre>
           )}
@@ -256,7 +256,7 @@ export function DuelView({ duel, onOpen, onTogether }: { duel: Duel; onOpen(sess
       <div className="min-h-0 flex-1 overflow-auto p-3 text-xs">
         <details className="mb-3 rounded-md border border-border px-3 py-1.5">
           <summary className="cursor-default text-muted-foreground">{t("duels.request")}</summary>
-          <p className="py-1.5 text-[13px] whitespace-pre-wrap select-text">{duel.request}</p>
+          <p className="py-1.5 text-[0.8125rem] whitespace-pre-wrap select-text">{duel.request}</p>
           {duel.check && <p className="pb-1.5 text-muted-foreground">{t("duels.command")} : <code className="font-mono select-text">{duel.check.command}</code></p>}
         </details>
         {error && <p className="mb-2 text-destructive select-text">{error}</p>}

@@ -90,7 +90,7 @@ function ProjectDetail({ project, onRemove }: { project: Project; onRemove(): vo
         </>
       }
     >
-      <dl className="grid grid-cols-[160px_1fr] gap-x-4 gap-y-2 px-3 py-3">
+      <dl className="grid grid-cols-[10rem_1fr] gap-x-4 gap-y-2 px-3 py-3">
         <dt className="text-muted-foreground">{t("projects.path")}</dt>
         <dd className="font-mono text-xs break-all select-text">{project.path}</dd>
         <dt className="text-muted-foreground">Git</dt>
@@ -319,7 +319,7 @@ function ProjectFile({ project }: { project: number }) {
         </p>
       )}
       {data?.content != null && (
-        <pre className="mt-2 max-h-60 overflow-auto rounded-md border border-border bg-background/60 px-2.5 py-1.5 font-mono text-[11px] whitespace-pre-wrap select-text">
+        <pre className="mt-2 max-h-60 overflow-auto rounded-md border border-border bg-background/60 px-2.5 py-1.5 font-mono text-[0.6875rem] whitespace-pre-wrap select-text">
           {data.content}
         </pre>
       )}

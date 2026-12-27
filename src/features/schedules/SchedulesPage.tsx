@@ -44,7 +44,7 @@ export function SchedulesPage() {
   useEffect(() => void refresh(), [refresh, tick]);
 
   return (
-    <div className="mx-auto flex max-w-[1000px] flex-col gap-3 p-4">
+    <div className="mx-auto flex max-w-[62.5rem] flex-col gap-3 p-4">
       <div className="flex items-start gap-3">
         <p className="flex-1 text-muted-foreground">{t("schedules.intro")}</p>
         <Button size="sm" disabled={editing !== null || projects.length === 0} onClick={() => setEditing("new")}>
@@ -98,7 +98,7 @@ function Card({ s, canEdit, onEdit }: { s: Schedule; canEdit: boolean; onEdit():
     >
       <div className="flex flex-col gap-2 px-3 py-2.5 text-xs">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <span className="text-[13px] font-medium">{whenText(s)}</span>
+          <span className="text-[0.8125rem] font-medium">{whenText(s)}</span>
           <span className="text-muted-foreground">
             {s.paused ? t("schedules.paused") : s.nextAt ? t("schedules.next", { at: formatDateTime(s.nextAt) }) : t("schedules.over")}
           </span>
@@ -154,7 +154,7 @@ function RunLine({ run: { session, uses } }: { run: ScheduleRun }) {
   return (
     <li>
       <button type="button" onClick={() => void openSession(session)} className="flex w-full items-center gap-3 rounded px-1 py-1 text-left hover:bg-accent">
-        <span className="w-[150px] shrink-0">{formatDateTime(session.createdAt)}</span>
+        <span className="w-[9.375rem] shrink-0">{formatDateTime(session.createdAt)}</span>
         <StatusPill tone={session.status === "idle" ? "done" : status.tone} label={session.status === "idle" ? t("schedules.finished") : status.label} />
         <span className="ml-auto text-muted-foreground">
           {tokens > 0 && t("schedules.tokens", { n: formatNumber(tokens) })}
@@ -205,7 +205,7 @@ function Editor({ edited, onClose }: { edited: Schedule | null; onClose(): void 
       >
         <div className="flex gap-2">
           <Input autoFocus value={name} maxLength={80} aria-label={t("schedules.name")} placeholder={t("schedules.name")} onChange={(e) => setName(e.target.value)} className="select-text" />
-          <select aria-label={t("schedules.project")} value={projectId} onChange={(e) => setProjectId(Number(e.target.value))} className={cn(field, "max-w-[240px]")}>
+          <select aria-label={t("schedules.project")} value={projectId} onChange={(e) => setProjectId(Number(e.target.value))} className={cn(field, "max-w-[15rem]")}>
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}

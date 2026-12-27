@@ -49,7 +49,7 @@ function CodeBlock({ code, lang, live }: { code: string; lang: string; live: boo
 
   return (
     <div className="group/code relative my-2 overflow-hidden rounded-md border border-border bg-(--code)">
-      <div className="flex items-center justify-between border-b border-border px-3 py-1 text-[11px] text-muted-foreground">
+      <div className="flex items-center justify-between border-b border-border px-3 py-1 text-[0.6875rem] text-muted-foreground">
         <span className="font-mono">
           {lang || t("markdown.plainText")}
           {mermaid && !drawing && ` · ${t("markdown.notDrawn")}`}

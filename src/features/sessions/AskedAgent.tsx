@@ -134,8 +134,8 @@ export function AskedAgent({ call, session }: { call: ToolCall; session: Session
         <span className="shrink-0 font-medium">{visibleText(name)}</span>
         <span className="min-w-0 flex-1 basis-32 truncate text-muted-foreground" title={task}>{task}</span>
         <span className="ml-auto flex shrink-0 items-center gap-2">
-          {call.scope && <span className="text-[11px] text-warn">{t(`tools.scope.${call.scope}`)}</span>}
-          {asked && <span className="text-[11px] text-muted-foreground">{asked.model}</span>}
+          {call.scope && <span className="text-[0.6875rem] text-warn">{t(`tools.scope.${call.scope}`)}</span>}
+          {asked && <span className="text-[0.6875rem] text-muted-foreground">{asked.model}</span>}
           {waits ? (
             <StatusPill tone="warn" label={t("tools.status.awaiting")} />
           ) : waiting && running ? (

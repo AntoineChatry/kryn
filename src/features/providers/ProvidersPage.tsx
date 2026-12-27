@@ -96,7 +96,7 @@ function ProviderForm({
   };
 
   return (
-    <form onSubmit={submit} className="grid grid-cols-[140px_1fr] items-center gap-x-4 gap-y-2.5 px-3 py-3">
+    <form onSubmit={submit} className="grid grid-cols-[8.75rem_1fr] items-center gap-x-4 gap-y-2.5 px-3 py-3">
       {isNew && (
         <>
           <span className={label}>{t("providers.preset")}</span>
@@ -132,7 +132,7 @@ function ProviderForm({
         ))}
       </div>
       <label htmlFor="pv-name" className={label}>{t("providers.name")}</label>
-      <Input id="pv-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="max-w-[420px] select-text" />
+      <Input id="pv-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="max-w-[26.25rem] select-text" />
       <label htmlFor="pv-url" className={label}>{t("providers.address")}</label>
       <div className="flex flex-col gap-1">
         <Input
@@ -140,7 +140,7 @@ function ProviderForm({
           value={form.baseUrl}
           placeholder={addressOf(form.kind)}
           onChange={(e) => setForm({ ...form, baseUrl: e.target.value })}
-          className="max-w-[420px] font-mono text-xs select-text"
+          className="max-w-[26.25rem] font-mono text-xs select-text"
         />
         <span className="text-xs text-muted-foreground">
           {form.kind === "ollama"
@@ -163,7 +163,7 @@ function ProviderForm({
           value={form.maxParallel ?? ""}
           placeholder={t("providers.parallelDefault")}
           onChange={(e) => setForm({ ...form, maxParallel: e.target.value === "" ? null : Number(e.target.value) })}
-          className="max-w-[140px]"
+          className="max-w-[8.75rem]"
         />
         <span className="text-xs text-muted-foreground">{t("providers.parallelHint")}</span>
       </div>
@@ -198,7 +198,7 @@ function SecretSection({ provider }: { provider: ProviderConfig }) {
   };
 
   return (
-    <div className="grid grid-cols-[140px_1fr] items-center gap-x-4 gap-y-2 border-t border-border px-3 py-3">
+    <div className="grid grid-cols-[8.75rem_1fr] items-center gap-x-4 gap-y-2 border-t border-border px-3 py-3">
       <span className={label}>{t("providers.apiKey")}</span>
       <span>
         {provider.hasSecret
@@ -211,7 +211,7 @@ function SecretSection({ provider }: { provider: ProviderConfig }) {
       </span>
       <span />
       <form
-        className="flex max-w-[520px] gap-2"
+        className="flex max-w-[32.5rem] gap-2"
         onSubmit={(e) => {
           e.preventDefault();
           void run(value);
@@ -306,7 +306,7 @@ function ModelsSection({ provider }: { provider: ProviderConfig }) {
           <table className="w-full table-fixed text-left text-xs">
             <thead className="text-muted-foreground">
               <tr className="border-b border-border">
-                <th className="w-[30px] px-1 py-1.5" aria-label={t("models.isDefault")} />
+                <th className="w-[1.875rem] px-1 py-1.5" aria-label={t("models.isDefault")} />
                 <th className="w-[34%] px-3 py-1.5 font-medium">{t("models.model")}</th>
                 <th className="w-[16%] px-3 py-1.5 font-medium">{t("models.details")}</th>
                 <th className="w-[9%] px-3 py-1.5 font-medium">{t("models.context")}</th>
@@ -449,7 +449,7 @@ function ProviderDetail({ provider, onDeleted }: { provider: ProviderConfig; onD
         }
       >
         <div className="flex items-center gap-3 border-b border-border px-3 py-2">
-          <span className={cn(label, "w-[140px] shrink-0")}>{t("providers.connection")}</span>
+          <span className={cn(label, "w-[8.75rem] shrink-0")}>{t("providers.connection")}</span>
           <HealthLine id={provider.id} />
         </div>
         <ProviderForm key={JSON.stringify({ ...initial, enabled: null })} initial={initial} hasSecret={provider.hasSecret} onSaved={() => undefined} />
@@ -504,7 +504,7 @@ export function ProvidersPage() {
   const current = typeof selected === "number" ? providers.find((p) => p.id === selected) : undefined;
 
   return (
-    <div className="grid grid-cols-[260px_1fr] items-start gap-4 p-4">
+    <div className="grid grid-cols-[16.25rem_1fr] items-start gap-4 p-4">
       <SectionCard
         icon={Server}
         title={t("providers.title")}

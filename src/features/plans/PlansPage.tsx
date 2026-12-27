@@ -535,10 +535,10 @@ export function PlansPage() {
   const plan = list?.find((p) => p.id === selectedId) ?? null;
 
   return (
-    <div className="grid grid-cols-[280px_minmax(0,1fr)] items-start gap-4 p-4">
+    <div className="grid grid-cols-[17.5rem_minmax(0,1fr)] items-start gap-4 p-4">
       <div className="flex flex-col gap-2">
         <div className="flex h-8 items-center">
-          <h2 className="text-[15px] font-semibold">{t("nav.plans")}</h2>
+          <h2 className="text-[0.9375rem] font-semibold">{t("nav.plans")}</h2>
           <Button size="sm" variant="ghost" className="ml-auto" onClick={() => select(null)}>
             <Plus /> {t("plans.new")}
           </Button>

@@ -24,7 +24,7 @@ export function Places({ project, children }: { project: number; children: (plac
           <select
             value={session ?? ""}
             onChange={(e) => setGitSession(e.target.value ? Number(e.target.value) : null)}
-            className="h-7 max-w-[480px] min-w-0 truncate rounded-md border border-input bg-popover px-2 text-foreground outline-none focus-visible:border-ring"
+            className="h-7 max-w-[30rem] min-w-0 truncate rounded-md border border-input bg-popover px-2 text-foreground outline-none focus-visible:border-ring"
           >
             <option value="">{t("git.projectFolder")}</option>
             {copies.map((s) => (

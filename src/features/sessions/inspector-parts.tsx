@@ -21,7 +21,7 @@ export function Section({ title, children, actions }: { title: string; children:
   return (
     <section className="border-b border-border px-3 py-3">
       <div className="mb-2 flex items-center gap-2">
-        <h3 className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">{title}</h3>
+        <h3 className="text-[0.6875rem] font-medium tracking-wide text-muted-foreground uppercase">{title}</h3>
         {actions && <div className="ml-auto flex gap-1">{actions}</div>}
       </div>
       {children}

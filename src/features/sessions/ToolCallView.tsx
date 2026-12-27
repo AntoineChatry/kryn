@@ -170,7 +170,7 @@ function CommandConfirmation({ call, session }: { call: ToolCall; session: Sessi
         <p className="text-warn">{t("tools.commandAutonomous")}</p>
       )}
       <p className="text-muted-foreground">{t("tools.commandConsequence", { destination: call.destination ?? "?" })}</p>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[0.6875rem] text-muted-foreground">
         <dt>{t("tools.commandProgram")}</dt>
         <dd className="font-mono break-all select-text">{visibleText(command.program)}</dd>
         <dt>{t("tools.commandFolder")}</dt>
@@ -526,10 +526,10 @@ export function ToolCallView({ call, session }: { call: ToolCall; session: Sessi
         <span className="shrink-0 font-mono">{call.tool}</span>
         <span className="min-w-0 flex-1 basis-32 truncate font-mono text-muted-foreground" title={summary}>{summary}</span>
         <span className="ml-auto flex shrink-0 items-center gap-2">
-          {call.scope && !change && <span className="text-[11px] text-warn">{t(`tools.scope.${call.scope}`)}</span>}
-          {!change && call.files.length > 0 && <span className="text-[11px] text-warn">{t("tools.files", { count: call.files.length })}</span>}
-          {call.removedAt && <span className="text-[11px] text-muted-foreground" title={t("tools.removedHint")}>{t("tools.removed")}</span>}
-          {call.risk && <span className="text-[11px] text-muted-foreground">{t(`tools.risk.${call.risk}`)}</span>}
+          {call.scope && !change && <span className="text-[0.6875rem] text-warn">{t(`tools.scope.${call.scope}`)}</span>}
+          {!change && call.files.length > 0 && <span className="text-[0.6875rem] text-warn">{t("tools.files", { count: call.files.length })}</span>}
+          {call.removedAt && <span className="text-[0.6875rem] text-muted-foreground" title={t("tools.removedHint")}>{t("tools.removed")}</span>}
+          {call.risk && <span className="text-[0.6875rem] text-muted-foreground">{t(`tools.risk.${call.risk}`)}</span>}
           {call.undoneAt ? (
             <StatusPill tone="paused" label={t("undo.undone")} />
           ) : code ? (
@@ -566,8 +566,8 @@ export function ToolCallView({ call, session }: { call: ToolCall; session: Sessi
         {call.copied === false && <p className="text-muted-foreground">{t("tools.notCopied")}</p>}
         {!change && call.files.length > 0 && (
           <div className="flex flex-col gap-1">
-            <div className="text-[11px] text-muted-foreground">{t("tools.filesTitle")}</div>
-            <ul className="max-h-60 overflow-auto font-mono text-[11px]">
+            <div className="text-[0.6875rem] text-muted-foreground">{t("tools.filesTitle")}</div>
+            <ul className="max-h-60 overflow-auto font-mono text-[0.6875rem]">
               {call.files.map((f) => (
                 <li key={f.path} className="flex gap-2">
                   <span className="break-all select-text">{visibleText(f.path)}</span>
@@ -589,8 +589,8 @@ export function ToolCallView({ call, session }: { call: ToolCall; session: Sessi
 function Block({ title, text }: { title: string; text: string }) {
   return (
     <div>
-      <div className="mb-1 text-[11px] text-muted-foreground">{title}</div>
-      <pre className="max-h-60 overflow-auto rounded-md bg-accent/40 p-2 font-mono text-[11px] whitespace-pre-wrap select-text">
+      <div className="mb-1 text-[0.6875rem] text-muted-foreground">{title}</div>
+      <pre className="max-h-60 overflow-auto rounded-md bg-accent/40 p-2 font-mono text-[0.6875rem] whitespace-pre-wrap select-text">
         {text}
       </pre>
     </div>

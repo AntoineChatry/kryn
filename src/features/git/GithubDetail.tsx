@@ -26,7 +26,7 @@ function Remark({ remark }: { remark: GithubRemark }) {
   const review = remark.state && reviewState(remark.state);
   return (
     <li className="rounded-md border border-border">
-      <div className="flex flex-wrap items-center gap-2 border-b border-border px-2.5 py-1 text-[11px] text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-2 border-b border-border px-2.5 py-1 text-[0.6875rem] text-muted-foreground">
         <span className="font-medium text-foreground">{visibleText(remark.author)}</span>
         <span>{relativeTime(remark.date)}</span>
         {review && (
@@ -40,7 +40,7 @@ function Remark({ remark }: { remark: GithubRemark }) {
         )}
       </div>
       {remark.body.trim() && (
-        <div className="px-2.5 py-1.5 text-[13px]">
+        <div className="px-2.5 py-1.5 text-[0.8125rem]">
           <Markdown text={remark.body} />
         </div>
       )}
@@ -53,7 +53,7 @@ function Talk({ item }: { item: Item }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3">
       {item.body.trim() ? (
-        <div className="text-[13px]">
+        <div className="text-[0.8125rem]">
           <Markdown text={item.body} />
         </div>
       ) : (
@@ -173,7 +173,7 @@ export function GithubDetail({ place, repo, kind, number, epoch }: {
         <h2 className="text-sm font-medium break-words select-text">
           <span className="font-mono text-muted-foreground">#{data.number}</span> {visibleText(data.title)}
         </h2>
-        <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-2 text-[0.6875rem] text-muted-foreground">
           <Tag>{stateText(data.state)}</Tag>
           {pull?.draft && <Tag>{t("github.draft")}</Tag>}
           <span>{t("git.author", { author: visibleText(data.author), date: relativeTime(data.createdAt) })}</span>
@@ -198,7 +198,7 @@ export function GithubDetail({ place, repo, kind, number, epoch }: {
               <span className="truncate">{t("diffNotes.give", { title: sessionTitle(target.title) })}</span>
             </Button>
           ) : (
-            <span className="text-[11px] text-muted-foreground">{t("github.noSession")}</span>
+            <span className="text-[0.6875rem] text-muted-foreground">{t("github.noSession")}</span>
           )}
         </div>
         {failure && <p className="text-xs text-destructive select-text">{failure}</p>}

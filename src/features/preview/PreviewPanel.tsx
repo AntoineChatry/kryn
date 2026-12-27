@@ -248,7 +248,7 @@ function Preview({ project }: { project: number }) {
           onClick={giveErrors}
         >
           <CircleAlert className="size-3.5" />
-          {errors > 0 && <span className="text-[11px] leading-none tabular-nums">{errors > 99 ? "99+" : errors}</span>}
+          {errors > 0 && <span className="text-[0.6875rem] leading-none tabular-nums">{errors > 99 ? "99+" : errors}</span>}
         </button>
         <button type="button" className={cn(button, testing && "bg-primary/15 text-primary")} aria-pressed={testing} title={t("preview.tests.hint")} aria-label={t("preview.tests.title")} onClick={() => setTesting(!testing)}>
           <FlaskConical className="size-3.5" />

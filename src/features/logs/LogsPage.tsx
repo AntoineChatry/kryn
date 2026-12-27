@@ -83,14 +83,14 @@ export function LogsPage() {
             aria-pressed={s === source}
             onClick={() => setSource(s)}
             className={cn(
-              "rounded-md px-2 py-1 text-[13px]",
+              "rounded-md px-2 py-1 text-[0.8125rem]",
               s === source ? "bg-primary/12 text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground",
             )}
           >
             {s ? t(`logs.sources.${s}`) : t("logs.all")}
           </button>
         ))}
-        <label className="ml-3 flex items-center gap-2 text-[13px]">
+        <label className="ml-3 flex items-center gap-2 text-[0.8125rem]">
           <Switch checked={problems} onChange={setProblems} label={t("logs.problems")} />
           {t("logs.problems")}
         </label>

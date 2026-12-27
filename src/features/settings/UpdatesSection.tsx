@@ -16,7 +16,7 @@ export function UpdatesSection() {
     <SectionCard icon={CloudDownload} title={t("updates.section")}>
       <div className="flex flex-col gap-3 px-3 py-3">
         <div className="flex items-center gap-4">
-          <span className="w-[200px] shrink-0 text-muted-foreground">{t("settings.version")}</span>
+          <span className="w-[12.5rem] shrink-0 text-muted-foreground">{t("settings.version")}</span>
           <code className="font-mono text-xs">{version}</code>
           {supported && (
             <Button variant="outline" size="sm" disabled={checking} onClick={() => void check()}>
@@ -34,7 +34,7 @@ export function UpdatesSection() {
         {supported === false && <p className="text-xs text-muted-foreground">{t("updates.unsupported")}</p>}
         {supported && (
           <div className="flex items-center gap-4">
-            <span className="w-[200px] shrink-0 text-muted-foreground">{t("updates.auto")}</span>
+            <span className="w-[12.5rem] shrink-0 text-muted-foreground">{t("updates.auto")}</span>
             <Switch
               checked={auto}
               label={t("updates.auto")}

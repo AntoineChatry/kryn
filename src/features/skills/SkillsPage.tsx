@@ -58,11 +58,11 @@ function SkillDetail({ skill, project, epoch, act }: { skill: SkillInfo; project
         {error && <p className="text-destructive select-text">{error}</p>}
         {data && (
           <>
-            <p className="font-mono text-[11px] break-all text-muted-foreground select-text">{visibleText(data.path)}</p>
+            <p className="font-mono text-[0.6875rem] break-all text-muted-foreground select-text">{visibleText(data.path)}</p>
             <pre
               tabIndex={0}
               aria-label={t("skills.content", { name: skill.name })}
-              className="max-h-[50vh] overflow-auto rounded-md border border-border bg-background/60 px-2.5 py-1.5 font-mono text-[11px] whitespace-pre-wrap select-text"
+              className="max-h-[50vh] overflow-auto rounded-md border border-border bg-background/60 px-2.5 py-1.5 font-mono text-[0.6875rem] whitespace-pre-wrap select-text"
             >
               {visibleLines(data.text)}
             </pre>
@@ -123,7 +123,7 @@ export function SkillsPage() {
   const active = lists.flatMap(([, l]) => l).filter((s) => s.on && !s.replaced);
 
   return (
-    <div className="grid grid-cols-[300px_minmax(0,1fr)] items-start gap-4 p-4">
+    <div className="grid grid-cols-[18.75rem_minmax(0,1fr)] items-start gap-4 p-4">
       <div className="flex flex-col gap-4">
         {lists.map(([project, skills]) => (
           <SectionCard
@@ -154,7 +154,7 @@ export function SkillsPage() {
                       className={cn("flex min-w-0 flex-1 flex-col px-3 py-1.5 text-left", !s.on && "text-muted-foreground")}
                     >
                       <span className="truncate font-medium">{s.name}</span>
-                      <span className="truncate font-mono text-[11px] text-muted-foreground" title={s.folder}>{visibleText(s.folder)}</span>
+                      <span className="truncate font-mono text-[0.6875rem] text-muted-foreground" title={s.folder}>{visibleText(s.folder)}</span>
                     </button>
                     {project === null ? (
                       <Switch

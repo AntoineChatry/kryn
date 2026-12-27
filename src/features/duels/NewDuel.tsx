@@ -125,7 +125,7 @@ export function NewDuel({ onCancel, onStarted }: { onCancel?: () => void; onStar
         value={command}
         placeholder={t("duels.noCommand")}
         onChange={(e) => setCommand(e.target.value)}
-        className="h-8 w-full max-w-[520px] shrink-0 rounded-md border border-input bg-input/30 px-2 font-mono text-xs outline-none select-text focus-visible:border-ring"
+        className="h-8 w-full max-w-[32.5rem] shrink-0 rounded-md border border-input bg-input/30 px-2 font-mono text-xs outline-none select-text focus-visible:border-ring"
       />
       {notRead && <p className="text-xs text-destructive">{notRead}</p>}
       <p className={command.trim() ? "text-xs text-warn" : "text-xs text-muted-foreground"}>{t(command.trim() ? "duels.commandHint" : "duels.noCommandHint")}</p>

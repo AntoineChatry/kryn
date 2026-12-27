@@ -94,7 +94,7 @@ function Tile({ label, detail, hint, points, first }: { label: string; detail?: 
       {value !== null ? (
         <span className="text-xl font-semibold">{formatPercent(value)}</span>
       ) : (
-        <span className="text-[13px] leading-7 text-muted-foreground" title={first ? undefined : t("monitoring.unavailableHint")}>
+        <span className="text-[0.8125rem] leading-7 text-muted-foreground" title={first ? undefined : t("monitoring.unavailableHint")}>
           {first ? t("monitoring.measuring") : t("monitoring.unavailable")}
         </span>
       )}

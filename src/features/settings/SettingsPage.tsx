@@ -42,7 +42,7 @@ function Section({
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex items-center gap-4">
-      <span className="w-[200px] shrink-0 text-muted-foreground">{label}</span>
+      <span className="w-[12.5rem] shrink-0 text-muted-foreground">{label}</span>
       <div className="min-w-0 flex-1">{children}</div>
     </div>
   );

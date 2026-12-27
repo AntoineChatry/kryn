@@ -117,7 +117,7 @@ export function useMentions(
           ))}
         </ul>
         {looking && (
-          <p className={cn("px-2 pt-1 pb-0.5 text-[10px] text-muted-foreground", items.length > 0 && "border-t border-border")}>
+          <p className={cn("px-2 pt-1 pb-0.5 text-[0.625rem] text-muted-foreground", items.length > 0 && "border-t border-border")}>
             {t(!files ? "chat.filesReading" : isFolder(items[current]) ? "chat.foldersHint" : session.status === "running" ? "chat.filesRunning" : "chat.filesHint")}
             {files?.cut && <span className="text-warn"> {t("chat.filesCut", { n: files.files.length })}</span>}
           </p>
@@ -146,7 +146,7 @@ function FileRow({ path }: { path: string }) {
     <>
       <Icon className="size-3.5 shrink-0 text-muted-foreground" />
       <span className="max-w-[70%] shrink-0 truncate font-mono font-medium">{name}</span>
-      <span className="min-w-0 truncate font-mono text-[10px] text-muted-foreground">{path.slice(0, -name.length - 1)}</span>
+      <span className="min-w-0 truncate font-mono text-[0.625rem] text-muted-foreground">{path.slice(0, -name.length - 1)}</span>
     </>
   );
 }
@@ -159,7 +159,7 @@ export function Answerer({ agent, session }: { agent: Agent | null; session: Ses
   const { providerId, model } = agentModel(agent, routes)?.model ?? session;
   const provider = providers.find((p) => p.id === providerId)?.name ?? session.providerName;
   return (
-    <p className="flex flex-wrap items-center gap-x-1.5 px-3 pb-1.5 text-[11px] text-muted-foreground">
+    <p className="flex flex-wrap items-center gap-x-1.5 px-3 pb-1.5 text-[0.6875rem] text-muted-foreground">
       <AgentTile role={agent.role} look={agent} className="size-4 rounded-sm" />
       {t(session.status === "running" ? "chat.answersAfter" : "chat.answers", { name: agent.name, model, provider })}
       {providerId !== session.providerId && <span className="text-warn">{t("chat.answersElsewhere", { provider })}</span>}

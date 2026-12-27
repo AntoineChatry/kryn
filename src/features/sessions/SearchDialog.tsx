@@ -26,7 +26,7 @@ export function SearchDialog() {
           aria-describedby={undefined}
           onOpenAutoFocus={() => (left.current = false)}
           onCloseAutoFocus={(e) => left.current && e.preventDefault()}
-          className="fixed top-[12vh] left-1/2 z-50 flex max-h-[70vh] w-[680px] max-w-[90vw] -translate-x-1/2 flex-col rounded-xl bg-popover text-popover-foreground ring-1 ring-foreground/10 outline-none"
+          className="fixed top-[12vh] left-1/2 z-50 flex max-h-[70vh] w-[42.5rem] max-w-[90vw] -translate-x-1/2 flex-col rounded-xl bg-popover text-popover-foreground ring-1 ring-foreground/10 outline-none"
         >
           <Dialog.Title className="sr-only">{t("search.title")}</Dialog.Title>
           <Choice
@@ -142,7 +142,7 @@ function Choice({ onDone }: { onDone(): void }) {
               <>
                 <span className="min-w-0 truncate font-medium">{s.title.length === 1 && !s.title[0].found ? sessionTitle(s.title[0].text) : <Parts parts={s.title} />}</span>
                 {s.archived && <Archive className="size-3 shrink-0 text-muted-foreground" aria-label={t("search.archived")} />}
-                <span className="ml-auto max-w-[40%] shrink-0 truncate text-[11px] text-muted-foreground">
+                <span className="ml-auto max-w-[40%] shrink-0 truncate text-[0.6875rem] text-muted-foreground">
                   {s.project ?? t("projects.without")} · {relativeTime(s.updatedAt)}
                 </span>
               </>,

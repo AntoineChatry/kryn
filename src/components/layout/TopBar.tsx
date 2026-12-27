@@ -68,7 +68,7 @@ export function TopBar({ onToggleSidebar, panelShown, onTogglePanel }: {
           title={project.path}
           className="flex items-center gap-1.5 rounded-md px-1.5 py-1 text-muted-foreground hover:bg-accent hover:text-foreground"
         >
-          <span className="max-w-[220px] truncate font-medium text-foreground">{project.name}</span>
+          <span className="max-w-[13.75rem] truncate font-medium text-foreground">{project.name}</span>
           {branch && (
             <span className="flex items-center gap-1 text-xs">
               <GitBranch className="size-3.5" /> {branch}
@@ -79,9 +79,9 @@ export function TopBar({ onToggleSidebar, panelShown, onTogglePanel }: {
         <span className="text-muted-foreground">{t("topbar.noProject")}</span>
       )}
       <span className="text-muted-foreground">/</span>
-      <h1 className="text-[15px] font-semibold">{t(`nav.${view}`)}</h1>
+      <h1 className="text-[0.9375rem] font-semibold">{t(`nav.${view}`)}</h1>
       {problem ? (
-        <StatusPill tone="error" label={problem} title={problem} className="max-w-[480px]" />
+        <StatusPill tone="error" label={problem} title={problem} className="max-w-[30rem]" />
       ) : (
         status && <StatusPill tone="ok" label={t("topbar.ready")} />
       )}

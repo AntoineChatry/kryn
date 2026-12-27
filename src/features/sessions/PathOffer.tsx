@@ -14,7 +14,7 @@ export function PathOffer({ paths, onAttach, onClose }: { paths: string[]; onAtt
   return (
     <div className="flex items-center gap-2 px-3 pt-2 text-xs text-muted-foreground" title={paths.map(visibleText).join("\n")}>
       <span className="min-w-0 truncate">{paths.length === 1 ? t("chat.pastedFile", { name }) : t("chat.pastedFiles", { n: paths.length })}</span>
-      {servers.length > 0 && <span className="shrink-0 font-mono text-[11px]">{servers.map(visibleText).join(", ")}</span>}
+      {servers.length > 0 && <span className="shrink-0 font-mono text-[0.6875rem]">{servers.map(visibleText).join(", ")}</span>}
       <Button
         type="button"
         size="sm"

@@ -98,7 +98,7 @@ Top bar: current project and branch (or "No project open"), title of the view, r
 | Web preview | `config.db` → `ui.preview.width` (px), `ui.preview.urls` (`{ [project id]: last address }`); closed at startup |
 | Size, position, maximised state of the window | `.window-state.json` in the data folder (official plugin `tauri-plugin-window-state`, saved on close) |
 
-Density only changes the Tailwind spacing variable (`--spacing`: 0.2 rem in compact, 0.25 rem in comfortable).
+Density changes the root text size (16 px in compact, 18 px in comfortable) and the Tailwind spacing variable (`--spacing`: 0.2 rem, then 0.25 rem). Text sizes and widths are therefore written in rem, never in px. The terminal and the panels sized by hand keep their size.
 
 ### First steps
 

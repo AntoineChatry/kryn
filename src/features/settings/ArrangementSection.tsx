@@ -130,7 +130,7 @@ const placeName = (p: Side | "bottom" | "hidden") => t(`arrangement.place.${p}`)
 function Place<T extends Side | "bottom" | "hidden">({ label, value, places, onChange }: { label: string; value: T; places: readonly T[]; onChange(place: T): void }) {
   return (
     <div className="flex items-center gap-4">
-      <span className="w-[200px] shrink-0">{label}</span>
+      <span className="w-[12.5rem] shrink-0">{label}</span>
       <div role="group" aria-label={label} className="inline-flex rounded-md border border-border p-0.5">
         {places.map((p) => (
           <button
@@ -161,7 +161,7 @@ export function ArrangementSection() {
       <div className="flex flex-col gap-4 px-3 py-3">
         <p className="text-xs text-muted-foreground">{t("arrangement.intro")}</p>
         <div className="flex items-center gap-4">
-          <span className="w-[200px] shrink-0 text-muted-foreground">{t("arrangement.start")}</span>
+          <span className="w-[12.5rem] shrink-0 text-muted-foreground">{t("arrangement.start")}</span>
           <select
             name="start"
             value={a.start}

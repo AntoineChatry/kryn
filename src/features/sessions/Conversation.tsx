@@ -90,7 +90,7 @@ function MetricsLine({ m }: { m: Message }) {
     cost !== null && `~${formatCost(cost, costs.currency, formatNumber)}`,
     x.finishReason === "length" && t("chat.cut"),
   ].filter(Boolean);
-  return <div className="mt-1.5 text-[11px] text-muted-foreground">{parts.join(" · ")}</div>;
+  return <div className="mt-1.5 text-[0.6875rem] text-muted-foreground">{parts.join(" · ")}</div>;
 }
 
 /** At about 4 characters each. */
@@ -109,7 +109,7 @@ function AttachmentChips({ items, context = null, onRemove }: { items: Attachmen
         <span
           key={a.path}
           title={tooLong(a, context) ? `${a.path}\n${t("chat.tooManyTokens")}` : a.path}
-          className="inline-flex items-center gap-1 rounded-md border border-border bg-accent/50 px-1.5 py-0.5 text-[11px]"
+          className="inline-flex items-center gap-1 rounded-md border border-border bg-accent/50 px-1.5 py-0.5 text-[0.6875rem]"
         >
           {a.mime ? <ImageIcon className="size-3.5 text-muted-foreground" /> : <FileText className="size-3.5 text-muted-foreground" />}
           {a.name}
@@ -133,7 +133,7 @@ export const MessageView = memo(function MessageView({ m, session, onRestarted }
   if (m.role === "user") {
     return (
       <div className="group flex flex-col gap-1.5 rounded-lg bg-accent/40 px-3 py-2">
-        <div className="flex items-center gap-2 text-[11px] font-medium text-muted-foreground">
+        <div className="flex items-center gap-2 text-[0.6875rem] font-medium text-muted-foreground">
           <span>
             {t(session.rootId === null ? "chat.you" : "chat.task")} · {formatTime(m.createdAt)}
           </span>
@@ -147,7 +147,7 @@ export const MessageView = memo(function MessageView({ m, session, onRestarted }
   const live = m.status === "streaming";
   return (
     <div className="flex flex-col gap-1 px-3 py-1">
-      <div className="text-[11px] font-medium text-muted-foreground">
+      <div className="text-[0.6875rem] font-medium text-muted-foreground">
         <span className="uppercase">{agentName(m.agent ?? session.agent)}</span> · {formatTime(m.createdAt)}
         {m.model && <span className="font-normal"> · {m.model}</span>}
         {m.providerName && <span className="font-normal"> ({m.providerName})</span>}
@@ -467,7 +467,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
           <SideButton session={session} />
           <UpdateTools session={session} />
           <span
-            className="flex items-center gap-1.5 text-[11px] text-muted-foreground"
+            className="flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground"
             title={
               session.agent?.tools.length === 0
                 ? t("chat.agentWithoutTools")
@@ -490,7 +490,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
               onChange={(e) => setPermissionLevel(session.id, e.target.value as PermissionLevel)}
               aria-label={t("chat.permissionLevel")}
               title={t(session.permissionLevel === "readonly" ? "chat.mcpOffHint" : "chat.mcpConfirmHint")}
-              className="h-6 rounded-md border border-input bg-popover px-1.5 text-[11px] text-foreground outline-none focus:border-ring disabled:opacity-50"
+              className="h-6 rounded-md border border-input bg-popover px-1.5 text-[0.6875rem] text-foreground outline-none focus:border-ring disabled:opacity-50"
             >
               <option value="readonly">{t("chat.readonly")}</option>
               <option value="confirm">{t("chat.confirm")}</option>
@@ -503,7 +503,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
               onChange={(e) => setPermissionLevel(session.id, e.target.value as PermissionLevel)}
               aria-label={t("chat.permissionLevel")}
               title={t(`chat.${session.permissionLevel}Hint`)}
-              className="h-6 rounded-md border border-input bg-popover px-1.5 text-[11px] text-foreground outline-none focus:border-ring disabled:opacity-50"
+              className="h-6 rounded-md border border-input bg-popover px-1.5 text-[0.6875rem] text-foreground outline-none focus:border-ring disabled:opacity-50"
             >
               <option value="readonly" disabled={running}>
                 {t("chat.readonly")}
@@ -689,7 +689,7 @@ export function Conversation({ session, panel }: { session: Session; panel?: { o
           </div>
         ) : (
           <div className="ml-auto flex min-w-0 items-center gap-2">
-            <span className="text-[11px] text-muted-foreground">{t("chat.model")}</span>
+            <span className="text-[0.6875rem] text-muted-foreground">{t("chat.model")}</span>
             <ModelPicker
               value={{ providerId: session.providerId, model: session.model }}
               disabled={session.status === "running"}
@@ -742,7 +742,7 @@ export function Conversation({ session, panel }: { session: Session; panel?: { o
             // `strict`: a letter typed below does not lay out the whole conversation again.
             className="min-h-0 min-w-0 flex-1 overflow-y-auto contain-strict"
           >
-            <div className="mx-auto flex max-w-[900px] flex-col gap-3 px-4 py-4">
+            <div className="mx-auto flex max-w-[56.25rem] flex-col gap-3 px-4 py-4">
               {messages === undefined && <p className="text-muted-foreground">{t("common.loading")}</p>}
               {messages?.length === 0 && (
                 <p className="text-muted-foreground">

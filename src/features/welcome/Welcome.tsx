@@ -100,7 +100,7 @@ function OnlineForm() {
         ))}
       </div>
       {preset && (
-        <form onSubmit={(e) => void submit(e)} className="flex w-full max-w-[520px] flex-col gap-2">
+        <form onSubmit={(e) => void submit(e)} className="flex w-full max-w-[32.5rem] flex-col gap-2">
           {other && (
             <Input
               autoFocus
@@ -310,7 +310,7 @@ function FirstRequest({ groups, alone }: { groups: ProviderModels[]; alone: bool
       {!alone && <p>{t("welcome.requestText")}</p>}
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs text-muted-foreground">{t("chat.model")}</span>
-        <ModelPicker value={choice} onChange={setPicked} className="h-8 max-w-[420px] text-[13px]" />
+        <ModelPicker value={choice} onChange={setPicked} className="h-8 max-w-[26.25rem] text-[0.8125rem]" />
       </div>
       {!alone && choice && tools !== true && <p className="text-xs text-warn">{t(tools === false ? "welcome.noTools" : "welcome.toolsUnknown")}</p>}
       {/* They are about the files of the project. */}
@@ -361,7 +361,7 @@ export function Welcome() {
   }, [started]);
 
   return (
-    <div className="mx-auto flex max-w-[760px] flex-col gap-4 p-6">
+    <div className="mx-auto flex max-w-[47.5rem] flex-col gap-4 p-6">
       <div className="flex items-start gap-4">
         <div>
           <h1 className="text-lg font-semibold">{t("welcome.title")}</h1>

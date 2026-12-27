@@ -100,7 +100,7 @@ function Files({ place }: { place: GitPlace }) {
   const part = search.trim().toLowerCase().replaceAll("\\", "/");
   return (
     <div className="flex min-h-0 flex-1">
-      <section className="flex w-[300px] shrink-0 flex-col border-r border-border">
+      <section className="flex w-[18.75rem] shrink-0 flex-col border-r border-border">
         <div className="flex shrink-0 items-center gap-1 border-b border-border p-2">
           <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t("files.search")} aria-label={t("files.search")} className="h-7 text-xs md:text-xs" />
           <Button size="icon-sm" variant="ghost" title={t("files.newFile")} aria-label={t("files.newFile")} onClick={() => create("file", shown)}>
@@ -292,12 +292,12 @@ function Found({ place, epoch, part, file, next, onShow }: { place: GitPlace; ep
           <button key={f} ref={takes(next, f)} type="button" role="treeitem" data-path={f} data-kind="file" aria-level={1} aria-selected={f === file} title={f} onClick={() => onShow(f)} className={cn(row, "pl-2", f === file && "bg-primary/10")}>
             <FileText className="size-3.5 shrink-0 text-muted-foreground" />
             <span className="max-w-[70%] shrink-0 truncate">{visibleText(name)}</span>
-            <span className="min-w-0 truncate text-[10px] text-muted-foreground">{visibleText(f.slice(0, -name.length - 1))}</span>
+            <span className="min-w-0 truncate text-[0.625rem] text-muted-foreground">{visibleText(f.slice(0, -name.length - 1))}</span>
             {unsaved.has(fileKey(place, f)) && <Unsaved />}
           </button>
         );
       })}
-      <p className="px-2 py-1 text-[11px] text-muted-foreground">
+      <p className="px-2 py-1 text-[0.6875rem] text-muted-foreground">
         {found.length === 0 && `${t("files.none")} `}
         {found.length === MAX_FOUND && `${t("files.foundCut", { n: MAX_FOUND })} `}
         {data.cut && <span className="text-warn">{t("chat.filesCut", { n: data.files.length })} </span>}

@@ -52,7 +52,7 @@ export function FilesTab({ session }: { session: Session }) {
       <Section title={t("inspector.filesChanged", { n: changed.length })}>{list(changed, t("inspector.noFileChanged"))}</Section>
       <Section title={t("inspector.filesRead", { n: read.length })}>
         {list(read, t("inspector.noFileRead"))}
-        <p className="mt-2 text-[11px] text-muted-foreground">{t("inspector.filesHint")}</p>
+        <p className="mt-2 text-[0.6875rem] text-muted-foreground">{t("inspector.filesHint")}</p>
       </Section>
     </>
   );
@@ -67,7 +67,7 @@ function ChangeItem({ call, at, session }: { call: ToolCall; at: string; session
         <span className="min-w-0 flex-1 basis-32 truncate font-mono" title={changedPaths(call).join(" → ")}>
           {visibleText(changedPaths(call).join(" → "))}
         </span>
-        <span className="ml-auto flex shrink-0 items-center gap-2 text-[11px] text-muted-foreground">
+        <span className="ml-auto flex shrink-0 items-center gap-2 text-[0.6875rem] text-muted-foreground">
           {formatTime(at)}
           {call.undoneAt ? (
             <StatusPill tone="paused" label={t("undo.undone")} />
@@ -104,7 +104,7 @@ export function ChangesTab({ session }: { session: Session }) {
           ))}
         </div>
       )}
-      <p className="mt-2 text-[11px] text-muted-foreground">{t("inspector.changesHint")}</p>
+      <p className="mt-2 text-[0.6875rem] text-muted-foreground">{t("inspector.changesHint")}</p>
     </Section>
   );
 }
@@ -138,10 +138,10 @@ export function ToolsTab({ session }: { session: Session }) {
                 <li key={tool.name}>
                   <div className="flex items-center gap-2">
                     <span className="truncate font-mono">{tool.name}</span>
-                    <span className="text-[11px] text-muted-foreground">{t(`tools.risk.${tool.risk}`)}</span>
-                    {count > 0 && <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">{t("inspector.calls", { count })}</span>}
+                    <span className="text-[0.6875rem] text-muted-foreground">{t(`tools.risk.${tool.risk}`)}</span>
+                    {count > 0 && <span className="ml-auto shrink-0 text-[0.6875rem] text-muted-foreground">{t("inspector.calls", { count })}</span>}
                   </div>
-                  <p className="line-clamp-3 text-[11px] text-muted-foreground" title={tool.description === null ? undefined : visibleLines(tool.description)}>
+                  <p className="line-clamp-3 text-[0.6875rem] text-muted-foreground" title={tool.description === null ? undefined : visibleLines(tool.description)}>
                     {tool.description === null ? t(`inspector.toolInfo.${tool.name}`) : visibleText(tool.description.replace(/\s+/g, " "))}
                   </p>
                 </li>
@@ -161,7 +161,7 @@ export function ToolsTab({ session }: { session: Session }) {
               return (
                 <li key={key} className="min-w-0">
                   <div className="font-mono break-all select-text">{command ? commandLine(command) : visibleText(external ? `${external.server} · ${external.tool}` : (parsePage(c)?.site ?? c.target ?? ""))}</div>
-                  <div className="text-[11px] break-all text-muted-foreground">{t("inspector.allowedFor", { tool: c.tool, destination: c.destination ?? "?" })}</div>
+                  <div className="text-[0.6875rem] break-all text-muted-foreground">{t("inspector.allowedFor", { tool: c.tool, destination: c.destination ?? "?" })}</div>
                 </li>
               );
             })}

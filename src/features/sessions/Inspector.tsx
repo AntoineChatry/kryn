@@ -127,10 +127,10 @@ function ContextTab({ session }: { session: Session }) {
           {error && <p className="text-xs text-destructive">{error}</p>}
           {instr && (
             <>
-              <p className="mb-1.5 font-mono text-[11px] break-all text-muted-foreground select-text">{instr.path}</p>
+              <p className="mb-1.5 font-mono text-[0.6875rem] break-all text-muted-foreground select-text">{instr.path}</p>
               {instr.exists ? (
                 <>
-                  <pre className="max-h-48 overflow-auto rounded-md bg-accent/40 p-2 font-mono text-[11px] whitespace-pre-wrap select-text">
+                  <pre className="max-h-48 overflow-auto rounded-md bg-accent/40 p-2 font-mono text-[0.6875rem] whitespace-pre-wrap select-text">
                     {instr.content}
                   </pre>
                   {instr.truncated && <p className="mt-1 text-xs text-warn">{t("inspector.truncated")}</p>}
@@ -146,14 +146,14 @@ function ContextTab({ session }: { session: Session }) {
       )}
       <SkillsSection session={session} />
       <Section title={t("inspector.modelContext")}>
-        <dl className="grid grid-cols-[120px_1fr] gap-x-3 gap-y-1.5 text-xs">
+        <dl className="grid grid-cols-[7.5rem_1fr] gap-x-3 gap-y-1.5 text-xs">
           <Row label={t("inspector.maximum")}>{info?.contextLength != null ? t("inspector.tokens", { n: formatContext(info.contextLength) }) : NA(t("inspector.maximumUnknown"))}</Row>
           <Row label={t("inspector.loadedWith")}>
             {loaded?.contextLength != null ? t("inspector.tokens", { n: formatContext(loaded.contextLength) }) : NA(t("inspector.loadedUnknown"))}
           </Row>
           <Row label={t("inspector.history")}>{t("inspector.sent", { count: sent })}</Row>
         </dl>
-        <p className="mt-2 text-[11px] text-muted-foreground">
+        <p className="mt-2 text-[0.6875rem] text-muted-foreground">
           {t("inspector.notTruncated")}
         </p>
       </Section>
@@ -170,7 +170,7 @@ function CopySection({ session, worktree }: { session: Session; worktree: Worktr
   const { data, error } = useRequest(() => ipc.sessionsWorktree(session.id), [session.id, session.status, merged]);
   return (
     <Section title={t("inspector.copy")}>
-      <dl className="grid grid-cols-[120px_1fr] gap-x-3 gap-y-1.5 text-xs">
+      <dl className="grid grid-cols-[7.5rem_1fr] gap-x-3 gap-y-1.5 text-xs">
         <Row label={t("inspector.copyBranch")}><span className="font-mono break-all">{worktree.branch}</span></Row>
         <Row label={t("inspector.copyFolder")}><span className="font-mono break-all">{worktree.path}</span></Row>
         <Row label={t("inspector.copyState")}>
@@ -214,7 +214,7 @@ function CopySection({ session, worktree }: { session: Session; worktree: Worktr
         />
       )}
       {failure && <p className="mt-2 text-xs text-destructive">{failure}</p>}
-      <p className="mt-2 text-[11px] text-muted-foreground select-text">{t("inspector.copyMerge")}</p>
+      <p className="mt-2 text-[0.6875rem] text-muted-foreground select-text">{t("inspector.copyMerge")}</p>
     </Section>
   );
 }
@@ -261,7 +261,7 @@ function DetailsTab({ session }: { session: Session }) {
   return (
     <>
       <Section title={t("inspector.session")}>
-        <dl className="grid grid-cols-[120px_1fr] gap-x-3 gap-y-1.5 text-xs">
+        <dl className="grid grid-cols-[7.5rem_1fr] gap-x-3 gap-y-1.5 text-xs">
           <Row label={t("inspector.agent")}>{agentName(session.agent)}</Row>
           <Row label={t("inspector.model")}>{session.model}</Row>
           <Row label={t("inspector.provider")}>{provider ? `${session.providerName} (${provider.kind === "ollama" ? "Ollama" : "OpenAI-compatible"})` : t("inspector.providerDeleted", { name: session.providerName })}</Row>
@@ -296,7 +296,7 @@ function DetailsTab({ session }: { session: Session }) {
         {!x ? (
           <p className="text-xs text-muted-foreground">{t("inspector.noAnswer")}</p>
         ) : (
-          <dl className="grid grid-cols-[120px_1fr] gap-x-3 gap-y-1.5 text-xs">
+          <dl className="grid grid-cols-[7.5rem_1fr] gap-x-3 gap-y-1.5 text-xs">
             <Row label={t("inspector.duration")}>{formatMs(x.totalMs)}</Row>
             <Row label={t("inspector.firstToken")}>{formatMs(x.firstTokenMs)}</Row>
             <Row label={t("inspector.loading")}>{x.loadMs !== null ? formatMs(x.loadMs) : NA(t("inspector.onlyOllama"))}</Row>
@@ -333,7 +333,7 @@ function DetailsTab({ session }: { session: Session }) {
         )}
       </Section>
       <Section title={t("inspector.memory")}>
-        <dl className="grid grid-cols-[120px_1fr] gap-x-3 gap-y-1.5 text-xs">
+        <dl className="grid grid-cols-[7.5rem_1fr] gap-x-3 gap-y-1.5 text-xs">
           <Row label="VRAM">
             {loaded?.vramBytes != null
               ? formatBytes(loaded.vramBytes)

@@ -165,11 +165,13 @@ html[data-theme="light"] {
   --radius-xl: calc(var(--radius) * 1.4);
 }
 
-/* Display density (Settings → Interface). Only spacing changes, not text size. */
+/* Display density (Settings → Interface). Comfortable enlarges the text, the widths and
+   the spacing together: sizes are written in rem, not in px. */
 html[data-density="compact"] {
   --spacing: 0.2rem;
 }
 html[data-density="comfortable"] {
+  font-size: 18px;
   --spacing: 0.25rem;
 }
 
@@ -188,7 +190,7 @@ html[data-density="comfortable"] {
   body {
     @apply bg-background text-foreground;
     margin: 0;
-    font-size: 13px;
+    font-size: 0.8125rem;
     -webkit-font-smoothing: antialiased;
     user-select: none;
     overflow: hidden;

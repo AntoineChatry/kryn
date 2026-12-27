@@ -141,7 +141,7 @@ export function Output({ text, follow }: { text: string; follow: boolean }) {
     if (follow && ref.current) ref.current.scrollTop = ref.current.scrollHeight;
   }, [text, follow]);
   return (
-    <pre ref={ref} className="max-h-48 overflow-auto border-t border-border px-2.5 py-1.5 font-mono text-[11px] whitespace-pre-wrap text-muted-foreground select-text">
+    <pre ref={ref} className="max-h-48 overflow-auto border-t border-border px-2.5 py-1.5 font-mono text-[0.6875rem] whitespace-pre-wrap text-muted-foreground select-text">
       {text || "…"}
     </pre>
   );

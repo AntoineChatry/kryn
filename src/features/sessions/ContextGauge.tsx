@@ -41,7 +41,7 @@ export function ContextGauge({ session, compact }: { session: Session; compact: 
   return (
     <span
       title={notes.filter(Boolean).join("\n\n")}
-      className={cn("flex items-center gap-1.5 text-[11px] whitespace-nowrap text-muted-foreground tabular-nums", full && "text-warn")}
+      className={cn("flex items-center gap-1.5 text-[0.6875rem] whitespace-nowrap text-muted-foreground tabular-nums", full && "text-warn")}
     >
       {percent !== null && (
         <span

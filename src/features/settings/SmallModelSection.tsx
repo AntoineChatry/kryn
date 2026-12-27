@@ -36,7 +36,7 @@ export function SmallModelSection() {
       <div className="flex flex-col gap-3 px-3 py-3">
         <p className="text-xs text-muted-foreground">{t("smallModel.intro")}</p>
         <div className="flex items-center gap-4">
-          <span className="w-[200px] shrink-0 text-muted-foreground">{t("smallModel.model")}</span>
+          <span className="w-[12.5rem] shrink-0 text-muted-foreground">{t("smallModel.model")}</span>
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <ModelPicker
               value={small}
@@ -52,11 +52,11 @@ export function SmallModelSection() {
         {small && (
           <>
             <div className="flex items-center gap-4">
-              <span className="w-[200px] shrink-0 text-muted-foreground">{t("smallModel.titles")}</span>
+              <span className="w-[12.5rem] shrink-0 text-muted-foreground">{t("smallModel.titles")}</span>
               <Switch checked={small.titles} onChange={(titles) => change({ ...small, titles })} label={t("smallModel.titles")} />
             </div>
             <div className="flex items-center gap-4">
-              <span className="w-[200px] shrink-0 text-muted-foreground">{t("smallModel.commits")}</span>
+              <span className="w-[12.5rem] shrink-0 text-muted-foreground">{t("smallModel.commits")}</span>
               <Switch checked={small.commits} onChange={(commits) => change({ ...small, commits })} label={t("smallModel.commits")} />
             </div>
             <p className="text-xs text-muted-foreground">{t("smallModel.hint")}</p>

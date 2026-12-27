@@ -61,7 +61,7 @@ export function DataSection() {
     });
 
   const row = "flex items-start gap-4";
-  const label = "w-[200px] shrink-0 text-muted-foreground";
+  const label = "w-[12.5rem] shrink-0 text-muted-foreground";
 
   return (
     <SectionCard icon={Database} title={t("settings.data")}>

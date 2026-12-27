@@ -46,14 +46,14 @@ export function AgentTerminal({ sessionId }: { sessionId: number }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="truncate px-3 pt-1.5 text-[11px] text-muted-foreground">{running > 0 ? t("terminal.running") : t("terminal.readOnly")}</div>
+      <div className="truncate px-3 pt-1.5 text-[0.6875rem] text-muted-foreground">{running > 0 ? t("terminal.running") : t("terminal.readOnly")}</div>
       <div
         ref={scroller}
         onScroll={(e) => {
           const el = e.currentTarget;
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
         }}
-        className="min-h-0 flex-1 overflow-auto px-3 py-2 contain-strict font-mono text-[11px] leading-relaxed select-text"
+        className="min-h-0 flex-1 overflow-auto px-3 py-2 contain-strict font-mono text-[0.6875rem] leading-relaxed select-text"
       >
         {commands.map((c) => (
           <Command key={c.id} c={c} output={outputs[c.id] ?? ""} />

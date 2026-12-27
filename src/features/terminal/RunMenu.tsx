@@ -57,7 +57,7 @@ export function RunMenu({ project, className }: { project: Project; className: s
         <span className={running ? "size-1.5 shrink-0 rounded-full bg-ok" : "size-1.5 shrink-0"} />
         <span className="max-w-72 shrink-0 truncate font-mono text-xs">{visibleText(command)}</span>
         {script && (
-          <span className="min-w-0 truncate font-mono text-[10px] text-muted-foreground" title={visibleText(script)}>
+          <span className="min-w-0 truncate font-mono text-[0.625rem] text-muted-foreground" title={visibleText(script)}>
             {visibleText(script)}
           </span>
         )}

@@ -38,7 +38,7 @@ export function McpOffers(props: Props) {
             e.preventDefault();
             props.onClosed();
           }}
-          className="fixed top-1/2 left-1/2 z-50 flex max-h-[70vh] w-[560px] max-w-[90vw] -translate-x-1/2 -translate-y-1/2 flex-col gap-2 rounded-xl bg-popover p-4 text-popover-foreground ring-1 ring-foreground/10 outline-none"
+          className="fixed top-1/2 left-1/2 z-50 flex max-h-[70vh] w-[35rem] max-w-[90vw] -translate-x-1/2 -translate-y-1/2 flex-col gap-2 rounded-xl bg-popover p-4 text-popover-foreground ring-1 ring-foreground/10 outline-none"
         >
           <Dialog.Title className="font-medium">{t("mcp.offersTitle")}</Dialog.Title>
           <Choice {...props} onDone={() => setOpen(false)} />

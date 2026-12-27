@@ -14,7 +14,7 @@ export function UpdateDialog() {
     <Dialog.Root open={open} onOpenChange={(o) => !installing && setOpen(o)}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/30" />
-        <Dialog.Content className="fixed top-1/2 left-1/2 z-50 flex max-h-[70vh] w-[560px] max-w-[90vw] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-xl bg-popover p-4 text-popover-foreground ring-1 ring-foreground/10 outline-none">
+        <Dialog.Content className="fixed top-1/2 left-1/2 z-50 flex max-h-[70vh] w-[35rem] max-w-[90vw] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-xl bg-popover p-4 text-popover-foreground ring-1 ring-foreground/10 outline-none">
           <Dialog.Title className="font-medium">{t("updates.title", { version: found.version })}</Dialog.Title>
           <Dialog.Description className="text-xs text-muted-foreground">{t("updates.text", { version })}</Dialog.Description>
           {found.notes.trim() && (

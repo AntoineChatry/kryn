@@ -129,7 +129,7 @@ function Form({ project, repo, proposal, onPush, onOpen }: Props & { proposal: G
           rows={8}
           disabled={busy}
           onChange={(e) => setDraft({ ...draft, body: e.target.value })}
-          className="resize-y rounded-md border border-input bg-input/20 px-2 py-1.5 text-[13px] outline-none select-text focus:border-ring"
+          className="resize-y rounded-md border border-input bg-input/20 px-2 py-1.5 text-[0.8125rem] outline-none select-text focus:border-ring"
         />
       </label>
       <label className="flex flex-col gap-1">

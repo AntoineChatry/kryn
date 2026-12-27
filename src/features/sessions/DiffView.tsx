@@ -4,10 +4,11 @@ import { t } from "@/i18n";
 import { errorMessage, ipc, type DiffLine, type FileDiff } from "@/lib/ipc";
 import { visibleText } from "@/lib/tool-calls";
 import { cn } from "@/lib/utils";
+import { useUi } from "@/stores/ui";
 
-/** Height of a line (h-5), to draw only the visible ones: a diff can have 250,000 lines. */
-const LINE_HEIGHT = 20;
-const VISIBLE = 100;
+/** Height of a line in pixels, to draw only the visible ones: a diff can have 250,000 lines. */
+const LINE_HEIGHT = { compact: 16, comfortable: 22 };
+const VISIBLE = 150;
 const ending = (e: DiffLine["ending"]) => (e === "none" ? t("diff.noFinalNewline") : e.toUpperCase());
 
 const LINE: Record<DiffLine["kind"], { sign: string; className: string }> = {
@@ -66,6 +67,7 @@ export function FileDiffView({ diff, className, blocks, comments }: {
   comments?: DiffComments;
 }) {
   const [first, setFirst] = useState(0);
+  const height = LINE_HEIGHT[useUi((s) => s.density)];
   // Block of each line.
   const owner = useMemo(() => {
     const o = new Int32Array(diff.lines.length).fill(-1);
@@ -74,7 +76,7 @@ export function FileDiffView({ diff, className, blocks, comments }: {
   }, [diff.lines.length, blocks]);
   return (
     <div className="flex min-h-0 flex-col overflow-hidden rounded-md border border-border bg-background/60">
-      <div className="flex items-center gap-2 border-b border-border px-2 py-1 text-[11px]">
+      <div className="flex items-center gap-2 border-b border-border px-2 py-1 text-[0.6875rem]">
         <span className="min-w-0 truncate font-mono select-text" title={diff.path}>
           {visibleText(diff.path)}
         </span>
@@ -84,22 +86,22 @@ export function FileDiffView({ diff, className, blocks, comments }: {
         </span>
       </div>
       {diff.endingsMatter && (
-        <p className="border-b border-border px-2 py-1 text-[11px] text-warn">
+        <p className="border-b border-border px-2 py-1 text-[0.6875rem] text-warn">
           {t("diff.endings")}
         </p>
       )}
       {diff.lines.length === 0 ? (
-        <p className="px-2 py-1 text-[11px] text-muted-foreground">{t(diff.binary ? "git.binary" : "diff.empty")}</p>
+        <p className="px-2 py-1 text-[0.6875rem] text-muted-foreground">{t(diff.binary ? "git.binary" : "diff.empty")}</p>
       ) : (
         <div
-          className={cn("overflow-auto font-mono text-[11px]", className)}
-          onScroll={(e) => setFirst(Math.max(0, Math.floor(e.currentTarget.scrollTop / LINE_HEIGHT) - 20))}
+          className={cn("overflow-auto font-mono text-[0.6875rem]", className)}
+          onScroll={(e) => setFirst(Math.max(0, Math.floor(e.currentTarget.scrollTop / height) - 20))}
         >
           <div
             className="w-max min-w-full"
             style={{
-              paddingTop: first * LINE_HEIGHT,
-              paddingBottom: Math.max(0, diff.lines.length - first - VISIBLE) * LINE_HEIGHT,
+              paddingTop: first * height,
+              paddingBottom: Math.max(0, diff.lines.length - first - VISIBLE) * height,
             }}
           >
             {diff.lines.slice(first, first + VISIBLE).map((l, i) => {
@@ -107,7 +109,8 @@ export function FileDiffView({ diff, className, blocks, comments }: {
               return (
                 <div
                   key={first + i}
-                  className={cn("flex h-5 leading-5", LINE[l.kind].className, block && !block.chosen && "opacity-40")}
+                  style={{ height, lineHeight: `${height}px` }}
+                  className={cn("flex", LINE[l.kind].className, block && !block.chosen && "opacity-40")}
                 >
                   {blocks && (
                     <span className="flex w-6 shrink-0 items-center justify-center">

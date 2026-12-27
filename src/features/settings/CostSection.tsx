@@ -49,13 +49,13 @@ export function CostSection() {
     <SectionCard icon={CircleDollarSign} title={t("costs.title")}>
       <div className="flex flex-col gap-3 px-3 py-3">
         <div className="flex items-center gap-4">
-          <span className="w-[200px] shrink-0 text-muted-foreground">{t("costs.show")}</span>
+          <span className="w-[12.5rem] shrink-0 text-muted-foreground">{t("costs.show")}</span>
           <Switch checked={costs.enabled} onChange={(enabled) => change({ ...costs, enabled })} label={t("costs.show")} />
         </div>
         {costs.enabled && (
           <>
             <div className="flex items-center gap-4">
-              <span className="w-[200px] shrink-0 text-muted-foreground">{t("costs.currency")}</span>
+              <span className="w-[12.5rem] shrink-0 text-muted-foreground">{t("costs.currency")}</span>
               <input
                 name="currency"
                 value={costs.currency}

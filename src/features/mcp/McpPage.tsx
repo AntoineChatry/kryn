@@ -81,7 +81,7 @@ function ServerForm({ initial, onSaved, onCancel }: { initial: McpInput; onSaved
   };
 
   return (
-    <form onSubmit={submit} className="grid grid-cols-[140px_minmax(0,1fr)] items-start gap-x-4 gap-y-2.5 px-3 py-3">
+    <form onSubmit={submit} className="grid grid-cols-[8.75rem_minmax(0,1fr)] items-start gap-x-4 gap-y-2.5 px-3 py-3">
       <p className="col-span-2 flex items-start gap-2 text-xs text-warn">
         <ShieldAlert className="size-4 shrink-0" />
         {t(remote ? "mcp.warningRemote" : "mcp.warning")}
@@ -114,7 +114,7 @@ function ServerForm({ initial, onSaved, onCancel }: { initial: McpInput; onSaved
           maxLength={24}
           disabled={!isNew}
           onChange={(e) => setForm({ ...form, name: e.target.value })}
-          className="max-w-[420px] select-text"
+          className="max-w-[26.25rem] select-text"
         />
         <span className="text-xs text-muted-foreground">{t("mcp.nameHint")}</span>
       </div>
@@ -127,7 +127,7 @@ function ServerForm({ initial, onSaved, onCancel }: { initial: McpInput; onSaved
               value={form.url ?? ""}
               placeholder="https://mcp.example.com/mcp"
               onChange={(e) => setForm({ ...form, url: e.target.value })}
-              className="max-w-[560px] font-mono text-xs select-text"
+              className="max-w-[35rem] font-mono text-xs select-text"
             />
             <span className="text-xs text-muted-foreground">{t("mcp.urlHint")}</span>
           </div>
@@ -141,7 +141,7 @@ function ServerForm({ initial, onSaved, onCancel }: { initial: McpInput; onSaved
               value={form.command}
               placeholder="npx"
               onChange={(e) => setForm({ ...form, command: e.target.value })}
-              className="max-w-[420px] font-mono text-xs select-text"
+              className="max-w-[26.25rem] font-mono text-xs select-text"
             />
             <span className="text-xs text-muted-foreground">{t("mcp.commandHint")}</span>
           </div>
@@ -163,7 +163,7 @@ function ServerForm({ initial, onSaved, onCancel }: { initial: McpInput; onSaved
       <span className={cn(label, "pt-1.5")}>{t(remote ? "mcp.headers" : "mcp.env")}</span>
       <div className="flex flex-col gap-1.5">
         {form.env.map((v, i) => (
-          <div key={i} className="flex max-w-[560px] gap-2">
+          <div key={i} className="flex max-w-[35rem] gap-2">
             <Input
               value={v.name}
               aria-label={t("mcp.envName")}
@@ -322,7 +322,7 @@ function ServerDetail({ server, onDeleted }: { server: McpServer; onDeleted(): v
             </Button>
           }
         >
-          <pre className="max-h-72 overflow-auto px-3 py-2 font-mono text-[11px] whitespace-pre-wrap select-text">
+          <pre className="max-h-72 overflow-auto px-3 py-2 font-mono text-[0.6875rem] whitespace-pre-wrap select-text">
             {visibleLines(server.log) || t("mcp.logEmpty")}
           </pre>
         </SectionCard>
@@ -369,7 +369,7 @@ export function McpPage() {
   };
 
   return (
-    <div className="grid grid-cols-[260px_minmax(0,1fr)] items-start gap-4 p-4">
+    <div className="grid grid-cols-[16.25rem_minmax(0,1fr)] items-start gap-4 p-4">
       <SectionCard
         icon={Blocks}
         title={t("nav.mcp")}

@@ -20,7 +20,7 @@ export function SectionCard({
     <section className={cn("rounded-lg border border-border bg-card/40", className)}>
       <header className="flex h-10 items-center gap-2 px-3">
         <Icon className="size-4 text-muted-foreground" strokeWidth={1.75} />
-        <h2 className="text-[13px] font-medium">{title}</h2>
+        <h2 className="text-[0.8125rem] font-medium">{title}</h2>
         {actions && <div className="ml-auto flex items-center gap-2">{actions}</div>}
       </header>
       <div className="border-t border-border">{children}</div>

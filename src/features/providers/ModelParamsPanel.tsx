@@ -66,7 +66,7 @@ export function ModelParamsPanel({ provider, model }: { provider: ProviderConfig
             {provider.kind === "ollama" ? t("params.emptyOllama") : t("params.emptyOpenai")}
             {provider.kind === "anthropic" && ` ${t("params.anthropicSampling")}`}
           </p>
-          <div className="grid grid-cols-[180px_140px_1fr] items-center gap-x-3 gap-y-2">
+          <div className="grid grid-cols-[11.25rem_8.75rem_1fr] items-center gap-x-3 gap-y-2">
             {fields.map((f) => (
               <label key={f.key} className="contents">
                 <span className="text-muted-foreground">{t(`params.${f.key}`)}</span>
@@ -78,7 +78,7 @@ export function ModelParamsPanel({ provider, model }: { provider: ProviderConfig
                   onChange={(e) => setForm({ ...form, [f.key]: e.target.value })}
                   className="h-7 text-xs"
                 />
-                <span className="text-[11px] text-muted-foreground">
+                <span className="text-[0.6875rem] text-muted-foreground">
                   {[
                     t(`params.${f.key}Hint`),
                     f.key === "numCtx" && model.contextLength !== null && t("params.numCtxMax", { size: formatContext(model.contextLength) }),
@@ -105,7 +105,7 @@ export function ModelParamsPanel({ provider, model }: { provider: ProviderConfig
                   </option>
                 ))}
               </select>
-              <span className="text-[11px] text-muted-foreground">{t("params.reasoningHint")}</span>
+              <span className="text-[0.6875rem] text-muted-foreground">{t("params.reasoningHint")}</span>
             </label>
             <label className="contents">
               <span className="text-muted-foreground">{t("params.tools")}</span>
@@ -119,7 +119,7 @@ export function ModelParamsPanel({ provider, model }: { provider: ProviderConfig
                 <option value="on">{t("params.toolsOn")}</option>
                 <option value="off">{t("params.toolsOff")}</option>
               </select>
-              <span className="text-[11px] text-muted-foreground">
+              <span className="text-[0.6875rem] text-muted-foreground">
                 {model.supportsTools === null
                   ? t("params.toolsUnknown")
                   : model.supportsTools

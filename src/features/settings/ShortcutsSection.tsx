@@ -48,10 +48,10 @@ export function ShortcutsSection() {
               const now = recording === s.id;
               return (
                 <tr key={s.id} className="group">
-                  <td className="w-[200px] py-0.5">
+                  <td className="w-[12.5rem] py-0.5">
                     <kbd
                       className={cn(
-                        "rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[11px]",
+                        "rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[0.6875rem]",
                         now && "border-primary text-primary",
                         !b && !now && "text-muted-foreground",
                       )}

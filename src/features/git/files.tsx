@@ -69,7 +69,7 @@ export function FileName({ file }: { file: GitChange }) {
 export function LineCount({ file }: { file: Pick<GitChangedFile, "added" | "removed"> }) {
   if (file.added === null || file.removed === null) return null;
   return (
-    <span className="shrink-0 font-mono text-[11px]">
+    <span className="shrink-0 font-mono text-[0.6875rem]">
       <span className="text-ok">+{file.added}</span> <span className="text-destructive">-{file.removed}</span>
     </span>
   );

@@ -214,7 +214,7 @@ function AgentForm({
         )
       }
     >
-      <form onSubmit={submit} className="grid grid-cols-[120px_minmax(0,1fr)] items-start gap-x-4 gap-y-3 px-3 py-3">
+      <form onSubmit={submit} className="grid grid-cols-[7.5rem_minmax(0,1fr)] items-start gap-x-4 gap-y-3 px-3 py-3">
         <label htmlFor="ag-name" className={cn(label, "pt-1.5")}>{t("agents.name")}</label>
         <Input
           id="ag-name"
@@ -222,7 +222,7 @@ function AgentForm({
           value={form.name}
           maxLength={60}
           onChange={(e) => change({ name: e.target.value })}
-          className="max-w-[420px] select-text"
+          className="max-w-[26.25rem] select-text"
         />
 
         <span className={cn(label, "pt-1.5")}>{t("agents.role")}</span>
@@ -498,10 +498,10 @@ export function AgentsPage() {
   const agent = agents.find((a) => a.id === selected) ?? null;
 
   return (
-    <div className="grid grid-cols-[280px_minmax(0,1fr)] items-start gap-4 p-4">
+    <div className="grid grid-cols-[17.5rem_minmax(0,1fr)] items-start gap-4 p-4">
       <div className="flex flex-col gap-2">
         <div className="flex h-8 items-center">
-          <h2 className="text-[15px] font-semibold">{t("nav.agents")}</h2>
+          <h2 className="text-[0.9375rem] font-semibold">{t("nav.agents")}</h2>
           <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setSelected("new")}>
             <Plus /> {t("agents.new")}
           </Button>

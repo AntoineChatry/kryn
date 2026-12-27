@@ -69,7 +69,7 @@ function Editor({ notes }: { notes: Notes }) {
           {visibleText(path)}:{line.kind === "del" ? line.old : line.new}
         </span>
       </div>
-      <code className="truncate rounded bg-background/60 px-1.5 py-0.5 font-mono text-[11px] whitespace-pre">
+      <code className="truncate rounded bg-background/60 px-1.5 py-0.5 font-mono text-[0.6875rem] whitespace-pre">
         {visibleText(line.text)}
       </code>
       <textarea
@@ -112,7 +112,7 @@ export function NotesPanel({ place, notes }: { place: GitPlace; notes: Notes }) 
     <div className="flex shrink-0 flex-col gap-2 px-3 pb-3">
       <Editor key={notes.picked ? `${notes.picked.path} ${notes.picked.line.old} ${notes.picked.line.new}` : ""} notes={notes} />
       {notes.list.length === 0 ? (
-        !notes.picked && <p className="text-[11px] text-muted-foreground">{t("diffNotes.hint")}</p>
+        !notes.picked && <p className="text-[0.6875rem] text-muted-foreground">{t("diffNotes.hint")}</p>
       ) : (
         <div className="flex flex-col gap-1.5 rounded-md border border-border p-2 text-xs">
           <div className="flex items-center gap-2">
@@ -151,7 +151,7 @@ export function NotesPanel({ place, notes }: { place: GitPlace; notes: Notes }) 
               {t("diffNotes.give", { title: sessionTitle(target.title) })}
             </Button>
           ) : (
-            <p className="text-[11px] text-warn">{t("diffNotes.noSession")}</p>
+            <p className="text-[0.6875rem] text-warn">{t("diffNotes.noSession")}</p>
           )}
         </div>
       )}

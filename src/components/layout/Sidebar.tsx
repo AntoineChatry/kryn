@@ -68,7 +68,7 @@ function RuntimeSection({ collapsed }: { collapsed: boolean }) {
     <div className="mx-2 mb-2 flex flex-col gap-1 px-1">
       <span className="px-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">{t("sidebar.runtime")}</span>
       {runtime.length === 0 ? (
-        <button type="button" onClick={() => setView("providers")} className="px-1 text-left text-[13px] text-muted-foreground hover:text-foreground">
+        <button type="button" onClick={() => setView("providers")} className="px-1 text-left text-[0.8125rem] text-muted-foreground hover:text-foreground">
           {t("sidebar.noProvider")}
         </button>
       ) : (
@@ -90,7 +90,7 @@ function RuntimeSection({ collapsed }: { collapsed: boolean }) {
               type="button"
               title={title}
               onClick={() => setView("providers")}
-              className="flex items-center gap-2 rounded-md px-1 py-1 text-left text-[13px] hover:bg-sidebar-accent"
+              className="flex items-center gap-2 rounded-md px-1 py-1 text-left text-[0.8125rem] hover:bg-sidebar-accent"
             >
               <span className={cn("size-2 shrink-0 rounded-full", r.reachable ? "bg-ok" : "bg-destructive")} />
               <span className="max-w-3/5 shrink-0 truncate">{r.name}</span>
@@ -133,9 +133,9 @@ function CurrentProjectCard({ collapsed }: { collapsed: boolean }) {
       className="mx-2 mb-2 flex flex-col gap-1 rounded-lg border border-sidebar-border bg-card/60 px-3 py-2 text-left hover:bg-sidebar-accent"
     >
       <span className="text-xs text-muted-foreground">{t("sidebar.currentProject")}</span>
-      <span className="truncate text-[15px] font-medium">{project.name}</span>
+      <span className="truncate text-[0.9375rem] font-medium">{project.name}</span>
       {branch && (
-        <span className="flex items-center gap-1 truncate text-[13px] text-muted-foreground">
+        <span className="flex items-center gap-1 truncate text-[0.8125rem] text-muted-foreground">
           <GitBranch className="size-4 shrink-0" /> {branch}
         </span>
       )}
@@ -185,7 +185,7 @@ export function Sidebar({ onToggle }: { onToggle(): void }) {
         aria-current={active ? "page" : undefined}
         onClick={() => setView(it.view)}
         className={cn(
-          "flex h-10 w-full shrink-0 items-center gap-3 rounded-md px-3 text-left text-[15px]",
+          "flex h-10 w-full shrink-0 items-center gap-3 rounded-md px-3 text-left text-[0.9375rem]",
           active
             ? "bg-primary/12 text-foreground"
             : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
@@ -212,7 +212,7 @@ export function Sidebar({ onToggle }: { onToggle(): void }) {
         </div>
         {!collapsed && (
           <>
-            <span className="flex-1 truncate text-[16px] font-semibold">Kryn</span>
+            <span className="flex-1 truncate text-[1rem] font-semibold">Kryn</span>
             <button
               type="button"
               onClick={onToggle}
@@ -234,7 +234,7 @@ export function Sidebar({ onToggle }: { onToggle(): void }) {
             title={collapsed ? othersLabel : undefined}
             onClick={() => setOthersOpen(!othersOpen)}
             className={cn(
-              "flex h-8 w-full shrink-0 items-center gap-3 rounded-md px-3 text-left text-[13px] text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+              "flex h-8 w-full shrink-0 items-center gap-3 rounded-md px-3 text-left text-[0.8125rem] text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
               collapsed && "justify-center px-0",
             )}
           >
@@ -250,7 +250,7 @@ export function Sidebar({ onToggle }: { onToggle(): void }) {
       <div className="mt-auto" />
       {!footerHidden.includes("servers") && <RuntimeSection collapsed={collapsed} />}
       {!footerHidden.includes("project") && <CurrentProjectCard collapsed={collapsed} />}
-      <div className="px-3 pb-2.5 font-mono text-[11px] text-muted-foreground">
+      <div className="px-3 pb-2.5 font-mono text-[0.6875rem] text-muted-foreground">
         {!collapsed && status && `v${status.version}`}
       </div>
     </nav>

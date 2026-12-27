@@ -27,7 +27,7 @@ export function StatusPill({
     <span
       title={title}
       className={cn(
-        "inline-flex max-w-full items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] leading-4 font-medium",
+        "inline-flex max-w-full items-center gap-1.5 rounded-full px-2 py-0.5 text-[0.6875rem] leading-4 font-medium",
         TONES[tone],
         className,
       )}

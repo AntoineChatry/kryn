@@ -44,7 +44,7 @@ export function ModelPicker({
         if (v) onChange(v);
       }}
       className={cn(
-        "h-7 max-w-[320px] min-w-0 truncate rounded-md border border-input bg-input/30 px-2 text-xs outline-none focus-visible:border-ring disabled:opacity-60",
+        "h-7 max-w-[20rem] min-w-0 truncate rounded-md border border-input bg-input/30 px-2 text-xs outline-none focus-visible:border-ring disabled:opacity-60",
         className,
       )}
     >

@@ -51,12 +51,12 @@ function Row({ item, selected, onOpen }: { item: GithubPull | GithubIssue; selec
       onClick={onOpen}
       className={cn("flex w-full flex-col gap-0.5 border-b border-border px-3 py-1.5 text-left hover:bg-accent/60", selected && "bg-primary/10")}
     >
-      <span className="flex w-full items-center gap-1.5 text-[13px]">
+      <span className="flex w-full items-center gap-1.5 text-[0.8125rem]">
         <span className="shrink-0 font-mono text-xs text-muted-foreground">#{item.number}</span>
         <span className="min-w-0 flex-1 truncate" title={title}>{title}</span>
         {"checks" in item && item.checks && <CheckIcon state={item.checks} />}
       </span>
-      <span className="flex w-full items-center gap-2 text-[11px] text-muted-foreground">
+      <span className="flex w-full items-center gap-2 text-[0.6875rem] text-muted-foreground">
         <span className="min-w-0 truncate">
           {t("git.author", { author: visibleText(item.author), date: relativeTime(item.updatedAt) })}
         </span>

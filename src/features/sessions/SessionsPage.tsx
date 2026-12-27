@@ -82,7 +82,7 @@ function NewSession({ onCancel, onStarted }: { onCancel?: () => void; onStarted(
   };
   const title = (
     <div className="flex items-center gap-3">
-      <h2 className="text-[15px] font-semibold">{t(duel ? "duels.new" : "sessions.new")}</h2>
+      <h2 className="text-[0.9375rem] font-semibold">{t(duel ? "duels.new" : "sessions.new")}</h2>
       {repo && (
         <div className="flex rounded-md border border-border p-0.5">
           {[false, true].map((on) => (
@@ -120,7 +120,7 @@ function NewSession({ onCancel, onStarted }: { onCancel?: () => void; onStarted(
         </p>
       )}
       <p className="text-muted-foreground">{t("sessions.chooseAgent")}</p>
-      <div className="grid min-h-0 grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-2 overflow-y-auto">
+      <div className="grid min-h-0 grid-cols-[repeat(auto-fill,minmax(14.375rem,1fr))] gap-2 overflow-y-auto">
         {[null, ...agents].map((a) => {
           const on = agent?.id === a?.id;
           return (
@@ -165,7 +165,7 @@ function NewSession({ onCancel, onStarted }: { onCancel?: () => void; onStarted(
       )}
       <p className="text-muted-foreground">{t("sessions.chooseModel")}</p>
       <div className="flex items-center gap-2">
-        <ModelPicker value={choice} onChange={setPicked} className="h-8 max-w-[420px] text-[13px]" />
+        <ModelPicker value={choice} onChange={setPicked} className="h-8 max-w-[26.25rem] text-[0.8125rem]" />
         <Button disabled={!choice || busy} onClick={() => void submit()}>
           {t(busy && ownCopy ? "sessions.copying" : "common.create")}
         </Button>
@@ -216,7 +216,7 @@ function Counts() {
   ].filter((x) => x.n > 0);
   if (shown.length === 0) return null;
   return (
-    <div className="flex shrink-0 flex-col gap-0.5 border-b border-border px-3 py-1.5 text-[11px] text-muted-foreground">
+    <div className="flex shrink-0 flex-col gap-0.5 border-b border-border px-3 py-1.5 text-[0.6875rem] text-muted-foreground">
       {shown.map((x) => (
         <span key={x.label} className="flex items-center gap-2">
           <span className={cn("size-1.5 shrink-0 rounded-full", x.dot)} /> {x.n} · {x.label}
@@ -247,7 +247,7 @@ function SessionList({ view, onView, onNew }: { view: View; onView(v: View): voi
         type="button"
         aria-expanded={open}
         onClick={toggle}
-        className="flex w-full items-center gap-1 px-3 pt-2 pb-1 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+        className="flex w-full items-center gap-1 px-3 pt-2 pb-1 text-[0.6875rem] font-medium text-muted-foreground hover:text-foreground"
       >
         <ChevronRight className={cn("size-3.5 transition-transform", open && "rotate-90")} />
         {label}
@@ -277,7 +277,7 @@ function SessionList({ view, onView, onNew }: { view: View; onView(v: View): voi
               <Swords className={cn("size-3.5 shrink-0", isOver(d) ? "text-muted-foreground" : asks ? "animate-pulse text-warn" : "animate-pulse text-ok")} />
               <span className="truncate">{d.title}</span>
             </span>
-            <span className="w-full truncate text-[11px] text-muted-foreground">
+            <span className="w-full truncate text-[0.6875rem] text-muted-foreground">
               {t("duels.duel")} · {winner ? t("duels.won", { model: winner.model }) : t("duels.progress", { done: endedCount(d), total: d.contestants.length })}
             </span>
           </button>
@@ -312,7 +312,7 @@ function SessionList({ view, onView, onNew }: { view: View; onView(v: View): voi
             </span>
           )}
         </span>
-        <span className="truncate pl-3.5 text-[11px] text-muted-foreground">
+        <span className="truncate pl-3.5 text-[0.6875rem] text-muted-foreground">
           {s.awaiting ? (
             <span className="text-warn">{t("sessions.awaiting")}</span>
           ) : waits(s.id) ? (
@@ -385,9 +385,9 @@ function SessionList({ view, onView, onNew }: { view: View; onView(v: View): voi
   const copy = useRequest(confirm?.worktree ? () => ipc.sessionsWorktree(confirm.id) : null, [confirm?.id]);
   return (
     <div className="flex h-full flex-col">
-      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
-        <span className="font-medium">{t("sessions.title")}</span>
-        <div className="ml-auto flex">
+      <div className="flex h-11 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
+        <span className="min-w-0 flex-1 truncate font-medium">{t("sessions.title")}</span>
+        <div className="flex shrink-0">
           {(["focus", "grid"] as const).map((v) => (
             <Button
               key={v}
@@ -500,7 +500,7 @@ export function SessionsPage() {
   const list = (
     <>
       {listSide === "right" && separator}
-      <Panel id="sessions" panelRef={listRef} defaultSize={settings.get(KEYS.sessionsWidth, 230)} minSize={170} maxSize={380} groupResizeBehavior="preserve-pixel-size">
+      <Panel id="sessions" panelRef={listRef} defaultSize={settings.get<number | string>(KEYS.sessionsWidth, "14.375rem")} minSize={170} maxSize={380} groupResizeBehavior="preserve-pixel-size">
         <SessionList view={view} onView={changeView} onNew={() => setCreating(true)} />
       </Panel>
       {listSide === "left" && separator}
@@ -509,7 +509,7 @@ export function SessionsPage() {
   const inspector = !noInspector && (
     <>
       {inspectorSide === "right" && separator}
-      <Panel id="inspector" panelRef={inspectorRef} defaultSize={settings.get(KEYS.inspectorWidth, 300)} minSize={220} maxSize={560} groupResizeBehavior="preserve-pixel-size">
+      <Panel id="inspector" panelRef={inspectorRef} defaultSize={settings.get<number | string>(KEYS.inspectorWidth, "18.75rem")} minSize={220} maxSize={560} groupResizeBehavior="preserve-pixel-size">
         <Inspector session={creating || duel ? null : selected} />
       </Panel>
       {inspectorSide === "left" && separator}

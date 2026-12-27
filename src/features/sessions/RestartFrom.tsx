@@ -73,13 +73,13 @@ export function RestartFrom({
         onClick={() => void open()}
         title={t(resend ? "chat.resendHint" : "chat.restartHint")}
         className={cn(
-          "flex items-center gap-1 rounded px-1 text-[11px] text-muted-foreground hover:text-foreground",
+          "flex items-center gap-1 rounded px-1 text-[0.6875rem] text-muted-foreground hover:text-foreground",
           !resend && "ml-auto opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
         )}
       >
         {resend ? <RefreshCw className="size-3" /> : <RotateCcw className="size-3" />} {t(resend ? "chat.resend" : "chat.restart")}
       </button>
-      {error && <span className="text-[11px] text-destructive">{translateMessage(error)}</span>}
+      {error && <span className="text-[0.6875rem] text-destructive">{translateMessage(error)}</span>}
       <AlertDialog open={left !== null} onOpenChange={(o) => !o && setLeft(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>

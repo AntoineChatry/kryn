@@ -131,15 +131,15 @@ export function useSlashCommands(
             >
               <span className="shrink-0 font-mono font-medium">/{c.name}</span>
               <span className="min-w-0 truncate text-muted-foreground">{c.description}</span>
-              <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">
+              <span className="ml-auto shrink-0 text-[0.625rem] text-muted-foreground">
                 {c.text === null ? t("slash.action") : c.from === "project" ? t("slash.project") : c.from === "skill" ? t("slash.skill") : "Kryn"}
               </span>
             </li>
           ))}
         </ul>
-        {project !== null && <p className="border-t border-border px-2 pt-1 pb-0.5 text-[10px] text-muted-foreground">{t("slash.hint")}</p>}
+        {project !== null && <p className="border-t border-border px-2 pt-1 pb-0.5 text-[0.625rem] text-muted-foreground">{t("slash.hint")}</p>}
         {templates.skipped.map((s) => (
-          <p key={s} className="px-2 pb-0.5 text-[10px] text-warn">
+          <p key={s} className="px-2 pb-0.5 text-[0.625rem] text-warn">
             {t("slash.skipped", { reason: translateMessage(s) })}
           </p>
         ))}

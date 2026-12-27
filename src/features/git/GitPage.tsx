@@ -343,7 +343,7 @@ function ChangesTab({
             />
             <FileName file={f} />
             {checked.has(f.path) && blocksOf(f) && (
-              <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">
+              <span className="ml-auto shrink-0 text-[0.6875rem] text-muted-foreground">
                 {blocksOf(f)}
               </span>
             )}
@@ -397,7 +397,7 @@ function ChangesTab({
             onChange={(e) => setText(e.target.value)}
             placeholder={t("git.message")}
             aria-label={t("git.message")}
-            className="resize-none rounded-md border border-input bg-input/20 px-2 py-1.5 text-[13px] outline-none select-text placeholder:text-muted-foreground focus:border-ring"
+            className="resize-none rounded-md border border-input bg-input/20 px-2 py-1.5 text-[0.8125rem] outline-none select-text placeholder:text-muted-foreground focus:border-ring"
           />
           <Button
             size="sm"
@@ -500,8 +500,8 @@ function HistoryTab({ place, epoch, selected, onSelect }: {
             selected === c.hash && "bg-primary/10",
           )}
         >
-          <span className="w-full truncate text-[13px]" title={c.subject}>{visibleText(c.subject)}</span>
-          <span className="flex w-full items-center gap-2 text-[11px] text-muted-foreground">
+          <span className="w-full truncate text-[0.8125rem]" title={c.subject}>{visibleText(c.subject)}</span>
+          <span className="flex w-full items-center gap-2 text-[0.6875rem] text-muted-foreground">
             <span className="shrink-0 font-mono">{c.short}</span>
             <span className="min-w-0 truncate">{t("git.author", { author: visibleText(c.author), date: relativeTime(c.date) })}</span>
             {c.refs.map((r) => (
@@ -531,7 +531,7 @@ function CommitView({ place, hash }: { place: GitPlace; hash: string }) {
   const shown = file ?? data.files[0] ?? null;
   return (
     <>
-      <pre className="max-h-40 shrink-0 overflow-auto border-b border-border px-3 py-2 font-sans text-[13px] whitespace-pre-wrap select-text">
+      <pre className="max-h-40 shrink-0 overflow-auto border-b border-border px-3 py-2 font-sans text-[0.8125rem] whitespace-pre-wrap select-text">
         {visibleMessage(data.message)}
       </pre>
       <div className="max-h-40 shrink-0 overflow-auto border-b border-border py-1">
@@ -603,7 +603,7 @@ function BranchesTab({ place, epoch, onDone }: { place: GitPlace; epoch: number;
                 {visibleText(b.name)}
                 {b.upstream && <span className="text-muted-foreground"> → {b.upstream}</span>}
               </div>
-              <div className="truncate text-[11px] text-muted-foreground" title={b.subject}>
+              <div className="truncate text-[0.6875rem] text-muted-foreground" title={b.subject}>
                 {relativeTime(b.date)} · {visibleText(b.subject)}
               </div>
             </div>
@@ -838,7 +838,7 @@ function Repository({ place }: { place: GitPlace }) {
 
   return (
     <div className="flex min-h-0 flex-1">
-      <section className="flex w-[360px] shrink-0 flex-col border-r border-border">
+      <section className="flex w-[22.5rem] shrink-0 flex-col border-r border-border">
         <div className="flex h-10 shrink-0 items-center gap-1 border-b border-border px-2">
           {/* The copies of the sessions have no server. */}
           {TABS.filter((x) => x !== "github" || session === null).map((x) => (
@@ -848,7 +848,7 @@ function Repository({ place }: { place: GitPlace }) {
               aria-pressed={tab === x}
               onClick={() => setTab(x)}
               className={cn(
-                "rounded-md px-2 py-1 text-[13px]",
+                "rounded-md px-2 py-1 text-[0.8125rem]",
                 tab === x ? "bg-primary/12 text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground",
               )}
             >

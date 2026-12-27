@@ -50,7 +50,10 @@ export function VaultSection() {
   const answer = (q: Question) =>
     run(async () => {
       if (q.kind === "file") return ipc.vaultMoveKey("file");
-      if (q.kind === "remove") return ipc.vaultRemove(q.reference);
+      if (q.kind === "remove") {
+        if (!(await ipc.vaultRemove(q.reference))) throw new Error(t("chatgpt.notConfirmed"));
+        return;
+      }
       await ipc.vaultStartOver();
       await useProviders.getState().load();
     });

@@ -76,6 +76,9 @@ impl ModelParams {
                 return bad("Only the level of thinking can be set for Antigravity.");
             }
         }
+        if kind == ProviderKind::Chatgpt && (self.temperature.is_some() || self.top_p.is_some() || self.max_tokens.is_some()) {
+            return bad("OpenAI does not take Temperature, Top P nor Max output tokens with a ChatGPT plan: leave them empty.");
+        }
         if let Some(t) = self.temperature
             && !(0.0..=2.0).contains(&t)
         {

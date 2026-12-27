@@ -55,12 +55,13 @@ async fn start(app: &AppHandle, id: i64) -> Result<i64> {
     let (session, prompt) = with(app, move |s| {
         let schedule = schedules::get(&s.data, id)?;
         schedules::check_free(&s.data, id)?;
+        providers::check_alone(&providers::get(&s.config, schedule.provider_id)?)?;
         let session = new_session(s, Some(schedule.project_id), schedule.provider_id, &schedule.model, schedule.agent_id)?.id;
         schedules::attach(&s.data, &schedule, session)?;
         Ok((session, schedule.prompt))
     })
     .await?;
-    if let Err(e) = send(app, session, prompt, vec![], None, None).await {
+    if let Err(e) = send(app, session, prompt, vec![], None, None, true).await {
         // Nothing was said in it.
         with(app, move |s| sessions::delete(&s.data, session, false)).await?;
         return Err(e);
@@ -79,7 +80,7 @@ pub async fn schedules_list(state: State<'_, AppState>) -> Result<Vec<Schedule>>
 pub async fn schedules_save(state: State<'_, AppState>, input: ScheduleInput) -> Result<Schedule> {
     with_storage(&state, move |s| {
         projects::get(&s.data, input.project_id)?;
-        providers::get(&s.config, input.provider_id)?;
+        providers::check_alone(&providers::get(&s.config, input.provider_id)?)?;
         if let Some(agent) = input.agent_id {
             agents::get(&s.config, agent)?;
         }

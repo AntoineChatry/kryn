@@ -354,8 +354,18 @@ export type GitStatus =
   | { state: "notARepo" }
   | ({ state: "repo" } & RepoStatus);
 
-/** "openai": OpenAI-compatible servers; "responses": OpenAI itself. */
-export type ProviderKind = "ollama" | "openai" | "responses" | "anthropic" | "google" | "antigravity";
+/** "openai": OpenAI-compatible servers; "responses": OpenAI itself; "chatgpt": OpenAI with the ChatGPT plan of the user. */
+export type ProviderKind = "ollama" | "openai" | "responses" | "anthropic" | "google" | "antigravity" | "chatgpt";
+
+/** Never a token. */
+export interface ChatgptAccount {
+  signedIn: boolean;
+  email: string | null;
+  /** Kryn may use the plan. */
+  plan: boolean;
+  /** First time that the plan is in use. */
+  first: boolean;
+}
 
 export interface ProviderConfig {
   id: number;
@@ -1365,7 +1375,8 @@ export const ipc = {
   backupAutoUsualFolder: () => invoke<AutoBackup | null>("backup_auto_folder", { title: null }),
   vaultStatus: () => invoke<VaultStatus>("vault_status"),
   vaultMoveKey: (to: KeyPlace) => invoke<void>("vault_move_key", { to }),
-  vaultRemove: (reference: string) => invoke<void>("vault_remove", { reference }),
+  /** `false`: OpenAI did not confirm that this access is withdrawn. */
+  vaultRemove: (reference: string) => invoke<boolean>("vault_remove", { reference }),
   vaultStartOver: () => invoke<void>("vault_start_over"),
   providersList: () => invoke<ProviderConfig[]>("providers_list"),
   providersUpsert: (input: ProviderInput) => invoke<ProviderConfig>("providers_upsert", { input }),
@@ -1396,6 +1407,12 @@ export const ipc = {
   mcpSave: (input: McpInput) => invoke<number>("mcp_save", { input }),
   mcpRestart: (id: number) => invoke<void>("mcp_restart", { id }),
   mcpDelete: (id: number) => invoke<void>("mcp_delete", { id }),
+  chatgptAccount: (id: number) => invoke<ChatgptAccount>("chatgpt_account", { id }),
+  /** As `mcpSignIn`. Then the provider is turned on. */
+  chatgptSignIn: (id: number, page: string) => invoke<ChatgptAccount>("chatgpt_sign_in", { id, page }),
+  chatgptSignInStop: () => invoke<void>("chatgpt_sign_in_stop"),
+  /** Forgotten here in any case; returns whether OpenAI confirmed it. */
+  chatgptSignOut: (id: number) => invoke<boolean>("chatgpt_sign_out", { id }),
   /** Opens the browser; resolves once the user signed in. `page`: what the browser then shows. */
   mcpSignIn: (id: number, page: string) => invoke<void>("mcp_sign_in", { id, page }),
   mcpOffers: () => invoke<McpOffer[]>("mcp_offers"),

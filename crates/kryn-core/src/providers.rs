@@ -7,6 +7,7 @@ use rusqlite::{OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
 use crate::antigravity;
+use crate::chatgpt;
 use crate::error::{CoreError, Result};
 use crate::llm;
 use crate::secrets;
@@ -26,6 +27,8 @@ pub enum ProviderKind {
     Google,
     /// Not a server: the agent of Google, a program of the user (see `antigravity`).
     Antigravity,
+    /// OpenAI, paid by the ChatGPT plan of the user (see `chatgpt`).
+    Chatgpt,
 }
 
 impl ProviderKind {
@@ -37,6 +40,17 @@ impl ProviderKind {
             ProviderKind::Anthropic => "anthropic",
             ProviderKind::Google => "google",
             ProviderKind::Antigravity => "antigravity",
+            ProviderKind::Chatgpt => "chatgpt",
+        }
+    }
+
+    /// The only address of this kind, which the user does not choose. There is then one provider of
+    /// this kind at most, which cannot become another one: it is an account, not a server.
+    fn fixed_address(self) -> Option<&'static str> {
+        match self {
+            ProviderKind::Antigravity => Some(antigravity::ADDRESS),
+            ProviderKind::Chatgpt => Some(chatgpt::ADDRESS),
+            _ => None,
         }
     }
 
@@ -48,6 +62,7 @@ impl ProviderKind {
             "anthropic" => Ok(ProviderKind::Anthropic),
             "google" => Ok(ProviderKind::Google),
             "antigravity" => Ok(ProviderKind::Antigravity),
+            "chatgpt" => Ok(ProviderKind::Chatgpt),
             other => Err(rusqlite::Error::FromSqlConversionFailure(
                 0,
                 rusqlite::types::Type::Text,
@@ -170,6 +185,15 @@ pub fn check_enabled(p: &ProviderConfig) -> Result<()> {
     )))
 }
 
+/// For what starts by itself, or goes on by itself: some providers are not for that.
+pub fn check_alone(p: &ProviderConfig) -> Result<()> {
+    match p.kind {
+        ProviderKind::Antigravity => Err(crate::sessions::agy::not_with_it()),
+        ProviderKind::Chatgpt => Err(chatgpt::not_alone()),
+        _ => Ok(()),
+    }
+}
+
 /// Protocol, host and port of an address: what an API key is bound to.
 pub fn origin(url: &str) -> Option<String> {
     reqwest::Url::parse(url).ok().map(|u| u.origin().ascii_serialization())
@@ -179,7 +203,12 @@ pub fn origin(url: &str) -> Option<String> {
 pub fn key(p: &ProviderConfig) -> Result<Option<String>> {
     let Some(r) = &p.secret_ref else { return Ok(None) };
     let missing = || CoreError::NotFound(format!("The key of “{}” is no longer in the vault: enter it again.", p.name));
-    secrets::get(r, origin(&p.base_url).as_deref())?.ok_or_else(missing).map(Some)
+    let kept = secrets::get(r, origin(&p.base_url).as_deref())?;
+    // Not a key: `chatgpt` gives its token for each request.
+    if p.kind == ProviderKind::Chatgpt {
+        return Ok(None);
+    }
+    kept.ok_or_else(missing).map(Some)
 }
 
 /// Protocol, host and port: what an API key is given to.
@@ -199,8 +228,8 @@ pub fn upsert(db: &Db, input: &ProviderInput) -> Result<ProviderConfig> {
     if name.is_empty() {
         return Err(CoreError::InvalidInput("The name is required.".into()));
     }
-    let agy = input.kind == ProviderKind::Antigravity;
-    let base_url = if agy { antigravity::ADDRESS.to_owned() } else { normalize_base_url(&input.base_url)? };
+    let fixed = input.kind.fixed_address();
+    let base_url = fixed.map_or_else(|| normalize_base_url(&input.base_url), |a| Ok(a.to_owned()))?;
     if input.max_parallel.is_some_and(|n| !(1..=MAX_PARALLEL).contains(&n)) {
         return Err(CoreError::InvalidInput(format!(
             "The number of answers at the same time must be between 1 and {MAX_PARALLEL}."
@@ -222,27 +251,26 @@ pub fn upsert(db: &Db, input: &ProviderInput) -> Result<ProviderConfig> {
     }
 
     let kind = input.kind.as_str();
-    let (of_agy, was_agy): (Option<i64>, bool) = conn.query_row(
-        "SELECT max(id), COALESCE(max(id = ?1), 0) FROM providers WHERE kind = 'antigravity'",
-        [input.id],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
-    if agy && of_agy.is_some() && !was_agy {
-        return Err(CoreError::AlreadyExists("Antigravity is already in the list.".into()));
+    let mut same = conn.prepare("SELECT id FROM providers WHERE kind = ?1")?;
+    let same = same.query_map([kind], |r| r.get(0))?.collect::<rusqlite::Result<Vec<i64>>>()?;
+    let was: Option<String> = conn.query_row("SELECT kind FROM providers WHERE id = ?1", [input.id], |r| r.get(0)).optional()?;
+    let was = was.map(|k| ProviderKind::parse(&k)).transpose()?;
+    if fixed.is_some() && same.iter().any(|id| Some(*id) != input.id) {
+        return Err(CoreError::AlreadyExists("This provider is already in the list: there can only be one of this type.".into()));
     }
-    // Its conversations are held by it, those of the others by Kryn.
-    if input.id.is_some() && agy != was_agy {
-        return Err(CoreError::InvalidInput("Antigravity cannot take the place of another provider, nor the other way round: add a new one.".into()));
+    if was.is_some_and(|w| w != input.kind && (fixed.is_some() || w.fixed_address().is_some())) {
+        return Err(CoreError::InvalidInput("Antigravity and ChatGPT cannot take the place of another provider, nor the other way round: add a new one.".into()));
     }
-    // Antigravity is turned on by the user, once they have read what it does.
-    let enabled = i64::from(input.enabled && !(agy && input.id.is_none()));
+    // Turned on by the user, once they have read what it does or signed in.
+    let enabled = i64::from(input.enabled && !(fixed.is_some() && input.id.is_none()));
     let row = match input.id {
         None => conn.query_row(
             &format!(
-                "INSERT INTO providers (kind, name, base_url, enabled, max_parallel) VALUES (?1, ?2, ?3, ?4, ?5)
+                "INSERT INTO providers (kind, name, base_url, enabled, max_parallel, secret_ref) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  RETURNING {COLUMNS}"
             ),
-            (kind, name, &base_url, enabled, input.max_parallel),
+            // At once: the vault may already hold a sign-in, from before a backup was put back.
+            (kind, name, &base_url, enabled, input.max_parallel, (input.kind == ProviderKind::Chatgpt).then(|| chatgpt::reference(&base_url))),
             from_row,
         )?,
         Some(id) => {
@@ -331,7 +359,7 @@ mod tests {
     #[test]
     fn every_kind_is_stored() {
         let (_t, st) = setup();
-        for kind in [ProviderKind::Ollama, ProviderKind::Openai, ProviderKind::Responses, ProviderKind::Anthropic, ProviderKind::Google, ProviderKind::Antigravity] {
+        for kind in [ProviderKind::Ollama, ProviderKind::Openai, ProviderKind::Responses, ProviderKind::Anthropic, ProviderKind::Google, ProviderKind::Antigravity, ProviderKind::Chatgpt] {
             let id = upsert(&st.config, &ProviderInput { kind, ..input(kind.as_str(), "https://h") }).unwrap().id;
             assert_eq!(get(&st.config, id).unwrap().kind, kind);
         }
@@ -352,6 +380,22 @@ mod tests {
         let other = upsert(&st.config, &input("Other", "http://h")).unwrap();
         let turned = ProviderInput { id: Some(other.id), ..second };
         assert_eq!(upsert(&st.config, &turned).unwrap_err().code(), "already_exists");
+    }
+
+    #[test]
+    fn chatgpt_has_one_address_and_no_key() {
+        let (_t, st) = setup();
+        let mut i = ProviderInput { kind: ProviderKind::Chatgpt, ..input("ChatGPT", "https://elsewhere") };
+        let p = upsert(&st.config, &i).unwrap();
+        assert_eq!((p.enabled, p.base_url.as_str()), (false, chatgpt::ADDRESS));
+        assert!(upsert(&st.config, &ProviderInput { name: "Two".into(), ..i.clone() }).is_err());
+        // The one of the API keys has the same address: its key must not follow, nor the token.
+        (i.id, i.kind) = (Some(p.id), ProviderKind::Responses);
+        assert_eq!(upsert(&st.config, &i).unwrap_err().code(), "invalid_input");
+        let p = set_secret_ref(&st.config, p.id, Some(&chatgpt::reference("https://nowhere.test"))).unwrap();
+        assert_eq!(key(&p).unwrap(), None);
+        assert_eq!(check_alone(&p).unwrap_err().to_string(), chatgpt::not_alone().to_string());
+        assert!(check_alone(&upsert(&st.config, &input("Other", "http://h")).unwrap()).is_ok());
     }
 
     #[test]

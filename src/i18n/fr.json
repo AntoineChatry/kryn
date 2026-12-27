@@ -1579,6 +1579,26 @@
     "askHint": "Antigravity décide de ce qu'il vous demande, selon ses propres règles et paramètres. Kryn vous montre chaque question.",
     "editsHint": "Antigravity modifie les fichiers sans demander. Kryn ne peut pas annuler ces modifications."
   },
+  "chatgpt": {
+    "continue": "Continuer avec ChatGPT",
+    "about": "Kryn utilise les modèles GPT d'OpenAI avec votre forfait ChatGPT, sans clé API. Vous vous connectez sur la page d'OpenAI, dans votre navigateur : Kryn ne voit jamais votre mot de passe, et garde son accès dans son coffre.",
+    "rules": "Vos messages comptent dans les limites de votre forfait, partagées avec ChatGPT et vos autres applications. Kryn ne s'en sert que pour les messages que vous écrivez, et pour les agents qui y travaillent : ni tâches planifiées, ni plans, ni duels, ni « Jusqu'au vert », ni titres automatiques.",
+    "privacy": "Vos messages et les fichiers que le modèle lit vont chez OpenAI. Ses conditions d'utilisation s'appliquent à votre compte.",
+    "addedOff": "Il est ajouté désactivé : la connexion l'active.",
+    "usePlan": "Utiliser votre forfait ChatGPT",
+    "usePlanText": "Les demandes éligibles faites dans cette application utilisent votre forfait ChatGPT ou votre solde de crédits.",
+    "planOff": "Vous êtes connecté, mais Kryn ne peut pas utiliser votre forfait. Continuez pour l'autoriser.",
+    "signedIn": "Connecté à ChatGPT",
+    "signedInAs": "Connecté à ChatGPT : {{email}}",
+    "waiting": "Continuez dans votre navigateur.",
+    "notConfirmed": "Kryn a oublié son accès, mais OpenAI n'a pas confirmé son retrait. Vous pouvez déconnecter Kryn dans les paramètres de ChatGPT.",
+    "manageUsage": "Gérer l'utilisation",
+    "using": "Forfait ChatGPT utilisé",
+    "welcome": "Vous utilisez votre forfait ChatGPT",
+    "welcomeText": "Les messages que vous envoyez à ces modèles depuis Kryn utilisent votre forfait ChatGPT. Vous pouvez suivre et gérer cette utilisation dans les paramètres de ChatGPT.",
+    "gotIt": "Compris",
+    "deleteText": "La configuration est supprimée de Kryn. Votre compte ChatGPT n'est pas touché."
+  },
   "tools": {
     "removed": "plus envoyé",
     "removedHint": "Pour faire de la place dans le contexte, Kryn n'envoie plus ce résultat au modèle. Il reste visible ici, et le modèle sait qu'il a été retiré.",

@@ -2,7 +2,7 @@ import { Plus, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ModelPicker } from "@/features/sessions/ModelPicker";
-import { usualModel } from "@/features/sessions/useChatModels";
+import { forAlone, usualModel } from "@/features/sessions/useChatModels";
 import { t } from "@/i18n";
 import { agentModel } from "@/lib/agent-model";
 import { errorMessage, ipc, type ProjectCheck } from "@/lib/ipc";
@@ -29,7 +29,7 @@ export function NewDuel({ onCancel, onStarted }: { onCancel?: () => void; onStar
   const { request, error } = useDuels();
   const { setRequest, create } = useDuels.getState();
   const [rows, setRows] = useState<Row[]>(() => [
-    { key: 0, agentId: null, choice: usualModel()?.model ?? null },
+    { key: 0, agentId: null, choice: forAlone(usualModel())?.model ?? null },
     { key: 1, agentId: null, choice: null },
   ]);
   const [autonomous, setAutonomous] = useState(true);
@@ -94,7 +94,7 @@ export function NewDuel({ onCancel, onStarted }: { onCancel?: () => void; onStar
               value={r.agentId ?? ""}
               onChange={(e) => {
                 const agent = agents.find((a) => a.id === Number(e.target.value)) ?? null;
-                const own = agent && agentModel(agent, routes)?.model;
+                const own = agent && forAlone(agentModel(agent, routes))?.model;
                 change(r.key, { agentId: agent?.id ?? null, ...(own && { choice: own }) });
               }}
               className="h-8 min-w-0 shrink truncate rounded-md border border-input bg-input/30 px-2 text-xs outline-none focus-visible:border-ring"
@@ -104,7 +104,7 @@ export function NewDuel({ onCancel, onStarted }: { onCancel?: () => void; onStar
                 <option key={a.id} value={a.id}>{a.name}</option>
               ))}
             </select>
-            <ModelPicker value={r.choice} onChange={(choice) => change(r.key, { choice })} className="h-8" />
+            <ModelPicker value={r.choice} onChange={(choice) => change(r.key, { choice })} className="h-8" agy="alone" />
             {rows.length > MIN && (
               <Button type="button" size="icon-sm" variant="ghost" aria-label={t("duels.remove")} title={t("duels.remove")} onClick={() => setRows(rows.filter((x) => x !== r))}>
                 <X />

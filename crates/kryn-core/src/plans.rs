@@ -295,13 +295,16 @@ pub fn create(
     let planner = agents::get(&st.config, agent)?;
     let default = providers::get(&st.config, provider)?;
     providers::check_enabled(&default)?;
+    providers::check_alone(&default)?;
 
     let mut listed = String::new();
     let mut candidates = vec![];
     let routes = routing::list(&st.config)?;
     for a in agents::list(&st.config)?.into_iter().filter(|a| a.id != agent) {
-        let (provider_id, model) = routing::model_of(&a, &routes).unwrap_or((provider, model.to_owned()));
-        let provider_name = providers::get(&st.config, provider_id)?.name;
+        let own = routing::model_of(&a, &routes).map(|(id, model)| providers::get(&st.config, id).map(|p| (p, model))).transpose()?;
+        // With the model of the plan if its own is not for plans: the user sees it before agreeing.
+        let (its, model) = own.filter(|(p, _)| providers::check_alone(p).is_ok()).unwrap_or((default.clone(), model.to_owned()));
+        let (provider_id, provider_name) = (its.id, its.name);
         let line = format!("- “{}”: {}. {}", a.spec.name, abilities(&a.spec.tools), a.spec.description);
         listed.push_str(line.trim_end());
         listed.push('\n');
@@ -533,6 +536,7 @@ fn provider_of(st: &Storage, t: &Task) -> Result<providers::ProviderConfig> {
     let provider = providers::get(&st.config, t.provider_id)
         .map_err(|e| gone(e, format!("The provider “{}” no longer exists.", t.provider_name)))?;
     providers::check_enabled(&provider)?;
+    providers::check_alone(&provider)?;
     Ok(provider)
 }
 

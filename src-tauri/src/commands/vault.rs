@@ -1,6 +1,6 @@
 use kryn_core::secrets::{self, ItemInfo, KeyPlace};
 use kryn_core::storage::Storage;
-use kryn_core::{mcp, providers, CoreError, Result};
+use kryn_core::{chatgpt, mcp, providers, CoreError, Result};
 use serde::Serialize;
 use tauri::State;
 
@@ -38,7 +38,7 @@ pub struct VaultView {
 /// Every reference of the configuration, with what uses it.
 fn uses(s: &Storage) -> Result<Vec<(String, Use)>> {
     let provider = |p: providers::ProviderConfig| {
-        p.has_secret.then(|| (secrets::provider_ref(p.id), Use { kind: "provider", name: p.name, value: None }))
+        p.secret_ref.map(|r| (r, Use { kind: "provider", name: p.name, value: None }))
     };
     let mut all: Vec<_> = providers::list(&s.config)?.into_iter().filter_map(provider).collect();
     for server in mcp::list(&s.config)? {
@@ -80,16 +80,25 @@ pub async fn vault_move_key(state: State<'_, AppState>, to: KeyPlace) -> Result<
     with_storage(&state, move |_| secrets::move_key(to)).await
 }
 
-/// Deletes a secret that nothing uses any more.
+/// Deletes a secret that nothing uses any more. `false`: an access to ChatGPT, that OpenAI did not
+/// confirm to be withdrawn.
 #[tauri::command]
-pub async fn vault_remove(state: State<'_, AppState>, reference: String) -> Result<()> {
+pub async fn vault_remove(state: State<'_, AppState>, reference: String) -> Result<bool> {
+    let r = reference.clone();
     with_storage(&state, move |s| {
-        if uses(s)?.iter().any(|(r, _)| *r == reference) {
+        if uses(s)?.iter().any(|(used, _)| *used == r) {
             return Err(CoreError::InvalidInput("This secret is in use: delete it where it is used.".into()));
         }
-        secrets::delete(&reference)
+        Ok(())
     })
-    .await
+    .await?;
+    // Forgotten here only, it would still be valid for OpenAI.
+    let confirmed = match chatgpt::of_reference(&reference) {
+        Some(address) => chatgpt::sign_out(&state.http, address).await?,
+        None => true,
+    };
+    with_storage(&state, move |_| secrets::delete(&reference)).await?;
+    Ok(confirmed)
 }
 
 /// For a vault whose key is lost. The providers no longer say that they have a key.

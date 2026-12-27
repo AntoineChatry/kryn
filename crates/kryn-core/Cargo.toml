@@ -15,7 +15,7 @@ thiserror = "2"
 # HTTP to model servers. native-tls = SChannel on Windows (system certificate store,
 # no C build); default rustls pulls aws-lc. No system-proxy feature: local servers
 # must not go through a system proxy.
-reqwest = { version = "0.13", default-features = false, features = ["json", "native-tls", "charset"] }
+reqwest = { version = "0.13", default-features = false, features = ["charset", "form", "json", "native-tls"] }
 # Chat streaming: cancellation, idle timeout, event channel. rt: tools on blocking threads.
 # process: pipes of the MCP servers. net, io-util: return of the browser after a sign-in.
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
@@ -64,12 +64,13 @@ windows-native-keyring-store = { version = "1.1", default-features = false }
 windows = { version = "0.62", features = ["Data_Pdf", "Foundation", "Graphics_Imaging", "Media_Ocr", "Storage_Streams", "Win32_Graphics_Dxgi", "Win32_System_Com", "Win32_System_Performance", "Win32_System_WinRT", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 windows-core = "0.62"
 # run_command: stops a command with all the processes it started (job objects), decodes
-# the output of console programs. terminal: pseudo console.
+# the output of console programs. terminal: pseudo console. chatgpt: checks a signature.
 windows-sys = { version = "0.61", features = [
     "Wdk_System_SystemServices",
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Security",
+    "Win32_Security_Cryptography",
     "Win32_Storage_FileSystem",
     "Win32_System_Console",
     "Win32_System_Diagnostics_ToolHelp",

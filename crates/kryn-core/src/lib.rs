@@ -6,6 +6,7 @@ pub mod agents;
 pub mod antigravity;
 pub mod assist;
 pub mod backup;
+pub mod chatgpt;
 pub mod checks;
 pub mod delegation;
 pub mod diff;

@@ -138,7 +138,7 @@ export function LoopForm({
         {relay.map((r, i) => (
           <div key={r.key} className="flex max-w-full items-center gap-2 text-muted-foreground">
             <span className="shrink-0">{t(i === 0 ? "loop.ifStuck" : "loop.thenModel")}</span>
-            <ModelPicker value={r.step} onChange={(step) => setRelay((all) => all.map((x) => (x.key === r.key ? { ...x, step } : x)))} className="h-6" />
+            <ModelPicker value={r.step} onChange={(step) => setRelay((all) => all.map((x) => (x.key === r.key ? { ...x, step } : x)))} className="h-6" agy="alone" />
             <Button type="button" size="icon-sm" variant="ghost" aria-label={t("loop.removeModel")} title={t("loop.removeModel")} onClick={() => setRelay((all) => all.filter((x) => x.key !== r.key))}>
               <X />
             </Button>

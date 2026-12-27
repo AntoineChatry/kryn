@@ -17,7 +17,7 @@ import { Input } from "@/components/ui/input";
 import { StatusPill, type StatusTone } from "@/components/ui/status-pill";
 import { AgentTile } from "@/features/agents/identity";
 import { ModelOrigin, ModelPicker } from "@/features/sessions/ModelPicker";
-import { usualModel } from "@/features/sessions/useChatModels";
+import { forAlone, usualModel } from "@/features/sessions/useChatModels";
 import { useWaits } from "@/features/sessions/waits";
 import { t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
@@ -84,7 +84,7 @@ function NewPlan() {
   const [busy, setBusy] = useState(false);
   const agent = agents.find((a) => a.id === agentId);
   const [usual] = useState(usualModel);
-  const proposed = agentModel(agent ?? null, routes) ?? usual;
+  const proposed = forAlone(agentModel(agent ?? null, routes)) ?? forAlone(usual);
   const choice = picked ?? proposed?.model ?? null;
   const submit = async () => {
     if (!choice || agentId === null) return;
@@ -117,7 +117,7 @@ function NewPlan() {
             setAgentId(id);
             setPicked(null);
           }} />
-          <ModelPicker value={choice} onChange={setPicked} />
+          <ModelPicker value={choice} onChange={setPicked} agy="alone" />
           <Button type="submit" size="sm" disabled={busy || !choice || agentId === null || !request.trim()}>
             {t("plans.ask")}
           </Button>
@@ -200,10 +200,10 @@ function TaskEditor({
         <div className="flex flex-wrap items-center gap-2">
           <AgentSelect value={task.agentId} name={name} onChange={(agentId) =>
               // With the model of this agent, if it has one, shown next to it.
-              onChange({ agentId, ...agentModel(agents.find((a) => a.id === agentId) ?? null, routes)?.model })
+              onChange({ agentId, ...forAlone(agentModel(agents.find((a) => a.id === agentId) ?? null, routes))?.model })
             }
           />
-          <ModelPicker value={task} onChange={(v) => onChange(v)} />
+          <ModelPicker value={task} onChange={(v) => onChange(v)} agy="alone" />
         </div>
         {all.length > 1 && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
@@ -359,7 +359,7 @@ function PlanDetail({ plan }: { plan: Plan }) {
   const addTask = () => {
     const agent = agents.find((a) => a.role === "coder") ?? agents[0];
     if (!agent) return;
-    const model = agentModel(agent, routes)?.model ?? shown.tasks.at(-1) ?? usualModel()?.model;
+    const model = forAlone(agentModel(agent, routes))?.model ?? shown.tasks.at(-1) ?? forAlone(usualModel())?.model;
     change({
       tasks: [
         ...shown.tasks,

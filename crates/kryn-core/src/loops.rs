@@ -147,6 +147,10 @@ pub fn start(st: &Storage, session: i64, max_fixes: u32, chosen: &Chosen, relay:
     if s.antigravity {
         return Err(sessions::agy::not_with_it());
     }
+    // If it still exists: the message to come tells it otherwise.
+    if let Ok(p) = providers::get(&st.config, s.provider_id) {
+        providers::check_alone(&p)?;
+    }
     let project = s.project_id.ok_or_else(sessions::no_project)?;
     if s.permission_level == PermissionLevel::ReadOnly {
         return Err(bad("The agent can only read in this session: let it change files first."));
@@ -157,9 +161,7 @@ pub fn start(st: &Storage, session: i64, max_fixes: u32, chosen: &Chosen, relay:
     for (i, step) in relay.iter().enumerate() {
         let provider = providers::get(&st.config, step.provider_id)?;
         providers::check_enabled(&provider)?;
-        if provider.kind == providers::ProviderKind::Antigravity {
-            return Err(sessions::agy::not_with_it());
-        }
+        providers::check_alone(&provider)?;
         if step.model.trim().is_empty() {
             return Err(bad("Choose a model."));
         }

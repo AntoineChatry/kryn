@@ -219,7 +219,7 @@ async fn check_and_go_on(app: &AppHandle, session: i64, run: u64) -> Result<()> 
         l.checked(run, result, busy).map(|text| (text, l.agent_id, l.step().cloned()))
     })?;
     let Some((text, agent, model)) = next.flatten() else { return Ok(()) };
-    if let Err(e) = send(app, session, text, vec![], agent, model).await {
+    if let Err(e) = send(app, session, text, vec![], agent, model, true).await {
         // The user was quicker: the end of that answer is checked.
         return if state.runs()?.contains_key(&session) { Ok(()) } else { Err(e) };
     }

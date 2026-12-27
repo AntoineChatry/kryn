@@ -33,6 +33,7 @@ import { AGENT_TAB, useTerminals } from "@/stores/terminals";
 import { keepUnsent, saveUnsent, unsent } from "@/stores/unsent";
 import { useCommands } from "./AgentTerminal";
 import { AgyQuota } from "./AgyQuota";
+import { ChatgptPlan } from "./ChatgptPlan";
 import { ContextGauge, useContextLength } from "./ContextGauge";
 import { GiveProject } from "./GiveProject";
 import { ToolUpdates, UpdateTools } from "./UpdateTools";
@@ -223,6 +224,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
   }, [selected]);
 
   const agy = session.antigravity;
+  const plan = useProviders((s) => s.providers.some((p) => p.id === session.providerId && p.kind === "chatgpt"));
   const agyOn = useProviders((s) => s.providers.some((p) => p.id === session.providerId && p.enabled));
   const agents = useAgents((s) => s.agents);
   const own = session.agent?.id ?? null;
@@ -527,6 +529,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
             </select>
           )}
           <div className="ml-auto flex items-center gap-2">
+            {plan && <ChatgptPlan />}
             {agy ? agyOn && <AgyQuota after={session.status} /> : <ContextGauge session={session} compact={compact} />}
             {running ? (
               <>

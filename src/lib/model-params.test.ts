@@ -32,6 +32,11 @@ describe("model params form", () => {
     expect(fromForm({ ...empty, reasoning: "xhigh" }, "ollama")).toEqual({ params: {} });
   });
 
+  it("ChatGPT takes neither sampling nor a limit", () => {
+    expect(fieldsFor("chatgpt").map((f) => f.key)).toEqual(["timeoutSecs"]);
+    expect(fromForm({ ...empty, temperature: "1", reasoning: "high" }, "chatgpt")).toEqual({ params: { reasoning: "high" } });
+  });
+
   it("Antigravity only has a level of thinking", () => {
     expect(fieldsFor("antigravity")).toEqual([]);
     expect(reasoningFor("antigravity")).toEqual(["low", "medium", "high", "xhigh"]);

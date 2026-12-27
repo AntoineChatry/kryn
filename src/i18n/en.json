@@ -1578,6 +1578,26 @@
     "askHint": "Antigravity decides what it asks you about, from its own rules and settings. Kryn shows you each question.",
     "editsHint": "Antigravity changes the files without asking. Kryn cannot undo these changes."
   },
+  "chatgpt": {
+    "continue": "Continue with ChatGPT",
+    "about": "Kryn uses the GPT models of OpenAI with your ChatGPT plan, without an API key. You sign in on the page of OpenAI, in your browser: Kryn never sees your password, and keeps its access in its vault.",
+    "rules": "Your messages count in the limits of your plan, shared with ChatGPT and your other apps. Kryn only uses it for the messages you write, and for the agents that work on them: no scheduled tasks, plans, duels, “Until it passes” nor automatic titles.",
+    "privacy": "Your messages and the files that the model reads go to OpenAI. Its terms of use apply to your account.",
+    "addedOff": "It is added turned off: signing in turns it on.",
+    "usePlan": "Use your ChatGPT plan",
+    "usePlanText": "Complete eligible AI requests in this app with usage included in your ChatGPT plan or credits balance.",
+    "planOff": "You are signed in, but Kryn may not use your plan. Continue to allow it.",
+    "signedIn": "Signed in to ChatGPT",
+    "signedInAs": "Signed in to ChatGPT: {{email}}",
+    "waiting": "Go on in your browser.",
+    "notConfirmed": "Kryn forgot its access, but OpenAI did not confirm that it is withdrawn. You can disconnect Kryn in the settings of ChatGPT.",
+    "manageUsage": "Manage usage",
+    "using": "Using ChatGPT plan",
+    "welcome": "You're using your ChatGPT plan",
+    "welcomeText": "The messages you send to these models from Kryn use your ChatGPT plan. You can follow this usage and manage it in the settings of ChatGPT.",
+    "gotIt": "Got it",
+    "deleteText": "The configuration is deleted from Kryn. Your ChatGPT account is not affected."
+  },
   "tools": {
     "removed": "not sent any more",
     "removedHint": "To make room in the context, Kryn no longer sends this result to the model. It stays here, and the model is told that it was removed.",

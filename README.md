@@ -137,12 +137,15 @@ Each session has a level:
 |---|---|
 | On your computer | Ollama, LM Studio, any OpenAI-compatible server |
 | Paid API, with your own key | OpenAI, Anthropic, Google |
+| Your ChatGPT plan | ChatGPT (OpenAI), signed in from Kryn |
 | Agent program | Antigravity (Google), installed and signed in by you, 1.5.31 or newer |
 | Paid API through the OpenAI-compatible connector | OpenRouter, DeepSeek, DeepInfra, Refuseless, and others |
 
 Turn each provider on or off. Kryn tests the connection and lists the models. Only the providers you turn on are contacted.
 
-Refuseless was used with a real key, tools and MCP tools included. The other paid APIs were only tried against simulated servers. Chat subscriptions cannot be used: only API keys work, except for Antigravity.
+Refuseless was used with a real key, tools and MCP tools included. The other paid APIs were only tried against simulated servers. Chat subscriptions cannot be used, except those of ChatGPT and Antigravity: the others need an API key.
+
+**ChatGPT** uses the GPT models with your ChatGPT plan, without an API key: add it, then click "Continue with ChatGPT" and sign in on the page of OpenAI. Kryn keeps the access that OpenAI gives it in its vault, and has it withdrawn when you sign out. Your messages count in the limits of your plan. Scheduled tasks, plans, duels, "Until it passes" and automatic titles never use it. Only tried against a simulated server for now.
 
 **Antigravity** answers in conversations of its own, only to the messages you write: scheduled tasks, plans, duels and "Until it passes" never start it. Kryn uses its official program and never reads your account. What is left of your quota is shown next to the message. Its [terms](https://antigravity.google/terms) apply, and Google may use the exchanges to improve its products unless you turn that off in its settings.
 
@@ -208,7 +211,7 @@ With a paid API, what the agent reads and writes is sent to that provider. With 
 - **The web search depends on a free service** (Parallel): its limit is not published, and it may change or stop. Tick `search_web` in Agents to use it, also for the assistant. The Researcher that came with Kryn is told that it has no internet access: change its instructions too.
 - **Web pages are only read**: no sign-in, and no text for the pages built by scripts. The agents you made or that came with Kryn need the tool `read_web_page` ticked; the assistant has it.
 - **Antigravity is a first version**, only tried with a few short messages on the real program. It works with its own rules: Kryn shows what it asks, but its protected folders, masked secrets and undo do not apply to it. Other agent programs (Claude Code, Codex) are not run by Kryn for now.
-- **No subscriptions**, except that of Antigravity through its own program. Everything else takes API keys.
+- **No subscriptions**, except ChatGPT and Antigravity (through its own program). Everything else takes API keys.
 - **No sandbox.** Approvals let you stop an action before it runs. They do not isolate the agent: a command you allow runs with your rights.
 - Windows 10 no longer gets security fixes for consumers. WebView2 is still updated until at least October 2028.
 

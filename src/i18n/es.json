@@ -1579,6 +1579,26 @@
     "askHint": "Antigravity decide qué te pregunta, según sus propias reglas y ajustes. Kryn te muestra cada pregunta.",
     "editsHint": "Antigravity cambia los archivos sin preguntar. Kryn no puede deshacer estos cambios."
   },
+  "chatgpt": {
+    "continue": "Continuar con ChatGPT",
+    "about": "Kryn usa los modelos GPT de OpenAI con tu plan de ChatGPT, sin clave de API. Inicias sesión en la página de OpenAI, en tu navegador: Kryn nunca ve tu contraseña y guarda su acceso en su almacén.",
+    "rules": "Tus mensajes cuentan en los límites de tu plan, compartidos con ChatGPT y tus otras aplicaciones. Kryn solo lo usa para los mensajes que escribes y para los agentes que trabajan en ellos: ni tareas programadas, ni planes, ni duelos, ni repetición hasta que pasen las pruebas, ni títulos automáticos.",
+    "privacy": "Tus mensajes y los archivos que lee el modelo van a OpenAI. Sus condiciones de uso se aplican a tu cuenta.",
+    "addedOff": "Se añade desactivado: iniciar sesión lo activa.",
+    "usePlan": "Usar tu plan de ChatGPT",
+    "usePlanText": "Las solicitudes aptas hechas en esta aplicación usan tu plan de ChatGPT o tu saldo de créditos.",
+    "planOff": "Has iniciado sesión, pero Kryn no puede usar tu plan. Continúa para permitirlo.",
+    "signedIn": "Sesión iniciada en ChatGPT",
+    "signedInAs": "Sesión iniciada en ChatGPT: {{email}}",
+    "waiting": "Continúa en tu navegador.",
+    "notConfirmed": "Kryn olvidó su acceso, pero OpenAI no confirmó su retirada. Puedes desconectar Kryn en los ajustes de ChatGPT.",
+    "manageUsage": "Gestionar el uso",
+    "using": "Usando el plan de ChatGPT",
+    "welcome": "Estás usando tu plan de ChatGPT",
+    "welcomeText": "Los mensajes que envías a estos modelos desde Kryn usan tu plan de ChatGPT. Puedes seguir y gestionar este uso en los ajustes de ChatGPT.",
+    "gotIt": "Entendido",
+    "deleteText": "La configuración se elimina de Kryn. Tu cuenta de ChatGPT no se ve afectada."
+  },
   "tools": {
     "removed": "ya no se envía",
     "removedHint": "Para hacer sitio en el contexto, Kryn ya no envía este resultado al modelo. Sigue aquí, y el modelo sabe que se ha retirado.",

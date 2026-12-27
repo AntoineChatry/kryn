@@ -274,7 +274,7 @@ function DetailsTab({ session }: { session: Session }) {
         <dl className="grid grid-cols-[7.5rem_1fr] gap-x-3 gap-y-1.5 text-xs">
           <Row label={t("inspector.agent")}>{answerer(session)}</Row>
           <Row label={t("inspector.model")}>{session.model}</Row>
-          <Row label={t("inspector.provider")}>{session.antigravity && provider ? session.providerName : provider ? `${session.providerName} (${provider.kind === "ollama" ? "Ollama" : "OpenAI-compatible"})` : t("inspector.providerDeleted", { name: session.providerName })}</Row>
+          <Row label={t("inspector.provider")}>{provider && (session.antigravity || provider.kind === "chatgpt") ? session.providerName : provider ? `${session.providerName} (${provider.kind === "ollama" ? "Ollama" : "OpenAI-compatible"})` : t("inspector.providerDeleted", { name: session.providerName })}</Row>
           <Row label={t("inspector.status")}>{status.label}</Row>
           <Row label={t("inspector.created")}>{relativeTime(session.createdAt)}</Row>
           <Row label={t("inspector.totalTokens")}>

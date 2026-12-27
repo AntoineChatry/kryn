@@ -15,6 +15,7 @@ pub mod openai;
 pub mod repeat;
 pub mod responses;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::{LazyLock, Mutex};
@@ -24,6 +25,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::antigravity::Program;
+use crate::chatgpt;
 use crate::error::Result;
 
 /// HTTP client type, re-exported so the shell does not depend on reqwest directly.
@@ -44,8 +46,17 @@ impl Endpoint {
         Self { kind: cfg.kind, base_url: cfg.base_url.clone(), api_key }
     }
 
+    /// With the token of the moment, for a provider that has no key.
+    async fn ready(&self, client: &reqwest::Client) -> Result<Cow<'_, Self>> {
+        if self.kind != ProviderKind::Chatgpt {
+            return Ok(Cow::Borrowed(self));
+        }
+        let token = chatgpt::token(client, &self.base_url).await?;
+        Ok(Cow::Owned(Self { api_key: Some(token), base_url: chatgpt::api(&self.base_url).to_owned(), kind: self.kind }))
+    }
+
     /// Adds the API key, the way each API expects it.
-    fn authorize(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+    pub(crate) fn authorize(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
         let req = if self.kind == ProviderKind::Anthropic { req.header("anthropic-version", anthropic::VERSION) } else { req };
         let Some(key) = &self.api_key else { return req };
         let name = match self.kind {
@@ -202,6 +213,7 @@ pub async fn list_models(client: &reqwest::Client, ep: &Endpoint) -> Result<Vec<
         ProviderKind::Responses => responses::list_models(client, ep).await,
         ProviderKind::Google => google::list_models(client, ep).await,
         ProviderKind::Antigravity => Program::find()?.models().await,
+        ProviderKind::Chatgpt => chatgpt::models(client, &*ep.ready(client).await?).await,
     }
 }
 
@@ -228,7 +240,7 @@ pub async fn supports_tools(client: &reqwest::Client, ep: &Endpoint, model: &str
         ProviderKind::Anthropic => Ok(Some(true)),
         ProviderKind::Responses => Ok(responses::tools(model)),
         ProviderKind::Google => Ok(google::tools(model)),
-        ProviderKind::Antigravity => Ok(Some(true)),
+        ProviderKind::Antigravity | ProviderKind::Chatgpt => Ok(Some(true)),
     }
 }
 

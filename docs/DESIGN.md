@@ -621,14 +621,14 @@ Points raised by impact analysis:
 
 Goal (2026-12-15): work with Claude Code, Codex, Antigravity and API providers without breaking their terms. Official texts read on 2026-12-15; they change often, **to be read again before writing each connector**.
 
-**Single rule**: Kryn never reads, stores or forwards a subscription token. Only two ways:
+**Single rule**: Kryn never reads, stores or forwards a subscription token. One exception, decided on 2026-12-27: the token that OpenAI issues **to Kryn** through "Sign in with ChatGPT" (see "ChatGPT" below). Otherwise only two ways:
 1. the user's official **API key**;
 2. the **unmodified official agent**, installed and signed in by the user, started through its documented interface.
 
 | Service | API key | Subscription, through the official agent | Forbidden |
 |---|---|---|---|
 | Anthropic | yes | yes: unmodified Claude Code, the user signs in themselves, no sign-in method removed. Starting it from a product requires accepting the *Commercial Terms*; neither name nor logo in our brand | offering Claude.ai sign-in in Kryn, sending requests with the credentials of a subscription |
-| OpenAI | yes | yes for a local or open source application, through `codex app-server`. For a new application OpenAI recommends "Sign in with ChatGPT"; the sign-in built into Codex is only confirmed for applications that already use it (see below) | either one in a paid or hosted service without an agreement with OpenAI; taking the tokens of Codex |
+| OpenAI | yes | yes for a local or open source application, with "Sign in with ChatGPT": directly (done) or through `codex app-server`. The sign-in built into Codex is only confirmed for applications that already use it (see below) | either one in a paid or hosted service without an agreement with OpenAI; taking the tokens of Codex |
 | Google | yes (AI Studio) | yes: `agy acp` or `agy -p`, quoted as allowed uses | using Antigravity or Gemini CLI tokens in third-party software (account suspension) |
 | OpenRouter, DeepInfra, Refuseless… | yes, OpenAI-compatible API | not applicable | — |
 
@@ -645,7 +645,15 @@ Sources: [Claude Code](https://code.claude.com/docs/en/legal-and-compliance), [C
 - turned off when added, the lightest thinking by default, the quota always in sight;
 - its rules are its own, which Kryn says wherever it is chosen. Consequence: no undo, no protected folders and no masked secrets in these conversations.
 
-How it works: [ARCHITECTURE.md](ARCHITECTURE.md), "Antigravity". What follows is about the other agents.
+How it works: [ARCHITECTURE.md](ARCHITECTURE.md), "Antigravity".
+
+**ChatGPT: direct, not through Codex** (decided on 2026-12-27, pages of OpenAI read again that day). "Sign in with ChatGPT" gives an open source or locally hosted application a token to call the Responses API with the plan of the user. The same token could be handed to `codex app-server`. Kryn calls the API itself:
+- the tools, approvals, protected folders, masked secrets, undo, MCP servers and agents of Kryn apply, as with any provider; nothing to install. In exchange, it is not the Codex agent;
+- the exception to the single rule: Kryn keeps, renews and revokes a token. It is Kryn's own, in the vault, bound to the address of the API; that of Codex (`~/.codex`) is never read. The user can limit or disconnect Kryn in their ChatGPT settings;
+- turned off when added. Nothing that starts or goes on by itself can use it: scheduled tasks, plans, duels, "Until it passes", titles;
+- consequence: a paid or hosted version of Kryn would need an agreement with OpenAI, and the service is a preview that can change.
+
+How it works: [ARCHITECTURE.md](ARCHITECTURE.md), "ChatGPT". What follows is about the other agents.
 
 **Other external agents: paused** (decided on 2026-12-15). Driving these agents from another application is allowed under conditions that can change, and the account at risk is that of the user: the benefit is not worth it for now. A connector that cannot be tried with a real account would not be finished either. Instead, the integrated terminal (2.5) lets the user start `claude`, `codex` or another agent themselves, as in any terminal; Kryn sends it nothing and sees nothing of what it does. What follows is kept for a possible return.
 
@@ -663,9 +671,9 @@ Planned design: ACP client, except for Codex, whose documented interface is `cod
 | Way | Terms | Consequence |
 |---|---|---|
 | OpenAI API key, or local model | No subscription involved | Billed by use, or free |
-| "Sign in with ChatGPT" (preview) | Documented by OpenAI for open source and locally hosted applications | OpenAI issues a token **to Kryn**, which must store, renew and revoke it: an exception to the single rule, **to be decided**. The user sees the application in their ChatGPT settings, can limit it or disconnect it |
+| "Sign in with ChatGPT" (preview) | Documented by OpenAI for open source and locally hosted applications | OpenAI issues a token **to Kryn**, which must store, renew and revoke it: an exception to the single rule, accepted for direct use (see "ChatGPT"), not used with Codex. The user sees the application in their ChatGPT settings, can limit it or disconnect it |
 | Sign-in built into Codex | "If you've built a local or open-source application […] you can continue using it", migration recommended; nothing clear for a new application | Not used as long as this is unclear |
 
 Sources: [auth section of app-server](https://learn.chatgpt.com/docs/app-server), [plan usage for open source applications](https://developers.openai.com/siwc/token-sharing-open-source), [with app-server](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server), [preview limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations).
 
-**Reuse of [t3code](https://github.com/pingdotgg/t3code)** (MIT, TypeScript): its recorded exchanges with real agents (Codex, Claude and others) can serve as test data, with its copyright notice. Its handling of agent processes and its checkpoints are read for ideas and rewritten in Rust. Its telemetry and its own sign-in flows are not reused: the ChatGPT one stores tokens, which the single rule excludes.
+**Reuse of [t3code](https://github.com/pingdotgg/t3code)** (MIT, TypeScript): its recorded exchanges with real agents (Codex, Claude and others) can serve as test data, with its copyright notice. Its handling of agent processes and its checkpoints are read for ideas and rewritten in Rust. Its telemetry and its own sign-in flows are not reused: the ChatGPT one is written again from the pages of OpenAI.

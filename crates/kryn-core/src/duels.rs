@@ -199,6 +199,7 @@ pub fn create(st: &Storage, input: &DuelInput) -> Result<Duel> {
         }
         let provider = providers::get(&st.config, c.provider_id)?;
         providers::check_enabled(&provider)?;
+        providers::check_alone(&provider)?;
         let agent = c.agent_id.map(|id| agents::get(&st.config, id)).transpose()?;
         chosen.push((c, provider.name, agent.map(|a| a.spec.name)));
     }

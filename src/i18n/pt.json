@@ -1579,6 +1579,26 @@
     "askHint": "O Antigravity decide o que pergunta a você, segundo as próprias regras e configurações. O Kryn mostra cada pergunta.",
     "editsHint": "O Antigravity altera os arquivos sem perguntar. O Kryn não pode desfazer essas alterações."
   },
+  "chatgpt": {
+    "continue": "Continuar com o ChatGPT",
+    "about": "O Kryn usa os modelos GPT da OpenAI com o seu plano do ChatGPT, sem chave de API. Você entra na página da OpenAI, no seu navegador: o Kryn nunca vê a sua senha e guarda o acesso dele no próprio cofre.",
+    "rules": "As suas mensagens contam nos limites do seu plano, compartilhados com o ChatGPT e os seus outros aplicativos. O Kryn só o usa para as mensagens que você escreve e para os agentes que trabalham nelas: nem tarefas agendadas, nem planos, nem duelos, nem repetição até os testes passarem, nem títulos automáticos.",
+    "privacy": "As suas mensagens e os arquivos que o modelo lê vão para a OpenAI. Os termos de uso dela se aplicam à sua conta.",
+    "addedOff": "Ele é adicionado desativado: entrar na conta o ativa.",
+    "usePlan": "Usar o seu plano do ChatGPT",
+    "usePlanText": "As solicitações qualificadas feitas neste aplicativo usam o seu plano do ChatGPT ou o seu saldo de créditos.",
+    "planOff": "Você entrou, mas o Kryn não pode usar o seu plano. Continue para permitir.",
+    "signedIn": "Conectado ao ChatGPT",
+    "signedInAs": "Conectado ao ChatGPT: {{email}}",
+    "waiting": "Continue no seu navegador.",
+    "notConfirmed": "O Kryn esqueceu o acesso dele, mas a OpenAI não confirmou a retirada. Você pode desconectar o Kryn nas configurações do ChatGPT.",
+    "manageUsage": "Gerenciar o uso",
+    "using": "Usando o plano do ChatGPT",
+    "welcome": "Você está usando o seu plano do ChatGPT",
+    "welcomeText": "As mensagens que você envia a estes modelos pelo Kryn usam o seu plano do ChatGPT. Você pode acompanhar e gerenciar esse uso nas configurações do ChatGPT.",
+    "gotIt": "Entendi",
+    "deleteText": "A configuração é excluída do Kryn. A sua conta do ChatGPT não é afetada."
+  },
   "tools": {
     "removed": "não é mais enviado",
     "removedHint": "Para liberar espaço no contexto, o Kryn não envia mais este resultado ao modelo. Ele continua aqui, e o modelo sabe que ele foi removido.",

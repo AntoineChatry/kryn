@@ -41,6 +41,7 @@ export function SmallModelSection() {
             <ModelPicker
               value={small}
               onChange={(v) => change({ titles: true, commits: true, ...small, ...v })}
+              agy="alone"
             />
             {small && (
               <Button variant="ghost" size="icon-sm" onClick={() => change(null)} title={t("smallModel.none")} aria-label={t("smallModel.none")}>

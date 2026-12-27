@@ -14,10 +14,10 @@ export const FIELDS: { key: Field; integer: boolean }[] = [
   { key: "timeoutSecs", integer: true },
 ];
 
-/** Fields that apply to a provider kind: num_ctx only exists in Ollama, Anthropic refuses the sampling ones. */
+/** Fields that apply to a provider kind: num_ctx only exists in Ollama, Anthropic refuses the sampling ones, ChatGPT these and the limit of the answer. */
 export function fieldsFor(kind: ProviderKind) {
   if (kind === "antigravity") return [];
-  const without = { ollama: [], openai: ["numCtx"], responses: ["numCtx"], google: ["numCtx"], anthropic: ["numCtx", "temperature", "topP"] }[kind] as Field[];
+  const without = { ollama: [], openai: ["numCtx"], responses: ["numCtx"], google: ["numCtx"], chatgpt: ["numCtx", "temperature", "topP", "maxTokens"], anthropic: ["numCtx", "temperature", "topP"] }[kind] as Field[];
   return FIELDS.filter((f) => !without.includes(f.key));
 }
 

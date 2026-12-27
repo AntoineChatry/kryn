@@ -42,6 +42,8 @@ fn prepare(st: &Storage, small: &SmallModel, system: &str, user: String) -> Resu
     let p = providers::get(&st.config, small.provider_id)
         .map_err(|_| CoreError::InvalidInput("The provider of the small model no longer exists: choose another one in Settings.".into()))?;
     providers::check_enabled(&p)?;
+    // A title is asked by Kryn, not by the user.
+    providers::check_alone(&p)?;
     let params = model_params::get(&st.config, p.id, &small.model)?;
     let ep = Endpoint::new(&p, providers::key(&p)?);
     let req = ChatRequest {

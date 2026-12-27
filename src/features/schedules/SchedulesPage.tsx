@@ -18,7 +18,7 @@ import { Switch } from "@/components/ui/switch";
 import { openSession } from "@/features/sessions/ActiveSessions";
 import { useSessionStatus } from "@/features/sessions/Conversation";
 import { ModelPicker } from "@/features/sessions/ModelPicker";
-import { usualModel } from "@/features/sessions/useChatModels";
+import { forAlone, usualModel } from "@/features/sessions/useChatModels";
 import { formatDateTime, formatNumber, t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
 import { agentModel } from "@/lib/agent-model";
@@ -183,7 +183,7 @@ function Editor({ edited, onClose }: { edited: Schedule | null; onClose(): void 
   const [once, setOnce] = useState(edited?.days === 0);
   const [busy, setBusy] = useState(false);
   const agent = agents.find((a) => a.id === agentId) ?? null;
-  const choice = picked ?? agentModel(agent, routes)?.model ?? usual?.model ?? null;
+  const choice = picked ?? forAlone(agentModel(agent, routes))?.model ?? forAlone(usual)?.model ?? null;
   const level = agent?.permissionLevel ?? "confirm";
   const ready = choice !== null && name.trim() !== "" && prompt.trim() !== "" && time !== "" && (once ? date !== "" : days !== 0);
   const submit = async () => {
@@ -263,7 +263,7 @@ function Editor({ edited, onClose }: { edited: Schedule | null; onClose(): void 
               </option>
             ))}
           </select>
-          <ModelPicker value={choice} onChange={setPicked} className="h-8" />
+          <ModelPicker value={choice} onChange={setPicked} className="h-8" agy="alone" />
         </div>
         <p className={cn("text-xs", level === "autonomous" ? "text-warn" : "text-muted-foreground")}>
           {t("chat.permissionLevel")}: {t(`chat.${level}`)}. {t(`schedules.level.${level}`)}

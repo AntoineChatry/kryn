@@ -19,7 +19,7 @@ use crate::secrets;
 use crate::storage::Db;
 
 /// Time left to the user to sign in.
-const WAIT: Duration = Duration::from_secs(300);
+pub(crate) const WAIT: Duration = Duration::from_secs(300);
 /// For a browser to send its request, and to read the answer.
 const READ: Duration = Duration::from_secs(10);
 const MAX_REQUEST: usize = 16 * 1024;
@@ -163,13 +163,15 @@ pub async fn sign_in(
 
 /// Waits for the page of the server to send the browser back. Any program or page can call
 /// this address: only the answer to this sign-in (`state`) ends the wait.
-async fn answered(listener: &TcpListener, callback: &str, expected: &str, page: &str) -> Result<reqwest::Url> {
+pub(crate) async fn answered(listener: &TcpListener, callback: &str, expected: &str, page: &str) -> Result<reqwest::Url> {
+    let own = reqwest::Url::parse(callback).map_err(|e| CoreError::Internal(format!("return address: {e}")))?;
     loop {
         let (mut stream, _) = listener.accept().await?;
         let path = tokio::time::timeout(READ, requested(&mut stream)).await.ok().flatten();
         let url = path
-            .filter(|p| p.starts_with("/callback?"))
-            .and_then(|p| reqwest::Url::parse(callback).ok()?.join(&p).ok())
+            .filter(|p| p.starts_with('/'))
+            .and_then(|p| own.join(&p).ok())
+            .filter(|u| u.origin() == own.origin() && u.path() == own.path())
             .filter(|u| u.query_pairs().any(|(k, v)| k == "state" && v == expected));
         let (status, text) = if url.is_some() { ("200 OK", page) } else { ("404 Not Found", "") };
         let text = text.replace('&', "&amp;").replace('<', "&lt;");

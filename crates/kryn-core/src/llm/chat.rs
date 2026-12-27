@@ -551,6 +551,7 @@ fn request(client: &reqwest::Client, ep: &Endpoint, req: &ChatRequest, model: &V
         ProviderKind::Anthropic => Some((anthropic::chat_url(ep), anthropic::body(req, model))),
         ProviderKind::Responses => Some((responses::chat_url(ep), responses::body(req))),
         ProviderKind::Google => Some((google::chat_url(ep, &req.model), google::body(req, model))),
+        ProviderKind::Chatgpt => Some((responses::chat_url(ep), crate::chatgpt::adapt(responses::body(req)))),
         ProviderKind::Ollama | ProviderKind::Openai | ProviderKind::Antigravity => None,
     };
     if let Some((url, body)) = ready {
@@ -657,6 +658,10 @@ pub async fn chat_stream(
     let idle = Duration::from_secs(req.params.timeout_secs());
     let cancelled = |usage| ChatOutcome { finish: Finish::Cancelled, usage, first_token_ms: None, tool_calls: vec![], reasoning_details: vec![] };
 
+    let ep = &*tokio::select! {
+        _ = cancel.cancelled() => return Ok(cancelled(Usage::default())),
+        ready = ep.ready(client) => ready?,
+    };
     let about = match ep.kind {
         ProviderKind::Anthropic => Some(anthropic::model_url(ep, &req.model)),
         ProviderKind::Google => Some(google::model_url(ep, &req.model)),
@@ -689,6 +694,9 @@ pub async fn chat_stream(
             b = tokio::time::timeout(Duration::from_secs(10).min(idle), resp.text()) => b.ok().and_then(|b| b.ok()).unwrap_or_default(),
         };
         let json = serde_json::from_str::<Value>(&body).unwrap_or_default();
+        if let Some(e) = crate::chatgpt::refusal(&json["error"]) {
+            return Err(e);
+        }
         let detail = stream_error(&json).unwrap_or_else(|| body.chars().take(300).collect());
         let message = format!("{url} answered HTTP {}: {}", status.as_u16(), detail.trim());
         // 529: Anthropic, overloaded. A quota of the day or of the account is not back in a moment.
@@ -701,7 +709,7 @@ pub async fn chat_stream(
     let mut reader: Box<dyn Reader> = match ep.kind {
         ProviderKind::Ollama => Box::new(parse_ollama_line as fn(&str) -> Result<Vec<Event>>),
         ProviderKind::Anthropic => Box::<anthropic::Stream>::default(),
-        ProviderKind::Responses => Box::<responses::Stream>::default(),
+        ProviderKind::Responses | ProviderKind::Chatgpt => Box::<responses::Stream>::default(),
         ProviderKind::Google => Box::<google::Stream>::default(),
         ProviderKind::Openai | ProviderKind::Antigravity => Box::new(parse_sse_line as fn(&str) -> Result<Vec<Event>>),
     };

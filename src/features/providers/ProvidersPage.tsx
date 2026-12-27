@@ -36,6 +36,7 @@ import { cn } from "@/lib/utils";
 import { useProviders } from "@/stores/providers";
 import type { LastModel } from "@/stores/sessions";
 import { AgyQuota } from "@/features/sessions/AgyQuota";
+import { ChatgptSection } from "./ChatgptSection";
 import { ModelParamsPanel } from "./ModelParamsPanel";
 import { PRESETS } from "./presets";
 
@@ -46,10 +47,14 @@ const KIND_LABEL: Record<ProviderKind, string> = {
   anthropic: "Anthropic",
   google: "Google",
   antigravity: "Antigravity",
+  chatgpt: "ChatGPT",
 };
 
+/** An account and not a server: no address, and it does not take the place of another provider. */
+const isAccount = (kind: ProviderKind) => kind === "antigravity" || kind === "chatgpt";
+
 /** The address of the preset is the only one that the company documents. */
-const official = (kind: ProviderKind) => kind !== "ollama" && kind !== "openai" && kind !== "antigravity";
+const official = (kind: ProviderKind) => kind !== "ollama" && kind !== "openai" && !isAccount(kind);
 const addressOf = (kind: ProviderKind) =>
   PRESETS.find((p) => p.input.kind === kind)?.input.baseUrl ?? "";
 
@@ -120,8 +125,7 @@ function ProviderForm({
       )}
       <span className={label}>{t("providers.type")}</span>
       <div className="flex gap-1">
-        {/* Its conversations are its own: it does not take the place of another one. */}
-        {(Object.keys(KIND_LABEL) as ProviderKind[]).filter((k) => isNew || (k === "antigravity") === agy).map((k) => (
+        {(Object.keys(KIND_LABEL) as ProviderKind[]).filter((k) => isNew || k === form.kind || !(isAccount(k) || isAccount(form.kind))).map((k) => (
           <Button
             key={k}
             type="button"
@@ -146,6 +150,14 @@ function ProviderForm({
           {isNew && <p className="text-muted-foreground">{t("antigravity.addedOff")}</p>}
         </div>
       ) : (<>
+      {form.kind === "chatgpt" ? (
+        <div className="col-span-2 flex flex-col gap-1.5 rounded-md border border-border bg-accent/30 px-3 py-2 text-xs">
+          <p>{t("chatgpt.about")}</p>
+          <p>{t("chatgpt.rules")}</p>
+          <p>{t("chatgpt.privacy")}</p>
+          {isNew && <p className="text-muted-foreground">{t("chatgpt.addedOff")}</p>}
+        </div>
+      ) : (<>
       <label htmlFor="pv-url" className={label}>{t("providers.address")}</label>
       <div className="flex flex-col gap-1">
         <Input
@@ -166,6 +178,7 @@ function ProviderForm({
           <span className="text-xs text-warn">{t("providers.keyWillBeDeleted")}</span>
         )}
       </div>
+      </>)}
       <label htmlFor="pv-parallel" className={label}>{t("providers.parallel")}</label>
       <div className="flex flex-col gap-1">
         <Input
@@ -467,7 +480,9 @@ function ProviderDetail({ provider, onDeleted }: { provider: ProviderConfig; onD
           <HealthLine id={provider.id} />
         </div>
         <ProviderForm key={JSON.stringify({ ...initial, enabled: null })} initial={initial} hasSecret={provider.hasSecret} onSaved={() => undefined} />
-        {provider.kind !== "antigravity" ? (
+        {provider.kind === "chatgpt" ? (
+          <ChatgptSection provider={provider} />
+        ) : provider.kind !== "antigravity" ? (
           <SecretSection provider={provider} />
         ) : (
           provider.enabled && (
@@ -487,7 +502,7 @@ function ProviderDetail({ provider, onDeleted }: { provider: ProviderConfig; onD
           <AlertDialogHeader>
             <AlertDialogTitle>{t("providers.deleteTitle", { name: provider.name })}</AlertDialogTitle>
             <AlertDialogDescription>
-              {provider.hasSecret ? t("providers.deleteTextWithKey") : t("providers.deleteText")}
+              {provider.kind === "chatgpt" ? t("chatgpt.deleteText") : provider.hasSecret ? t("providers.deleteTextWithKey") : t("providers.deleteText")}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

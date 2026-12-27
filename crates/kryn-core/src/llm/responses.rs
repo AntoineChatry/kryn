@@ -161,7 +161,7 @@ impl Stream {
 impl Reader for Stream {
     fn line(&mut self, line: &str) -> Result<Vec<Event>> {
         let Some(v) = sse_data(line)? else { return Ok(vec![]) };
-        let failed = |e: &Value| Err(CoreError::Provider(e["message"].as_str().map_or_else(|| e.to_string(), str::to_owned)));
+        let failed = |e: &Value| Err(crate::chatgpt::refusal(e).unwrap_or_else(|| CoreError::Provider(e["message"].as_str().map_or_else(|| e.to_string(), str::to_owned))));
         let mut deltas = Vec::new();
         match v["type"].as_str().unwrap_or_default() {
             // A refusal is an answer of the model, in its own words.

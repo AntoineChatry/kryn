@@ -70,6 +70,8 @@ pub struct AppState {
     pub mcp_changes: tauri::async_runtime::Mutex<()>,
     /// Sign-in to an MCP server under way: a new one replaces it.
     pub mcp_sign_in: Mutex<CancellationToken>,
+    /// Same, to ChatGPT.
+    pub chatgpt_sign_in: Mutex<CancellationToken>,
     /// Terminals of the user.
     pub terminals: Arc<Terminals>,
     /// Load of the computer, measured while the Monitoring screen is open.
@@ -118,6 +120,7 @@ impl AppState {
             mcp: Servers::default(),
             mcp_changes: tauri::async_runtime::Mutex::new(()),
             mcp_sign_in: Mutex::default(),
+            chatgpt_sign_in: Mutex::default(),
             terminals: Arc::default(),
             monitor: Arc::default(),
             plans: tauri::async_runtime::Mutex::new(()),

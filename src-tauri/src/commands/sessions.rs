@@ -20,7 +20,7 @@ use kryn_core::storage::Storage;
 use kryn_core::tool_calls::{self, Answer};
 use kryn_core::providers::ProviderKind;
 use kryn_core::tools::ToolInfo;
-use kryn_core::{agents, projects, providers, CoreError, Result};
+use kryn_core::{agents, chatgpt, projects, providers, CoreError, Result};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
@@ -427,14 +427,15 @@ pub async fn sessions_send(
     attachments: Vec<String>,
     agent_id: Option<i64>,
 ) -> Result<()> {
-    send(&app, id, text, attachments, agent_id, None).await?;
+    send(&app, id, text, attachments, agent_id, None, false).await?;
     loops::answered_by(&app.state::<AppState>(), id, agent_id)
 }
 
 /// Also used for the tasks of a plan and for duels. Returns once the answer has started. `agent_id`: who
 /// answers this message, when the user chose another agent than that of the session. `relay`: with this
-/// model, for this answer only.
-pub async fn send(app: &AppHandle, id: i64, text: String, attachments: Vec<String>, agent_id: Option<i64>, relay: Option<Step>) -> Result<()> {
+/// model, for this answer only. `alone`: nobody wrote this message just now (see `providers::check_alone`).
+#[allow(clippy::too_many_arguments)]
+pub async fn send(app: &AppHandle, id: i64, text: String, attachments: Vec<String>, agent_id: Option<i64>, relay: Option<Step>, alone: bool) -> Result<()> {
     let state = app.state::<AppState>();
     let mut resources = offers::read_all(&state.mcp, &attachments).await?;
     let (project, ep, params, atts, provider, model, by) = with_storage(&state, move |s| {
@@ -458,6 +459,9 @@ pub async fn send(app: &AppHandle, id: i64, text: String, attachments: Vec<Strin
             ))
         })?;
         providers::check_enabled(&cfg)?;
+        if alone {
+            providers::check_alone(&cfg)?;
+        }
         // Before the message leaves the input: the copy may be missing.
         sessions::place(&s.data, &session)?;
         let key = providers::key(&cfg)?;
@@ -510,11 +514,11 @@ pub async fn send(app: &AppHandle, id: i64, text: String, attachments: Vec<Strin
         let emit = move |ev: SessionEvent| {
             let _ = emit_app.emit(SESSION_EVENT, ev);
         };
-        let res = sessions::run_turn(
+        let turn = sessions::run_turn(
             &storage, &http, &ep, &params, project.as_ref(), id, &text, atts, by.as_ref(), &confirmations, &servers, &slots, &token,
             &emit,
-        )
-        .await;
+        );
+        let res = chatgpt::within(alone, turn).await;
         let failed = res.err().map(|e| e.to_string());
         if let Some(error) = failed.clone() {
             emit(SessionEvent::Failed { session_id: id, error });

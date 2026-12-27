@@ -3,8 +3,10 @@ use std::time::{Duration, Instant};
 use kryn_core::antigravity::{Program, Quota};
 use kryn_core::llm::{self, Endpoint, Health, ModelInfo, ProviderRuntime};
 use kryn_core::providers::{self, ProviderConfig, ProviderInput, ProviderKind};
+use kryn_core::chatgpt::{self, Account};
+use kryn_core::sessions::CancellationToken;
 use kryn_core::{model_params, secrets, CoreError, Result};
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use crate::state::{with_storage, AppState};
 
@@ -39,6 +41,11 @@ pub async fn providers_upsert(
 #[tauri::command]
 pub async fn providers_delete(state: State<'_, AppState>, id: i64) -> Result<()> {
     with_storage(&state, move |s| {
+        // Forgotten here only, the token would still be valid for OpenAI.
+        let p = providers::get(&s.config, id)?;
+        if p.kind == ProviderKind::Chatgpt && chatgpt::account(&p.base_url).is_ok_and(|a| a.signed_in) {
+            return Err(CoreError::InvalidInput("Sign out of ChatGPT first: the access given to Kryn is then withdrawn at OpenAI too.".into()));
+        }
         if let Some(r) = providers::delete(&s.config, id)?.secret_ref {
             secrets::forget(&r);
         }
@@ -57,7 +64,11 @@ pub async fn providers_set_secret(
     value: Option<String>,
 ) -> Result<ProviderConfig> {
     let saved = with_storage(&state, move |s| {
-        let to = providers::origin(&providers::get(&s.config, id)?.base_url);
+        let p = providers::get(&s.config, id)?;
+        if p.kind == ProviderKind::Chatgpt {
+            return Err(CoreError::InvalidInput("ChatGPT takes no API key: sign in, or add OpenAI for a key.".into()));
+        }
+        let to = providers::origin(&p.base_url);
         let r = secrets::provider_ref(id);
         match value {
             Some(v) => {
@@ -114,6 +125,62 @@ pub async fn antigravity_quota(state: State<'_, AppState>) -> Result<Vec<Quota>>
     Program::find()?.quota().await
 }
 
+/// The provider of ChatGPT, once checked that it is one.
+async fn chatgpt_provider(state: &AppState, id: i64) -> Result<ProviderConfig> {
+    let p = with_storage(state, move |s| providers::get(&s.config, id)).await?;
+    if p.kind == ProviderKind::Chatgpt { Ok(p) } else { Err(CoreError::InvalidInput("This provider is not ChatGPT.".into())) }
+}
+
+#[tauri::command]
+pub async fn chatgpt_account(state: State<'_, AppState>, id: i64) -> Result<Account> {
+    let p = chatgpt_provider(&state, id).await?;
+    with_storage(&state, move |_| chatgpt::account(&p.base_url)).await
+}
+
+/// Opens the page of OpenAI in the browser, then waits for the user to sign in there. Signed in, it
+/// is turned on. `page`: what the browser shows at the end.
+#[tauri::command]
+pub async fn chatgpt_sign_in(app: AppHandle, state: State<'_, AppState>, id: i64, page: String) -> Result<Account> {
+    let p = chatgpt_provider(&state, id).await?;
+    let stop = CancellationToken::new();
+    std::mem::replace(&mut *state.chatgpt_sign_in.lock().unwrap_or_else(|e| e.into_inner()), stop.clone()).cancel();
+    let account = chatgpt::sign_in(&state.http, &p.base_url, &page, |url| super::app::open_external(app, url.into()), &stop).await?;
+    let kept = with_storage(&state, move |s| {
+        let p = providers::get(&s.config, id)?;
+        providers::upsert(&s.config, &ProviderInput { id: Some(id), kind: p.kind, name: p.name, base_url: p.base_url, enabled: true, max_parallel: p.max_parallel })
+    })
+    .await;
+    // Deleted meanwhile.
+    if let Err(CoreError::NotFound(e)) = kept {
+        chatgpt::sign_out(&state.http, &p.base_url).await?;
+        secrets::forget(&chatgpt::reference(&p.base_url));
+        return Err(CoreError::NotFound(e));
+    }
+    kept?;
+    state.remote_runtime()?.forget();
+    state.slots.provider_changed(id);
+    Ok(account)
+}
+
+/// The user no longer waits for their browser.
+#[tauri::command]
+pub async fn chatgpt_sign_in_stop(state: State<'_, AppState>) -> Result<()> {
+    state.chatgpt_sign_in.lock().unwrap_or_else(|e| e.into_inner()).cancel();
+    Ok(())
+}
+
+/// Returns whether OpenAI confirmed that the access is withdrawn. It is forgotten here in any case.
+#[tauri::command]
+pub async fn chatgpt_sign_out(state: State<'_, AppState>, id: i64) -> Result<bool> {
+    let p = chatgpt_provider(&state, id).await?;
+    state.chatgpt_sign_in.lock().unwrap_or_else(|e| e.into_inner()).cancel();
+    // First: the answers under way stop asking for a token.
+    state.slots.provider_changed(id);
+    let confirmed = chatgpt::sign_out(&state.http, &p.base_url).await?;
+    state.remote_runtime()?.forget();
+    Ok(confirmed)
+}
+
 /// Which of these servers answer, and how many models that can chat they have. Nothing is saved.
 #[tauri::command]
 pub async fn providers_find(state: State<'_, AppState>, servers: Vec<(ProviderKind, String)>) -> Result<Vec<Option<usize>>> {
@@ -156,15 +223,16 @@ pub async fn runtime_status(state: State<'_, AppState>, force: bool) -> Result<V
         }
         let local = llm::is_local(&ep.base_url);
         let http = state.http.clone();
-        tasks.push(tauri::async_runtime::spawn(async move { (local, llm::runtime(&http, &cfg, &ep).await) }));
+        tasks.push(tauri::async_runtime::spawn(async move { (local, cfg.kind, llm::runtime(&http, &cfg, &ep).await) }));
     }
     for t in tasks {
-        let (local, r) = t.await.map_err(|e| CoreError::Internal(format!("runtime task failed: {e}")))?;
+        let (local, kind, r) = t.await.map_err(|e| CoreError::Internal(format!("runtime task failed: {e}")))?;
         let mut cache = state.remote_runtime()?;
         if cache.generation == generation {
             // A refused key stays refused until it is changed, which empties this cache.
             let refused = r.error.as_deref().is_some_and(|e| e.contains("(API key missing or refused)"));
-            if !local && (r.reachable && r.loaded.is_none() || refused) {
+            // Nor is OpenAI asked again and again with the account of the user.
+            if !local && (r.reachable && r.loaded.is_none() || refused || kind == ProviderKind::Chatgpt) {
                 cache.known.insert(r.id, (Instant::now(), r.clone()));
             } else {
                 cache.known.remove(&r.id);

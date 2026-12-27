@@ -403,6 +403,10 @@ fn private_answers_stay_on_their_server() {
     assert!(!private(4, "https://a.com"));
     let text = describe_work(&Task { answer: Some("The key is 1234".into()), ..p.tasks[0].clone() }, &[], "a..b", true);
     assert!(text.contains("Not available") && !text.contains("1234"));
+    // Marked as done though its model repeated itself, in a block of code: one copy, and the block is closed.
+    let answer = "Done.\n```\n".to_owned() + &"<p>Bread</p>\n".repeat(3000);
+    let text = describe_work(&Task { answer: Some(answer), ..p.tasks[0].clone() }, &[], "a..b", false);
+    assert!(text.contains("Its last answer:\nDone.\n```\n<p>Bread</p>\n```\n</task>"), "{text}");
 }
 
 #[test]

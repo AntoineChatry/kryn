@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 
 use crate::error::{CoreError, Result};
 use crate::git::{merge, read::Repo, snapshot};
-use crate::llm::repeat::REPEATED;
+use crate::llm::repeat::{close_block, keep_one, IN_TEXT, REPEATED};
 use crate::permissions::{PermissionLevel, Risk};
 use crate::routing;
 use crate::sessions::{self, json_col, Session};
@@ -776,6 +776,11 @@ fn is_private(db: &Db, plan: &Plan, number: u32, destination: &str) -> Result<bo
 }
 
 fn describe_work(t: &Task, files: &[String], commits: &str, private: bool) -> String {
+    // The user may have marked as done a task whose model repeated itself.
+    let mut answer = t.answer.clone().unwrap_or_default();
+    keep_one(&mut answer, IN_TEXT);
+    let mut answer = short(&answer, MAX_ANSWER);
+    close_block(&mut answer);
     let mut list = files.iter().take(MAX_FILES).map(String::as_str).collect::<Vec<_>>().join(", ");
     if files.len() > MAX_FILES {
         list.push_str(&format!(" and {} more", files.len() - MAX_FILES));
@@ -786,10 +791,7 @@ fn describe_work(t: &Task, files: &[String], commits: &str, private: bool) -> St
         t.title,
         t.agent_name,
         if files.is_empty() { "none" } else { &list },
-        match t.answer.as_deref() {
-            _ if private => "Not available: it was written with another model server, after a command or a secret file.".into(),
-            a => short(a.unwrap_or_default(), MAX_ANSWER),
-        }
+        if private { "Not available: it was written with another model server, after a command or a secret file." } else { &answer }
     )
 }
 

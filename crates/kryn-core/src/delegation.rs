@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 
 use crate::agents::{self, Agent};
 use crate::error::{CoreError, Result};
-use crate::llm::repeat::{keep_one, IN_TEXT, REPEATED};
+use crate::llm::repeat::{close_block, keep_one, limit_of, IN_TEXT, REPEATED};
 use crate::llm::Endpoint;
 use crate::model_params::{self, ModelParams};
 use crate::permissions::{PermissionLevel, Risk};
@@ -361,11 +361,21 @@ pub(crate) async fn run(cx: &Runner<'_>, call_id: i64, ask: &Ask, changed: &(dyn
     let mut answer = messages.last().filter(|m| m.role == "assistant").map(|m| m.content.trim().to_owned()).unwrap_or_default();
     let empty = answer.is_empty();
     let end = messages.last().and_then(|m| m.metrics.as_ref()?.finish_reason.as_deref());
-    if end == Some(REPEATED) {
-        keep_one(&mut answer, IN_TEXT);
+    match end {
+        Some(REPEATED) => keep_one(&mut answer, IN_TEXT),
+        Some("length") => {
+            let least = limit_of(&answer);
+            keep_one(&mut answer, least);
+        }
+        _ => {}
     }
-    if answer.chars().count() > MAX_ANSWER {
-        answer = answer.chars().take(MAX_ANSWER).collect::<String>() + "\n[cut by Kryn]";
+    let long = answer.chars().count() > MAX_ANSWER;
+    if long {
+        answer = answer.chars().take(MAX_ANSWER).collect();
+    }
+    close_block(&mut answer);
+    if long {
+        answer.push_str("\n[cut by Kryn]");
     }
     match end {
         Some("length") => answer.push_str("\n\n[The limit of tokens stopped this answer: it is not complete.]"),

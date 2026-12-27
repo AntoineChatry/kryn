@@ -21,14 +21,20 @@ pub struct Watch {
     tail: Vec<u8>,
     new: usize,
     least: usize,
-    /// The line being written, and the marks that opened the block of code around it.
+    block: Block,
+}
+
+/// Follows the blocks of code of a text.
+#[derive(Default)]
+struct Block {
     line: String,
-    fence: Option<String>,
+    /// The marks that opened the block around the line, and whether it is in a quote (`>`).
+    fence: Option<(String, bool)>,
 }
 
 impl Watch {
     pub fn text() -> Self {
-        Self { tail: vec![], new: 0, least: IN_TEXT, line: String::new(), fence: None }
+        Self { tail: vec![], new: 0, least: IN_TEXT, block: Block::default() }
     }
 
     pub fn reasoning() -> Self {
@@ -38,6 +44,20 @@ impl Watch {
     /// Whether the text, with this piece, ends with a passage repeated too many times.
     pub fn push(&mut self, piece: &str) -> bool {
         self.tail.extend_from_slice(piece.as_bytes());
+        self.block.push(piece);
+        self.new += piece.len();
+        if self.new < EVERY {
+            return false;
+        }
+        self.new = 0;
+        self.tail.drain(..self.tail.len().saturating_sub(WINDOW));
+        let least = if self.block.fence.is_some() && self.least == IN_TEXT { IN_CODE } else { self.least };
+        period(&self.tail, least).is_some()
+    }
+}
+
+impl Block {
+    fn push(&mut self, piece: &str) {
         for part in piece.split_inclusive('\n') {
             // Enough to know the marks of a block.
             self.line.extend(part.chars().take(80_usize.saturating_sub(self.line.len())));
@@ -45,30 +65,75 @@ impl Watch {
                 self.end_line();
             }
         }
-        self.new += piece.len();
-        if self.new < EVERY {
-            return false;
-        }
-        self.new = 0;
-        self.tail.drain(..self.tail.len().saturating_sub(WINDOW));
-        let least = if self.fence.is_some() && self.least == IN_TEXT { IN_CODE } else { self.least };
-        period(&self.tail, least).is_some()
     }
 
     fn end_line(&mut self) {
         let line = std::mem::take(&mut self.line);
         let line = line.trim();
-        let marks = |c| line.len() - line.trim_start_matches(c).len();
-        match &self.fence {
+        if let Some((open, quoted)) = &self.fence {
             // Closed by as many marks at least, alone.
-            Some(open) => {
-                if line.starts_with(open.as_str()) && line.chars().all(|c| open.starts_with(c)) {
-                    self.fence = None;
-                }
+            let line = if *quoted { line.trim_start_matches(['>', ' ']) } else { line };
+            if line.starts_with(open.as_str()) && line.chars().all(|c| open.starts_with(c)) {
+                self.fence = None;
             }
-            None => self.fence = ['`', '~'].into_iter().find(|c| marks(*c) >= 3).map(|c| line[..marks(c)].to_owned()),
+            return;
+        }
+        let text = after_bullets(line);
+        let quoted = line[..line.len() - text.len()].contains('>');
+        for c in ['`', '~'] {
+            let rest = text.trim_start_matches(c);
+            // "```npm test``` runs all": code within a line.
+            if text.len() - rest.len() >= 3 && !(c == '`' && rest.contains(c)) {
+                self.fence = Some((text[..text.len() - rest.len()].to_owned(), quoted));
+            }
         }
     }
+}
+
+/// A line without the marks of lists and quotes before its text.
+fn after_bullets(mut line: &str) -> &str {
+    loop {
+        let rest = line.trim_start_matches(|c: char| c.is_ascii_digit());
+        let rest = if let Some(quote) = line.strip_prefix('>') {
+            Some(quote)
+        } else if rest.len() < line.len() {
+            rest.strip_prefix(['.', ')']).filter(|r| r.starts_with(' '))
+        } else {
+            line.strip_prefix(['-', '*', '+']).filter(|r| r.starts_with(' '))
+        };
+        match rest {
+            Some(r) => line = r.trim_start(),
+            None => return line,
+        }
+    }
+}
+
+fn block_at_end(text: &str) -> Option<String> {
+    let mut block = Block::default();
+    block.push(text);
+    block.end_line();
+    block.fence.map(|(marks, _)| marks)
+}
+
+/// Closes the block of code that a text cut in the middle leaves open: what Kryn writes after it
+/// would be read as code.
+pub fn close_block(text: &mut String) {
+    if let Some(marks) = block_at_end(text) {
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(&marks);
+    }
+}
+
+/// Whether a text ends in a block of code that is still open.
+pub fn in_block(text: &str) -> bool {
+    block_at_end(text).is_some()
+}
+
+/// From how much copies are too many at the end of this answer.
+pub fn limit_of(text: &str) -> usize {
+    if in_block(text) { IN_CODE } else { IN_TEXT }
 }
 
 /// Keeps one copy of the passage that a text cut for this ends with, for a model: sent back, the
@@ -186,6 +251,30 @@ mod tests {
             let after = block + close + &ROUND.repeat(20);
             assert!(cut_at(Watch::text(), &after).is_some());
         }
+    }
+
+    #[test]
+    fn blocks_in_lists_and_quotes_are_known() {
+        let cards = "<div class=\"card\">Bread</div>\n".repeat(900);
+        for (open, close) in [("- ```html\n", "  ```\n"), ("1. ```\n", "```\n"), ("> ```\n", "> ```\n"), ("- > ~~~\n", "  > ~~~\n")] {
+            let block = format!("Here:\n{open}{cards}");
+            assert_eq!(cut_at(Watch::text(), &block), None, "{open}");
+            assert_eq!((limit_of(&block), limit_of(&(block.clone() + close))), (IN_CODE, IN_TEXT), "{open}");
+        }
+        // None is opened: the usual limit.
+        for line in ["```npm test``` runs all\n", "- a\n", "2026\n", "``\n", "-```\n"] {
+            assert_eq!(limit_of(line), IN_TEXT, "{line}");
+            let at = cut_at(Watch::text(), &(line.to_owned() + &ROUND.repeat(60))).unwrap();
+            assert!(at < IN_TEXT + 2 * EVERY + line.len(), "{line} {at}");
+        }
+        let closed = |text: &str| {
+            let mut text = text.to_owned();
+            close_block(&mut text);
+            text
+        };
+        assert_eq!(closed("a\n````html\n<p>"), "a\n````html\n<p>\n````");
+        assert_eq!(closed("a\n```\nb\n```"), "a\n```\nb\n```");
+        assert_eq!(closed("é"), "é");
     }
 
     /// Looked at while the answer arrives: it must not slow it down.

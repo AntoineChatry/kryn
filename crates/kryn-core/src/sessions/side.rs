@@ -93,12 +93,18 @@ pub fn uses(db: &Db, session: i64) -> Result<Vec<SideUse>> {
 const EARLIER_CHARS: usize = 12_000;
 
 /// The earlier exchanges to send: of the same server, the last ones, the very last one in any case.
-fn recent<'a>(earlier: &'a [Exchange], destination: &str) -> Vec<&'a Exchange> {
+/// Of an answer that ends with copies of a passage, one is sent, and counted.
+fn recent(earlier: &[Exchange], destination: &str) -> Vec<Exchange> {
     let mut size = 0;
     let mut out: Vec<_> = earlier
         .iter()
         .rev()
         .filter(|e| e.destination == destination)
+        .cloned()
+        .map(|mut e| {
+            keep_one(&mut e.answer, IN_TEXT);
+            e
+        })
         .enumerate()
         .take_while(|(n, e)| {
             size += e.question.len() + e.answer.len();
@@ -153,11 +159,8 @@ async fn request(requests: &mut Requests<'_>, what: Asked<'_>) -> Result<ChatReq
     let with_tools = requests.offer.with_tools;
     let mut req = requests.build(history).await?;
     for (n, e) in earlier.iter().enumerate() {
-        let mut answer = e.answer.clone();
-        // Cut or not: one copy says as much.
-        keep_one(&mut answer, IN_TEXT);
         req.messages.push(ChatMessage::Assistant {
-            content: answer,
+            content: e.answer.clone(),
             tool_calls: vec![],
             reasoning: (with_tools && llm::is_deepseek(&ep.base_url)).then(String::new),
             reasoning_details: vec![],

@@ -30,7 +30,7 @@ use crate::documents;
 use crate::error::{CoreError, Result};
 use crate::history;
 use crate::llm::chat::{chat_stream, ChatMessage, ChatOutcome, ChatRequest, Delta, Finish, Image, ToolCall, Usage, UserContent};
-use crate::llm::repeat::{keep_one, IN_REASONING, IN_TEXT, REPEATED};
+use crate::llm::repeat::{in_block, keep_one, limit_of, IN_REASONING, IN_TEXT, REPEATED};
 use crate::llm::{self, Endpoint, HttpClient};
 use crate::model_params::ModelParams;
 use crate::git::worktree::{self, Worktree, WorktreeState};
@@ -2177,8 +2177,15 @@ impl<'a> Requests<'a> {
         let mut history = stored(self.db, self.session.id)?;
         leave_out(&mut history, &self.left_out);
         // The user keeps them whole. Only one of the two ends with the copies.
-        for m in history.iter_mut().map(|h| &mut h.msg).filter(|m| m.metrics.as_ref().is_some_and(|x| x.finish_reason.as_deref() == Some(REPEATED))) {
-            keep_one(&mut m.content, IN_TEXT);
+        for m in history.iter_mut().map(|h| &mut h.msg).filter(|m| m.role == "assistant") {
+            let least = match m.metrics.as_ref().and_then(|x| x.finish_reason.as_deref()) {
+                // The user did not wait for the limit, or closed Kryn. Copies may be wanted in a block of code.
+                _ if matches!(m.status.as_str(), "cancelled" | "interrupted") => if in_block(&m.content) { IN_TEXT } else { IN_REASONING },
+                Some(REPEATED) => IN_TEXT,
+                Some("length") => limit_of(&m.content),
+                _ => continue,
+            };
+            keep_one(&mut m.content, least);
             if let Some(r) = &mut m.reasoning {
                 keep_one(r, IN_REASONING);
             }
@@ -2780,6 +2787,32 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(seen.lock().unwrap()[1]["messages"][2]["content"], "It is fixed. The code is right now. ");
+
+        // Stopped by the user, sooner; at its limit of tokens, where a block of code may hold more copies.
+        let page = |n: usize| "```\n".to_owned() + &"<p>Bread</p>\n".repeat(n);
+        let (short, small, code) = ("Right. ".repeat(500), page(300), page(1000));
+        for (content, status, reason, sent) in [
+            (&short, "cancelled", "", "Right. "),
+            (&short, "interrupted", "", "Right. "),
+            (&small, "cancelled", "", small.as_str()),
+            (&code, "cancelled", "", "```\n<p>Bread</p>\n"),
+            (&short, "done", "length", short.as_str()),
+            (&code, "done", "length", code.as_str()),
+            (&"Right. ".repeat(1500), "done", "length", "Right. "),
+            (&code, "done", "stop", code.as_str()),
+        ] {
+            e.st.data.conn().unwrap().execute("UPDATE messages SET content = ?1, status = ?2, metrics = json_set(metrics, '$.finishReason', ?3) WHERE id = ?4", (content, status, reason, m.id)).unwrap();
+            ask_side(&e, &server, id, "why?", &[], &Slots::default(), &CancellationToken::new(), &|_| {}).await.unwrap();
+            assert_eq!(seen.lock().unwrap().last().unwrap()["messages"][2]["content"], sent, "{status} {reason}");
+        }
+
+        // A side answer cut late, in a block of code, does not push out the one before.
+        let destination = ollama_ep(&server).base_url;
+        let earlier = ["First.".to_owned(), "Right. ".repeat(5000)].map(|answer| side::Exchange { question: "why?".into(), answer, destination: destination.clone() });
+        ask_side(&e, &server, id, "and then?", &earlier, &Slots::default(), &CancellationToken::new(), &|_| {}).await.unwrap();
+        let seen = seen.lock().unwrap();
+        let said: Vec<_> = seen.last().unwrap()["messages"].as_array().unwrap().iter().rev().filter(|m| m["role"] == "assistant").take(2).map(|m| m["content"].clone()).collect();
+        assert_eq!(said, ["Right. ", "First."]);
     }
 
     async fn turn(e: &Env, server: &MockServer, cancel: &CancellationToken, emit: &(dyn Fn(SessionEvent) + Send + Sync)) -> i64 {
@@ -4641,7 +4674,7 @@ mod tests {
         // It calls a tool all the same: told, not run.
         let exchange = |answer: &str, destination: &str| side::Exchange { question: "why?".into(), answer: answer.into(), destination: destination.into() };
         // What another server answered stays with it; so many characters at most.
-        let earlier = [exchange(&"x".repeat(13_000), &first.destination), exchange("secret", "http://other"), exchange(&first.text, &first.destination)];
+        let earlier = [exchange(&(0..3_000).map(|i| format!("{i} ")).collect::<String>(), &first.destination), exchange("secret", "http://other"), exchange(&first.text, &first.destination)];
         let second = ask_side(&e, &server, id, "and then?", &earlier, &Slots::default(), &CancellationToken::new(), &|_| {}).await.unwrap();
         assert!(second.wanted_tools && second.text.is_empty());
         let uses = side::uses(db, id).unwrap();
@@ -6637,7 +6670,7 @@ mod tests {
         let (other, _) = agents_server(0, move |first, n| match (first.starts_with("secret"), n) {
             (true, 0) => answer("", &[read()]),
             (true, _) => answer("SECRET_MARK", &[]),
-            _ => answer("HALF", &[]).replace("stop", "length"),
+            _ => answer(&("Right.\n".repeat(1200) + "```\n" + &"HALF\n".repeat(7000)), &[]).replace("stop", "length"),
         })
         .await;
         let (server, seen) = agents_server(0, move |_, n| match n {
@@ -6669,7 +6702,7 @@ mod tests {
         let of = |t: &str, each_time| (t.to_owned(), each_time);
         assert_eq!(*asked.lock().unwrap(), [of("ask_agent", false), of("read_file", false), of("read_file", false), of("ask_agent", true)]);
         assert!(calls[0].result.as_deref().unwrap().starts_with("[The answer is not given"), "{calls:?}");
-        assert_eq!(calls[1].result.as_deref(), Some("HALF\n\n[The limit of tokens stopped this answer: it is not complete.]"));
+        assert_eq!(calls[1].result.as_deref(), Some(("Right.\n".repeat(1200) + "```\nHALF\n```\n\n[The limit of tokens stopped this answer: it is not complete.]").as_str()));
         assert!(!seen.lock().unwrap()[1].to_string().contains("SECRET_MARK"));
     }
 

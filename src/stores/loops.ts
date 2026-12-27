@@ -40,6 +40,7 @@ export const useLoops = create<LoopsState>((set, get) => ({
         pageStart: t("preview.tests.failedStart"),
         pageStep: t("preview.tests.failedAt", { n: "{n}", total: "{total}" }),
         pageEnd: t("preview.tests.failedEnd"),
+        pageShown: t("loop.pageShown"),
         whys: Object.fromEntries(WHYS.map((w) => [w, t(`preview.tests.why.${w}`)])),
       });
       return null;

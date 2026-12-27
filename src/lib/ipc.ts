@@ -129,6 +129,7 @@ export interface LoopTexts {
   pageStart: string;
   pageStep: string;
   pageEnd: string;
+  pageShown: string;
   whys: Record<string, string>;
 }
 

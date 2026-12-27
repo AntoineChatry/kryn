@@ -17,6 +17,8 @@ use crate::page_tests::{NewPageTest, Step, StepAction};
 /// For the page to show an element or a text: it may ask its server first.
 const PATIENCE: Duration = Duration::from_secs(5);
 const AGAIN: Duration = Duration::from_millis(250);
+/// Of the text of the page given with a failure, in characters.
+const MAX_SHOWN: usize = 3000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -60,6 +62,9 @@ pub struct Failure {
     /// Mostly written by the page.
     pub detail: Option<String>,
     pub missing: Vec<String>,
+    /// What the page shows instead, for the agent. Written by the page.
+    #[serde(skip)]
+    pub shown: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -88,7 +93,7 @@ fn never<T>(why: Why, detail: Option<String>) -> Result<Try<T>> {
 
 /// A test stopped before it began.
 pub fn stopped() -> Replay {
-    Replay { passed: false, failure: Some(Failure { step: None, why: Why::Stopped, detail: None, missing: vec![] }), duration_ms: 0 }
+    Replay { passed: false, failure: Some(Failure { step: None, why: Why::Stopped, detail: None, missing: vec![], shown: None }), duration_ms: 0 }
 }
 
 struct Player<'a> {
@@ -117,7 +122,7 @@ pub fn play(page: Arc<dyn WebPage>, project: i64, root: &Path, test: &NewPageTes
 impl Player<'_> {
     fn play(&self, test: &NewPageTest, at: impl Fn(usize)) -> Result<Replay> {
         let start = Instant::now();
-        let failed = |step: Option<usize>, (why, detail): Stop, missing: Vec<String>| Failure { step, why, detail, missing };
+        let failed = |step: Option<usize>, (why, detail): Stop, missing: Vec<String>| Failure { step, why, detail, missing, shown: None };
         let mut failure = self.begin(test)?.map(|s| failed(None, s, vec![]));
         let mut from = String::new();
         for (i, step) in test.steps.iter().enumerate() {
@@ -135,6 +140,9 @@ impl Player<'_> {
         if failure.is_none() {
             at(test.steps.len());
             failure = self.end(test)?.map(|(s, missing)| failed(Some(test.steps.len()), s, missing));
+        }
+        if let Some(f) = &mut failure {
+            f.shown = self.shown(test, f);
         }
         Ok(Replay { passed: failure.is_none(), failure, duration_ms: start.elapsed().as_millis() as u64 })
     }
@@ -386,6 +394,31 @@ impl Player<'_> {
         Ok(missing)
     }
 
+    /// The text of the page where the test stopped, if this says something of the failure. Only
+    /// that of the sites of the test, which the user agreed to.
+    fn shown(&self, test: &NewPageTest, f: &Failure) -> Option<String> {
+        if !matches!(f.why, Why::Missing | Why::NotFound | Why::Changed | Why::Several | Why::NotMoved | Why::AsksNothing | Why::Refused) {
+            return None;
+        }
+        let read = |frame: Option<&Frame>, from: &str| {
+            let a = script(&*self.page, self.project, frame, json!({ "todo": "shown", "site": from, "value": f.missing, "room": MAX_SHOWN })).ok()??;
+            a["text"].as_str().filter(|t| !t.is_empty()).map(|t| cut(t, MAX_SHOWN))
+        };
+        let here = site(&self.page.address(self.project).ok()??);
+        let mut all: Vec<String> = knows(test, &here).then(|| read(None, &here)).flatten().into_iter().collect();
+        let page = all.len();
+        for p in placed(&*self.page, self.project).unwrap_or_default() {
+            if let Some(s) = p.site.as_deref().filter(|s| knows(test, s)) {
+                all.extend(read(Some(&p.frame), s));
+            }
+        }
+        // Where the step was to be done comes first: a long page would take all the room.
+        if f.step.and_then(|i| test.steps.get(i)).is_some_and(|s| s.frame_of.is_some()) {
+            all.rotate_left(page);
+        }
+        Some(cut(&all.join("\n"), MAX_SHOWN)).filter(|t| !t.is_empty())
+    }
+
     fn end(&self, test: &NewPageTest) -> Result<Option<(Stop, Vec<String>)>> {
         let mut missing = vec![];
         let done = self.insist(|| {
@@ -490,6 +523,7 @@ mod tests {
                     let list = r["value"].as_array().unwrap();
                     json!({ "found": list.iter().map(|t| (self.full || (self.late && *self.asked.lock().unwrap()) || self.said.lock().unwrap().len() > 1) && t == "Total : 3 €").collect::<Vec<_>>() })
                 }
+                "shown" => json!({ "text": "Shop\nTotal : 03 €" }),
                 _ => {
                     self.said.lock().unwrap().push(format!("{todo} {} {}", r["element"], r["value"]));
                     if self.stuck {
@@ -555,6 +589,9 @@ mod tests {
             (f.step, f.why, f.missing.len())
         };
         assert_eq!(why(&shop, vec![name()], "Bread"), (Some(1), Why::Missing, 1));
+        // What the page shows, but not once it is on another site.
+        assert_eq!(run(&shop, vec![name()], "Bread").0.failure.unwrap().shown.as_deref(), Some("Shop\nTotal : 03 €"));
+        assert_eq!(run(&shop, vec![Step { site: "http://b.test".into(), ..name() }], "").0.failure.unwrap().shown, None);
         assert_eq!(why(&shop, vec![name(), step(Click, "button \"Buy\"", None)], ""), (Some(1), Why::NotFound, 0));
         assert_eq!(why(&shop, vec![yes()], ""), (Some(0), Why::AsksNothing, 0));
         // Another question than the one the agent answered, or one more.

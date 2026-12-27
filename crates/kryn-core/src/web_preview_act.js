@@ -119,8 +119,8 @@ async ({ site, first, until, todo, element, expected, value, room, child }) => {
   };
 
   // Text and elements in the order of the page, from the top of what is seen.
-  // `plain`: all its text, without numbers.
-  const list = (plain = false) => {
+  // `plain`: all its text, without numbers. `typed`: with what is written in its fields.
+  const list = (plain = false, typed = true) => {
     const modal = !plain && [...document.querySelectorAll('dialog:modal,[aria-modal="true"]')].filter(seen).at(-1);
     // Those of a dialog are often put outside of it.
     const lists = modal ? [...document.querySelectorAll('[role="listbox"],[role="menu"]')].filter((l) => seen(l) && !inside(l, modal)) : [];
@@ -151,6 +151,7 @@ async ({ site, first, until, todo, element, expected, value, room, child }) => {
         return;
       }
       if (node.nodeType !== Node.ELEMENT_NODE || ["script", "style", "noscript", "template", "head"].includes(node.localName)) return;
+      if (!typed && (node.localName === "textarea" || node.isContentEditable)) return flush();
       const style = getComputedStyle(node);
       // Often hidden behind a button of the page, which only the user can use.
       if (!plain && node.localName === "input" && node.type === "file" && !seen(node)) {
@@ -216,6 +217,16 @@ async ({ site, first, until, todo, element, expected, value, room, child }) => {
   // `early`: nothing was done yet, it can be tried again.
   const fail = (error, early = false) => ({ error, early, next: memory.next });
   // Whether the page shows each of these texts, in one line: not "3" in "13" or in "3.5".
+  // Its text for the model, as `texts` reads it: nothing typed in a field. Too long, the lines
+  // that speak of what is expected (`value`) come first.
+  if (todo === "shown") {
+    const lines = list(true, false);
+    const all = lines.join("\n");
+    if (all.length <= LIMITS.all) return { text: all, next: memory.next };
+    const words = value.flatMap((v) => v.match(/[\p{L}\p{N}]{3,}/gu) ?? []);
+    const near = lines.filter((l) => words.some((w) => l.includes(w)));
+    return { text: cut([...near, ...(near.length ? ["[…]"] : []), ...lines].join("\n"), LIMITS.all), next: memory.next };
+  }
   if (todo === "texts") {
     const lines = list(true);
     const has = (line, text) => {

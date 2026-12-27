@@ -58,6 +58,8 @@ pub struct Texts {
     pub page_start: String,
     pub page_step: String,
     pub page_end: String,
+    /// Before what the page shows.
+    pub page_shown: String,
     /// Why, by the name of `replay::Why`.
     pub whys: HashMap<String, String>,
 }
@@ -295,7 +297,8 @@ impl Loop {
                     self.fail(why.to_string());
                     return None;
                 }
-                (format!("{} {f:?}", test.id), page_message(&self.texts, test, f))
+                // What the page shows may change each time: an hour, a number.
+                (format!("{} {:?}", test.id, Failure { shown: None, ..f.clone() }), page_message(&self.texts, test, f))
             }
             (None, None) => {
                 self.state = State::Passed;
@@ -418,6 +421,9 @@ fn page_message(texts: &Texts, test: &PageTest, f: &Failure) -> String {
     report.extend([String::new(), place, why]);
     report.extend(f.missing.iter().cloned());
     report.extend(f.detail.clone());
+    if let Some(shown) = &f.shown {
+        report.extend([String::new(), texts.page_shown.clone(), shown.clone()]);
+    }
     let report = report.join("\n");
     // Written by the page for a part: last, as what it holds is not replaced.
     texts.page.replace("{name}", &t.name).replace("{fence}", &fence(&report)).replace("{report}", &report)
@@ -449,7 +455,7 @@ mod tests {
     use super::*;
 
     fn texts() -> Texts {
-        Texts { message: "{command} ({ending})\n{fence}\n{output}\n{fence}".into(), exit_code: "code {code}".into(), timed_out: "too long".into(), take_over: "Your turn.".into(), page: "{name}\n{fence}\n{report}\n{fence}".into(), page_start: "start".into(), page_step: "step {n}/{total}".into(), page_end: "end".into(), whys: HashMap::from([("missing".into(), "Not shown:".into())]) }
+        Texts { message: "{command} ({ending})\n{fence}\n{output}\n{fence}".into(), exit_code: "code {code}".into(), timed_out: "too long".into(), take_over: "Your turn.".into(), page: "{name}\n{fence}\n{report}\n{fence}".into(), page_start: "start".into(), page_step: "step {n}/{total}".into(), page_end: "end".into(), page_shown: "shows".into(), whys: HashMap::from([("missing".into(), "Not shown:".into())]) }
     }
 
     fn new(max_fixes: u32) -> Loop {
@@ -491,7 +497,7 @@ mod tests {
         let test = NewPageTest { name: "Add".into(), address: "http://a/?token=abc#/cart".into(), steps, expected: vec!["Total ```".into()], fresh: false };
         let test = PageTest { id: 7, project_id: 1, test };
         let played = |step, why, missing: &[&str]| {
-            let failure = Some(Failure { step, why, detail: None, missing: missing.iter().map(|m| m.to_string()).collect() });
+            let failure = Some(Failure { step, why, detail: None, missing: missing.iter().map(|m| m.to_string()).collect(), shown: None });
             let result = Replay { passed: false, failure, duration_ms: 5 };
             Ok(Checked { command: Some(ran(0, "ok")), page: Some(PageRun { test: test.clone(), result }) })
         };
@@ -507,6 +513,16 @@ mod tests {
         // The agent may have broken it since.
         assert!(turn(played(None, Why::NotLoaded, &[])).0.unwrap().contains("start\nNotLoaded"));
         assert!(turn(played(Some(0), Why::NotFound, &[])).0.unwrap().contains("step 1/2"));
+        // What the page shows is given, but does not make another failure of the same one.
+        let mut same = new(9);
+        for (shown, state) in [("It is 10:01", State::Answering), ("It is 10:02", State::Answering), ("It is 10:03", State::Stuck)] {
+            let mut r = played(Some(2), Why::Missing, &["Total"]);
+            r.as_mut().unwrap().page.as_mut().unwrap().result.failure.as_mut().unwrap().shown = Some(shown.into());
+            let n = same.answered(Some("idle"), None, false).unwrap();
+            let text = same.checked(n, r, false);
+            assert!(text.is_none_or(|t| t.ends_with(&format!("Total\n\nshows\n{shown}\n```"))));
+            assert_eq!(same.state, state);
+        }
         let passed = Replay { passed: true, failure: None, duration_ms: 5 };
         assert_eq!(turn(Ok(Checked { command: None, page: Some(PageRun { test: test.clone(), result: passed }) })), (None, State::Passed, None));
 

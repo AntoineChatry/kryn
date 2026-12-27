@@ -2,7 +2,7 @@ import { t } from "@/i18n";
 import type { ModelSource } from "@/lib/agent-model";
 import type { AgentRole } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
-import { modelKey, parseModelKey, useChatModels } from "./useChatModels";
+import { modelKey, parseModelKey, useChatModels, type WithAgy } from "./useChatModels";
 
 /** Why this model is proposed. `null`: the user picked it here. */
 export function ModelOrigin({ source, role }: { source: ModelSource | null; role?: AgentRole }) {
@@ -24,13 +24,15 @@ export function ModelPicker({
   onChange,
   disabled,
   className,
+  agy,
 }: {
   value: { providerId: number; model: string } | null;
   onChange(v: { providerId: number; model: string }): void;
   disabled?: boolean;
   className?: string;
+  agy?: WithAgy;
 }) {
-  const groups = useChatModels();
+  const groups = useChatModels(agy);
   const current = value ? modelKey(value.providerId, value.model) : "";
   const listed = groups.some((g) => g.models?.some((m) => modelKey(g.provider.id, m.id) === current));
   const loading = groups.some((g) => g.models === null);

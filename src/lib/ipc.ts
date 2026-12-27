@@ -355,7 +355,7 @@ export type GitStatus =
   | ({ state: "repo" } & RepoStatus);
 
 /** "openai": OpenAI-compatible servers; "responses": OpenAI itself. */
-export type ProviderKind = "ollama" | "openai" | "responses" | "anthropic" | "google";
+export type ProviderKind = "ollama" | "openai" | "responses" | "anthropic" | "google" | "antigravity";
 
 export interface ProviderConfig {
   id: number;
@@ -446,6 +446,16 @@ export interface Session {
   archived: boolean;
   /** Asleep until this time (UTC, ISO 8601), then back with a notification. */
   snoozedUntil: string | null;
+  /** Held by Antigravity: it has its own tools, rules and history. */
+  antigravity: boolean;
+}
+
+/** What is left of a limit of the account of the user, from 0 to 1. */
+export interface AgyQuota {
+  group: string;
+  window: string | null;
+  remaining: number;
+  resetsAt: string | null;
 }
 
 export type AgentRole = "planner" | "coder" | "reviewer" | "debugger" | "researcher" | "tester" | "custom";
@@ -1366,6 +1376,7 @@ export const ipc = {
   providersTest: (id: number) => invoke<Health>("providers_test", { id }),
   providersModels: (id: number) => invoke<ModelInfo[]>("providers_models", { id }),
   /** For each server: how many models that can chat it has, `null` if it does not answer. Nothing is saved. */
+  antigravityQuota: () => invoke<AgyQuota[]>("antigravity_quota"),
   providersFind: (servers: [ProviderKind, string][]) => invoke<(number | null)[]>("providers_find", { servers }),
   runtimeStatus: (force: boolean) => invoke<ProviderRuntime[]>("runtime_status", { force }),
   sessionsList: (projectId: number | null) => invoke<Session[]>("sessions_list", { projectId }),
@@ -1487,6 +1498,8 @@ export const ipc = {
   toolCallsAnswer: (id: number, answer: ToolAnswer, note: string | null = null) =>
     invoke<void>("tool_calls_answer", { id, answer, note }),
   toolCallsDiff: (id: number) => invoke<FileDiff>("tool_calls_diff", { id }),
+  /** Of a call of Antigravity, which may change several files. */
+  toolCallsChanges: (id: number) => invoke<FileDiff[]>("tool_calls_changes", { id }),
   /** Returns the message of the call. */
   toolCallsUndo: (id: number) => invoke<Message>("tool_calls_undo", { id }),
   sessionsTools: (id: number) => invoke<(ToolInfo | ExternalToolInfo)[]>("sessions_tools", { id }),

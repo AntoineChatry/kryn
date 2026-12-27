@@ -28,7 +28,7 @@ export function SummaryProposal({ session }: { session: Session }) {
   const messages = useSessions((s) => s.messages[session.id]);
   const answered = useSessions((s) => s.summaryAnswered[session.id]);
   const at = readSummaryAt(settings.get<unknown>(KEYS.summaryAt, null));
-  if (!use || !proposesSummary(use, at, summary ? sizeAfter(messages ?? [], summary) : null, answered, summary?.id)) return null;
+  if (session.antigravity || !use || !proposesSummary(use, at, summary ? sizeAfter(messages ?? [], summary) : null, answered, summary?.id)) return null;
   const answer = () =>
     useSessions.setState((s) => ({ summaryAnswered: { ...s.summaryAnswered, [session.id]: { used: use.used, size: use.size, summary: summary?.id } } }));
   return (

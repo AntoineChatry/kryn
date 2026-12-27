@@ -57,6 +57,9 @@ pub async fn side_ask(
 pub fn endpoint(s: &Storage, id: i64) -> Result<(Session, Option<Project>, ProviderConfig, Endpoint, ModelParams)> {
     let session = sessions::get(&s.data, id)?;
     sessions::check_own(&session)?;
+    if session.antigravity {
+        return Err(sessions::agy::not_with_it());
+    }
     let project = session.project_id.map(|p| projects::get(&s.data, p)).transpose()?;
     let provider = providers::get(&s.config, session.provider_id).map_err(|_| {
         CoreError::InvalidInput(format!(

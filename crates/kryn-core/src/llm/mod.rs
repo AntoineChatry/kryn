@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::antigravity::Program;
 use crate::error::Result;
 
 /// HTTP client type, re-exported so the shell does not depend on reqwest directly.
@@ -108,7 +109,7 @@ pub struct ModelInfo {
 }
 
 impl ModelInfo {
-    fn named(id: String, kind: ModelKind) -> Self {
+    pub(crate) fn named(id: String, kind: ModelKind) -> Self {
         Self {
             id,
             display_name: None,
@@ -173,6 +174,11 @@ pub async fn health(client: &reqwest::Client, ep: &Endpoint) -> Health {
     let res = match ep.kind {
         ProviderKind::Ollama => ollama::health(client, ep).await,
         ProviderKind::Openai => openai::health(client, ep).await,
+        ProviderKind::Antigravity => async {
+            let agy = Program::find()?;
+            Ok((Some(agy.version().await?), agy.models().await?.len()))
+        }
+        .await,
         _ => list_models(client, ep).await.map(|m| (None, m.len())),
     };
     let latency_ms = start.elapsed().as_millis() as u64;
@@ -195,6 +201,7 @@ pub async fn list_models(client: &reqwest::Client, ep: &Endpoint) -> Result<Vec<
         ProviderKind::Anthropic => anthropic::list_models(client, ep).await,
         ProviderKind::Responses => responses::list_models(client, ep).await,
         ProviderKind::Google => google::list_models(client, ep).await,
+        ProviderKind::Antigravity => Program::find()?.models().await,
     }
 }
 
@@ -208,6 +215,7 @@ pub async fn find(client: &reqwest::Client, ep: &Endpoint) -> Option<usize> {
 pub async fn sees_images(client: &reqwest::Client, ep: &Endpoint, model: &str) -> Option<bool> {
     match ep.kind {
         ProviderKind::Ollama => ollama::sees_images(client, ep, model).await,
+        ProviderKind::Antigravity => Some(true),
         _ => list_models(client, ep).await.ok()?.into_iter().find(|m| m.id == model)?.supports_vision,
     }
 }
@@ -220,6 +228,7 @@ pub async fn supports_tools(client: &reqwest::Client, ep: &Endpoint, model: &str
         ProviderKind::Anthropic => Ok(Some(true)),
         ProviderKind::Responses => Ok(responses::tools(model)),
         ProviderKind::Google => Ok(google::tools(model)),
+        ProviderKind::Antigravity => Ok(Some(true)),
     }
 }
 
@@ -295,6 +304,8 @@ pub async fn runtime(client: &reqwest::Client, cfg: &ProviderConfig, ep: &Endpoi
     let res = match ep.kind {
         ProviderKind::Ollama => ollama::loaded_models(client, ep).await.map(Some),
         ProviderKind::Openai => openai::loaded_models(client, ep).await,
+        // Asked every few seconds: the program is not started for this.
+        ProviderKind::Antigravity => Program::find().map(|_| None),
         // Nothing to load there.
         _ => list_models(client, ep).await.map(|_| None),
     };

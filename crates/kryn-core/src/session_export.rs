@@ -84,7 +84,8 @@ pub fn export(st: &Storage, session_id: i64, format: ExportFormat, exported_at: 
                 "exportedAt": exported_at,
                 "project": project.as_ref().map(|p| json!({ "name": p.name, "path": p.path })),
                 "session": session,
-                "systemPrompt": { "text": prompt, "builtAt": exported_at, "note": PROMPT_NOTE },
+                // That of Antigravity is not known.
+                "systemPrompt": (!session.antigravity).then(|| json!({ "text": prompt, "builtAt": exported_at, "note": PROMPT_NOTE })),
                 "messages": messages,
                 "summaries": summaries.iter().map(|s| json!({
                     "messages": stored.iter().filter(|m| m.msg.id <= s.up_to).count(),
@@ -107,11 +108,13 @@ pub fn export(st: &Storage, session_id: i64, format: ExportFormat, exported_at: 
             out += &format!("- Session model: {} ({})\n", session.model, session.provider_name);
             out += &format!("- Created: {}\n", short_time(&session.created_at));
             out += &format!("- Exported: {} by Kryn {VERSION}\n", short_time(exported_at));
-            let f = fence(&prompt);
-            out += &format!("\n<details><summary>System prompt</summary>\n\n_{PROMPT_NOTE}_\n\n{f}text\n{prompt}\n{f}\n\n</details>\n");
+            if !session.antigravity {
+                let f = fence(&prompt);
+                out += &format!("\n<details><summary>System prompt</summary>\n\n_{PROMPT_NOTE}_\n\n{f}text\n{prompt}\n{f}\n\n</details>\n");
+            }
             for s in &stored {
                 out += "\n---\n\n";
-                out += &message_md(&s.msg, &s.attachments);
+                out += &message_md(&s.msg, &s.attachments, if session.antigravity { "Antigravity" } else { "Assistant" });
                 for s in summaries.iter().filter(|x| x.up_to == s.msg.id) {
                     out += &summary_md(s);
                 }
@@ -128,7 +131,7 @@ fn summary_md(s: &Summary) -> String {
     format!("\n---\n\n<details><summary>{}</summary>\n\n{}\n\n</details>\n\n", html_escape(&head), s.text.trim_end())
 }
 
-fn message_md(m: &Message, attachments: &[sessions::Attachment]) -> String {
+fn message_md(m: &Message, attachments: &[sessions::Attachment], who_else: &str) -> String {
     let mut out = if m.role == "user" {
         format!("## You · {}\n\n", short_time(&m.created_at))
     } else {
@@ -137,7 +140,7 @@ fn message_md(m: &Message, attachments: &[sessions::Attachment]) -> String {
             (Some(model), None) => format!(" · {model}"),
             _ => String::new(),
         };
-        let name = m.agent.as_ref().map_or("Assistant", |a| a.name.as_str());
+        let name = m.agent.as_ref().map_or(who_else, |a| a.name.as_str());
         format!("## {name}{who} · {}\n\n", short_time(&m.created_at))
     };
     for a in attachments {

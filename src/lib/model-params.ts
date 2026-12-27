@@ -16,12 +16,14 @@ export const FIELDS: { key: Field; integer: boolean }[] = [
 
 /** Fields that apply to a provider kind: num_ctx only exists in Ollama, Anthropic refuses the sampling ones. */
 export function fieldsFor(kind: ProviderKind) {
+  if (kind === "antigravity") return [];
   const without = { ollama: [], openai: ["numCtx"], responses: ["numCtx"], google: ["numCtx"], anthropic: ["numCtx", "temperature", "topP"] }[kind] as Field[];
   return FIELDS.filter((f) => !without.includes(f.key));
 }
 
 /** Reasoning levels of a provider kind: Ollama refuses a request with "xhigh" (HTTP 400), Google only has these three in common with the others. */
 export function reasoningFor(kind: ProviderKind) {
+  if (kind === "antigravity") return REASONING.filter((r) => r !== "none" && r !== "max");
   if (kind === "google") return REASONING.filter((r) => r === "low" || r === "medium" || r === "high");
   return REASONING.filter((r) => kind !== "ollama" || r !== "xhigh");
 }

@@ -6,6 +6,7 @@
 use rusqlite::{OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
+use crate::antigravity;
 use crate::error::{CoreError, Result};
 use crate::llm;
 use crate::secrets;
@@ -23,6 +24,8 @@ pub enum ProviderKind {
     Anthropic,
     /// Gemini API (`generateContent`).
     Google,
+    /// Not a server: the agent of Google, a program of the user (see `antigravity`).
+    Antigravity,
 }
 
 impl ProviderKind {
@@ -33,6 +36,7 @@ impl ProviderKind {
             ProviderKind::Responses => "responses",
             ProviderKind::Anthropic => "anthropic",
             ProviderKind::Google => "google",
+            ProviderKind::Antigravity => "antigravity",
         }
     }
 
@@ -43,6 +47,7 @@ impl ProviderKind {
             "responses" => Ok(ProviderKind::Responses),
             "anthropic" => Ok(ProviderKind::Anthropic),
             "google" => Ok(ProviderKind::Google),
+            "antigravity" => Ok(ProviderKind::Antigravity),
             other => Err(rusqlite::Error::FromSqlConversionFailure(
                 0,
                 rusqlite::types::Type::Text,
@@ -74,6 +79,10 @@ impl ProviderConfig {
     /// Answers generated at the same time. A local server shares one GPU between them:
     /// one by one unless the user decides otherwise.
     pub fn parallel(&self) -> u32 {
+        // One agent at a time: its quota is small, and Google counts what works in parallel.
+        if self.kind == ProviderKind::Antigravity {
+            return 1;
+        }
         self.max_parallel.unwrap_or(if llm::is_local(&self.base_url) { LOCAL_PARALLEL } else { REMOTE_PARALLEL })
     }
 }
@@ -190,7 +199,8 @@ pub fn upsert(db: &Db, input: &ProviderInput) -> Result<ProviderConfig> {
     if name.is_empty() {
         return Err(CoreError::InvalidInput("The name is required.".into()));
     }
-    let base_url = normalize_base_url(&input.base_url)?;
+    let agy = input.kind == ProviderKind::Antigravity;
+    let base_url = if agy { antigravity::ADDRESS.to_owned() } else { normalize_base_url(&input.base_url)? };
     if input.max_parallel.is_some_and(|n| !(1..=MAX_PARALLEL).contains(&n)) {
         return Err(CoreError::InvalidInput(format!(
             "The number of answers at the same time must be between 1 and {MAX_PARALLEL}."
@@ -212,7 +222,20 @@ pub fn upsert(db: &Db, input: &ProviderInput) -> Result<ProviderConfig> {
     }
 
     let kind = input.kind.as_str();
-    let enabled = i64::from(input.enabled);
+    let (of_agy, was_agy): (Option<i64>, bool) = conn.query_row(
+        "SELECT max(id), COALESCE(max(id = ?1), 0) FROM providers WHERE kind = 'antigravity'",
+        [input.id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if agy && of_agy.is_some() && !was_agy {
+        return Err(CoreError::AlreadyExists("Antigravity is already in the list.".into()));
+    }
+    // Its conversations are held by it, those of the others by Kryn.
+    if input.id.is_some() && agy != was_agy {
+        return Err(CoreError::InvalidInput("Antigravity cannot take the place of another provider, nor the other way round: add a new one.".into()));
+    }
+    // Antigravity is turned on by the user, once they have read what it does.
+    let enabled = i64::from(input.enabled && !(agy && input.id.is_none()));
     let row = match input.id {
         None => conn.query_row(
             &format!(
@@ -308,10 +331,27 @@ mod tests {
     #[test]
     fn every_kind_is_stored() {
         let (_t, st) = setup();
-        for kind in [ProviderKind::Ollama, ProviderKind::Openai, ProviderKind::Responses, ProviderKind::Anthropic, ProviderKind::Google] {
+        for kind in [ProviderKind::Ollama, ProviderKind::Openai, ProviderKind::Responses, ProviderKind::Anthropic, ProviderKind::Google, ProviderKind::Antigravity] {
             let id = upsert(&st.config, &ProviderInput { kind, ..input(kind.as_str(), "https://h") }).unwrap().id;
             assert_eq!(get(&st.config, id).unwrap().kind, kind);
         }
+    }
+
+    #[test]
+    fn antigravity_is_alone_and_off() {
+        let (_t, st) = setup();
+        let mut i = ProviderInput { kind: ProviderKind::Antigravity, max_parallel: Some(8), ..input("Antigravity", "https://elsewhere") };
+        let p = upsert(&st.config, &i).unwrap();
+        assert_eq!((p.enabled, p.base_url.as_str(), p.parallel()), (false, antigravity::ADDRESS, 1));
+        i.id = Some(p.id);
+        assert!(upsert(&st.config, &i).unwrap().enabled);
+        i.kind = ProviderKind::Google;
+        assert_eq!(upsert(&st.config, &i).unwrap_err().code(), "invalid_input");
+        let second = ProviderInput { id: None, name: "Two".into(), kind: ProviderKind::Antigravity, ..i.clone() };
+        assert_eq!(upsert(&st.config, &second).unwrap_err().code(), "already_exists");
+        let other = upsert(&st.config, &input("Other", "http://h")).unwrap();
+        let turned = ProviderInput { id: Some(other.id), ..second };
+        assert_eq!(upsert(&st.config, &turned).unwrap_err().code(), "already_exists");
     }
 
     #[test]

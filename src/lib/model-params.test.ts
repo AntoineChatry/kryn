@@ -32,6 +32,11 @@ describe("model params form", () => {
     expect(fromForm({ ...empty, reasoning: "xhigh" }, "ollama")).toEqual({ params: {} });
   });
 
+  it("Antigravity only has a level of thinking", () => {
+    expect(fieldsFor("antigravity")).toEqual([]);
+    expect(reasoningFor("antigravity")).toEqual(["low", "medium", "high", "xhigh"]);
+  });
+
   it("round-trips", () => {
     const p = { temperature: 0.7, topP: 0.9, timeoutSecs: 120 };
     expect(fromForm(toForm(p), "openai")).toEqual({ params: p });

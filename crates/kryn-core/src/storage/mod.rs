@@ -32,6 +32,7 @@ pub const CONFIG_MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/config/0008_routing.sql"),
     include_str!("../../migrations/config/0009_provider_kinds.sql"),
     include_str!("../../migrations/config/0010_agent_look.sql"),
+    include_str!("../../migrations/config/0011_antigravity.sql"),
 ];
 pub const DATA_MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/data/0001_init.sql"),
@@ -73,6 +74,7 @@ pub const DATA_MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/data/0037_relayed.sql"),
     include_str!("../../migrations/data/0038_page_tests.sql"),
     include_str!("../../migrations/data/0039_page_test_fresh.sql"),
+    include_str!("../../migrations/data/0040_antigravity.sql"),
 ];
 
 pub const CONFIG_FILE: &str = "config.db";

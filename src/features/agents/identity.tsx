@@ -22,7 +22,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { t } from "@/i18n";
-import type { AgentLook, AgentRole, AgentSpec, SessionAgent } from "@/lib/ipc";
+import type { AgentLook, AgentRole, AgentSpec, Session, SessionAgent } from "@/lib/ipc";
 import { cn } from "@/lib/utils";
 
 /** The icons that can be chosen: same names as `ICONS` in `agents.rs`. */
@@ -83,6 +83,9 @@ export const agentColor = (role: AgentRole | null, look?: Partial<AgentLook> | n
 
 /** Not translated: "Assistant" is a name, like those of the presets. */
 export const agentName = (agent: Pick<SessionAgent, "name"> | null) => agent?.name ?? "Assistant";
+
+/** Who answers in a session, unless another agent is asked. */
+export const answers = (s: Pick<Session, "agent" | "antigravity">) => (s.antigravity ? "Antigravity" : agentName(s.agent));
 
 export const agentDescription = (agent: Pick<AgentSpec, "description" | "role">) =>
   agent.description || t(`agents.roleDescription.${agent.role}`);

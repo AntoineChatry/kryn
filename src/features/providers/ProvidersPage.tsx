@@ -35,6 +35,7 @@ import { KEYS, settings } from "@/lib/settings";
 import { cn } from "@/lib/utils";
 import { useProviders } from "@/stores/providers";
 import type { LastModel } from "@/stores/sessions";
+import { AgyQuota } from "@/features/sessions/AgyQuota";
 import { ModelParamsPanel } from "./ModelParamsPanel";
 import { PRESETS } from "./presets";
 
@@ -44,10 +45,11 @@ const KIND_LABEL: Record<ProviderKind, string> = {
   responses: "OpenAI",
   anthropic: "Anthropic",
   google: "Google",
+  antigravity: "Antigravity",
 };
 
 /** The address of the preset is the only one that the company documents. */
-const official = (kind: ProviderKind) => kind !== "ollama" && kind !== "openai";
+const official = (kind: ProviderKind) => kind !== "ollama" && kind !== "openai" && kind !== "antigravity";
 const addressOf = (kind: ProviderKind) =>
   PRESETS.find((p) => p.input.kind === kind)?.input.baseUrl ?? "";
 
@@ -78,6 +80,7 @@ function ProviderForm({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const isNew = initial.id === null;
+  const agy = form.kind === "antigravity";
   // Turned on and off in the list, not here.
   const dirty = JSON.stringify({ ...form, enabled: initial.enabled }) !== JSON.stringify(initial);
 
@@ -117,7 +120,8 @@ function ProviderForm({
       )}
       <span className={label}>{t("providers.type")}</span>
       <div className="flex gap-1">
-        {(Object.keys(KIND_LABEL) as ProviderKind[]).map((k) => (
+        {/* Its conversations are its own: it does not take the place of another one. */}
+        {(Object.keys(KIND_LABEL) as ProviderKind[]).filter((k) => isNew || (k === "antigravity") === agy).map((k) => (
           <Button
             key={k}
             type="button"
@@ -133,6 +137,15 @@ function ProviderForm({
       </div>
       <label htmlFor="pv-name" className={label}>{t("providers.name")}</label>
       <Input id="pv-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="max-w-[26.25rem] select-text" />
+      {agy ? (
+        <div className="col-span-2 flex flex-col gap-1.5 rounded-md border border-border bg-accent/30 px-3 py-2 text-xs">
+          <p>{t("antigravity.about")}</p>
+          <p className="text-warn">{t("antigravity.rules")}</p>
+          <p>{t("antigravity.limits")}</p>
+          <p>{t("antigravity.privacy")}</p>
+          {isNew && <p className="text-muted-foreground">{t("antigravity.addedOff")}</p>}
+        </div>
+      ) : (<>
       <label htmlFor="pv-url" className={label}>{t("providers.address")}</label>
       <div className="flex flex-col gap-1">
         <Input
@@ -167,6 +180,7 @@ function ProviderForm({
         />
         <span className="text-xs text-muted-foreground">{t("providers.parallelHint")}</span>
       </div>
+      </>)}
       {error && <p className="col-span-2 text-destructive select-text">{error}</p>}
       <div className="col-span-2 flex gap-2">
         <Button type="submit" size="sm" disabled={busy || (!isNew && !dirty)}>
@@ -328,7 +342,7 @@ function ModelsSection({ provider }: { provider: ProviderConfig }) {
                   )}
                 >
                   <td className="px-1 py-1.5 text-center">
-                    {usable(m) && (
+                    {usable(m) && provider.kind !== "antigravity" && (
                       <button
                         type="button"
                         title={isDefault(m) ? t("models.unsetDefault") : t("models.setDefault")}
@@ -369,7 +383,7 @@ function ModelsSection({ provider }: { provider: ProviderConfig }) {
         )}
         {entry.data.some(usable) && (
           <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
-            {t("models.hint")}
+            {t(provider.kind === "antigravity" ? "antigravity.modelsHint" : "models.hint")}
           </p>
         )}
         {entry.data.length > 0 && entry.data.every((m) => m.kind === "unknown") && (
@@ -453,7 +467,16 @@ function ProviderDetail({ provider, onDeleted }: { provider: ProviderConfig; onD
           <HealthLine id={provider.id} />
         </div>
         <ProviderForm key={JSON.stringify({ ...initial, enabled: null })} initial={initial} hasSecret={provider.hasSecret} onSaved={() => undefined} />
-        <SecretSection provider={provider} />
+        {provider.kind !== "antigravity" ? (
+          <SecretSection provider={provider} />
+        ) : (
+          provider.enabled && (
+            <div className="flex items-center gap-3 border-t border-border px-3 py-2">
+              <span className={cn(label, "w-[8.75rem] shrink-0")}>{t("antigravity.quota")}</span>
+              <AgyQuota />
+            </div>
+          )
+        )}
         {error && <p className="px-3 pb-3 text-destructive select-text">{error}</p>}
       </SectionCard>
 

@@ -9,7 +9,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { StatusPill, type StatusTone } from "@/components/ui/status-pill";
-import { agentName, AgentTile } from "@/features/agents/identity";
+import { agentName, AgentTile, answers } from "@/features/agents/identity";
 import { useRequest } from "@/features/git/files";
 import { answerCost, formatCost, priceOf, providerOf } from "@/lib/cost";
 import { formatNumber, formatTime, t } from "@/i18n";
@@ -32,6 +32,7 @@ import { useSessions } from "@/stores/sessions";
 import { AGENT_TAB, useTerminals } from "@/stores/terminals";
 import { keepUnsent, saveUnsent, unsent } from "@/stores/unsent";
 import { useCommands } from "./AgentTerminal";
+import { AgyQuota } from "./AgyQuota";
 import { ContextGauge, useContextLength } from "./ContextGauge";
 import { GiveProject } from "./GiveProject";
 import { ToolUpdates, UpdateTools } from "./UpdateTools";
@@ -148,7 +149,7 @@ export const MessageView = memo(function MessageView({ m, session, onRestarted }
   return (
     <div className="flex flex-col gap-1 px-3 py-1">
       <div className="text-[0.6875rem] font-medium text-muted-foreground">
-        <span className="uppercase">{agentName(m.agent ?? session.agent)}</span> · {formatTime(m.createdAt)}
+        <span className="uppercase">{m.agent ? agentName(m.agent) : answers(session)}</span> · {formatTime(m.createdAt)}
         {m.model && <span className="font-normal"> · {m.model}</span>}
         {m.providerName && <span className="font-normal"> ({m.providerName})</span>}
       </div>
@@ -220,6 +221,8 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
     if (selected && !here) ref.current?.focus();
   }, [selected]);
 
+  const agy = session.antigravity;
+  const agyOn = useProviders((s) => s.providers.some((p) => p.id === session.providerId && p.enabled));
   const agents = useAgents((s) => s.agents);
   const own = session.agent?.id ?? null;
   // Attachments wait for the end of an answer: the agent at work only gets the path.
@@ -247,7 +250,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
     if (running || checking) setNotice(t("slash.checkNotNow"));
     else void startCheck(session, () => setEditingCheck(true));
   };
-  const slash = useSlashCommands(ref, text, setText, session.projectId, hasSkills(session), act);
+  const slash = useSlashCommands(ref, text, setText, session.projectId, hasSkills(session), session.antigravity, act);
 
   const waiting = useSessions((s) => s.waiting[session.id]);
   const tell = useSessions((s) => s.tell);
@@ -424,8 +427,8 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
           data-composer
           value={text}
           rows={compact ? 1 : 3}
-          placeholder={t(running ? "chat.placeholderRunning" : compact ? "chat.placeholderShort" : alone ? "chat.placeholderAlone" : "chat.placeholder")}
-          title={compact ? t(alone ? "chat.placeholderAlone" : "chat.placeholder") : undefined}
+          placeholder={t(running ? "chat.placeholderRunning" : compact ? "chat.placeholderShort" : agy ? "antigravity.placeholder" : alone ? "chat.placeholderAlone" : "chat.placeholder")}
+          title={compact ? t(agy ? "antigravity.placeholder" : alone ? "chat.placeholderAlone" : "chat.placeholder") : undefined}
           {...names.input}
           {...slash.aria}
           onBlur={() => {
@@ -456,20 +459,22 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
           }}
           className={cn("block max-h-60 w-full resize-y bg-transparent px-3 py-2 outline-none select-text placeholder:text-muted-foreground", compact ? "min-h-9" : "min-h-16")}
         />
-        <Answerer agent={!running ? mentioned(text, agents, own) : waitsForEnd(session.id, text) ? named(text, agents) : null} session={session} />
+        <Answerer agent={agy ? null : !running ? mentioned(text, agents, own) : waitsForEnd(session.id, text) ? named(text, agents) : null} session={session} />
         <div className="flex flex-wrap items-center gap-2 px-2 pb-2">
           <Button type="button" size="sm" variant="ghost" onClick={() => void attach(() => ipc.attachmentsPick(session.worktree?.path ?? project?.path ?? null))} title={t("chat.attachHint")}>
             <Paperclip /> {t("chat.attach")}
           </Button>
           <McpOffers onText={add} onAttach={(f) => join([f])} onClosed={() => ref.current?.focus()} />
           {alone ? <GiveProject session={session} /> : <CheckButton session={session} onEdit={() => setEditingCheck(true)} />}
-          {!alone && tools && <LoopButton session={session} onOpen={setLoopForm} onEdit={() => setEditingCheck(true)} onError={setNotice} />}
-          <SideButton session={session} />
-          <UpdateTools session={session} />
+          {!alone && tools && !agy && <LoopButton session={session} onOpen={setLoopForm} onEdit={() => setEditingCheck(true)} onError={setNotice} />}
+          {!agy && <SideButton session={session} />}
+          {!agy && <UpdateTools session={session} />}
           <span
             className="flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground"
             title={
-              session.agent?.tools.length === 0
+              agy
+                ? t("antigravity.rules")
+                : session.agent?.tools.length === 0
                 ? t("chat.agentWithoutTools")
                 : !supported
                   ? t("chat.noToolsHint")
@@ -481,7 +486,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
             }
           >
             <AgentTile role={session.agent?.role ?? null} look={session.agent} className="size-4 rounded-sm" />
-            {t(tools ? "chat.agent" : "chat.agentNoTools", { name: agentName(session.agent) })}
+            {t(tools ? "chat.agent" : "chat.agentNoTools", { name: answers(session) })}
           </span>
           {alone && supported && external && (
             <select
@@ -499,18 +504,21 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
           {!alone && tools && canChange && (
             <select
               value={session.permissionLevel}
-              disabled={running && !sameTools}
+              // Given to Antigravity with each message.
+              disabled={running && (agy || !sameTools)}
               onChange={(e) => setPermissionLevel(session.id, e.target.value as PermissionLevel)}
               aria-label={t("chat.permissionLevel")}
-              title={t(`chat.${session.permissionLevel}Hint`)}
+              title={t(agy ? (session.permissionLevel === "edits" ? "antigravity.editsHint" : "antigravity.askHint") : `chat.${session.permissionLevel}Hint`)}
               className="h-6 rounded-md border border-input bg-popover px-1.5 text-[0.6875rem] text-foreground outline-none focus:border-ring disabled:opacity-50"
             >
-              <option value="readonly" disabled={running}>
-                {t("chat.readonly")}
-              </option>
-              <option value="confirm">{t("chat.confirm")}</option>
+              {!agy && (
+                <option value="readonly" disabled={running}>
+                  {t("chat.readonly")}
+                </option>
+              )}
+              <option value="confirm">{t(agy ? "antigravity.ask" : "chat.confirm")}</option>
               <option value="edits">{t("chat.edits")}</option>
-              {session.worktree && (
+              {session.worktree && !agy && (
                 <option value="autonomous" disabled={running}>
                   {t("chat.autonomous")}
                 </option>
@@ -518,7 +526,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
             </select>
           )}
           <div className="ml-auto flex items-center gap-2">
-            <ContextGauge session={session} compact={compact} />
+            {agy ? agyOn && <AgyQuota after={session.status} /> : <ContextGauge session={session} compact={compact} />}
             {running ? (
               <>
                 {text.trim() && (
@@ -675,7 +683,7 @@ export function Conversation({ session, panel }: { session: Session; panel?: { o
         <Title session={session} />
         <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground" title={session.agent?.systemPrompt}>
           <AgentTile role={session.agent?.role ?? null} look={session.agent} className="size-5 rounded" />
-          {!panel && agentName(session.agent)}
+          {!panel && answers(session)}
         </span>
         <StatusPill {...status} className="shrink-0" />
         {panel ? (
@@ -694,6 +702,7 @@ export function Conversation({ session, panel }: { session: Session; panel?: { o
               value={{ providerId: session.providerId, model: session.model }}
               disabled={session.status === "running"}
               onChange={(v) => setModel(session.id, v.providerId, v.model)}
+              agy={session.antigravity ? "only" : "without"}
             />
             {hasCommands && (
               <Button

@@ -144,6 +144,9 @@ pub fn start(st: &Storage, session: i64, max_fixes: u32, chosen: &Chosen, relay:
     }
     let s = sessions::get(db, session)?;
     sessions::check_own(&s)?;
+    if s.antigravity {
+        return Err(sessions::agy::not_with_it());
+    }
     let project = s.project_id.ok_or_else(sessions::no_project)?;
     if s.permission_level == PermissionLevel::ReadOnly {
         return Err(bad("The agent can only read in this session: let it change files first."));
@@ -152,7 +155,11 @@ pub fn start(st: &Storage, session: i64, max_fixes: u32, chosen: &Chosen, relay:
         return Err(bad(format!("{MAX_RELAY} models at most can take over.")));
     }
     for (i, step) in relay.iter().enumerate() {
-        providers::check_enabled(&providers::get(&st.config, step.provider_id)?)?;
+        let provider = providers::get(&st.config, step.provider_id)?;
+        providers::check_enabled(&provider)?;
+        if provider.kind == providers::ProviderKind::Antigravity {
+            return Err(sessions::agy::not_with_it());
+        }
         if step.model.trim().is_empty() {
             return Err(bad("Choose a model."));
         }

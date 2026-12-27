@@ -9,6 +9,8 @@ import { cn } from "@/lib/utils";
 import { useAgents } from "@/stores/agents";
 import { useProviders } from "@/stores/providers";
 
+const NO_AGENT: Agent[] = [];
+
 /**
  * The agents, files and folders proposed while `@name` is being written in a box. `onFile`: a
  * file was chosen. Its path from the root of the project is written in the message; that of a
@@ -22,7 +24,8 @@ export function useMentions(
   onFile: (path: string) => void,
 ) {
   const own = session.agent?.id ?? null;
-  const agents = useAgents((s) => s.agents);
+  // Antigravity does not take the agents of Kryn.
+  const agents = useAgents((s) => (session.antigravity ? NO_AGENT : s.agents));
   const [caret, setCaret] = useState<number | null>(null);
   const [index, setIndex] = useState(0);
   const id = useId();

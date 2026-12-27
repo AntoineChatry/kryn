@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+use kryn_core::antigravity::{Program, Quota};
 use kryn_core::llm::{self, Endpoint, Health, ModelInfo, ProviderRuntime};
 use kryn_core::providers::{self, ProviderConfig, ProviderInput, ProviderKind};
 use kryn_core::{model_params, secrets, CoreError, Result};
@@ -101,6 +102,16 @@ pub async fn providers_models(state: State<'_, AppState>, id: i64) -> Result<Vec
         m.tools_setting = settings.remove(&m.id);
     }
     Ok(models)
+}
+
+/// What is left of the quota of Antigravity. Asks nothing from a model.
+#[tauri::command]
+pub async fn antigravity_quota(state: State<'_, AppState>) -> Result<Vec<Quota>> {
+    // Turned off or removed, its program is not started, not even for this.
+    let all = with_storage(&state, |s| providers::list(&s.config)).await?;
+    let own = all.iter().find(|p| p.kind == ProviderKind::Antigravity);
+    providers::check_enabled(own.ok_or_else(|| CoreError::NotFound("Antigravity is not in the list of providers.".into()))?)?;
+    Program::find()?.quota().await
 }
 
 /// Which of these servers answer, and how many models that can chat they have. Nothing is saved.

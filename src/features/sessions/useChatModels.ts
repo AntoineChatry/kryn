@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import type { Proposed } from "@/lib/agent-model";
 import type { ModelInfo, ProviderConfig } from "@/lib/ipc";
 import { KEYS, settings } from "@/lib/settings";
@@ -12,9 +12,13 @@ export interface ProviderModels {
   error: string | null;
 }
 
+/** Whether Antigravity is among the models: it only answers in the conversations that the user creates with it. */
+export type WithAgy = "without" | "with" | "only";
+
 /** Chat-capable models of every enabled provider, loaded on first use. */
-export function useChatModels(): ProviderModels[] {
-  const providers = useProviders((s) => s.providers);
+export function useChatModels(agy: WithAgy = "without"): ProviderModels[] {
+  const all = useProviders((s) => s.providers);
+  const providers = useMemo(() => all.filter((p) => agy === "with" || (p.kind === "antigravity") === (agy === "only")), [all, agy]);
   const models = useProviders((s) => s.models);
   const loadModels = useProviders((s) => s.loadModels);
 

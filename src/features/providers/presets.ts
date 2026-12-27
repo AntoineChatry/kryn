@@ -16,6 +16,7 @@ export const PRESETS: Preset[] = [
   { label: "DeepSeek", input: { kind: "openai", name: "DeepSeek", baseUrl: "https://api.deepseek.com" } },
   { label: "DeepInfra", input: { kind: "openai", name: "DeepInfra", baseUrl: "https://api.deepinfra.com/v1/openai" } },
   { label: "Refuseless", input: { kind: "openai", name: "Refuseless", baseUrl: "https://api.refuseless.com/v1" } },
+  { label: "Antigravity", input: { kind: "antigravity", name: "Antigravity", baseUrl: "" } },
   { label: null, input: { kind: "openai", name: "", baseUrl: "" } },
 ];
 

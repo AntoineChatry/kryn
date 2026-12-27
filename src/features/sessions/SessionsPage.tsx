@@ -14,7 +14,8 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { agentColor, agentDescription, agentName, AgentTile } from "@/features/agents/identity";
+import { agentColor, agentDescription, agentName, AgentTile, answers } from "@/features/agents/identity";
+import { AgyQuota } from "./AgyQuota";
 import { formatDateTime, t } from "@/i18n";
 import { agentModel } from "@/lib/agent-model";
 import { relativeTime, sessionTitle } from "@/lib/format";
@@ -27,6 +28,7 @@ import { useArrangement } from "@/lib/arrangement";
 import { endedCount, isOver, withDuels } from "@/lib/duels";
 import { KEYS, settings } from "@/lib/settings";
 import { SNOOZE_CHOICES, snoozeTime } from "@/lib/snooze";
+import { useProviders } from "@/stores/providers";
 import { cn } from "@/lib/utils";
 import { useCrowded } from "@/stores/preview";
 import { useCurrentProject, useProjects } from "@/stores/projects";
@@ -62,6 +64,7 @@ function NewSession({ onCancel, onStarted }: { onCancel?: () => void; onStarted(
   const [usual] = useState(usualModel);
   const proposed = agentModel(agent, routes) ?? usual;
   const choice = picked ?? proposed?.model ?? null;
+  const held = useProviders((s) => s.providers.some((p) => p.id === choice?.providerId && p.kind === "antigravity"));
   const git = useProjects((s) => (s.currentId === null ? undefined : s.git[s.currentId]));
   const repo = git && !git.loading && "status" in git && git.status.state === "repo" && git.status.head !== null ? git.status : null;
   const [ownCopy, setOwnCopy] = useState(false);
@@ -165,7 +168,8 @@ function NewSession({ onCancel, onStarted }: { onCancel?: () => void; onStarted(
       )}
       <p className="text-muted-foreground">{t("sessions.chooseModel")}</p>
       <div className="flex items-center gap-2">
-        <ModelPicker value={choice} onChange={setPicked} className="h-8 max-w-[26.25rem] text-[0.8125rem]" />
+        {/* An agent itself, which works in a folder. */}
+        <ModelPicker value={choice} onChange={setPicked} className="h-8 max-w-[26.25rem] text-[0.8125rem]" agy={project && !agent ? "with" : "without"} />
         <Button disabled={!choice || busy} onClick={() => void submit()}>
           {t(busy && ownCopy ? "sessions.copying" : "common.create")}
         </Button>
@@ -175,7 +179,14 @@ function NewSession({ onCancel, onStarted }: { onCancel?: () => void; onStarted(
           </Button>
         )}
       </div>
-      {choice && <ModelOrigin source={picked ? null : (proposed?.source ?? null)} role={agent?.role} />}
+      {held && (
+        <div className="flex max-w-[45rem] flex-col gap-1.5 rounded-lg border border-warn/40 bg-warn/8 px-3 py-2 text-xs">
+          <p>{t("antigravity.rules")}</p>
+          <p>{t("antigravity.privacy")}</p>
+          <AgyQuota />
+        </div>
+      )}
+      {choice && !held && <ModelOrigin source={picked ? null : (proposed?.source ?? null)} role={agent?.role} />}
       {error && <p className="text-xs text-destructive select-text">{error}</p>}
     </div>
   );
@@ -296,7 +307,7 @@ function SessionList({ view, onView, onNew }: { view: View; onView(v: View): voi
           // Already selected, its panel may have been scrolled away.
           if (s.id === selectedId) document.querySelector(`[data-conversation="${s.id}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
         }}
-        title={`${sessionTitle(s.title)}\n${agentName(s.agent)} · ${s.model} · ${waits(s.id) ?? t(`sessions.status.${s.status}`)}`}
+        title={`${sessionTitle(s.title)}\n${answers(s)} · ${s.model} · ${waits(s.id) ?? t(`sessions.status.${s.status}`)}`}
         className={cn(
           "flex w-full flex-col gap-0.5 px-3 py-1.5 text-left hover:bg-accent/60",
           s.id === selectedId && shownId === null ? "bg-primary/10" : view === "grid" && panels.includes(s.id) && "bg-accent/40",
@@ -320,7 +331,7 @@ function SessionList({ view, onView, onNew }: { view: View; onView(v: View): voi
           ) : s.snoozedUntil ? (
             t("sessions.snoozedUntil", { time: formatDateTime(s.snoozedUntil) })
           ) : (
-            [s.agent?.name, s.model].filter(Boolean).join(" · ")
+            [s.antigravity ? "Antigravity" : s.agent?.name, s.model].filter(Boolean).join(" · ")
           )}{" "}
           ·{" "}
           {relativeTime(s.updatedAt)}

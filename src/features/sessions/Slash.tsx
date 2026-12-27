@@ -9,11 +9,12 @@ import { cn } from "@/lib/utils";
 const compact = (): SlashCommand => ({ name: "compact", description: t("slash.compact"), text: null, from: "kryn" });
 
 /** Those of Kryn, in the language of the interface. `check` and `compact` are actions. */
-function builtIn(): SlashCommand[] {
+function builtIn(agy: boolean): SlashCommand[] {
   const text = (name: "explain" | "review" | "tests") => ({ name, description: t(`slash.${name}`), text: t(`slash.${name}Text`), from: "kryn" as const });
   return [
     { name: "check", description: t("slash.check"), text: null, from: "kryn" },
-    compact(),
+    // Antigravity holds its own history.
+    ...(agy ? [] : [compact()]),
     text("explain"),
     text("review"),
     text("tests"),
@@ -32,6 +33,7 @@ export function useSlashCommands(
   setText: (text: string) => void,
   project: number | null,
   withSkills: boolean,
+  agy: boolean,
   run: (command: SlashCommand) => void,
 ) {
   const [caret, setCaret] = useState<number | null>(null);
@@ -45,8 +47,8 @@ export function useSlashCommands(
   const commands = useMemo(() => {
     const text = (s: SkillInfo) => t("slash.useSkill", { name: s.name });
     const named = skills.map((s) => ({ name: s.name, description: s.description, text: text(s), from: "skill" as const }));
-    return project === null ? allCommands([compact()], [], named) : allCommands(builtIn(), templates.templates, named);
-  }, [project, templates, skills]);
+    return project === null ? allCommands([compact()], [], named) : allCommands(builtIn(agy), templates.templates, named);
+  }, [project, templates, skills, agy]);
   const found = open ? matching(name, commands) : [];
   const current = Math.min(index, Math.max(found.length - 1, 0));
 

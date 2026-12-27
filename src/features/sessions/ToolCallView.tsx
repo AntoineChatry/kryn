@@ -8,9 +8,10 @@ import { Rich } from "@/i18n/Rich";
 import { formatElapsed } from "@/lib/format";
 import { errorMessage, ipc, type Session, type ToolAnswer, type ToolCall } from "@/lib/ipc";
 import { showIn } from "@/lib/show-in";
-import { changedPaths, commandLine, exitCode, hasDiff, isAsk, isChange, isCommand, isExternal, parseCommand, parseCommit, parseExternal, parseMove, pageText, parsePage, type PageTarget, summarizeArgs, visibleLines, visibleText } from "@/lib/tool-calls";
+import { changedPaths, commandLine, exitCode, hasDiff, isAgy, isAsk, isChange, isCommand, isExternal, parseCommand, parseCommit, parseExternal, parseMove, pageText, parsePage, type PageTarget, summarizeArgs, visibleLines, visibleText } from "@/lib/tool-calls";
 import { FileChanges, FileName } from "@/features/git/files";
 import { useSessions } from "@/stores/sessions";
+import { AgyCall } from "./AgyCall";
 import { AskConfirmation, AskedAgent } from "./AskedAgent";
 import { DiffView } from "./DiffView";
 import { UndoChange } from "./UndoChange";
@@ -499,6 +500,7 @@ export function ToolCallView({ call, session }: { call: ToolCall; session: Sessi
   const change = isChange(call);
   const page = parsePage(call);
   const output = useSessions((s) => s.outputs[call.id]);
+  if (isAgy(call)) return <AgyCall call={call} />;
   if (call.status === "awaiting") {
     if (isAsk(call)) return <AskConfirmation call={call} />;
     if (change) return <ChangeConfirmation call={call} session={session} />;
@@ -586,7 +588,7 @@ export function ToolCallView({ call, session }: { call: ToolCall; session: Sessi
   );
 }
 
-function Block({ title, text }: { title: string; text: string }) {
+export function Block({ title, text }: { title: string; text: string }) {
   return (
     <div>
       <div className="mb-1 text-[0.6875rem] text-muted-foreground">{title}</div>

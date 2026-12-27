@@ -1,6 +1,6 @@
 # Kryn: technical design
 
-- **Status**: approved on 2026-12-15 (see §10). MVP 1 to 4 done, except the use of external agents (paused). Current state: [ARCHITECTURE.md](ARCHITECTURE.md).
+- **Status**: approved on 2026-12-15 (see §10). MVP 1 to 4 done, except the use of external agents (paused, only Antigravity is there). Current state: [ARCHITECTURE.md](ARCHITECTURE.md).
 - "The specification" below is the original list of requirements, which is not published. This document can be read without it.
 - **Date**: 2026-12-15.
 
@@ -584,7 +584,7 @@ Points raised by impact analysis:
 
 **MVP 3: multi-agent**: 3.1 agents CRUD + 6 presets (done); 3.2 worktrees per session (done); 3.3 parallel sessions + concurrency limit per provider (done); 3.4 plans and tasks (DAG, human approval) (done); 3.5 Reviewer on worktree diffs, comparison per agent, confirmed merge (done).
 
-**MVP 4: extensibility**: 4.1 MCP stdio client (`rmcp`) with start, stop, exposed tools, activation per agent and Execute risk by default, then remote servers (HTTP, OAuth) and undoing the files of the project that a call changed (done); 4.2 ACP client (paused, see §11); 4.3 routing by type of task, chosen in Agents and shown where it applies; no switch during a session (done); 4.4 OpenAI, Anthropic and Google connectors, official API key only (done, never tried with a real key); vault of secrets built into Kryn (done, added on 2026-12-16); 4.5 monitoring (provider metrics, `sysinfo`, PDH GPU) and Logs screen (done).
+**MVP 4: extensibility**: 4.1 MCP stdio client (`rmcp`) with start, stop, exposed tools, activation per agent and Execute risk by default, then remote servers (HTTP, OAuth) and undoing the files of the project that a call changed (done); 4.2 ACP client (for Antigravity only, see §11); 4.3 routing by type of task, chosen in Agents and shown where it applies; no switch during a session (done); 4.4 OpenAI, Anthropic and Google connectors, official API key only (done, never tried with a real key); vault of secrets built into Kryn (done, added on 2026-12-16); 4.5 monitoring (provider metrics, `sysinfo`, PDH GPU) and Logs screen (done).
 
 ---
 
@@ -639,7 +639,15 @@ Sources: [Claude Code](https://code.claude.com/docs/en/legal-and-compliance), [C
 - DeepInfra (`https://api.deepinfra.com/v1/openai`): `/models` gives the context but not the tools (checked): to be set per model.
 - Refuseless (`https://api.refuseless.com/v1`): tools announced in their documentation. `/models` without a key returns a Cloudflare check; used with a real key, it worked, tools and a few MCP calls included.
 
-**External agents: paused** (decided on 2026-12-15). Driving these agents from another application is allowed under conditions that can change, and the account at risk is that of the user: the benefit is not worth it for now. A connector that cannot be tried with a real account would not be finished either. Instead, the integrated terminal (2.5) lets the user start `claude`, `codex` or another agent themselves, as in any terminal; Kryn sends it nothing and sees nothing of what it does. What follows is kept for a possible return.
+**Antigravity: first version** (decided on 2026-12-27, terms read again that day). Clause 6 names the use made here: running the unmodified program through its supported interfaces, "such as wrapping it with a third-party user interface (e.g., via agent client protocol)". It forbids using its tokens in third-party software, using it "as a raw model proxy for an external agent loop", and sharing accounts. A violation can suspend Antigravity, not the Google account. Hence the choices of Kryn:
+- `agy acp` and not `agy -p`; the program is never modified, its tokens never read, its approvals never skipped;
+- it only answers messages written by the user, in conversations of its own, one at a time. Nothing of Kryn that works by itself can start it;
+- turned off when added, the lightest thinking by default, the quota always in sight;
+- its rules are its own, which Kryn says wherever it is chosen. Consequence: no undo, no protected folders and no masked secrets in these conversations.
+
+How it works: [ARCHITECTURE.md](ARCHITECTURE.md), "Antigravity". What follows is about the other agents.
+
+**Other external agents: paused** (decided on 2026-12-15). Driving these agents from another application is allowed under conditions that can change, and the account at risk is that of the user: the benefit is not worth it for now. A connector that cannot be tried with a real account would not be finished either. Instead, the integrated terminal (2.5) lets the user start `claude`, `codex` or another agent themselves, as in any terminal; Kryn sends it nothing and sees nothing of what it does. What follows is kept for a possible return.
 
 Planned design: ACP client, except for Codex, whose documented interface is `codex app-server`. Consequence to show clearly: an external agent reads, writes and runs with **its own** rules. The controls of Kryn (secrets, diff, level) only apply to what the agent submits through the protocol.
 

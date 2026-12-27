@@ -49,6 +49,7 @@ export function ModelParamsPanel({ provider, model }: { provider: ProviderConfig
 
   const dirty = form !== null && saved !== null && JSON.stringify(form) !== JSON.stringify(saved);
   const fields = fieldsFor(provider.kind);
+  const agy = provider.kind === "antigravity";
 
   return (
     <SectionCard icon={SlidersHorizontal} title={t("params.title", { model: model.id })}>
@@ -63,7 +64,7 @@ export function ModelParamsPanel({ provider, model }: { provider: ProviderConfig
           }}
         >
           <p className="text-xs text-muted-foreground">
-            {provider.kind === "ollama" ? t("params.emptyOllama") : t("params.emptyOpenai")}
+            {t(agy ? "antigravity.thinking" : provider.kind === "ollama" ? "params.emptyOllama" : "params.emptyOpenai")}
             {provider.kind === "anthropic" && ` ${t("params.anthropicSampling")}`}
           </p>
           <div className="grid grid-cols-[11.25rem_8.75rem_1fr] items-center gap-x-3 gap-y-2">
@@ -97,7 +98,7 @@ export function ModelParamsPanel({ provider, model }: { provider: ProviderConfig
                 onChange={(e) => setForm({ ...form, reasoning: e.target.value })}
                 className="h-7 rounded-md border border-input bg-input/30 px-2 text-xs outline-none focus-visible:border-ring"
               >
-                <option value="">{t("params.serverValue")}</option>
+                <option value="">{agy ? t("antigravity.thinkingDefault") : t("params.serverValue")}</option>
                 {/* A level saved before the type of the provider changed stays visible. */}
                 {REASONING.filter((r) => reasoningFor(provider.kind).includes(r) || r === saved?.reasoning).map((r) => (
                   <option key={r} value={r}>
@@ -105,9 +106,9 @@ export function ModelParamsPanel({ provider, model }: { provider: ProviderConfig
                   </option>
                 ))}
               </select>
-              <span className="text-[0.6875rem] text-muted-foreground">{t("params.reasoningHint")}</span>
+              <span className="text-[0.6875rem] text-muted-foreground">{!agy && t("params.reasoningHint")}</span>
             </label>
-            <label className="contents">
+            {!agy && <label className="contents">
               <span className="text-muted-foreground">{t("params.tools")}</span>
               <select
                 name="tools"
@@ -127,7 +128,7 @@ export function ModelParamsPanel({ provider, model }: { provider: ProviderConfig
                     : t("params.toolsNotDeclared")}{" "}
                 {t("params.toolsPrivacy")}
               </span>
-            </label>
+            </label>}
           </div>
           {provider.kind === "openai" && (
             <p className="text-xs text-muted-foreground">
@@ -140,7 +141,7 @@ export function ModelParamsPanel({ provider, model }: { provider: ProviderConfig
             <Button type="submit" size="sm" disabled={!dirty}>
               {t("common.save")}
             </Button>
-            <Button
+            {!agy && <Button
               type="button"
               size="sm"
               variant="ghost"
@@ -148,7 +149,7 @@ export function ModelParamsPanel({ provider, model }: { provider: ProviderConfig
               onClick={() => void save(toForm({}))}
             >
               {t("params.reset")}
-            </Button>
+            </Button>}
             {status && (
               <span className={status.ok ? "text-xs text-ok" : "text-xs text-destructive select-text"}>{status.text}</span>
             )}

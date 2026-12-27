@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 pub use tokio_util::sync::CancellationToken;
 
+use crate::antigravity::Program;
 use crate::delegation::{self, Helper, ASK_AGENT};
 use crate::documents;
 use crate::error::{CoreError, Result};
@@ -50,6 +51,7 @@ use crate::web_preview::{WEB_PREVIEW, WEB_PREVIEW_ACT};
 use crate::tool_calls::{self, Confirmations, Runner, ToolCallRecord};
 use crate::tools::{self, ToolInfo, ToolSpec};
 
+pub mod agy;
 pub mod side;
 pub mod summary;
 pub mod tool_updates;
@@ -109,6 +111,8 @@ pub struct Session {
     /// Asleep until this time (UTC, ISO 8601): hidden under the list, then back with a
     /// notification (`wake_due`).
     pub snoozed_until: Option<String>,
+    /// Held by Antigravity, from its creation: neither its agent nor its model is one of Kryn (see `agy`).
+    pub antigravity: bool,
 }
 
 impl Session {
@@ -329,7 +333,7 @@ const SESSION_COLUMNS: &str =
              (SELECT c.id FROM sessions c WHERE c.id = sessions.id OR c.root_id = sessions.id)), \
      CASE WHEN root_id IS NULL OR permission_level = 'readonly' THEN permission_level \
           ELSE (SELECT p.permission_level FROM sessions p WHERE p.id = sessions.root_id) END, \
-     agent, COALESCE(worktree, (SELECT p.worktree FROM sessions p WHERE p.id = sessions.root_id)), mcp_tools, root_id, pinned, archived, snoozed_until";
+     agent, COALESCE(worktree, (SELECT p.worktree FROM sessions p WHERE p.id = sessions.root_id)), mcp_tools, root_id, pinned, archived, snoozed_until, agy IS NOT NULL";
 const MESSAGE_COLUMNS: &str = "id, session_id, role, content, reasoning, attachments, status, error, \
      provider_name, model, metrics, created_at, finished_at, reasoning_details, agent, relayed";
 
@@ -353,6 +357,7 @@ fn session_from_row(r: &Row<'_>) -> rusqlite::Result<Session> {
         pinned: r.get(15)?,
         archived: r.get(16)?,
         snoozed_until: r.get(17)?,
+        antigravity: r.get(18)?,
     })
 }
 
@@ -810,6 +815,10 @@ pub fn set_permission_level(db: &Db, id: i64, level: PermissionLevel) -> Result<
     if session.status == "running" && !(same_tools(session.permission_level) && same_tools(level)) {
         return Err(CoreError::InvalidInput("Wait for the end of the answer to change the level.".into()));
     }
+    // It has no level that only reads, and its own list of commands.
+    if session.antigravity && !matches!(level, PermissionLevel::Confirm | PermissionLevel::Edits) {
+        return Err(CoreError::InvalidInput("Antigravity does not have this level.".into()));
+    }
     if level == PermissionLevel::Autonomous && session.worktree.is_none() {
         return Err(CoreError::InvalidInput(
             "The Autonomous level needs a session with its own copy of the project.".into(),
@@ -1070,6 +1079,9 @@ pub struct LeftBehind {
 fn restart_point(db: &Db, session_id: i64, message_id: i64) -> Result<()> {
     let s = get(db, session_id)?;
     check_own(&s)?;
+    if s.antigravity {
+        return Err(CoreError::InvalidInput("Antigravity keeps its own history: this conversation cannot start again from a message.".into()));
+    }
     if s.status == "running" {
         return Err(CoreError::InvalidInput("Wait for the end of the answer, or stop it, before starting again.".into()));
     }
@@ -1781,7 +1793,11 @@ pub async fn run_turn<'p>(
 ) -> Result<()> {
     let db = &st.data;
     confirmations.open(session_id)?;
-    let res = turn(st, client, ep, params, project.into(), session_id, text, attachments, by, confirmations, servers, slots, cancel, emit).await;
+    let res = if ep.kind == ProviderKind::Antigravity {
+        agy::turn(db, Program::find(), params, session_id, text, attachments, by.is_some(), confirmations, slots, cancel, emit).await
+    } else {
+        turn(st, client, ep, params, project.into(), session_id, text, attachments, by, confirmations, servers, slots, cancel, emit).await
+    };
     let unsent = confirmations.close(session_id)?;
     if !unsent.is_empty() {
         emit(SessionEvent::Unsent { session_id, text: unsent.join("\n\n") });
@@ -1793,6 +1809,29 @@ pub async fn run_turn<'p>(
         }
     }
     res
+}
+
+fn check_message(text: &str, attachments: &[Attachment]) -> Result<()> {
+    if text.trim().is_empty() && attachments.is_empty() {
+        return Err(CoreError::InvalidInput("Empty message.".into()));
+    }
+    if attachments.iter().filter(|a| a.mime.is_some()).count() > MAX_IMAGES {
+        return Err(CoreError::InvalidInput(format!("Too many images (maximum {} in a message).", MAX_IMAGES)));
+    }
+    Ok(())
+}
+
+/// Keeps and shows the message of the user: the session works from now on.
+fn start(db: &Db, session: &Session, text: &str, attachments: &[Attachment], emit: &(dyn Fn(SessionEvent) + Send + Sync)) -> Result<()> {
+    let session_id = session.id;
+    let user_id = add_user_message(db, session_id, text, attachments)?;
+    if session.title == DEFAULT_TITLE {
+        db.conn()?.execute("UPDATE sessions SET title = ?1 WHERE id = ?2", (auto_title(text, attachments), session_id))?;
+    }
+    set_status(db, session_id, "running")?;
+    emit(SessionEvent::Message { session_id, message: Box::new(message(db, user_id)?) });
+    emit(SessionEvent::Status { session_id, status: "running".into() });
+    Ok(())
 }
 
 /// Ends whatever the session was doing. Returns whether it was running.
@@ -1826,13 +1865,11 @@ async fn turn(
 ) -> Result<()> {
     let db = &st.data;
     let max_rounds = max_rounds(&st.config)?;
-    if text.trim().is_empty() && attachments.is_empty() {
-        return Err(CoreError::InvalidInput("Empty message.".into()));
-    }
-    if attachments.iter().filter(|a| a.mime.is_some()).count() > MAX_IMAGES {
-        return Err(CoreError::InvalidInput(format!("Too many images (maximum {} in a message).", MAX_IMAGES)));
-    }
+    check_message(text, &attachments)?;
     let mut session = get(db, session_id)?;
+    if session.antigravity {
+        return Err(agy::not_with_it());
+    }
     let own = session.agent.as_ref().map_or("the assistant of Kryn".to_owned(), |a| a.name.clone());
     // Room made for a smaller model must not take anything away from that of the session.
     let passing = by.is_some_and(|b| (b.provider_id, &b.model) != (session.provider_id, &session.model));
@@ -1853,13 +1890,7 @@ async fn turn(
     let instr = project.and_then(|p| instructions(p).ok());
 
     // 1. User message (stored before being shown).
-    let user_id = add_user_message(db, session_id, text, &attachments)?;
-    if session.title == DEFAULT_TITLE {
-        db.conn()?.execute("UPDATE sessions SET title = ?1 WHERE id = ?2", (auto_title(text, &attachments), session_id))?;
-    }
-    set_status(db, session_id, "running")?;
-    emit(SessionEvent::Message { session_id, message: Box::new(message(db, user_id)?) });
-    emit(SessionEvent::Status { session_id, status: "running".into() });
+    start(db, &session, text, &attachments, emit)?;
 
     // An answer that could not be asked, with the reason.
     let refused = |error: String| -> Result<()> {

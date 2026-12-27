@@ -3,6 +3,7 @@
 
 pub mod activity;
 pub mod agents;
+pub mod antigravity;
 pub mod assist;
 pub mod backup;
 pub mod checks;

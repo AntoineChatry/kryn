@@ -18,6 +18,7 @@ use kryn_core::diff::FileDiff;
 use kryn_core::permissions::PermissionLevel;
 use kryn_core::storage::Storage;
 use kryn_core::tool_calls::{self, Answer};
+use kryn_core::providers::ProviderKind;
 use kryn_core::tools::ToolInfo;
 use kryn_core::{agents, projects, providers, CoreError, Result};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -49,7 +50,14 @@ pub async fn sessions_create(
         return Err(sessions::no_project());
     }
     with_storage(&state, move |s| {
+        let agy = providers::get(&s.config, provider_id)?.kind == ProviderKind::Antigravity;
+        // Read first, as below.
+        if agy && (project_id.is_none() || agent_id.is_some()) {
+            return Err(sessions::agy::not_with_it());
+        }
         let session = new_session(s, project_id, provider_id, &model, agent_id)?;
+        // Only here, where the user creates it: anything else that would work with it is refused.
+        let session = if agy { sessions::agy::hold(&s.data, &session)? } else { session };
         if own_copy { sessions::give_copy(&s.data, &session, None) } else { Ok(session) }
     })
     .await
@@ -191,6 +199,9 @@ pub async fn sessions_set_model(
 ) -> Result<Session> {
     with_storage(&state, move |s| {
         let p = providers::get(&s.config, provider_id)?;
+        if (p.kind == ProviderKind::Antigravity) != sessions::get(&s.data, id)?.antigravity {
+            return Err(CoreError::InvalidInput("Antigravity holds its own conversations: create a new session to go from it to another model, or the other way round.".into()));
+        }
         sessions::set_model(&s.data, id, provider_id, &p.name, &model)
     })
     .await
@@ -356,6 +367,12 @@ pub async fn tool_calls_answer(
 pub async fn tool_calls_diff(state: State<'_, AppState>, id: i64) -> Result<FileDiff> {
     let confirmations = state.confirmations.clone();
     with_storage(&state, move |s| tool_calls::diff(&s.data, &confirmations, id)).await
+}
+
+/// The changes shown for a call of Antigravity.
+#[tauri::command]
+pub async fn tool_calls_changes(state: State<'_, AppState>, id: i64) -> Result<Vec<FileDiff>> {
+    with_storage(&state, move |s| sessions::agy::changes(&s.data, id)).await
 }
 
 /// Undoes an accepted change. Returns the message it belongs to.

@@ -53,6 +53,23 @@ export function parseCommand(call: { tool: string; target: string | null }): Com
   return isCommand(call) && call.target !== null ? (JSON.parse(call.target) as Command) : null;
 }
 
+/** Tool of Antigravity, which has its own. */
+export const isAgy = (call: { tool: string }) => call.tool.startsWith("agy:");
+
+/** What Antigravity said of a call: nothing is certain to be there. */
+export function parseAgy(call: { tool: string; args: unknown }): { name: string; title: string | null; input: unknown; changes: string[]; cut: boolean; special: boolean; lasting: boolean } {
+  const a = (call.args ?? {}) as { title?: unknown; input?: unknown; changes?: { path: string }[]; cut?: boolean; special?: boolean; lasting?: boolean };
+  return {
+    name: call.tool.slice("agy:".length),
+    title: typeof a.title === "string" && a.title ? a.title : null,
+    input: a.input,
+    changes: (a.changes ?? []).map((c) => c.path),
+    cut: a.cut ?? false,
+    special: a.special ?? false,
+    lasting: a.lasting ?? false,
+  };
+}
+
 /** Tool of an MCP server (`server__tool`). */
 export const isExternal = (tool: string) => tool.includes("__");
 
@@ -84,7 +101,7 @@ export function parsePage(call: { tool: string; target: string | null }): PageTa
 export const pageText = (p: PageTarget) => p.address ?? p.query ?? (p.action ? [p.action, p.element, p.value != null && JSON.stringify(p.value)].filter(Boolean).join(" ") : p.site);
 
 /** Whether the agent of the session can load skills, once some are on. */
-export const hasSkills = (session: Session) => session.agent === null || session.agent.tools.includes("use_skill");
+export const hasSkills = (session: Session) => !session.antigravity && (session.agent === null || session.agent.tools.includes("use_skill"));
 
 /** Reads nothing by itself, but the agent it asks may do more. */
 export const ASK_AGENT = "ask_agent";

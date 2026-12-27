@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { editFile } from "@/features/files/shown";
 import { useRequest } from "@/features/git/files";
 import { MergeDialog } from "@/features/git/MergeDialog";
-import { agentName } from "@/features/agents/identity";
+import { answers as answerer } from "@/features/agents/identity";
 import { formatNumber, t } from "@/i18n";
 import { answerCost, formatCost, priceOf, providerOf, totalCost } from "@/lib/cost";
 import { formatBytes, formatContext, formatShare, relativeTime, sessionTitle } from "@/lib/format";
@@ -24,6 +24,16 @@ import { ChangesTab, FilesTab, ToolsTab } from "./WorkTabs";
 
 const TABS = { context: ContextTab, files: FilesTab, changes: ChangesTab, tools: ToolsTab, details: DetailsTab };
 type Tab = keyof typeof TABS;
+/** The others are about the tools of Kryn. */
+const AGY_TABS: Tab[] = ["context", "details"];
+
+function AgyContext() {
+  return (
+    <Section title={t("inspector.modelContext")}>
+      <p className="text-xs text-muted-foreground">{t("antigravity.context")}</p>
+    </Section>
+  );
+}
 
 function describeParams(p: ModelParams | undefined): string {
   if (!p) return t("inspector.serverValues");
@@ -262,9 +272,9 @@ function DetailsTab({ session }: { session: Session }) {
     <>
       <Section title={t("inspector.session")}>
         <dl className="grid grid-cols-[7.5rem_1fr] gap-x-3 gap-y-1.5 text-xs">
-          <Row label={t("inspector.agent")}>{agentName(session.agent)}</Row>
+          <Row label={t("inspector.agent")}>{answerer(session)}</Row>
           <Row label={t("inspector.model")}>{session.model}</Row>
-          <Row label={t("inspector.provider")}>{provider ? `${session.providerName} (${provider.kind === "ollama" ? "Ollama" : "OpenAI-compatible"})` : t("inspector.providerDeleted", { name: session.providerName })}</Row>
+          <Row label={t("inspector.provider")}>{session.antigravity && provider ? session.providerName : provider ? `${session.providerName} (${provider.kind === "ollama" ? "Ollama" : "OpenAI-compatible"})` : t("inspector.providerDeleted", { name: session.providerName })}</Row>
           <Row label={t("inspector.status")}>{status.label}</Row>
           <Row label={t("inspector.created")}>{relativeTime(session.createdAt)}</Row>
           <Row label={t("inspector.totalTokens")}>
@@ -348,18 +358,20 @@ function DetailsTab({ session }: { session: Session }) {
 
 export function Inspector({ session }: { session: Session | null }) {
   const [tab, setTab] = useState<Tab>("context");
-  const Content = TABS[tab];
+  const tabs = session?.antigravity ? AGY_TABS : (Object.keys(TABS) as Tab[]);
+  const shown = tabs.includes(tab) ? tab : "context";
+  const Content = session?.antigravity && shown === "context" ? AgyContext : TABS[shown];
   return (
     <div className="flex h-full flex-col">
       <div className="flex min-h-11 shrink-0 flex-wrap border-b border-border px-1">
-        {(Object.keys(TABS) as Tab[]).map((id) => (
+        {tabs.map((id) => (
           <button
             key={id}
             type="button"
             onClick={() => setTab(id)}
             className={cn(
               "shrink-0 border-b-2 px-1.5 py-1.5 text-xs",
-              tab === id ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground",
+              shown === id ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground",
             )}
           >
             {t(`inspector.${id}`)}

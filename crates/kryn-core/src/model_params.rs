@@ -69,6 +69,13 @@ impl ModelParams {
         if kind == ProviderKind::Anthropic && (self.temperature.is_some() || self.top_p.is_some()) {
             return bad("Anthropic no longer accepts Temperature nor Top P: leave them empty.");
         }
+        if kind == ProviderKind::Antigravity {
+            let only = Self { reasoning: self.reasoning, ..Self::default() };
+            let known = matches!(self.reasoning, None | Some(Reasoning::Low | Reasoning::Medium | Reasoning::High | Reasoning::Xhigh));
+            if *self != only || !known {
+                return bad("Only the level of thinking can be set for Antigravity.");
+            }
+        }
         if let Some(t) = self.temperature
             && !(0.0..=2.0).contains(&t)
         {
@@ -221,6 +228,10 @@ mod tests {
         assert!(ok(ModelParams { num_ctx: Some(8192), ..Default::default() }, o));
         // num_ctx is not an OpenAI-compatible parameter.
         assert!(!ok(ModelParams { num_ctx: Some(8192), ..Default::default() }, ProviderKind::Openai));
+        let agy = ProviderKind::Antigravity;
+        assert!(ok(ModelParams::default(), agy) && ok(ModelParams { reasoning: Some(Reasoning::Xhigh), ..Default::default() }, agy));
+        assert!(!ok(ModelParams { reasoning: Some(Reasoning::Max), ..Default::default() }, agy));
+        assert!(!ok(ModelParams { tools: Some(false), ..Default::default() }, agy));
         assert!(ok(ModelParams { max_tokens: Some(512), ..Default::default() }, ProviderKind::Openai));
     }
 

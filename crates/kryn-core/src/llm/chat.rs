@@ -551,7 +551,7 @@ fn request(client: &reqwest::Client, ep: &Endpoint, req: &ChatRequest, model: &V
         ProviderKind::Anthropic => Some((anthropic::chat_url(ep), anthropic::body(req, model))),
         ProviderKind::Responses => Some((responses::chat_url(ep), responses::body(req))),
         ProviderKind::Google => Some((google::chat_url(ep, &req.model), google::body(req, model))),
-        ProviderKind::Ollama | ProviderKind::Openai => None,
+        ProviderKind::Ollama | ProviderKind::Openai | ProviderKind::Antigravity => None,
     };
     if let Some((url, body)) = ready {
         let mut rb = client.post(&url).json(&body);
@@ -649,6 +649,10 @@ pub async fn chat_stream(
     cancel: &CancellationToken,
     on_delta: &mut (dyn FnMut(Delta) + Send),
 ) -> Result<ChatOutcome> {
+    // Everything that is not a message of the user in its own conversation ends here.
+    if ep.kind == ProviderKind::Antigravity {
+        return Err(crate::sessions::agy::not_with_it());
+    }
     let start = Instant::now();
     let idle = Duration::from_secs(req.params.timeout_secs());
     let cancelled = |usage| ChatOutcome { finish: Finish::Cancelled, usage, first_token_ms: None, tool_calls: vec![], reasoning_details: vec![] };
@@ -699,7 +703,7 @@ pub async fn chat_stream(
         ProviderKind::Anthropic => Box::<anthropic::Stream>::default(),
         ProviderKind::Responses => Box::<responses::Stream>::default(),
         ProviderKind::Google => Box::<google::Stream>::default(),
-        ProviderKind::Openai => Box::new(parse_sse_line as fn(&str) -> Result<Vec<Event>>),
+        ProviderKind::Openai | ProviderKind::Antigravity => Box::new(parse_sse_line as fn(&str) -> Result<Vec<Event>>),
     };
     let mut lines = LineBuffer::default();
     let mut usage = Usage::default();

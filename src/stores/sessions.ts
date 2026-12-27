@@ -351,7 +351,8 @@ export const useSessions = create<SessionsState>((set, get) => {
         const s = await ipc.sessionsCreate(pid, providerId, model, agentId, ownCopy);
         // The model of an agent is not a choice for the other sessions.
         const agent = useAgents.getState().agents.find((a) => a.id === agentId);
-        if (agent?.providerId !== providerId || agent.model !== model)
+        // Antigravity is chosen each time.
+        if (!s.antigravity && (agent?.providerId !== providerId || agent.model !== model))
           settings.set(KEYS.lastModel, { providerId, model } satisfies LastModel);
         set((st) => ({ sessions: [s, ...st.sessions], messages: { ...st.messages, [s.id]: [] } }));
         await get().select(s.id);
@@ -370,7 +371,9 @@ export const useSessions = create<SessionsState>((set, get) => {
       try {
         get().clearError(id);
         const asked = namedAgent(text);
-        const agent = asked === ownAgent(id) ? null : asked;
+        // Antigravity does not take the agents of Kryn: their name is only text for it.
+        const held = get().sessions.find((s) => s.id === id)?.antigravity;
+        const agent = held || asked === ownAgent(id) ? null : asked;
         await ipc.sessionsSend(id, text, attachments.map((a) => a.path), agent);
         answering.set(id, agent);
         return true;
@@ -491,7 +494,7 @@ export const useSessions = create<SessionsState>((set, get) => {
     async setModel(id, providerId, model) {
       try {
         const s = await ipc.sessionsSetModel(id, providerId, model);
-        settings.set(KEYS.lastModel, { providerId, model } satisfies LastModel);
+        if (!s.antigravity) settings.set(KEYS.lastModel, { providerId, model } satisfies LastModel);
         set((st) => ({ sessions: st.sessions.map((x) => (x.id === id ? s : x)) }));
       } catch (e) {
         fail(e, id);

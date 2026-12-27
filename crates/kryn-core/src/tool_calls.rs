@@ -26,7 +26,7 @@ use crate::permissions::{allow_command, decide, effective_risk, Decision, Permis
 use crate::plans::{self, PROPOSE_PLAN};
 use crate::project_file;
 use crate::projects::Project;
-use crate::sessions::{self, message, Message, Session, SessionEvent};
+use crate::sessions::{self, agy, message, Message, Session, SessionEvent};
 use crate::sensitive::{is_env_file, is_sensitive};
 use crate::skills::{Chosen, Use, USE_SKILL};
 use crate::slots::Slots;
@@ -140,6 +140,19 @@ impl Confirmations {
     /// The turn ended: the messages it did not take, to give back to the user.
     pub(crate) fn close(&self, session_id: i64) -> Result<Vec<String>> {
         Ok(self.waiting()?.remove(&session_id).unwrap_or_default())
+    }
+
+    /// Asks about a call of Antigravity: once, or not.
+    pub(crate) fn ask(&self, call_id: i64) -> Result<oneshot::Receiver<(Answer, Option<String>)>> {
+        let (sender, receiver) = oneshot::channel();
+        self.lock()?.insert(call_id, Pending { sender, maskable: false, rememberable: false, for_project: false, diff: None });
+        Ok(receiver)
+    }
+
+    /// Nobody waits for the answer any more.
+    pub(crate) fn forget(&self, call_id: i64) -> Result<()> {
+        self.lock()?.remove(&call_id);
+        Ok(())
     }
 
     fn diff(&self, call_id: i64) -> Result<Option<FileDiff>> {
@@ -432,7 +445,10 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<ToolCallRecord> {
     let tool: String = r.get(3)?;
     let target: Option<String> = r.get(11)?;
     let (status, started_at): (String, Option<String>) = (r.get(7)?, r.get(9)?);
-    let args: Value = crate::sessions::json_col(4, &r.get::<_, String>(4)?)?;
+    let mut args: Value = crate::sessions::json_col(4, &r.get::<_, String>(4)?)?;
+    if tool.starts_with(agy::TOOL) {
+        agy::without_texts(&mut args);
+    }
     let written = status == "done" || (status == "interrupted" && started_at.is_some());
     let undone_at: Option<String> = r.get(16)?;
     let files: Vec<CallFile> = crate::sessions::json_col(17, &r.get::<_, String>(17)?)?;

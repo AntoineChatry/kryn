@@ -41,7 +41,8 @@ export function RestartFrom({
   const [busy, setBusy] = useState(false);
   const [left, setLeft] = useState<LeftBehind | null>(null);
   const [error, setError] = useState<string | null>(null);
-  if (session.status === "running" || looping || session.rootId !== null) return null;
+  // Antigravity keeps its own history: it would still know what is hidden here.
+  if (session.status === "running" || looping || session.rootId !== null || session.antigravity) return null;
 
   const go = async (undoFirst: boolean) => {
     setBusy(true);

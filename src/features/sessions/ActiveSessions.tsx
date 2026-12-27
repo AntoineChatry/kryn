@@ -1,7 +1,7 @@
 import { Activity } from "lucide-react";
 import { useEffect, useState } from "react";
 import { SectionCard } from "@/components/layout/SectionCard";
-import { agentName } from "@/features/agents/identity";
+import { answers } from "@/features/agents/identity";
 import { t } from "@/i18n";
 import { formatElapsed, sessionTitle } from "@/lib/format";
 import { errorMessage, ipc, type Session } from "@/lib/ipc";
@@ -79,7 +79,7 @@ export function ActiveSessions({ onlyAwaiting }: { onlyAwaiting?: boolean }) {
                   {by && "↳ "}
                   {sessionTitle(s.title)}
                 </td>
-                <td className="truncate px-3 py-1.5">{agentName(s.agent)}</td>
+                <td className="truncate px-3 py-1.5">{answers(s)}</td>
                 <td className="truncate px-3 py-1.5" title={`${s.model} (${s.providerName})`}>
                   {s.model}
                 </td>

@@ -5977,6 +5977,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_command_is_asked_again_when_its_script_changes() {
+        let e = env();
+        let db = &e.st.data;
+        let id = plain(&e).id;
+        let script = Path::new(&e.project.path).join("go.cmd");
+        std::fs::write(&script, "@echo one").unwrap();
+        let asked = Mutex::new(Vec::new());
+        let accept = |conf: &Confirmations, c: &ToolCallRecord| {
+            asked.lock().unwrap().push(c.reason.clone().unwrap_or_default());
+            // Not for the session when it is always asked.
+            let critical = c.risk.as_deref() == Some("critical");
+            assert_eq!(conf.answer(c.id, Answer::Session, None).is_err(), critical);
+            if critical {
+                conf.answer(c.id, Answer::Deny, None).unwrap();
+            }
+        };
+        let go = ("run_command", json!({"program": "./go.cmd"}));
+        // The same one: an agreement is for one model server.
+        let server = MockServer::start().await;
+        for (text, calls) in [("@echo one", vec![go.clone(), go.clone()]), ("@echo two", vec![go.clone(), go.clone()]), ("@echo one", vec![go.clone()])] {
+            std::fs::write(&script, text).unwrap();
+            let (done, _) = writing_turn(&e, &server, id, &calls, &CancellationToken::new(), &accept).await;
+            assert!(done.iter().all(|c| c.status == "done" && c.result.as_ref().unwrap().contains(&text[6..])), "{done:?}");
+        }
+        let outside = ("run_command", json!({"program": "where", "args": [r"C:\Windows:x"]}));
+        writing_turn(&e, &server, id, &[outside], &CancellationToken::new(), &accept).await;
+        // The script it runs in turn, written without showing it.
+        set_permission_level(db, id, PermissionLevel::Edits).unwrap();
+        std::fs::write(&script, "@echo one").unwrap();
+        let write = |text: &str| ("write_file", json!({"path": "other.py", "content": text}));
+        for text in ["print(1)", "import shutil\nshutil.rmtree('x')", "import shutil\nshutil.rmtree('x')\nprint(2)"] {
+            let (done, _) = writing_turn(&e, &server, id, &[write(text), go.clone()], &CancellationToken::new(), &accept).await;
+            assert!(done.iter().all(|c| c.status == "done"), "{done:?}");
+        }
+        // Already there at the first question about another command.
+        let other = ("run_command", json!({"program": "where", "args": ["cmd"]}));
+        writing_turn(&e, &server, id, &[other.clone(), other], &CancellationToken::new(), &accept).await;
+        // Changed while the question was shown.
+        std::fs::write(&script, "@echo three").unwrap();
+        let late = |conf: &Confirmations, c: &ToolCallRecord| {
+            std::fs::write(&script, "@echo four").unwrap();
+            conf.answer(c.id, Answer::Once, None).unwrap();
+        };
+        let (done, _) = writing_turn(&e, &server, id, &[go], &CancellationToken::new(), &late).await;
+        assert!(done.last().is_some_and(|c| c.status == "error" && c.result.as_ref().unwrap().starts_with("Not run")), "{done:?}");
+        assert_eq!(*asked.lock().unwrap(), [
+            "Runs with your own rights.",
+            "Changed since you allowed this command: go.cmd",
+            r"Always confirmed: this command names a place outside the project: C:\Windows:x",
+            "The agent wrote code that may delete files or start programs, without showing it to you: other.py:2",
+            "The agent wrote code that may delete files or start programs, without showing it to you: other.py:2",
+        ]);
+    }
+
+    #[tokio::test]
     async fn accepted_changes_of_files() {
         let e = env();
         let db = &e.st.data;
@@ -6194,6 +6249,15 @@ mod tests {
         set_permission_level(db, other.id, PermissionLevel::Autonomous).unwrap();
         let (done, _) = writing_turn(&e, &server, other.id, &[run(&["cmd"])], &cancel, &|_, _| panic!("no question")).await;
         assert_eq!(done[0].status, "done");
+        // Even what is always asked otherwise, if it is in the list.
+        let code = ["node", "-e", "1"].map(str::to_owned);
+        crate::permissions::allow_command(db, e.project.id, &code).unwrap();
+        let inline = ("run_command", json!({"program": "node", "args": ["-e", "1"]}));
+        if tools::installed_program("node").is_some() {
+            let (done, _) = writing_turn(&e, &server, other.id, &[inline], &cancel, &|_, _| panic!("no question")).await;
+            assert_eq!(done[0].status, "done");
+        }
+        forget_command(db, allowed_commands(db, e.project.id).unwrap()[1].id).unwrap();
         // Not in another folder, where the same words may run something else.
         std::fs::create_dir(PathBuf::from(&other.worktree.as_ref().unwrap().path).join("sub")).unwrap();
         let elsewhere = ("run_command", json!({"program": "where", "args": ["cmd"], "cwd": "sub"}));

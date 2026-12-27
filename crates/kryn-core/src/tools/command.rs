@@ -9,13 +9,13 @@ use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
 use super::ToolSpec;
+use crate::caution::{self, Files};
 use crate::error::{CoreError, Result};
 use crate::paths::{resolve_existing, ProjectPath};
 use crate::permissions::Risk;
 use crate::process::{self, End};
 use crate::project_file::Applied;
 use crate::projects::strip_verbatim;
-use crate::sensitive::is_sensitive;
 
 const DEFAULT_TIMEOUT: u64 = 120;
 const MAX_TIMEOUT: u64 = 1800;
@@ -69,6 +69,11 @@ pub struct RunCommand {
     variables: Vec<(OsString, OsString)>,
     /// Why `.kryn/project.toml` was not applied: given with the result.
     note: Option<String>,
+    /// Why it is always asked. Not looked for when the user wrote the command.
+    caution: Option<String>,
+    /// Those of the project it names, as they are now. Empty if it is always asked.
+    files: Files,
+    root: PathBuf,
 }
 
 fn bad(msg: String) -> CoreError {
@@ -148,28 +153,18 @@ pub(crate) fn chosen_program(root: &Path, program: &str, env: &Applied) -> Resul
     find_program(root, program, &env.environment.search_path())
 }
 
-/// Commands always confirmed, even after an agreement for the session: shells, which run
-/// any text, deletions, what Git cannot undo, and what names a file with secrets.
-///
-/// This only recognises the obvious cases. The barrier is the user's agreement.
-fn is_critical(argv: &[String]) -> bool {
-    const PROGRAMS: &[&str] = &[
-        "cmd", "powershell", "pwsh", "bash", "sh", "wsl", "wscript", "cscript", "mshta", "rundll32", "rm", "del",
-        "rmdir", "format", "diskpart", "reg", "regedit", "schtasks", "sc", "shutdown", "taskkill", "icacls",
-        "takeown", "runas", "gsudo", "sudo",
-    ];
-    const GIT_READS: &[&str] = &["status", "diff", "log", "show", "ls-files", "blame", "rev-parse", "grep", "shortlog", "describe"];
-    let program = argv[0].rsplit(['/', '\\']).next().unwrap_or_default().to_lowercase();
-    let program = RUNNABLE.iter().find_map(|e| program.strip_suffix(&format!(".{e}"))).unwrap_or(&program).to_owned();
-    PROGRAMS.contains(&program.as_str())
-        || (program == "git" && !argv.get(1).is_some_and(|a| GIT_READS.contains(&a.as_str())))
-        || argv[1..].iter().flat_map(|a| a.split([' ', '=', ':', '"', '\'', '@'])).any(|w| is_sensitive(Path::new(w)))
-}
-
 impl RunCommand {
     /// `env`: that of `.kryn/project.toml`, which also says where the programs are.
     pub fn prepare(a: Args, root: &Path, env: &Applied) -> Result<Self> {
-        Self::build(a, root, false, env)
+        // The folder of the command is a real path: the root must be one too.
+        let root = &root.canonicalize()?;
+        let mut c = Self::build(a, root, false, env)?;
+        let batch = c.program.extension().is_some_and(|e| e.eq_ignore_ascii_case("bat") || e.eq_ignore_ascii_case("cmd"));
+        c.caution = caution::reason(&c.argv, root, &c.cwd.abs, batch);
+        if c.caution.is_none() {
+            c.files = caution::files(&c.program, &c.argv, root, &c.cwd.abs);
+        }
+        Ok(c)
     }
 
     /// `anywhere`: a full path may name a program outside the project. Only for a
@@ -200,14 +195,19 @@ impl RunCommand {
         let mut argv = vec![a.program];
         argv.extend(a.args);
         let (variables, note) = (env.environment.variables(), env.note.clone());
-        Ok(Self { program, argv, cwd, timeout: Duration::from_secs(timeout), variables, note })
+        Ok(Self { program, argv, cwd, timeout: Duration::from_secs(timeout), variables, note, caution: None, files: Files::new(), root: root.to_owned() })
     }
 
     pub fn risk(&self) -> Risk {
-        // A batch file may run what follows these characters in its arguments.
-        let batch = self.program.extension().is_some_and(|e| e.eq_ignore_ascii_case("bat") || e.eq_ignore_ascii_case("cmd"));
-        let special = batch && self.argv[1..].iter().any(|a| a.contains(['&', '|', '<', '>', '^', '%', '"']));
-        if special || is_critical(&self.argv) { Risk::Critical } else { Risk::Execute }
+        if self.caution.is_some() { Risk::Critical } else { Risk::Execute }
+    }
+
+    pub fn caution(&self) -> Option<&str> {
+        self.caution.as_deref()
+    }
+
+    pub fn files(&self) -> &Files {
+        &self.files
     }
 
     pub fn at_root(&self) -> bool {
@@ -217,7 +217,11 @@ impl RunCommand {
     /// Everything that identifies the command, shown to the user and compared when they
     /// agreed for the session.
     pub fn target(&self) -> String {
-        json!({ "program": self.program.to_string_lossy(), "args": &self.argv[1..], "cwd": self.cwd.display(), "timeout": self.timeout.as_secs() }).to_string()
+        let mut t = json!({ "program": self.program.to_string_lossy(), "args": &self.argv[1..], "cwd": self.cwd.display(), "timeout": self.timeout.as_secs() });
+        if !self.files.is_empty() {
+            t["files"] = json!(self.files);
+        }
+        t.to_string()
     }
 
     /// The program chosen by the user and its arguments, run at the root of `root`. The
@@ -233,6 +237,10 @@ impl RunCommand {
     }
 
     pub fn execute(&self, stop: &CancellationToken, live: &dyn Fn(String)) -> Result<String> {
+        // The question may have waited for long.
+        if self.caution.is_none() && caution::files(&self.program, &self.argv, &self.root, &self.cwd.abs) != self.files {
+            return Err(bad("Not run: a file of this command has changed since the user was asked. Call it again if it is still useful.".into()));
+        }
         let o = self.run(stop, live)?;
         let seconds = o.duration.as_secs_f64();
         let mut output = if o.output.is_empty() { "(no output)".to_owned() } else { o.output };
@@ -330,6 +338,19 @@ mod tests {
     }
 
     #[test]
+    fn a_project_behind_a_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (real, link) = (tmp.path().join("real"), tmp.path().join("link"));
+        std::fs::create_dir(&real).unwrap();
+        std::fs::write(real.join("a.js"), "x").unwrap();
+        let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&real).output().unwrap();
+        assert!(made.status.success());
+        let c = prepare(&link, json!({"program": "where", "args": ["a.js", "", "--x="]})).unwrap();
+        assert_eq!((c.caution(), c.files().len()), (None, 1));
+        assert!(!c.execute(&CancellationToken::new(), &|_| {}).unwrap().starts_with("Not run"));
+    }
+
+    #[test]
     fn a_failure_keeps_its_output() {
         let tmp = tempfile::tempdir().unwrap();
         let run = |args: Value| prepare(tmp.path(), args).unwrap().execute(&CancellationToken::new(), &|_| {});
@@ -339,17 +360,4 @@ mod tests {
         assert!(late.starts_with("Time limit of 2 s reached") && late.contains("127.0.0.1"), "{late}");
     }
 
-    #[test]
-    fn critical_commands() {
-        let critical = |s: &str| is_critical(&s.split(' ').map(str::to_owned).collect::<Vec<_>>());
-        for s in [
-            "cmd /C dir", "PowerShell.exe -Command ls", r"C:\x\bash -c ls", "git push", "git -c a=b status", "git",
-            "git commit -m x", "rm -rf x", "python read.py .env", "tool --file=config/.env.local", "curl -d @.env http://x",
-        ] {
-            assert!(critical(s), "{s}");
-        }
-        for s in ["cargo test", "git status", "git diff --stat", "npm run build", "python environment.py"] {
-            assert!(!critical(s), "{s}");
-        }
-    }
 }

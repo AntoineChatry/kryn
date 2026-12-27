@@ -117,8 +117,12 @@ export function ToolsTab({ session }: { session: Session }) {
   const allowed = new Map(
     calls
       .filter((c) => c.scope === "session" && c.target !== null)
-      // For the pages and the searches of the web, it is their site.
-      .map((c) => [`${c.tool} ${parsePage(c)?.site ?? c.target} ${c.destination}`, c]),
+      // For the pages and the searches of the web, it is their site. A command allowed again after a change of its files is shown once.
+      .map((c) => {
+        const command = parseCommand(c);
+        const about = command ? JSON.stringify([command.program, command.args, command.cwd, command.timeout]) : (parsePage(c)?.site ?? c.target);
+        return [`${c.tool} ${about} ${c.destination}`, c];
+      }),
   );
 
   return (

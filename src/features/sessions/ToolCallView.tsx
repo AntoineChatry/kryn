@@ -167,7 +167,7 @@ function CommandConfirmation({ call, session }: { call: ToolCall; session: Sessi
         {critical ? <ShieldAlert className="size-4 shrink-0 text-warn" /> : <SquareTerminal className="size-4 shrink-0 text-warn" />}
         {t("tools.commandQuestion")}
       </div>
-      {critical && <p className="text-warn">{t("tools.commandCritical")}</p>}
+      {(critical || /^(Changed since|The agent wrote code)/.test(call.reason ?? "")) && <p className="wrap-anywhere text-warn">{visibleText(translateMessage(call.reason ?? ""))}</p>}
       {!critical && (session.permissionLevel === "edits" || session.permissionLevel === "autonomous") && (
         <p className="text-warn">{t("tools.commandAutonomous")}</p>
       )}

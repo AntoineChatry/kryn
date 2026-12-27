@@ -13,6 +13,7 @@ use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
+use crate::caution;
 use crate::delegation::{self, Ask, Helper, ASK_AGENT};
 use crate::diff::{file_diff, FileDiff};
 use crate::error::{CoreError, Result};
@@ -753,6 +754,45 @@ fn allowed_for_session(conn: &Connection, cx: &Runner<'_>, tool: &str, target: &
     )?)
 }
 
+/// What the question about a command must say: its files are not as they were when it was last
+/// allowed for the session or run, or the agents wrote risky code since without showing it.
+/// `known`: it was allowed with these files as they are, and is not asked if this gives nothing.
+fn warning(db: &Db, cx: &Runner<'_>, command: &tools::RunCommand, known: bool) -> Result<Option<String>> {
+    let conn = db.conn()?;
+    let last: Option<(String, Option<String>)> = conn
+        .query_row(
+            // `CASE`: the target of another tool is not JSON.
+            "SELECT t.started_at, t.target ->> '$.files' FROM tool_calls t JOIN sessions s ON s.id = t.session_id LEFT JOIN tool_calls o ON o.id = s.root_call
+             WHERE COALESCE(s.root_id, s.id) = (SELECT COALESCE(root_id, id) FROM sessions WHERE id = ?1)
+             AND CASE WHEN t.tool = 'run_command' THEN json_remove(t.target, '$.files') = json_remove(?2, '$.files') END
+             AND t.destination = ?3 AND t.decision = 'allow' AND t.decided_by = 'user' AND t.scope = 'session' AND t.started_at IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.id IN (t.message_id, o.message_id) AND m.left_at IS NOT NULL)
+             ORDER BY t.started_at DESC, t.id DESC LIMIT 1",
+            (cx.session_id, command.target(), cx.destination),
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let (since, files) = last.unwrap_or_default();
+    // `None`: never allowed, or before Kryn kept them.
+    if let Some(files) = files.filter(|_| !known)
+        && let Some(why) = caution::changed(&serde_json::from_str(&files)?, command.files())
+    {
+        return Ok(Some(why));
+    }
+    // Those the user accepted one by one were shown. By time: the calls of another agent are
+    // numbered after those that follow it.
+    let mut st = conn.prepare(
+        "SELECT f.path, f.before_text, f.after_text FROM file_changes f JOIN tool_calls t ON t.id = f.tool_call_id JOIN sessions s ON s.id = t.session_id
+         WHERE t.ended_at > ?2 AND COALESCE(s.root_id, s.id) = (SELECT COALESCE(root_id, id) FROM sessions WHERE id = ?1)
+         AND t.decided_by = 'policy' AND t.status = 'done' AND f.undone_at IS NULL ORDER BY t.ended_at, t.id",
+    )?;
+    let text = |r: &Row<'_>, i: usize| r.get::<_, Option<String>>(i).map(Option::unwrap_or_default);
+    let written = st.query_map((cx.session_id, since), |r| Ok((r.get(0)?, text(r, 1)?, text(r, 2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(st);
+    drop(conn);
+    Ok(caution::new_risks(written))
+}
+
 /// Validates, decides and runs one pending call. Only storage failures are returned as
 /// `Err`: the rest is the outcome of the call. `changed` is called when the call waits
 /// for the user or starts, with whether the session started or stopped waiting; the
@@ -875,12 +915,19 @@ pub(crate) async fn run(
 
     let action = prepared.action;
     let target = action.target();
-    let risk = effective_risk(&policy, prepared.risk, target);
+    // The user put this very command in the list of the project: nothing more to say about it.
+    let listed = level == PermissionLevel::Autonomous && matches!(target, Target::Command(argv) if policy.allowed_commands.iter().any(|c| c == argv))
+        && action.command().is_some_and(|c| c.caution() != Some(caution::BATCH));
+    let asked_risk = if listed { Risk::Execute } else { prepared.risk };
+    let risk = effective_risk(&policy, asked_risk, target);
     let target_name = match target {
         Target::Path(p) | Target::Secret(p) => Some(display_rel(p)),
         _ => action.description(),
     };
-    let mut decision = decide(level, &policy, prepared.risk, target);
+    let mut decision = decide(level, &policy, asked_risk, target);
+    if let (Decision::Ask { reason }, Some(why)) = (&mut decision, action.command().and_then(|c| c.caution())) {
+        *reason = why.to_owned();
+    }
     // What the user allowed for the session did not include it.
     let repeats = match &action {
         tools::Action::Agent(ask) if ask.elsewhere() => ask.may_repeat(cx)?,
@@ -929,9 +976,14 @@ pub(crate) async fn run(
                 Some(t) if rememberable => allowed_for_session(&*db.conn()?, cx, &call.tool, &action.site().unwrap_or_else(|| t.clone()))?,
                 _ => false,
             };
-            let (answer, note) = if known {
+            let warned = match action.command().filter(|_| rememberable) {
+                Some(c) => warning(db, cx, c, known)?,
+                None => None,
+            };
+            let (answer, note) = if known && warned.is_none() {
                 (Answer::Session, None)
             } else {
+                let reason = warned.unwrap_or(reason);
                 db.conn()?.execute(
                     "UPDATE tool_calls SET status = 'awaiting', reason = ?1 WHERE id = ?2",
                     (&reason, call.id),

@@ -475,6 +475,7 @@
   "Antigravity is an agent itself: it does not take the agents of Kryn.": "Antigravity est lui-même un agent : il ne prend pas les agents de Kryn.",
   "Antigravity holds its own conversations: create a new session to go from it to another model, or the other way round.": "Antigravity tient ses propres conversations : créez une nouvelle session pour passer de lui à un autre modèle, ou l'inverse.",
   "Not with ChatGPT: Kryn only uses your plan for the messages you write.": "Pas avec ChatGPT : Kryn n'utilise votre forfait que pour les messages que vous écrivez.",
+  "OpenAI refused this sign-in: its code may have expired, or your ChatGPT plan may not include this use. Click “Continue with ChatGPT” to try again.": "OpenAI a refusé cette connexion : son code a peut-être expiré, ou votre forfait ChatGPT ne permet pas cette utilisation. Cliquez sur « Continuer avec ChatGPT » pour réessayer.",
   "ChatGPT is not signed in: click “Continue with ChatGPT” in Providers.": "ChatGPT n'est pas connecté : cliquez sur « Continuer avec ChatGPT » dans Fournisseurs.",
   "You did not let Kryn use your ChatGPT plan: click “Continue with ChatGPT” in Providers to change it.": "Vous n'avez pas autorisé Kryn à utiliser votre forfait ChatGPT : cliquez sur « Continuer avec ChatGPT » dans Fournisseurs pour changer cela.",
   "The sign-in to ChatGPT failed: {why}.": "La connexion à ChatGPT a échoué : {why}.",

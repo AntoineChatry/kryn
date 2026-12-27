@@ -386,6 +386,18 @@ fn brief(s: &str) -> String {
     s.chars().filter(|c| !c.is_control()).take(120).collect()
 }
 
+/// Keeps the client OpenAI gave, for a code that was refused: the next sign-in must use it, not
+/// register Kryn again.
+async fn register(base_url: &str, own: &str) -> Result<()> {
+    let _alone = CHANGES.lock().await;
+    // None: ChatGPT was deleted from the providers since then.
+    if let Some(mut record) = load(base_url).await?.filter(|r| r.client.is_none()) {
+        record.client = Some(own.to_owned());
+        save(base_url, &record).await?;
+    }
+    Ok(())
+}
+
 async fn exchange(client: &reqwest::Client, base_url: &str, a: &Answer) -> Result<Granted> {
     let issuer = issuer(base_url);
     // Before: without them, tokens would be given for nothing.
@@ -400,6 +412,10 @@ async fn exchange(client: &reqwest::Client, base_url: &str, a: &Answer) -> Resul
         ("resource", API),
     ];
     let (status, v) = post(client, &format!("{issuer}/api/accounts/oauth/token"), &form).await?;
+    if code(&v) == Some("invalid_grant") {
+        register(base_url, &a.own).await?;
+        return Err(CoreError::InvalidInput("OpenAI refused this sign-in: its code may have expired, or your ChatGPT plan may not include this use. Click “Continue with ChatGPT” to try again.".into()));
+    }
     if !status.is_success() {
         return Err(failed(format!("HTTP {} {}", status.as_u16(), brief(code(&v).unwrap_or_default()))));
     }
@@ -649,6 +665,8 @@ mod tests {
         expires_in: u64,
         /// Refuses the next renewals with this.
         refuse: Option<&'static str>,
+        /// Refuses the code.
+        expired: bool,
         /// Signs with another key than the one it publishes.
         forged: bool,
         revoked: Vec<String>,
@@ -700,6 +718,9 @@ mod tests {
             assert_eq!((f["grant_type"].as_str(), f["code"].as_str()), ("authorization_code", "c"));
             if p.stops {
                 p.stop.cancel();
+            }
+            if p.expired {
+                return ResponseTemplate::new(400).set_body_json(json!({ "error": "invalid_grant" }));
             }
             assert_eq!(BASE64_URL_SAFE_NO_PAD.encode(Sha256::digest(&f["code_verifier"])), p.challenge);
             let claims = json!({
@@ -808,6 +829,19 @@ mod tests {
         assert!(o.sign_in(NEW).await.0.unwrap_err().to_string().contains("could not be verified"));
         assert!(!account(&o.base()).unwrap().signed_in);
         assert_eq!(o.play.lock().unwrap().revoked, ["r0"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn after_a_refused_code_the_next_sign_in_keeps_the_client() {
+        let o = openai().await;
+        o.play.lock().unwrap().expired = true;
+        assert!(o.sign_in(NEW).await.0.unwrap_err().to_string().contains("refused this sign-in"));
+        assert!(!account(&o.base()).unwrap().signed_in);
+        o.play.lock().unwrap().expired = false;
+        let (r, again) = o.sign_in("code=c").await;
+        assert!(r.unwrap().signed_in);
+        assert_eq!(again["client_id"], "oaiapp_1");
+        assert!(!again.contains_key("agent_name_hint"));
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -145,7 +145,7 @@ Turn each provider on or off. Kryn tests the connection and lists the models. On
 
 Refuseless was used with a real key, tools and MCP tools included. The other paid APIs were only tried against simulated servers. Chat subscriptions cannot be used, except those of ChatGPT and Antigravity: the others need an API key.
 
-**ChatGPT** uses the GPT models with your ChatGPT plan, without an API key: add it, then click "Continue with ChatGPT" and sign in on the page of OpenAI. Kryn keeps the access that OpenAI gives it in its vault, and has it withdrawn when you sign out. Your messages count in the limits of your plan. Scheduled tasks, plans, duels, "Until it passes" and automatic titles never use it. Only tried against a simulated server for now.
+**ChatGPT** uses the GPT models with your ChatGPT plan, without an API key: add it, then click "Continue with ChatGPT" and sign in on the page of OpenAI. Kryn keeps the access that OpenAI gives it in its vault, and has it withdrawn when you sign out. Your messages count in the limits of your plan. Scheduled tasks, plans, duels, "Until it passes" and automatic titles never use it. Only tried against a simulated server for now: with a free account, the page of OpenAI says that the plan does not include it.
 
 **Antigravity** answers in conversations of its own, only to the messages you write: scheduled tasks, plans, duels and "Until it passes" never start it. Kryn uses its official program and never reads your account. What is left of your quota is shown next to the message. Its [terms](https://antigravity.google/terms) apply, and Google may use the exchanges to improve its products unless you turn that off in its settings.
 

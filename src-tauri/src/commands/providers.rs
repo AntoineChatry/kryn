@@ -5,7 +5,7 @@ use kryn_core::llm::{self, Endpoint, Health, ModelInfo, ProviderRuntime};
 use kryn_core::providers::{self, ProviderConfig, ProviderInput, ProviderKind};
 use kryn_core::chatgpt::{self, Account};
 use kryn_core::sessions::CancellationToken;
-use kryn_core::{model_params, secrets, CoreError, Result};
+use kryn_core::{model_params, projects, secrets, CoreError, Result};
 use tauri::{AppHandle, State};
 
 use crate::state::{with_storage, AppState};
@@ -46,6 +46,8 @@ pub async fn providers_delete(state: State<'_, AppState>, id: i64) -> Result<()>
         if p.kind == ProviderKind::Chatgpt && chatgpt::account(&p.base_url).is_ok_and(|a| a.signed_in) {
             return Err(CoreError::InvalidInput("Sign out of ChatGPT first: the access given to Kryn is then withdrawn at OpenAI too.".into()));
         }
+        // First, as they are in the other database: if the rest fails, it can be tried again.
+        projects::forget_provider(&s.data, id)?;
         if let Some(r) = providers::delete(&s.config, id)?.secret_ref {
             secrets::forget(&r);
         }

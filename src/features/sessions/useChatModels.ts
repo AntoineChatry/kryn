@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from "react";
-import type { Proposed } from "@/lib/agent-model";
+import type { Preferred, Proposed } from "@/lib/agent-model";
 import type { ModelInfo, ProviderConfig } from "@/lib/ipc";
 import { KEYS, settings } from "@/lib/settings";
 import { useProviders } from "@/stores/providers";
@@ -61,8 +61,15 @@ export function forAlone(p: Proposed | null): Proposed | null {
   return kind === "chatgpt" ? null : p;
 }
 
-/** Default model (star in Providers), otherwise the last one used. */
-export function usualModel(): Proposed | null {
+/** What the project prefers, for what starts by itself: its model is as if not chosen if it is one of ChatGPT. */
+export function preferredAlone(project?: Preferred | null): Preferred | null {
+  if (!project?.preferredModel || forAlone({ model: project.preferredModel, source: "project" })) return project ?? null;
+  return { ...project, preferredModel: null };
+}
+
+/** Model preferred in the project, otherwise the default one (star in Providers), otherwise the last one used. */
+export function usualModel(project?: Preferred | null): Proposed | null {
+  if (project?.preferredModel) return { model: project.preferredModel, source: "project" };
   const chosen = settings.get<LastModel | null>(KEYS.defaultModel, null);
   if (chosen) return { model: chosen, source: "default" };
   const last = settings.get<LastModel | null>(KEYS.lastModel, null);

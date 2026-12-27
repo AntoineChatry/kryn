@@ -4,11 +4,19 @@
 use std::path::{Path, PathBuf};
 
 use rusqlite::{OptionalExtension, Row};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::error::{CoreError, Result};
-use crate::storage::{events, Db};
+use crate::storage::{events, Db, Storage};
+use crate::{agents, providers};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreferredModel {
+    pub provider_id: i64,
+    pub model: String,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -20,6 +28,10 @@ pub struct Project {
     pub last_opened_at: Option<String>,
     /// Typed in a terminal opened in each new copy of the project, chosen by the user.
     pub setup_command: Option<String>,
+    /// Proposed first for a new session; `None`: the assistant.
+    pub preferred_agent_id: Option<i64>,
+    /// Proposed instead of the default model.
+    pub preferred_model: Option<PreferredModel>,
 }
 
 fn from_row(r: &Row<'_>) -> rusqlite::Result<Project> {
@@ -30,10 +42,12 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<Project> {
         created_at: r.get(3)?,
         last_opened_at: r.get(4)?,
         setup_command: r.get(5)?,
+        preferred_agent_id: r.get(6)?,
+        preferred_model: r.get::<_, Option<i64>>(7)?.zip(r.get(8)?).map(|(provider_id, model)| PreferredModel { provider_id, model }),
     })
 }
 
-const COLUMNS: &str = "id, name, path, created_at, last_opened_at, setup_command";
+const COLUMNS: &str = "id, name, path, created_at, last_opened_at, setup_command, preferred_agent_id, preferred_provider_id, preferred_model";
 /// More than any command typed by hand.
 const MAX_SETUP: usize = 2000;
 
@@ -162,6 +176,45 @@ pub fn set_setup(db: &Db, id: i64, command: Option<&str>) -> Result<Project> {
         .ok_or_else(|| CoreError::NotFound(format!("Project {id} not found.")))
 }
 
+/// Agent and model proposed first in this project.
+pub fn set_preferred(st: &Storage, id: i64, agent_id: Option<i64>, model: Option<&PreferredModel>) -> Result<Project> {
+    if let Some(a) = agent_id {
+        agents::get(&st.config, a)?;
+    }
+    if let Some(m) = model {
+        providers::get(&st.config, m.provider_id)?;
+        if m.model.trim().is_empty() {
+            return Err(CoreError::InvalidInput("Choose a model.".into()));
+        }
+    }
+    let conn = st.data.conn()?;
+    conn.query_row(
+        &format!(
+            "UPDATE projects SET preferred_agent_id = ?1, preferred_provider_id = ?2, preferred_model = ?3
+             WHERE id = ?4 RETURNING {COLUMNS}"
+        ),
+        (agent_id, model.map(|m| m.provider_id), model.map(|m| &m.model), id),
+        from_row,
+    )
+    .optional()?
+    .ok_or_else(|| CoreError::NotFound(format!("Project {id} not found.")))
+}
+
+/// The agent was deleted.
+pub fn forget_agent(db: &Db, agent: i64) -> Result<()> {
+    db.conn()?.execute("UPDATE projects SET preferred_agent_id = NULL WHERE preferred_agent_id = ?1", [agent])?;
+    Ok(())
+}
+
+/// The provider was deleted.
+pub fn forget_provider(db: &Db, provider: i64) -> Result<()> {
+    db.conn()?.execute(
+        "UPDATE projects SET preferred_provider_id = NULL, preferred_model = NULL WHERE preferred_provider_id = ?1",
+        [provider],
+    )?;
+    Ok(())
+}
+
 pub fn mark_opened(db: &Db, id: i64) -> Result<Project> {
     let project = {
         let conn = db.conn()?;
@@ -205,6 +258,35 @@ mod tests {
         assert!(set_setup(&st.data, p.id, Some(&"x".repeat(2001))).is_err());
         assert_eq!(set_setup(&st.data, p.id, Some("  ")).unwrap().setup_command, None);
         assert!(set_setup(&st.data, p.id + 1, None).is_err());
+    }
+
+    #[test]
+    fn preferred_agent_and_model() {
+        let (_t, st, proj) = setup();
+        let p = add(&st.data, &proj).unwrap();
+        assert_eq!((p.preferred_agent_id, &p.preferred_model), (None, &None));
+        let agent = agents::list(&st.config).unwrap()[0].id;
+        let input = serde_json::from_value(json!({ "kind": "ollama", "name": "o", "baseUrl": "http://localhost:11434", "enabled": true })).unwrap();
+        let m = PreferredModel { provider_id: providers::upsert(&st.config, &input).unwrap().id, model: "m:1b".into() };
+
+        let set = set_preferred(&st, p.id, Some(agent), Some(&m)).unwrap();
+        assert_eq!((set.preferred_agent_id, set.preferred_model.as_ref()), (Some(agent), Some(&m)));
+        assert_eq!(get(&st.data, p.id).unwrap(), set);
+        assert!(set_preferred(&st, p.id, Some(999), None).is_err());
+        assert!(set_preferred(&st, p.id, None, Some(&PreferredModel { provider_id: 999, model: "x".into() })).is_err());
+        assert!(set_preferred(&st, p.id, None, Some(&PreferredModel { model: " ".into(), ..m.clone() })).is_err());
+        assert_eq!(set_preferred(&st, 999, None, None).unwrap_err().code(), "not_found");
+        assert_eq!(get(&st.data, p.id).unwrap(), set);
+
+        // Deleted elsewhere: only what used it is cleared.
+        forget_agent(&st.data, agent + 1).unwrap();
+        forget_provider(&st.data, m.provider_id + 1).unwrap();
+        assert_eq!(get(&st.data, p.id).unwrap(), set);
+        forget_agent(&st.data, agent).unwrap();
+        let left = get(&st.data, p.id).unwrap();
+        assert_eq!((left.preferred_agent_id, left.preferred_model.as_ref()), (None, Some(&m)));
+        forget_provider(&st.data, m.provider_id).unwrap();
+        assert_eq!(get(&st.data, p.id).unwrap().preferred_model, None);
     }
 
     #[test]

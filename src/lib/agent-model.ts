@@ -1,17 +1,28 @@
-import type { Agent, Route } from "@/lib/ipc";
+import type { Agent, Project, Route } from "@/lib/ipc";
 import type { LastModel } from "@/stores/sessions";
 
 /** Where the model proposed for an agent comes from. */
-export type ModelSource = "agent" | "role" | "default" | "last";
+export type ModelSource = "agent" | "role" | "project" | "default" | "last";
 
 export interface Proposed {
   model: LastModel;
   source: ModelSource;
 }
 
-/** Model of the agent, or of its type of task. Same rule as `routing::model_of`. */
-export function agentModel(agent: Pick<Agent, "providerId" | "model" | "role"> | null, routes: Route[]): Proposed | null {
+/** What the user prefers in a project. */
+export type Preferred = Pick<Project, "preferredAgentId" | "preferredModel">;
+
+/**
+ * Model of the agent, or of its type of task. Same rule as `routing::model_of`, except for the
+ * agent preferred in the project: the model preferred with it comes first.
+ */
+export function agentModel(
+  agent: Pick<Agent, "id" | "providerId" | "model" | "role"> | null,
+  routes: Route[],
+  project?: Preferred | null,
+): Proposed | null {
   if (!agent) return null;
+  if (project?.preferredModel && project.preferredAgentId === agent.id) return { model: project.preferredModel, source: "project" };
   if (agent.providerId !== null && agent.model !== null) {
     return { model: { providerId: agent.providerId, model: agent.model }, source: "agent" };
   }

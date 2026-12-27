@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { ipc, type Agent, type AgentRole, type AgentSpec, type Route, type ToolInfo } from "@/lib/ipc";
+import { useProjects } from "./projects";
 
 interface AgentsState {
   /** Presets first, then the agents of the user. */
@@ -51,6 +52,8 @@ export const useAgents = create<AgentsState>((set, get) => ({
     await ipc.agentsDelete(id);
     get().edit(id, null);
     set({ agents: await ipc.agentsList() });
+    // Those that preferred it no longer do.
+    await useProjects.getState().reload();
   },
 
   async setRoute(role, model) {

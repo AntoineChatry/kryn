@@ -82,6 +82,7 @@ pub fn run() {
             commands::projects::projects_remove,
             commands::projects::projects_mark_opened,
             commands::projects::projects_set_setup,
+            commands::projects::projects_set_preferred,
             commands::projects::run_commands,
             commands::projects::run_commands_set,
             commands::projects::prompts_list,

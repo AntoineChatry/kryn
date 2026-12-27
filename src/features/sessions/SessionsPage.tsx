@@ -58,18 +58,18 @@ const QUEUED_DOT = "bg-ok/40";
 function NewSession({ onCancel, onStarted }: { onCancel?: () => void; onStarted(): void }) {
   const create = useSessions((s) => s.create);
   const { agents, routes } = useAgents();
-  const [agent, setAgent] = useState<Agent | null>(null);
+  const project = useCurrentProject();
+  const [agent, setAgent] = useState<Agent | null>(() => agents.find((a) => a.id === project?.preferredAgentId) ?? null);
   /** Model picked here, for the agent shown. */
   const [picked, setPicked] = useState<LastModel | null>(null);
-  const [usual] = useState(usualModel);
-  const proposed = agentModel(agent, routes) ?? usual;
+  const [usual] = useState(() => usualModel(project));
+  const proposed = agentModel(agent, routes, project) ?? usual;
   const choice = picked ?? proposed?.model ?? null;
   const held = useProviders((s) => s.providers.some((p) => p.id === choice?.providerId && p.kind === "antigravity"));
   const git = useProjects((s) => (s.currentId === null ? undefined : s.git[s.currentId]));
   const repo = git && !git.loading && "status" in git && git.status.state === "repo" && git.status.head !== null ? git.status : null;
   const [ownCopy, setOwnCopy] = useState(false);
   const [duel, setDuel] = useState(false);
-  const project = useCurrentProject();
   const setView = useUi((s) => s.setView);
   const [busy, setBusy] = useState(false);
   const error = useSessions((s) => (s.error?.sessionId === null ? s.error.text : null));
@@ -559,7 +559,7 @@ export function SessionsPage() {
             }}
           />
         ) : creating || !selected ? (
-          <NewSession onCancel={selected || duel ? () => setCreating(false) : undefined} onStarted={() => setCreating(false)} />
+          <NewSession key={project?.id ?? 0} onCancel={selected || duel ? () => setCreating(false) : undefined} onStarted={() => setCreating(false)} />
         ) : (
           <div
             className={cn(

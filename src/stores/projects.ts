@@ -13,6 +13,8 @@ interface ProjectsState {
   error: string | null;
 
   load(): Promise<void>;
+  /** Reads the list again. */
+  reload(): Promise<void>;
   pickAndAdd(): Promise<Project | null>;
   remove(id: number): Promise<void>;
   /** `null`: closes the project, for the conversations without one. */
@@ -39,6 +41,8 @@ export const useProjects = create<ProjectsState>((set, get) => {
       set({ projects, currentId });
       if (currentId !== null) void get().refreshGit(currentId);
     },
+
+    reload,
 
     async pickAndAdd() {
       try {

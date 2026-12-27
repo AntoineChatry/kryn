@@ -9,6 +9,7 @@ import {
   type ProviderRuntime,
 } from "@/lib/ipc";
 import { useAgents } from "./agents";
+import { useProjects } from "./projects";
 
 export type Async<T> = { loading: true } | { loading: false; data: T } | { loading: false; error: string };
 
@@ -65,8 +66,9 @@ export const useProviders = create<ProvidersState>((set, get) => {
 
     async remove(id) {
       await ipc.providersDelete(id);
-      // The agents that had one of its models no longer have one.
+      // The agents and the projects that had one of its models no longer have one.
       await useAgents.getState().load();
+      await useProjects.getState().reload();
       set({ providers: await ipc.providersList() });
       void get().refreshRuntime();
     },

@@ -25,12 +25,15 @@ export function ModelPicker({
   disabled,
   className,
   agy,
+  none,
 }: {
   value: { providerId: number; model: string } | null;
   onChange(v: { providerId: number; model: string }): void;
   disabled?: boolean;
   className?: string;
   agy?: WithAgy;
+  /** First choice of the list: no model. */
+  none?: { label: string; choose(): void };
 }) {
   const groups = useChatModels(agy);
   const current = value ? modelKey(value.providerId, value.model) : "";
@@ -44,13 +47,15 @@ export function ModelPicker({
       onChange={(e) => {
         const v = parseModelKey(e.target.value);
         if (v) onChange(v);
+        else none?.choose();
       }}
       className={cn(
         "h-7 max-w-[20rem] min-w-0 truncate rounded-md border border-input bg-input/30 px-2 text-xs outline-none focus-visible:border-ring disabled:opacity-60",
         className,
       )}
     >
-      {!value && <option value="">{loading ? t("picker.loading") : t("picker.choose")}</option>}
+      {none && <option value="">{none.label}</option>}
+      {!value && !none && <option value="">{loading ? t("picker.loading") : t("picker.choose")}</option>}
       {value && !listed && (
         <option value={current}>
           {value.model} {loading ? "" : t("picker.unavailable")}

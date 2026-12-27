@@ -18,7 +18,7 @@ import { Switch } from "@/components/ui/switch";
 import { openSession } from "@/features/sessions/ActiveSessions";
 import { useSessionStatus } from "@/features/sessions/Conversation";
 import { ModelPicker } from "@/features/sessions/ModelPicker";
-import { forAlone, usualModel } from "@/features/sessions/useChatModels";
+import { forAlone, preferredAlone, usualModel } from "@/features/sessions/useChatModels";
 import { formatDateTime, formatNumber, t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
 import { agentModel } from "@/lib/agent-model";
@@ -174,7 +174,8 @@ function Editor({ edited, onClose }: { edited: Schedule | null; onClose(): void 
   const [prompt, setPrompt] = useState(edited?.prompt ?? "");
   const [agentId, setAgentId] = useState(edited?.agentId ?? null);
   const [picked, setPicked] = useState<LastModel | null>(edited && { providerId: edited.providerId, model: edited.model });
-  const [usual] = useState(usualModel);
+  const project = preferredAlone(projects.find((p) => p.id === projectId));
+  const usual = usualModel(project);
   const [days, setDays] = useState(edited?.days ?? EVERY_DAY);
   const [time, setTime] = useState(edited?.time ?? "09:00");
   const [tomorrow] = useState(() => new Date(Date.now() + 86_400_000));
@@ -183,7 +184,7 @@ function Editor({ edited, onClose }: { edited: Schedule | null; onClose(): void 
   const [once, setOnce] = useState(edited?.days === 0);
   const [busy, setBusy] = useState(false);
   const agent = agents.find((a) => a.id === agentId) ?? null;
-  const choice = picked ?? forAlone(agentModel(agent, routes))?.model ?? forAlone(usual)?.model ?? null;
+  const choice = picked ?? forAlone(agentModel(agent, routes, project))?.model ?? forAlone(usual)?.model ?? null;
   const level = agent?.permissionLevel ?? "confirm";
   const ready = choice !== null && name.trim() !== "" && prompt.trim() !== "" && time !== "" && (once ? date !== "" : days !== 0);
   const submit = async () => {

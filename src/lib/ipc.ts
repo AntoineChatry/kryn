@@ -268,6 +268,10 @@ export interface Project {
   lastOpenedAt: string | null;
   /** Typed in a terminal opened in each new copy of the project. */
   setupCommand: string | null;
+  /** Proposed first for a new session; `null`: the assistant. */
+  preferredAgentId: number | null;
+  /** Proposed instead of the default model. */
+  preferredModel: { providerId: number; model: string } | null;
 }
 
 /** What can be launched in a terminal of the project. */
@@ -1313,6 +1317,8 @@ export const ipc = {
   runCommands: (project: number, session: number | null) => invoke<RunCommands>("run_commands", { project, session }),
   runCommandsSet: (project: number, commands: string[]) => invoke<string[]>("run_commands_set", { project, commands }),
   projectsSetSetup: (id: number, command: string | null) => invoke<Project>("projects_set_setup", { id, command }),
+  projectsSetPreferred: (id: number, agent: number | null, model: Project["preferredModel"]) =>
+    invoke<Project>("projects_set_preferred", { id, agent, model }),
   projectsOpenFolder: (id: number) => invoke<void>("projects_open_folder", { id }),
   projectsGitStatus: (id: number) => invoke<GitStatus>("projects_git_status", { id }),
   gitChanges: (place: GitPlace) => invoke<GitChanges>("git_changes", { ...place }),

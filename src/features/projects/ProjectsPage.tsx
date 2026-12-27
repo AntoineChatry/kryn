@@ -32,8 +32,10 @@ import { errorMessage, ipc, type Project } from "@/lib/ipc";
 import { commandLine } from "@/lib/tool-calls";
 import { UnsavedTexts } from "@/features/files/UnsavedTexts";
 import { useRequest } from "@/features/git/files";
+import { ModelPicker } from "@/features/sessions/ModelPicker";
 import { cn } from "@/lib/utils";
 import { LeftoverCopies } from "./LeftoverCopies";
+import { useAgents } from "@/stores/agents";
 import { useProjects } from "@/stores/projects";
 import { useUi } from "@/stores/ui";
 
@@ -138,11 +140,61 @@ function ProjectDetail({ project, onRemove }: { project: Project; onRemove(): vo
         <dt className="text-muted-foreground">{t("projects.lastOpened")}</dt>
         <dd>{relativeTime(project.lastOpenedAt)}</dd>
       </dl>
+      <PreferredChoice key={`preferred-${project.id}`} project={project} />
       <SetupCommand key={`setup-${project.id}`} project={project} />
       <OwnCommands key={`run-${project.id}`} project={project.id} />
       <AllowedCommands key={project.id} project={project.id} />
       <ProjectFile key={`file-${project.id}`} project={project.id} />
     </SectionCard>
+  );
+}
+
+/** Agent and model proposed first in this project. */
+function PreferredChoice({ project }: { project: Project }) {
+  const agents = useAgents((s) => s.agents);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const { preferredAgentId: agentId, preferredModel: model } = project;
+  const save = async (agent: number | null, chosen: Project["preferredModel"]) => {
+    setBusy(true);
+    try {
+      const changed = await ipc.projectsSetPreferred(project.id, agent, chosen);
+      useProjects.setState((s) => ({ projects: s.projects.map((p) => (p.id === changed.id ? changed : p)) }));
+      setFailure(null);
+    } catch (e) {
+      setFailure(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="space-y-1.5 border-t border-border px-3 py-3">
+      <p className="text-muted-foreground">{t("projects.preferredTitle")}</p>
+      <div className="flex flex-wrap gap-2">
+        <select
+          aria-label={t("inspector.agent")}
+          value={agentId ?? ""}
+          disabled={busy}
+          onChange={(e) => void save(e.target.value ? Number(e.target.value) : null, model)}
+          className="h-7 min-w-0 truncate rounded-md border border-input bg-input/30 px-2 text-xs outline-none focus-visible:border-ring disabled:opacity-60"
+        >
+          <option value="">{t("agents.assistant")}</option>
+          {agents.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.name}
+            </option>
+          ))}
+        </select>
+        <ModelPicker
+          value={model}
+          disabled={busy}
+          onChange={(m) => void save(agentId, m)}
+          none={{ label: t("projects.preferredNoModel"), choose: () => void save(agentId, null) }}
+        />
+      </div>
+      <p className="text-xs text-muted-foreground">{t("projects.preferredHint")}</p>
+      {failure && <p className="text-xs text-destructive select-text">{failure}</p>}
+    </div>
   );
 }
 

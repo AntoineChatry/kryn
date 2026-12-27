@@ -1,7 +1,7 @@
 use kryn_core::agents::{self, Agent, AgentSpec, Role};
 use kryn_core::routing::{self, Route};
 use kryn_core::tools::{self, ToolInfo};
-use kryn_core::Result;
+use kryn_core::{projects, Result};
 use tauri::State;
 
 use crate::state::{with_storage, AppState};
@@ -31,7 +31,15 @@ pub async fn agents_save(state: State<'_, AppState>, id: Option<i64>, spec: Agen
 
 #[tauri::command]
 pub async fn agents_delete(state: State<'_, AppState>, id: i64) -> Result<()> {
-    with_storage(&state, move |s| agents::delete(&s.config, id)).await
+    with_storage(&state, move |s| {
+        // First, as they are in the other database: if the rest fails, it can be tried again.
+        // Not for a preset, which cannot be deleted.
+        if agents::get(&s.config, id)?.preset.is_none() {
+            projects::forget_agent(&s.data, id)?;
+        }
+        agents::delete(&s.config, id)
+    })
+    .await
 }
 
 /// Tools of MCP servers given to the sessions without agent.

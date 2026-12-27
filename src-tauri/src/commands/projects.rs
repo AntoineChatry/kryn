@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use kryn_core::git::{self, GitStatus};
 use kryn_core::permissions::{self, AllowedCommand};
 use kryn_core::project_file::{self, Status};
-use kryn_core::projects::{self, Project};
+use kryn_core::projects::{self, PreferredModel, Project};
 use kryn_core::run_commands::{self, RunCommands};
 use kryn_core::sessions;
 use kryn_core::{CoreError, Result};
@@ -64,6 +64,16 @@ pub async fn projects_remove(app: AppHandle, state: State<'_, AppState>, id: i64
 #[tauri::command]
 pub async fn projects_set_setup(state: State<'_, AppState>, id: i64, command: Option<String>) -> Result<Project> {
     with_storage(&state, move |s| projects::set_setup(&s.data, id, command.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn projects_set_preferred(
+    state: State<'_, AppState>,
+    id: i64,
+    agent: Option<i64>,
+    model: Option<PreferredModel>,
+) -> Result<Project> {
+    with_storage(&state, move |s| projects::set_preferred(s, id, agent, model.as_ref())).await
 }
 
 /// `session`: those of its copy of the project, if it has one.

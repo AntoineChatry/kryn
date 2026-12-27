@@ -17,7 +17,7 @@ import { Input } from "@/components/ui/input";
 import { StatusPill, type StatusTone } from "@/components/ui/status-pill";
 import { AgentTile } from "@/features/agents/identity";
 import { ModelOrigin, ModelPicker } from "@/features/sessions/ModelPicker";
-import { forAlone, usualModel } from "@/features/sessions/useChatModels";
+import { forAlone, preferredAlone, usualModel } from "@/features/sessions/useChatModels";
 import { useWaits } from "@/features/sessions/waits";
 import { t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
@@ -83,8 +83,9 @@ function NewPlan() {
   const [picked, setPicked] = useState<LastModel | null>(null);
   const [busy, setBusy] = useState(false);
   const agent = agents.find((a) => a.id === agentId);
-  const [usual] = useState(usualModel);
-  const proposed = forAlone(agentModel(agent ?? null, routes)) ?? forAlone(usual);
+  const project = preferredAlone(useCurrentProject());
+  const [usual] = useState(() => usualModel(project));
+  const proposed = forAlone(agentModel(agent ?? null, routes, project)) ?? forAlone(usual);
   const choice = picked ?? proposed?.model ?? null;
   const submit = async () => {
     if (!choice || agentId === null) return;
@@ -169,6 +170,7 @@ function TaskEditor({
   onRemove(): void;
 }) {
   const { agents, routes } = useAgents();
+  const project = preferredAlone(useCurrentProject());
   const agent = agents.find((a) => a.id === task.agentId);
   return (
     <li className="flex gap-2.5 px-3 py-2.5">
@@ -200,7 +202,7 @@ function TaskEditor({
         <div className="flex flex-wrap items-center gap-2">
           <AgentSelect value={task.agentId} name={name} onChange={(agentId) =>
               // With the model of this agent, if it has one, shown next to it.
-              onChange({ agentId, ...forAlone(agentModel(agents.find((a) => a.id === agentId) ?? null, routes))?.model })
+              onChange({ agentId, ...forAlone(agentModel(agents.find((a) => a.id === agentId) ?? null, routes, project))?.model })
             }
           />
           <ModelPicker value={task} onChange={(v) => onChange(v)} agy="alone" />
@@ -342,6 +344,7 @@ function TaskRow({ plan, task }: { plan: Plan; task: PlanTask }) {
 
 function PlanDetail({ plan }: { plan: Plan }) {
   const { agents, routes } = useAgents();
+  const project = preferredAlone(useCurrentProject());
   const { edits, edit, save, act, select } = usePlans();
   const [autonomous, setAutonomous] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -359,7 +362,7 @@ function PlanDetail({ plan }: { plan: Plan }) {
   const addTask = () => {
     const agent = agents.find((a) => a.role === "coder") ?? agents[0];
     if (!agent) return;
-    const model = forAlone(agentModel(agent, routes))?.model ?? shown.tasks.at(-1) ?? forAlone(usualModel())?.model;
+    const model = forAlone(agentModel(agent, routes, project))?.model ?? shown.tasks.at(-1) ?? forAlone(usualModel(project))?.model;
     change({
       tasks: [
         ...shown.tasks,
@@ -567,7 +570,7 @@ export function PlansPage() {
       {list && (
         <div className="flex min-w-0 flex-col gap-3">
           {error && <p className="text-destructive select-text">{error}</p>}
-          {plan ? <PlanDetail key={plan.id} plan={plan} /> : <NewPlan />}
+          {plan ? <PlanDetail key={plan.id} plan={plan} /> : <NewPlan key={project.id} />}
         </div>
       )}
     </div>

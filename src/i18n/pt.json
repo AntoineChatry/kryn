@@ -690,6 +690,9 @@
     "allowedCommands": "Comandos executados sem perguntar no nível Autônomo",
     "forgetCommand": "Voltar a perguntar",
     "fileTitle": "Ambiente dos comandos (.kryn/project.toml)",
+    "preferredTitle": "Agente e modelo preferidos",
+    "preferredNoModel": "Nenhum modelo preferido",
+    "preferredHint": "Propostos primeiro para uma nova sessão deste projeto. O modelo também é proposto para um plano, um duelo ou uma tarefa agendada. Outro agente que tenha o próprio modelo o mantém. Você sempre pode escolher outra coisa.",
     "setupTitle": "Preparação das cópias",
     "setupRemove": "Remover",
     "setupHint": "Um programa e seus argumentos, sem shell (npm install…): uma cópia só contém o que o Git acompanha. Para uma sessão que você cria, é digitado em um terminal aberto na cópia, e o agente pode começar antes do fim. Para as tarefas de um plano, é executado antes, e a tarefa só começa se tiver sucesso.",
@@ -1077,6 +1080,7 @@
       "picked": "Modelo escolhido aqui.",
       "agent": "Modelo deste agente.",
       "role": "Modelo do tipo de tarefa “{{role}}” (tela Agentes).",
+      "project": "Modelo preferido deste projeto.",
       "default": "Modelo padrão.",
       "last": "Último modelo usado."
     }

@@ -18,10 +18,10 @@ export interface ProviderModels {
  */
 export type WithAgy = "without" | "with" | "only" | "alone";
 
-/** Chat-capable models of every enabled provider, loaded on first use. */
-export function useChatModels(agy: WithAgy = "without"): ProviderModels[] {
+/** Chat-capable models of every enabled provider, loaded on first use. `localOnly`: without those that run elsewhere. */
+export function useChatModels(agy: WithAgy = "without", localOnly = false): ProviderModels[] {
   const all = useProviders((s) => s.providers);
-  const providers = useMemo(() => all.filter((p) => agy === "with" || ((p.kind === "antigravity") === (agy === "only") && !(agy === "alone" && p.kind === "chatgpt"))), [all, agy]);
+  const providers = useMemo(() => all.filter((p) => (!localOnly || p.local) && (agy === "with" || ((p.kind === "antigravity") === (agy === "only") && !(agy === "alone" && p.kind === "chatgpt")))), [all, agy, localOnly]);
   const models = useProviders((s) => s.models);
   const loadModels = useProviders((s) => s.loadModels);
 
@@ -35,7 +35,7 @@ export function useChatModels(agy: WithAgy = "without"): ProviderModels[] {
       const e = models[provider.id];
       if (!e || e.loading) return { provider, models: null, error: null };
       if ("error" in e) return { provider, models: [], error: e.error };
-      return { provider, models: e.data.filter((m) => m.kind === "chat" || m.kind === "unknown"), error: null };
+      return { provider, models: e.data.filter((m) => (m.kind === "chat" || m.kind === "unknown") && !(localOnly && m.remote)), error: null };
     });
 }
 
@@ -55,23 +55,37 @@ export function parseModelKey(key: string): { providerId: number; model: string 
   return { providerId: Number(key.slice(0, i)), model: key.slice(i + 2) };
 }
 
-/** A model proposed for what starts by itself: not one of ChatGPT (see `WithAgy`). */
-export function forAlone(p: Proposed | null): Proposed | null {
-  const kind = p && useProviders.getState().providers.find((x) => x.id === p.model.providerId)?.kind;
-  return kind === "chatgpt" ? null : p;
+/** A model proposed in this project: not a remote one if it only uses local models. */
+export function allowed(p: Proposed | null, project?: Preferred | null): Proposed | null {
+  if (!p || !project?.localOnly) return p;
+  const { providers, models } = useProviders.getState();
+  if (providers.find((x) => x.id === p.model.providerId)?.local === false) return null;
+  const e = models[p.model.providerId];
+  return e && "data" in e && e.data.find((m) => m.id === p.model.model)?.remote ? null : p;
 }
 
-/** What the project prefers, for what starts by itself: its model is as if not chosen if it is one of ChatGPT. */
-export function preferredAlone(project?: Preferred | null): Preferred | null {
-  if (!project?.preferredModel || forAlone({ model: project.preferredModel, source: "project" })) return project ?? null;
+/** The same for what starts by itself: not one of ChatGPT either (see `WithAgy`). */
+export function forAlone(p: Proposed | null, project?: Preferred | null): Proposed | null {
+  const kind = p && useProviders.getState().providers.find((x) => x.id === p.model.providerId)?.kind;
+  return kind === "chatgpt" ? null : allowed(p, project);
+}
+
+/** What the project prefers: its model is as if not chosen if `usable` refuses it. */
+function preferredIf(usable: typeof allowed, project?: Preferred | null): Preferred | null {
+  if (!project?.preferredModel || usable({ model: project.preferredModel, source: "project" }, project)) return project ?? null;
   return { ...project, preferredModel: null };
 }
 
-/** Model preferred in the project, otherwise the default one (star in Providers), otherwise the last one used. */
+export const preferredAllowed = (project?: Preferred | null) => preferredIf(allowed, project);
+export const preferredAlone = (project?: Preferred | null) => preferredIf(forAlone, project);
+
+/** Model preferred in the project, otherwise the default one (star in Providers), otherwise the last one used: the first that the project allows. */
 export function usualModel(project?: Preferred | null): Proposed | null {
-  if (project?.preferredModel) return { model: project.preferredModel, source: "project" };
   const chosen = settings.get<LastModel | null>(KEYS.defaultModel, null);
-  if (chosen) return { model: chosen, source: "default" };
   const last = settings.get<LastModel | null>(KEYS.lastModel, null);
-  return last && { model: last, source: "last" };
+  return (
+    allowed(project?.preferredModel ? { model: project.preferredModel, source: "project" } : null, project) ??
+    allowed(chosen && { model: chosen, source: "default" }, project) ??
+    allowed(last && { model: last, source: "last" }, project)
+  );
 }

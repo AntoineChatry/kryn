@@ -38,7 +38,7 @@ use crate::git::worktree::{self, Worktree, WorktreeState};
 use crate::permissions::{PermissionLevel, Risk};
 use crate::plans::{self, PROPOSE_PLAN};
 use crate::providers::{self, ProviderKind};
-use crate::projects::Project;
+use crate::projects::{self, Project};
 use crate::routing;
 use crate::skills::{self, Chosen, USE_SKILL};
 use crate::slots::{Refused, Slots};
@@ -2368,10 +2368,14 @@ struct Patience<'a> {
     waits: &'a (dyn Fn(Option<u64>, &str) + Send + Sync),
 }
 
-/// `stream_with_ticks`, asking again when the server is busy: it refused before any text, so
+/// `stream_with_ticks`, if the project of the session lets its text go to this model. Every request of a
+/// conversation goes through here. Asks again when the server is busy: it refused before any text, so
 /// nothing was written nor paid. The slot stays taken meanwhile, the server has enough to do.
 /// Also returns the time of the answer itself, in milliseconds.
+#[allow(clippy::too_many_arguments)]
 async fn stream_patiently(
+    db: &Db,
+    session_id: i64,
     client: &HttpClient,
     ep: &Endpoint,
     req: &ChatRequest,
@@ -2379,8 +2383,18 @@ async fn stream_patiently(
     patience: &Patience<'_>,
     on: &mut (dyn FnMut(Option<Delta>) + Send),
 ) -> Result<(ChatOutcome, u64)> {
+    let stopped = || {
+        let out = ChatOutcome { finish: Finish::Cancelled, usage: Usage::default(), first_token_ms: None, tool_calls: vec![], reasoning_details: vec![] };
+        Ok((out, 0))
+    };
     let mut pauses = PAUSES.into_iter();
     loop {
+        // Read again: the conversation may just have been given a project.
+        let place = get(db, session_id)?.project_id;
+        tokio::select! {
+            _ = cancel.cancelled() => return stopped(),
+            allowed = projects::check_model(db, client, place, ep, &req.model) => allowed?,
+        }
         let start = Instant::now();
         let error = match stream_with_ticks(client, ep, req, cancel, on).await {
             Ok(out) => return Ok((out, start.elapsed().as_millis() as u64)),
@@ -2394,14 +2408,13 @@ async fn stream_patiently(
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
         let pause = pause + pause.mul_f64(f64::from(now.subsec_micros() % 1000) / 4000.0);
         (patience.waits)(Some(pause.as_secs_f64().ceil() as u64), message);
-        let stopped = tokio::select! {
+        let over = tokio::select! {
             _ = cancel.cancelled() => true,
             _ = tokio::time::sleep(pause) => false,
         };
         (patience.waits)(None, "");
-        if stopped {
-            let out = ChatOutcome { finish: Finish::Cancelled, usage: Usage::default(), first_token_ms: None, tool_calls: vec![], reasoning_details: vec![] };
-            return Ok((out, 0));
+        if over {
+            return stopped();
         }
         (patience.check_provider)()?;
     }
@@ -2490,7 +2503,7 @@ async fn stream_answer(
             }
         };
         let waits = |seconds, error: &str| emit(SessionEvent::Retry { session_id, seconds, error: error.to_owned() });
-        stream_patiently(client, ep, req, cancel, &Patience { check_provider, waits: &waits }, &mut on_delta).await
+        stream_patiently(db, session_id, client, ep, req, cancel, &Patience { check_provider, waits: &waits }, &mut on_delta).await
     };
     flush(&text_all, &reasoning_all, true);
     if let Some(e) = save_error {
@@ -2553,7 +2566,6 @@ mod tests {
 
     use super::*;
     use crate::llm::http_client;
-    use crate::projects;
     use crate::storage::Storage;
     use crate::tool_calls::Answer;
 
@@ -2844,6 +2856,34 @@ mod tests {
         let seen = seen.lock().unwrap();
         let said: Vec<_> = seen.last().unwrap()["messages"].as_array().unwrap().iter().rev().filter(|m| m["role"] == "assistant").take(2).map(|m| m["content"].clone()).collect();
         assert_eq!(said, ["Right. ", "First."]);
+    }
+
+    /// The address is local, the model runs elsewhere: nothing is sent, whatever asks.
+    #[tokio::test]
+    async fn a_local_project_sends_nothing_to_a_remote_model() {
+        let e = env();
+        let (server, seen) = tool_server(json!(["completion"]), vec![STREAM.into()]).await;
+        let id = turn(&e, &server, &CancellationToken::new(), &|_| ()).await;
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        server.reset().await;
+        Mock::given(method("POST")).and(path("/api/show"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "capabilities": ["completion"], "remote_host": "https://ollama.com" })))
+            .mount(&server).await;
+        // Turned on after the project was read for this turn.
+        projects::set_local_only(&e.st.data, e.project.id, true).unwrap();
+        let id2 = turn(&e, &server, &CancellationToken::new(), &|_| ()).await;
+        let m = messages(&e.st.data, id2).unwrap().pop().unwrap();
+        assert_eq!(m.status, "error");
+        assert!(m.error.unwrap().contains("only uses local models"));
+        let asked = ask_side(&e, &server, id, "why?", &[], &Slots::default(), &CancellationToken::new(), &|_| {}).await;
+        assert!(asked.unwrap_err().to_string().contains("only uses local models"));
+        // A conversation that gets the project after the question was asked.
+        let late = create(&e.st.data, None, 1, "Ollama", "m", None).unwrap();
+        give_project(&e.st.data, late.id, e.project.id).unwrap();
+        let asked = side::ask(&e.st, &http_client(), &ollama_ep(&server), &ModelParams::default(), None, &late, "why?", &[], &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {}).await;
+        assert!(asked.unwrap_err().to_string().contains("only uses local models"));
+        let sent = server.received_requests().await.unwrap();
+        assert!(sent.iter().all(|r| r.url.path() != "/api/chat"), "{sent:?}");
     }
 
     async fn turn(e: &Env, server: &MockServer, cancel: &CancellationToken, emit: &(dyn Fn(SessionEvent) + Send + Sync)) -> i64 {
@@ -6228,6 +6268,18 @@ mod tests {
 
     fn no_question(_: &Confirmations, c: &ToolCallRecord) {
         panic!("{c:?}");
+    }
+
+    #[test]
+    fn a_local_project_does_not_offer_agents_with_a_remote_model() {
+        let e = env();
+        let input = serde_json::from_value(json!({ "kind": "openai", "name": "Far", "baseUrl": "https://models.example.com/v1", "enabled": true })).unwrap();
+        let far = crate::providers::upsert(&e.st.config, &input).unwrap().id;
+        agent(&e, "Faraway", PermissionLevel::ReadOnly, &["read_file"], Some((far, "big")));
+        let offers = || delegation::declaration(&delegation::team(&e.st, &plain(&e)).unwrap()).to_string().contains("Faraway");
+        assert!(offers());
+        projects::set_local_only(&e.st.data, e.project.id, true).unwrap();
+        assert!(!offers());
     }
 
     #[tokio::test]

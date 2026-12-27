@@ -55,7 +55,7 @@ Kryn works with models that run on your computer: Ollama, LM Studio, or any Open
 - A gauge next to your message shows how full the context of the model is. Near the limit, old tool results are left out to make room.
 - A model that writes the same passage again and again is stopped, and the answer says so. Only exact copies are recognised.
 - Conversations with Antigravity, the coding agent of Google, through its own program and your account. It decides by its own rules when to ask: Kryn then shows you the change or the command, and you allow or refuse. Off by default: add it, then turn it on (see [Providers](#providers)).
-- Generation settings per model, a default model, a preferred agent and model for each project, and a model for each type of task (planning, code, review...).
+- Generation settings per model, a default model, a preferred agent and model for each project, projects that only use local models, and a model for each type of task (planning, code, review...).
 - An optional small model writes the titles of the sessions and proposes commit messages.
 - Estimated cost of each answer, from the prices you give for each model.
 
@@ -197,7 +197,7 @@ Everything Kryn saves stays on your computer, in `%APPDATA%\dev.kryn.app\` (`con
 
 **Settings › Data** saves your conversations, projects, agents and settings in one file, and restores it, also on another computer. The API keys are not in it, and it is not encrypted. By itself, Kryn makes a backup before a restoration and when its version changes (the last 3 are kept), in the `backups` folder. Turn on the **daily backup** to have one each day Kryn is open, in the folder you choose, on another drive for example: one is kept for each of the last 7 days that have one, and the top bar says when one could not be made.
 
-With a paid API, what the agent reads and writes is sent to that provider. With a model on your computer, it stays local, except with the cloud models that Ollama also offers: those run on its servers. The web searches and addresses you allow also leave it.
+With a paid API, what the agent reads and writes is sent to that provider. With a model on your computer, it stays local, except with the cloud models that Ollama also offers: those run on its servers. To be sure, tick **Local models only** for a project in Projects: Kryn then refuses remote providers and these cloud models everywhere in it. It cannot tell if another local server passes requests on to a remote one. The web searches, addresses, commands and MCP servers you allow can still send data out, in such a project too.
 
 ## Known limitations
 

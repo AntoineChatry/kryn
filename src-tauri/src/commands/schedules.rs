@@ -80,7 +80,9 @@ pub async fn schedules_list(state: State<'_, AppState>) -> Result<Vec<Schedule>>
 pub async fn schedules_save(state: State<'_, AppState>, input: ScheduleInput) -> Result<Schedule> {
     with_storage(&state, move |s| {
         projects::get(&s.data, input.project_id)?;
-        providers::check_alone(&providers::get(&s.config, input.provider_id)?)?;
+        let provider = providers::get(&s.config, input.provider_id)?;
+        providers::check_alone(&provider)?;
+        projects::check_provider(&s.data, input.project_id, &provider)?;
         if let Some(agent) = input.agent_id {
             agents::get(&s.config, agent)?;
         }

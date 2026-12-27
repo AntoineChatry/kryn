@@ -111,6 +111,8 @@ pub struct ModelInfo {
     /// Choice of the user, which prevails (filled by the caller, see `model_params`).
     pub tools_setting: Option<bool>,
     pub supports_vision: Option<bool>,
+    /// Offered by a server that has it run by another one (cloud models of Ollama).
+    pub remote: bool,
     pub loaded: Option<bool>,
     pub size_bytes: Option<u64>,
     /// Short technical summary, e.g. "7.6B · Q4_K_M".
@@ -129,6 +131,7 @@ impl ModelInfo {
             supports_tools: None,
             tools_setting: None,
             supports_vision: None,
+            remote: false,
             loaded: None,
             size_bytes: None,
             details: None,
@@ -310,6 +313,37 @@ pub fn is_local(base_url: &str) -> bool {
         }
         Err(_) => !host.contains('.') || host.ends_with(".local"),
     }
+}
+
+/// Whether the provider itself is on this computer or the local network. Antigravity has an address
+/// that means nothing, and works with the servers of Google.
+pub(crate) fn is_here(kind: ProviderKind, base_url: &str) -> bool {
+    !matches!(kind, ProviderKind::Antigravity | ProviderKind::Chatgpt) && is_local(base_url)
+}
+
+/// Whether what is sent to this model leaves the local network, as far as Kryn can know. A local
+/// server that hands over to a remote one is only known for Ollama, whatever API it is used with.
+pub async fn runs_elsewhere(client: &reqwest::Client, ep: &Endpoint, model: &str) -> Result<bool> {
+    if !is_here(ep.kind, &ep.base_url) || ollama::is_cloud(model) {
+        return Ok(true);
+    }
+    if ep.kind == ProviderKind::Ollama {
+        return ollama::is_remote(client, ep, &ep.base_url, model).await;
+    }
+    // Ollama also offers the other APIs, maybe behind a path. Most servers here are not Ollama, and
+    // answer anything to this: only one that does not answer at all is refused.
+    let Some(origin) = crate::providers::origin(&ep.base_url) else { return Ok(true) };
+    let base = ep.base_url.trim_end_matches('/');
+    let base = base.strip_suffix("/v1").unwrap_or(base);
+    for base in std::iter::once(base).chain((base != origin).then_some(origin.as_str())) {
+        match ollama::is_remote(client, ep, base, model).await {
+            Ok(true) => return Ok(true),
+            Ok(false) => {}
+            Err(e) if ollama::may_be(client, ep, base).await => return Err(e),
+            Err(_) => {}
+        }
+    }
+    Ok(false)
 }
 
 pub async fn runtime(client: &reqwest::Client, cfg: &ProviderConfig, ep: &Endpoint) -> ProviderRuntime {

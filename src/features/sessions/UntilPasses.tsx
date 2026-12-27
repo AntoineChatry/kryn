@@ -8,6 +8,7 @@ import { errorMessage, ipc, type CheckLoop, type PageTest, type RelayStep, type 
 import { useChecks } from "@/stores/checks";
 import { atWork, useLoops } from "@/stores/loops";
 import { usePreview } from "@/stores/preview";
+import { useProjects } from "@/stores/projects";
 import { ModelPicker } from "./ModelPicker";
 import { Output, shownOutput } from "./ProjectCheck";
 
@@ -74,6 +75,7 @@ export function LoopForm({
   const [tests, setTests] = useState<number[]>(offer.command === null ? offer.tests.map((x) => x.id) : []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const localOnly = useProjects((s) => s.projects.find((p) => p.id === session.projectId)?.localOnly);
   const { start, stop, dismiss } = useLoops.getState();
   const go = async () => {
     setBusy(true);
@@ -138,7 +140,7 @@ export function LoopForm({
         {relay.map((r, i) => (
           <div key={r.key} className="flex max-w-full items-center gap-2 text-muted-foreground">
             <span className="shrink-0">{t(i === 0 ? "loop.ifStuck" : "loop.thenModel")}</span>
-            <ModelPicker value={r.step} onChange={(step) => setRelay((all) => all.map((x) => (x.key === r.key ? { ...x, step } : x)))} className="h-6" agy="alone" />
+            <ModelPicker value={r.step} onChange={(step) => setRelay((all) => all.map((x) => (x.key === r.key ? { ...x, step } : x)))} className="h-6" agy="alone" localOnly={localOnly} />
             <Button type="button" size="icon-sm" variant="ghost" aria-label={t("loop.removeModel")} title={t("loop.removeModel")} onClick={() => setRelay((all) => all.filter((x) => x.key !== r.key))}>
               <X />
             </Button>

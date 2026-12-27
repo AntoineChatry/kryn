@@ -8,7 +8,7 @@ use crate::error::{CoreError, Result};
 use crate::llm::chat::{ChatMessage, ChatRequest, Delta, Finish, chat_stream};
 use crate::llm::{Endpoint, http_client, repeat::REPEATED};
 use crate::storage::{Db, Storage, settings};
-use crate::{model_params, providers, sessions};
+use crate::{model_params, projects, providers, sessions};
 
 /// Setting read here and written by the interface.
 pub const SETTING: &str = "models.small";
@@ -34,16 +34,18 @@ pub fn chosen(config: &Db) -> Result<Option<SmallModel>> {
 /// What the small model needs to answer: read in the database, then the request is made
 /// without holding it.
 pub struct Ask {
+    project: Option<i64>,
     ep: Endpoint,
     req: ChatRequest,
 }
 
-fn prepare(st: &Storage, small: &SmallModel, system: &str, user: String) -> Result<Ask> {
+fn prepare(st: &Storage, project: Option<i64>, small: &SmallModel, system: &str, user: String) -> Result<Ask> {
     let p = providers::get(&st.config, small.provider_id)
         .map_err(|_| CoreError::InvalidInput("The provider of the small model no longer exists: choose another one in Settings.".into()))?;
     providers::check_enabled(&p)?;
     // A title is asked by Kryn, not by the user.
     providers::check_alone(&p)?;
+    projects::check_provider(&st.data, project, &p)?;
     let params = model_params::get(&st.config, p.id, &small.model)?;
     let ep = Endpoint::new(&p, providers::key(&p)?);
     let req = ChatRequest {
@@ -52,13 +54,15 @@ fn prepare(st: &Storage, small: &SmallModel, system: &str, user: String) -> Resu
         params,
         tools: vec![],
     };
-    Ok(Ask { ep, req })
+    Ok(Ask { project, ep, req })
 }
 
 /// The text of the answer, its reasoning left out.
-pub async fn answer(ask: Ask) -> Result<String> {
+pub async fn answer(db: &Db, ask: Ask) -> Result<String> {
+    let client = http_client();
+    projects::check_model(db, &client, ask.project, &ask.ep, &ask.req.model).await?;
     let mut text = String::new();
-    let out = chat_stream(&http_client(), &ask.ep, &ask.req, &CancellationToken::new(), &mut |d| {
+    let out = chat_stream(&client, &ask.ep, &ask.req, &CancellationToken::new(), &mut |d| {
         if let Delta::Text(t) = d {
             text.push_str(&t);
         }
@@ -101,7 +105,7 @@ pub fn title_request(st: &Storage, session_id: i64) -> Result<Option<(Ask, Strin
         return Ok(None);
     }
     let user = format!("User:\n{}\n\nAssistant:\n{}", cut(&first.content, 2000), cut(&reply.content, 1500));
-    Ok(Some((prepare(st, &small, TITLE_PROMPT, user)?, session.title)))
+    Ok(Some((prepare(st, session.project_id, &small, TITLE_PROMPT, user)?, session.title)))
 }
 
 /// The first line of the answer, without quotes nor Markdown, 60 characters at most.
@@ -117,15 +121,15 @@ const COMMIT_PROMPT: &str = "Write the message of a git commit for the changes b
 imperative mood, 72 characters at most, no final period. If useful, a blank line then a short body saying why. \
 Write in English. Answer with the message only, no code block.";
 
-/// The request for the message of a commit of `diff` (what will be committed).
-pub fn commit_request(st: &Storage, diff: &str) -> Result<Ask> {
+/// The request for the message of a commit of `diff` (what will be committed) in this project.
+pub fn commit_request(st: &Storage, project: i64, diff: &str) -> Result<Ask> {
     let small = chosen(&st.config)?
         .filter(|s| s.commits)
         .ok_or_else(|| CoreError::InvalidInput("Choose a small model for the commit messages in Settings.".into()))?;
     if diff.trim().is_empty() {
         return Err(CoreError::InvalidInput("Choose the changes to commit first.".into()));
     }
-    prepare(st, &small, COMMIT_PROMPT, cut(diff, 12_000))
+    prepare(st, Some(project), &small, COMMIT_PROMPT, cut(diff, 12_000))
 }
 
 /// The message without a code block around it.
@@ -158,7 +162,32 @@ mod tests {
             .await;
         let ep = Endpoint { kind: providers::ProviderKind::Ollama, base_url: server.uri(), api_key: None };
         let req = ChatRequest { model: "m".into(), messages: vec![], params: Default::default(), tools: vec![] };
-        assert!(answer(Ask { ep, req }).await.unwrap_err().to_string().contains("without end"));
+        let tmp = tempfile::tempdir().unwrap();
+        let st = Storage::open(tmp.path()).unwrap();
+        assert!(answer(&st.data, Ask { project: None, ep, req }).await.unwrap_err().to_string().contains("without end"));
+    }
+
+    #[tokio::test]
+    async fn nothing_of_a_local_project_goes_to_a_remote_model() {
+        let server = wiremock::MockServer::start().await;
+        let tmp = tempfile::tempdir().unwrap();
+        let st = Storage::open(&tmp.path().join("data")).unwrap();
+        let p = projects::add(&st.data, tmp.path()).unwrap().id;
+        projects::set_local_only(&st.data, p, true).unwrap();
+        let provider = |url: &str| {
+            let input = serde_json::from_value(serde_json::json!({ "kind": "ollama", "name": url, "baseUrl": url, "enabled": true })).unwrap();
+            providers::upsert(&st.config, &input).unwrap().id
+        };
+        let choose = |id: i64, model: &str| settings::set(&st.config, SETTING, &serde_json::json!({ "providerId": id, "model": model, "commits": true })).unwrap();
+
+        choose(provider("https://models.example.com"), "m");
+        let refused = |r: Result<Ask>| r.map(|_| ()).unwrap_err().to_string();
+        assert!(refused(commit_request(&st, p, "diff")).contains("only uses local models"));
+        // The address is local, the model is not.
+        choose(provider(&server.uri()), "m:cloud");
+        let ask = commit_request(&st, p, "diff").unwrap();
+        assert!(answer(&st.data, ask).await.unwrap_err().to_string().contains("only uses local models"));
+        assert!(server.received_requests().await.unwrap().is_empty());
     }
 
     #[test]

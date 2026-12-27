@@ -242,7 +242,7 @@ pub(super) async fn answer(
     let out = loop {
         let req = request(&mut requests, what).await?;
         let (mut sent, mut last) = (0, Instant::now());
-        let out = stream_patiently(client, ep, &req, cancel, &patience, &mut |d| {
+        let out = stream_patiently(db, session.id, client, ep, &req, cancel, &patience, &mut |d| {
             match d {
                 Some(Delta::Text(t)) => text.push_str(&t),
                 Some(Delta::Reasoning(_)) if !thinking => {

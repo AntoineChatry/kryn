@@ -689,6 +689,8 @@
     "allowedCommands": "Commands run without asking at the Autonomous level",
     "forgetCommand": "Ask again",
     "fileTitle": "Environment of the commands (.kryn/project.toml)",
+    "localOnly": "Local models only",
+    "localOnlyHint": "Conversations, plans, duels, titles and commit messages of this project only use models that run on this computer or its local network. Remote providers and the cloud models of Ollama are refused. Kryn cannot know if another local server passes requests on to a remote one. Commands, web searches, web pages and MCP servers are not blocked.",
     "preferredTitle": "Preferred agent and model",
     "preferredNoModel": "No preferred model",
     "preferredHint": "Proposed first for a new session of this project. The model is also proposed for a plan, a duel or a scheduled task. Another agent that has its own model keeps it. You can always choose something else.",

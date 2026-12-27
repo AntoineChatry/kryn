@@ -24,7 +24,7 @@ use crate::sessions::{self, Session};
 use crate::storage::{settings, Db, Storage};
 use crate::tool_calls::{self, Runner, ToolCallRecord};
 use crate::tools::{self, ToolSpec};
-use crate::{mcp, routing};
+use crate::{mcp, projects, routing};
 
 /// Characters of the task, and of the answer given back.
 const MAX_TASK: usize = 20_000;
@@ -80,7 +80,8 @@ impl Helper {
 /// Whether the general assistant can ask the agents. The others need the tool.
 const ASSISTANT_SETTING: &str = "agents.assistantAsks";
 
-/// The agents `session` can ask. One whose provider is missing or turned off is left out, and
+/// The agents `session` can ask. One whose provider is missing, turned off, or remote in a project
+/// that only uses local models, is left out, and
 /// so is one that already waits for this answer: they would ask each other forever.
 pub(crate) fn team(st: &Storage, session: &Session) -> Result<Vec<Helper>> {
     if session.agent.is_none() && settings::get(&st.config, ASSISTANT_SETTING)?.and_then(|v| v.as_bool()) == Some(false) {
@@ -100,7 +101,7 @@ pub(crate) fn team(st: &Storage, session: &Session) -> Result<Vec<Helper>> {
             None => None,
             Some((id, model)) if id == session.provider_id && model == session.model => None,
             Some((id, model)) => match providers::get(&st.config, id) {
-                Ok(p) if p.enabled => Some((p, model)),
+                Ok(p) if p.enabled && projects::check_provider(&st.data, session.project_id, &p).is_ok() => Some((p, model)),
                 Ok(_) | Err(CoreError::NotFound(_)) => continue,
                 Err(e) => return Err(e),
             },

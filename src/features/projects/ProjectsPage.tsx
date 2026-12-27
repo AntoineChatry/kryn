@@ -140,12 +140,41 @@ function ProjectDetail({ project, onRemove }: { project: Project; onRemove(): vo
         <dt className="text-muted-foreground">{t("projects.lastOpened")}</dt>
         <dd>{relativeTime(project.lastOpenedAt)}</dd>
       </dl>
+      <LocalOnly key={`local-${project.id}`} project={project} />
       <PreferredChoice key={`preferred-${project.id}`} project={project} />
       <SetupCommand key={`setup-${project.id}`} project={project} />
       <OwnCommands key={`run-${project.id}`} project={project.id} />
       <AllowedCommands key={project.id} project={project.id} />
       <ProjectFile key={`file-${project.id}`} project={project.id} />
     </SectionCard>
+  );
+}
+
+/** Lock on the models that this project may use. */
+function LocalOnly({ project }: { project: Project }) {
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const save = async (on: boolean) => {
+    setBusy(true);
+    try {
+      const changed = await ipc.projectsSetLocalOnly(project.id, on);
+      useProjects.setState((s) => ({ projects: s.projects.map((p) => (p.id === changed.id ? changed : p)) }));
+      setFailure(null);
+    } catch (e) {
+      setFailure(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="space-y-1.5 border-t border-border px-3 py-3">
+      <label className="flex items-center gap-2">
+        <input type="checkbox" checked={project.localOnly} disabled={busy} onChange={(e) => void save(e.target.checked)} className="accent-primary" />
+        {t("projects.localOnly")}
+      </label>
+      <p className="text-xs text-muted-foreground">{t("projects.localOnlyHint")}</p>
+      {failure && <p className="text-xs text-destructive select-text">{failure}</p>}
+    </div>
   );
 }
 
@@ -188,6 +217,7 @@ function PreferredChoice({ project }: { project: Project }) {
         <ModelPicker
           value={model}
           disabled={busy}
+          localOnly={project.localOnly}
           onChange={(m) => void save(agentId, m)}
           none={{ label: t("projects.preferredNoModel"), choose: () => void save(agentId, null) }}
         />

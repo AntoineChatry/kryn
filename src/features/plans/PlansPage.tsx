@@ -85,7 +85,7 @@ function NewPlan() {
   const agent = agents.find((a) => a.id === agentId);
   const project = preferredAlone(useCurrentProject());
   const [usual] = useState(() => usualModel(project));
-  const proposed = forAlone(agentModel(agent ?? null, routes, project)) ?? forAlone(usual);
+  const proposed = forAlone(agentModel(agent ?? null, routes, project), project) ?? forAlone(usual, project);
   const choice = picked ?? proposed?.model ?? null;
   const submit = async () => {
     if (!choice || agentId === null) return;
@@ -118,7 +118,7 @@ function NewPlan() {
             setAgentId(id);
             setPicked(null);
           }} />
-          <ModelPicker value={choice} onChange={setPicked} agy="alone" />
+          <ModelPicker value={choice} onChange={setPicked} agy="alone" localOnly={project?.localOnly} />
           <Button type="submit" size="sm" disabled={busy || !choice || agentId === null || !request.trim()}>
             {t("plans.ask")}
           </Button>
@@ -202,10 +202,10 @@ function TaskEditor({
         <div className="flex flex-wrap items-center gap-2">
           <AgentSelect value={task.agentId} name={name} onChange={(agentId) =>
               // With the model of this agent, if it has one, shown next to it.
-              onChange({ agentId, ...forAlone(agentModel(agents.find((a) => a.id === agentId) ?? null, routes, project))?.model })
+              onChange({ agentId, ...forAlone(agentModel(agents.find((a) => a.id === agentId) ?? null, routes, project), project)?.model })
             }
           />
-          <ModelPicker value={task} onChange={(v) => onChange(v)} agy="alone" />
+          <ModelPicker value={task} onChange={(v) => onChange(v)} agy="alone" localOnly={project?.localOnly} />
         </div>
         {all.length > 1 && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
@@ -362,7 +362,7 @@ function PlanDetail({ plan }: { plan: Plan }) {
   const addTask = () => {
     const agent = agents.find((a) => a.role === "coder") ?? agents[0];
     if (!agent) return;
-    const model = forAlone(agentModel(agent, routes, project))?.model ?? shown.tasks.at(-1) ?? forAlone(usualModel(project))?.model;
+    const model = forAlone(agentModel(agent, routes, project), project)?.model ?? shown.tasks.at(-1) ?? forAlone(usualModel(project), project)?.model;
     change({
       tasks: [
         ...shown.tasks,

@@ -296,14 +296,16 @@ pub fn create(
     let default = providers::get(&st.config, provider)?;
     providers::check_enabled(&default)?;
     providers::check_alone(&default)?;
+    projects::check_provider(&st.data, project.id, &default)?;
 
     let mut listed = String::new();
     let mut candidates = vec![];
     let routes = routing::list(&st.config)?;
     for a in agents::list(&st.config)?.into_iter().filter(|a| a.id != agent) {
         let own = routing::model_of(&a, &routes).map(|(id, model)| providers::get(&st.config, id).map(|p| (p, model))).transpose()?;
-        // With the model of the plan if its own is not for plans: the user sees it before agreeing.
-        let (its, model) = own.filter(|(p, _)| providers::check_alone(p).is_ok()).unwrap_or((default.clone(), model.to_owned()));
+        // With the model of the plan if its own is not for plans, or not for this project: the user sees it before agreeing.
+        let usable = |p: &providers::ProviderConfig| providers::check_alone(p).is_ok() && projects::check_provider(&st.data, project.id, p).is_ok();
+        let (its, model) = own.filter(|(p, _)| usable(p)).unwrap_or((default.clone(), model.to_owned()));
         let (provider_id, provider_name) = (its.id, its.name);
         let line = format!("- “{}”: {}. {}", a.spec.name, abilities(&a.spec.tools), a.spec.description);
         listed.push_str(line.trim_end());
@@ -515,7 +517,11 @@ fn check_can_run(st: &Storage, p: &Plan) -> Result<()> {
         snapshot::can_merge(Path::new(&projects::get(&st.data, p.project_id)?.path))?;
     }
     for t in p.tasks.iter().filter(|t| t.status != "done") {
-        provider_of(st, t)?;
+        // One already started goes on with the model of its session, that the user may have changed.
+        match t.session_id.map(|s| sessions::get(&st.data, s)).transpose()? {
+            Some(s) => provider_of(st, p.project_id, &Task { provider_id: s.provider_id, provider_name: s.provider_name, ..t.clone() })?,
+            None => provider_of(st, p.project_id, t)?,
+        };
         // A session keeps its own copy of the agent.
         if t.session_id.is_none() {
             agent_of(st, t)?;
@@ -532,11 +538,12 @@ fn agent_of(st: &Storage, t: &Task) -> Result<agents::Agent> {
     agents::get(&st.config, t.agent_id).map_err(|e| gone(e, format!("The agent “{}” no longer exists.", t.agent_name)))
 }
 
-fn provider_of(st: &Storage, t: &Task) -> Result<providers::ProviderConfig> {
+fn provider_of(st: &Storage, project: i64, t: &Task) -> Result<providers::ProviderConfig> {
     let provider = providers::get(&st.config, t.provider_id)
         .map_err(|e| gone(e, format!("The provider “{}” no longer exists.", t.provider_name)))?;
     providers::check_enabled(&provider)?;
     providers::check_alone(&provider)?;
+    projects::check_provider(&st.data, project, &provider)?;
     Ok(provider)
 }
 
@@ -713,7 +720,7 @@ fn prepare(st: &Storage, plan: &Plan, task: &Task) -> Result<Launch> {
     let db = &st.data;
     let project = projects::get(db, plan.project_id)?;
     let root = Path::new(&project.path);
-    let (agent, provider) = (agent_of(st, task)?, provider_of(st, task)?);
+    let (agent, provider) = (agent_of(st, task)?, provider_of(st, project.id, task)?);
 
     let mut works = vec![];
     let mut before = String::new();

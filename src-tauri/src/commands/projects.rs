@@ -76,6 +76,21 @@ pub async fn projects_set_preferred(
     with_storage(&state, move |s| projects::set_preferred(s, id, agent, model.as_ref())).await
 }
 
+#[tauri::command]
+pub async fn projects_set_local_only(state: State<'_, AppState>, id: i64, on: bool) -> Result<Project> {
+    let (project, active) = with_storage(&state, move |s| Ok((projects::set_local_only(&s.data, id, on)?, sessions::active(&s.data)?))).await?;
+    // The others stop at their next request. An answer of Antigravity makes its own, out of reach.
+    if on {
+        let runs = state.runs()?;
+        for s in active.iter().filter(|s| s.antigravity && s.project_id == Some(id)) {
+            if let Some(token) = runs.get(&s.id) {
+                token.cancel();
+            }
+        }
+    }
+    Ok(project)
+}
+
 /// `session`: those of its copy of the project, if it has one.
 #[tauri::command]
 pub async fn run_commands(state: State<'_, AppState>, project: i64, session: Option<i64>) -> Result<RunCommands> {

@@ -88,6 +88,8 @@ pub struct ProviderConfig {
     pub created_at: String,
     /// Answers generated at the same time, if the user decided (see `parallel`).
     pub max_parallel: Option<u32>,
+    /// On this computer or the local network, judging by its address.
+    pub local: bool,
 }
 
 impl ProviderConfig {
@@ -125,11 +127,13 @@ const COLUMNS: &str = "id, kind, name, base_url, secret_ref, enabled, created_at
 fn from_row(r: &Row<'_>) -> rusqlite::Result<ProviderConfig> {
     let kind: String = r.get(1)?;
     let secret_ref: Option<String> = r.get(4)?;
+    let (kind, base_url) = (ProviderKind::parse(&kind)?, r.get::<_, String>(3)?);
     Ok(ProviderConfig {
         id: r.get(0)?,
-        kind: ProviderKind::parse(&kind)?,
+        kind,
         name: r.get(2)?,
-        base_url: r.get(3)?,
+        local: llm::is_here(kind, &base_url),
+        base_url,
         has_secret: secret_ref.is_some(),
         secret_ref,
         enabled: r.get::<_, i64>(5)? != 0,

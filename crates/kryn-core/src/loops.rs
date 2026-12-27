@@ -17,7 +17,7 @@ use crate::page_tests::{self, PageTest};
 use crate::permissions::PermissionLevel;
 use crate::storage::{Db, Storage};
 use crate::web_preview::replay::{Failure, Replay, Why};
-use crate::{providers, sessions};
+use crate::{projects, providers, sessions};
 
 pub const MAX_FIXES: u32 = 20;
 /// Models that can take over, one after the other.
@@ -150,6 +150,7 @@ pub fn start(st: &Storage, session: i64, max_fixes: u32, chosen: &Chosen, relay:
     // If it still exists: the message to come tells it otherwise.
     if let Ok(p) = providers::get(&st.config, s.provider_id) {
         providers::check_alone(&p)?;
+        projects::check_provider(db, s.project_id, &p)?;
     }
     let project = s.project_id.ok_or_else(sessions::no_project)?;
     if s.permission_level == PermissionLevel::ReadOnly {
@@ -162,6 +163,7 @@ pub fn start(st: &Storage, session: i64, max_fixes: u32, chosen: &Chosen, relay:
         let provider = providers::get(&st.config, step.provider_id)?;
         providers::check_enabled(&provider)?;
         providers::check_alone(&provider)?;
+        projects::check_provider(db, project, &provider)?;
         if step.model.trim().is_empty() {
             return Err(bad("Choose a model."));
         }
@@ -703,6 +705,12 @@ mod tests {
         ] {
             assert!(with(1, 5, relay).unwrap_err().contains(why), "{why}");
         }
+        let input = providers::ProviderInput { id: None, kind: providers::ProviderKind::Openai, name: "far".into(), base_url: "https://models.example.com/v1".into(), enabled: true, max_parallel: None };
+        let far = providers::upsert(&st.config, &input).unwrap().id;
+        with(1, 5, vec![step(far, "b")]).unwrap();
+        projects::set_local_only(db, 1, true).unwrap();
+        assert!(with(1, 5, vec![step(far, "b")]).unwrap_err().contains("only uses local models"));
+        with(1, 5, vec![step(on, "b")]).unwrap();
         sql(
             "INSERT INTO messages (id, session_id, role, content, status) VALUES (1, 1, 'assistant', '', 'done');
              INSERT INTO tool_calls (id, session_id, message_id, call_id, tool, args, status) VALUES (1, 1, 1, 'a', 'write_file', '{}', 'done'), (2, 1, 1, 'b', 'write_file', '{}', 'done'),

@@ -25,6 +25,7 @@ export function ModelPicker({
   disabled,
   className,
   agy,
+  localOnly,
   none,
 }: {
   value: { providerId: number; model: string } | null;
@@ -32,10 +33,12 @@ export function ModelPicker({
   disabled?: boolean;
   className?: string;
   agy?: WithAgy;
+  /** For a project that only uses local models. */
+  localOnly?: boolean;
   /** First choice of the list: no model. */
   none?: { label: string; choose(): void };
 }) {
-  const groups = useChatModels(agy);
+  const groups = useChatModels(agy, localOnly);
   const current = value ? modelKey(value.providerId, value.model) : "";
   const listed = groups.some((g) => g.models?.some((m) => modelKey(g.provider.id, m.id) === current));
   const loading = groups.some((g) => g.models === null);

@@ -41,7 +41,7 @@ import { useUi } from "@/stores/ui";
 import { Conversation } from "./Conversation";
 import { Inspector } from "./Inspector";
 import { ModelOrigin, ModelPicker } from "./ModelPicker";
-import { usualModel } from "./useChatModels";
+import { allowed, preferredAllowed, usualModel } from "./useChatModels";
 import { useWaits } from "./waits";
 
 const STATUS_DOT: Record<Session["status"], string> = {
@@ -63,7 +63,7 @@ function NewSession({ onCancel, onStarted }: { onCancel?: () => void; onStarted(
   /** Model picked here, for the agent shown. */
   const [picked, setPicked] = useState<LastModel | null>(null);
   const [usual] = useState(() => usualModel(project));
-  const proposed = agentModel(agent, routes, project) ?? usual;
+  const proposed = allowed(agentModel(agent, routes, preferredAllowed(project)), project) ?? usual;
   const choice = picked ?? proposed?.model ?? null;
   const held = useProviders((s) => s.providers.some((p) => p.id === choice?.providerId && p.kind === "antigravity"));
   const git = useProjects((s) => (s.currentId === null ? undefined : s.git[s.currentId]));
@@ -169,7 +169,7 @@ function NewSession({ onCancel, onStarted }: { onCancel?: () => void; onStarted(
       <p className="text-muted-foreground">{t("sessions.chooseModel")}</p>
       <div className="flex items-center gap-2">
         {/* An agent itself, which works in a folder. */}
-        <ModelPicker value={choice} onChange={setPicked} className="h-8 max-w-[26.25rem] text-[0.8125rem]" agy={project && !agent ? "with" : "without"} />
+        <ModelPicker value={choice} onChange={setPicked} className="h-8 max-w-[26.25rem] text-[0.8125rem]" agy={project && !agent ? "with" : "without"} localOnly={project?.localOnly} />
         <Button disabled={!choice || busy} onClick={() => void submit()}>
           {t(busy && ownCopy ? "sessions.copying" : "common.create")}
         </Button>

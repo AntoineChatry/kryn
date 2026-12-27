@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::error::{CoreError, Result};
+use crate::llm::{self, Endpoint, HttpClient};
+use crate::providers::ProviderConfig;
 use crate::storage::{events, Db, Storage};
 use crate::{agents, providers};
 
@@ -32,6 +34,8 @@ pub struct Project {
     pub preferred_agent_id: Option<i64>,
     /// Proposed instead of the default model.
     pub preferred_model: Option<PreferredModel>,
+    /// Its text only goes to models of this computer or the local network (see `check_model`).
+    pub local_only: bool,
 }
 
 fn from_row(r: &Row<'_>) -> rusqlite::Result<Project> {
@@ -44,10 +48,11 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<Project> {
         setup_command: r.get(5)?,
         preferred_agent_id: r.get(6)?,
         preferred_model: r.get::<_, Option<i64>>(7)?.zip(r.get(8)?).map(|(provider_id, model)| PreferredModel { provider_id, model }),
+        local_only: r.get(9)?,
     })
 }
 
-const COLUMNS: &str = "id, name, path, created_at, last_opened_at, setup_command, preferred_agent_id, preferred_provider_id, preferred_model";
+const COLUMNS: &str = "id, name, path, created_at, last_opened_at, setup_command, preferred_agent_id, preferred_provider_id, preferred_model, local_only";
 /// More than any command typed by hand.
 const MAX_SETUP: usize = 2000;
 
@@ -182,7 +187,7 @@ pub fn set_preferred(st: &Storage, id: i64, agent_id: Option<i64>, model: Option
         agents::get(&st.config, a)?;
     }
     if let Some(m) = model {
-        providers::get(&st.config, m.provider_id)?;
+        check_provider(&st.data, id, &providers::get(&st.config, m.provider_id)?)?;
         if m.model.trim().is_empty() {
             return Err(CoreError::InvalidInput("Choose a model.".into()));
         }
@@ -198,6 +203,58 @@ pub fn set_preferred(st: &Storage, id: i64, agent_id: Option<i64>, model: Option
     )
     .optional()?
     .ok_or_else(|| CoreError::NotFound(format!("Project {id} not found.")))
+}
+
+/// From the next request, also for the answers in progress.
+pub fn set_local_only(db: &Db, id: i64, on: bool) -> Result<Project> {
+    db.conn()?
+        .query_row(&format!("UPDATE projects SET local_only = ?1 WHERE id = ?2 RETURNING {COLUMNS}"), (on, id), from_row)
+        .optional()?
+        .ok_or_else(|| CoreError::NotFound(format!("Project {id} not found.")))
+}
+
+fn not_local(project: &Project, what: &str) -> CoreError {
+    CoreError::InvalidInput(format!(
+        "The project “{}” only uses local models: “{what}” does not run on this computer or its local network. Choose another model, or change this in Projects.",
+        project.name
+    ))
+}
+
+/// Refuses a remote provider early, where it is chosen. `check_model` is what protects the text.
+pub fn check_provider(db: &Db, project: impl Into<Option<i64>>, p: &ProviderConfig) -> Result<()> {
+    let Some(id) = project.into() else { return Ok(()) };
+    if p.local {
+        return Ok(());
+    }
+    let project = get(db, id)?;
+    if project.local_only { Err(not_local(&project, &p.name)) } else { Ok(()) }
+}
+
+/// The same for a conversation of Antigravity, which cannot change its model.
+pub(crate) fn check_antigravity(db: &Db, project: Option<i64>) -> Result<()> {
+    let Some(id) = project else { return Ok(()) };
+    let project = get(db, id)?;
+    if !project.local_only {
+        return Ok(());
+    }
+    Err(CoreError::InvalidInput(format!(
+        "The project “{}” only uses local models, and Antigravity works with the servers of Google. Create a new session with a local model, or change this in Projects.",
+        project.name
+    )))
+}
+
+/// To call just before any text of a project goes to a model. Read again each time: the user may
+/// have changed it since.
+pub async fn check_model(db: &Db, client: &HttpClient, project: Option<i64>, ep: &Endpoint, model: &str) -> Result<()> {
+    if ep.kind == providers::ProviderKind::Antigravity {
+        return check_antigravity(db, project);
+    }
+    let Some(id) = project else { return Ok(()) };
+    let project = get(db, id)?;
+    if project.local_only && llm::runs_elsewhere(client, ep, model).await? {
+        return Err(not_local(&project, model));
+    }
+    Ok(())
 }
 
 /// The agent was deleted.
@@ -287,6 +344,45 @@ mod tests {
         assert_eq!((left.preferred_agent_id, left.preferred_model.as_ref()), (None, Some(&m)));
         forget_provider(&st.data, m.provider_id).unwrap();
         assert_eq!(get(&st.data, p.id).unwrap().preferred_model, None);
+    }
+
+    #[tokio::test]
+    async fn local_models_only() {
+        let (_t, st, proj) = setup();
+        let p = add(&st.data, &proj).unwrap();
+        assert!(!p.local_only);
+        let provider = |kind: &str, url: &str| {
+            let input = serde_json::from_value(json!({ "kind": kind, "name": url, "baseUrl": url, "enabled": true })).unwrap();
+            providers::upsert(&st.config, &input).unwrap()
+        };
+        let here = provider("ollama", "http://127.0.0.1:1");
+        let far = provider("openai", "https://models.example.com/v1");
+        assert_eq!((here.local, far.local), (true, false));
+        let ep = |kind, url: &str| Endpoint { kind, base_url: url.into(), api_key: None };
+        let client = llm::http_client();
+        let remote = ep(providers::ProviderKind::Openai, "https://models.example.com/v1");
+        // Its address has no dot.
+        let agy = ep(providers::ProviderKind::Antigravity, crate::antigravity::ADDRESS);
+
+        for e in [&remote, &agy] {
+            check_model(&st.data, &client, Some(p.id), e, "m").await.unwrap();
+        }
+        check_provider(&st.data, p.id, &far).unwrap();
+        assert!(set_local_only(&st.data, p.id, true).unwrap().local_only);
+        for (e, why) in [(&remote, "“My Project” only uses local models: “m”"), (&agy, "Create a new session with a local model")] {
+            let error = check_model(&st.data, &client, Some(p.id), e, "m").await.unwrap_err().to_string();
+            assert!(error.contains(why), "{error}");
+            check_model(&st.data, &client, None, e, "m").await.unwrap();
+        }
+        assert!(check_provider(&st.data, p.id, &far).is_err());
+        check_provider(&st.data, None, &far).unwrap();
+        check_provider(&st.data, p.id, &here).unwrap();
+        assert!(set_preferred(&st, p.id, None, Some(&PreferredModel { provider_id: far.id, model: "m".into() })).is_err());
+        set_preferred(&st, p.id, None, Some(&PreferredModel { provider_id: here.id, model: "m".into() })).unwrap();
+        // Without an answer of Ollama, nothing says where the model runs.
+        assert!(check_model(&st.data, &client, Some(p.id), &ep(here.kind, &here.base_url), "m").await.is_err());
+        assert!(!set_local_only(&st.data, p.id, false).unwrap().local_only);
+        assert_eq!(set_local_only(&st.data, 999, true).unwrap_err().code(), "not_found");
     }
 
     #[test]

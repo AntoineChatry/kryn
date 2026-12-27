@@ -626,6 +626,7 @@ pub(super) async fn turn(
     if !session.antigravity || other {
         return Err(not_with_it());
     }
+    projects::check_antigravity(db, session.project_id)?;
     let version = slots.version(session.provider_id);
     let root = place(db, &session)?.ok_or_else(no_project)?;
     start(db, &session, text, &attachments, emit)?;
@@ -654,6 +655,10 @@ pub(super) async fn turn(
 
 async fn talk(f: &mut Following<'_>, program: Result<Program>, params: &ModelParams, mut prompt: Value, confirmations: &Confirmations, cancel: &CancellationToken) -> Result<&'static str> {
     let session = f.session;
+    // Again: it may have waited for its turn.
+    if let Err(e) = projects::check_antigravity(f.db, session.project_id) {
+        return f.fail(&e);
+    }
     let thinking = params.reasoning.unwrap_or(Reasoning::Low);
     let level = serde_json::to_value(thinking)?;
     let level = level.as_str().filter(|l| THINKING.contains(l)).unwrap_or(THINKING[0]);
@@ -680,6 +685,9 @@ async fn talk(f: &mut Following<'_>, program: Result<Program>, params: &ModelPar
     // Before anything is sent: a conversation must not start again from nothing without a word.
     f.db.conn()?.execute("UPDATE sessions SET agy = ?1 WHERE id = ?2", (&conversation, session.id))?;
     let status = loop {
+        if let Err(e) = projects::check_antigravity(f.db, session.project_id) {
+            break f.fail(&e)?;
+        }
         (f.asked, f.first) = (Instant::now(), None);
         let own = client.request("session/prompt", json!({ "sessionId": conversation, "prompt": prompt }));
         // By call: its request and what it asks.
@@ -712,7 +720,6 @@ mod tests {
 
     use super::*;
     use crate::antigravity::{fake, ADDRESS};
-    use crate::projects;
     use crate::providers::ProviderInput;
 
     struct Env {
@@ -1011,6 +1018,45 @@ mod tests {
         say(&e, "ok", "x", &ModelParams::default(), &|_| ()).await;
         let m = say(&e, "lost", "y", &ModelParams::default(), &|_| ()).await;
         assert!(m[0].error.as_deref().unwrap().contains("start a new one"));
+    }
+
+    /// The project is locked while a message waits for its turn, then while another is answered.
+    #[tokio::test]
+    async fn a_local_project_sends_it_nothing_more() {
+        let e = env();
+        let lock = |on| _ = projects::set_local_only(&e.st.data, e.project.id, on).unwrap();
+        let told = AtomicBool::new(false);
+        let m = say(&e, "ok", "x", &ModelParams::default(), &|ev| {
+            // Its answer has begun.
+            if matches!(ev, SessionEvent::Delta { .. }) && !told.swap(true, Ordering::Relaxed) {
+                e.confirmations.add(e.session, "and this").unwrap();
+                lock(true);
+            }
+        })
+        .await;
+        let refused = |m: &Message| m.status == "error" && m.error.as_deref().is_some_and(|e| e.contains("only uses local models"));
+        assert_eq!(m.iter().map(|m| (m.role.as_str(), m.status.as_str())).collect::<Vec<_>>(), [("assistant", "done"), ("user", "done"), ("assistant", "error")]);
+        assert!(refused(&m[2]) && m[2].content.is_empty(), "{m:?}");
+
+        lock(false);
+        let slots = Slots::default();
+        let provider = get(&e.st.data, e.session).unwrap().provider_id;
+        slots.set_limit(provider, 1);
+        let taken = slots.acquire(provider, slots.version(provider), &e.cancel, || ()).await.ok().unwrap();
+        let taken = std::sync::Mutex::new(Some(taken));
+        e.confirmations.open(e.session).unwrap();
+        let on = |ev| {
+            if matches!(ev, SessionEvent::Queued { queued: true, .. }) {
+                lock(true);
+                taken.lock().unwrap().take();
+            }
+        };
+        turn(&e.st.data, Ok(fake::program("ok")), &ModelParams::default(), e.session, "y", vec![], false, &e.confirmations, &slots, &e.cancel, &on).await.unwrap();
+        assert!(taken.lock().unwrap().is_none() && refused(messages(&e.st.data, e.session).unwrap().last().unwrap()));
+        // Nothing is kept of a message sent once it is locked.
+        let before = messages(&e.st.data, e.session).unwrap().len();
+        let r = turn(&e.st.data, Ok(fake::program("ok")), &ModelParams::default(), e.session, "z", vec![], false, &e.confirmations, &slots, &e.cancel, &|_| ()).await;
+        assert!(r.is_err() && messages(&e.st.data, e.session).unwrap().len() == before);
     }
 
     /// Whatever starts it: tasks, duels and plans make their sessions without `hold`.

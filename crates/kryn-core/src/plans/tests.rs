@@ -116,6 +116,25 @@ fn each_task_gets_the_model_of_its_agent_or_of_its_type() {
 }
 
 #[test]
+fn a_local_project_keeps_the_tasks_on_local_models() {
+    let e = env();
+    let input = ProviderInput { id: None, kind: ProviderKind::Openai, name: "Far".into(), base_url: "https://models.example.com/v1".into(), enabled: true, max_parallel: None };
+    let far = providers::upsert(&e.st.config, &input).unwrap().id;
+    routing::set(&e.st.config, Role::Coder, Some((far, "code"))).unwrap();
+    let propose_one = |plan: i64| {
+        propose(e.db(), plan, &json!({"title": "P", "tasks": [{"title": "T", "instructions": "i", "agent": "Coder", "depends_on": []}]})).unwrap();
+        get(e.db(), plan).unwrap().tasks[0].provider_id
+    };
+    let before = e.plan().0.id;
+    assert_eq!(propose_one(before), far);
+    projects::set_local_only(e.db(), e.project, true).unwrap();
+    // The plan was made before: its task does not start.
+    assert!(approve(&e.st, before, false).unwrap_err().to_string().contains("only uses local models: “Far”"));
+    assert_eq!(propose_one(e.plan().0.id), e.provider);
+    assert!(create(&e.st, e.project, e.agent(Role::Planner), far, "m", "x").unwrap_err().to_string().contains("only uses local models"));
+}
+
+#[test]
 fn proposals_are_checked_and_can_be_replaced() {
     let e = env();
     let (p, launch) = e.plan();

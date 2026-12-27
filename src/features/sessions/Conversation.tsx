@@ -27,7 +27,7 @@ import { cn } from "@/lib/utils";
 import { useAgents } from "@/stores/agents";
 import { useCosts } from "@/stores/costs";
 import { useProviders } from "@/stores/providers";
-import { useCurrentProject } from "@/stores/projects";
+import { useCurrentProject, useProjects } from "@/stores/projects";
 import { useSessions } from "@/stores/sessions";
 import { AGENT_TAB, useTerminals } from "@/stores/terminals";
 import { keepUnsent, saveUnsent, unsent } from "@/stores/unsent";
@@ -632,6 +632,7 @@ export function Conversation({ session, panel }: { session: Session; panel?: { o
   const error = useSessions((s) => (s.error && (s.error.sessionId ?? s.selectedId) === session.id ? s.error.text : null));
   const clearError = useSessions((s) => s.clearError);
   const setModel = useSessions((s) => s.setModel);
+  const localOnly = useProjects((s) => s.projects.find((p) => p.id === session.projectId)?.localOnly);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const top = useRef(0);
@@ -707,6 +708,7 @@ export function Conversation({ session, panel }: { session: Session; panel?: { o
               disabled={session.status === "running"}
               onChange={(v) => setModel(session.id, v.providerId, v.model)}
               agy={session.antigravity ? "only" : "without"}
+              localOnly={localOnly}
             />
             {hasCommands && (
               <Button

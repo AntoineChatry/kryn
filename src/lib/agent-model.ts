@@ -9,8 +9,8 @@ export interface Proposed {
   source: ModelSource;
 }
 
-/** What the user prefers in a project. */
-export type Preferred = Pick<Project, "preferredAgentId" | "preferredModel">;
+/** What the user prefers in a project, and whether it only uses local models. */
+export type Preferred = Pick<Project, "preferredAgentId" | "preferredModel"> & Partial<Pick<Project, "localOnly">>;
 
 /**
  * Model of the agent, or of its type of task. Same rule as `routing::model_of`, except for the

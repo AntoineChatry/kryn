@@ -75,6 +75,15 @@ impl Env {
     }
 }
 
+#[test]
+fn a_local_project_refuses_remote_contestants() {
+    let e = env();
+    projects::set_local_only(e.db(), e.project, true).unwrap();
+    let error = create(&e.st, &e.input(&[e.local, e.remote], false)).unwrap_err().to_string();
+    assert!(error.contains("only uses local models: “Remote”"), "{error}");
+    create(&e.st, &e.input(&[e.local, e.local], false)).unwrap();
+}
+
 fn passed() -> CheckRun {
     CheckRun { command: "cargo test".into(), passed: true, ending: checks::Ending::Exited, exit_code: Some(0), duration_ms: 5, output: "ok".into() }
 }

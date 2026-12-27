@@ -272,6 +272,8 @@ export interface Project {
   preferredAgentId: number | null;
   /** Proposed instead of the default model. */
   preferredModel: { providerId: number; model: string } | null;
+  /** Its text only goes to models of this computer or the local network. */
+  localOnly: boolean;
 }
 
 /** What can be launched in a terminal of the project. */
@@ -381,6 +383,8 @@ export interface ProviderConfig {
   createdAt: string;
   /** Answers at the same time, `null`: the default. */
   maxParallel: number | null;
+  /** On this computer or the local network. */
+  local: boolean;
 }
 
 export interface ProviderInput {
@@ -411,6 +415,8 @@ export interface ModelInfo {
   /** Choice of the user, which prevails over what the server declares. */
   toolsSetting: boolean | null;
   supportsVision: boolean | null;
+  /** Run by another server than the one that offers it (cloud models of Ollama). */
+  remote: boolean;
   loaded: boolean | null;
   sizeBytes: number | null;
   details: string | null;
@@ -1319,6 +1325,7 @@ export const ipc = {
   projectsSetSetup: (id: number, command: string | null) => invoke<Project>("projects_set_setup", { id, command }),
   projectsSetPreferred: (id: number, agent: number | null, model: Project["preferredModel"]) =>
     invoke<Project>("projects_set_preferred", { id, agent, model }),
+  projectsSetLocalOnly: (id: number, on: boolean) => invoke<Project>("projects_set_local_only", { id, on }),
   projectsOpenFolder: (id: number) => invoke<void>("projects_open_folder", { id }),
   projectsGitStatus: (id: number) => invoke<GitStatus>("projects_git_status", { id }),
   gitChanges: (place: GitPlace) => invoke<GitChanges>("git_changes", { ...place }),

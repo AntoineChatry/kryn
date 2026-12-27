@@ -15,7 +15,7 @@ pub async fn assist_title(state: State<'_, AppState>, id: i64) -> Result<Option<
     let Some((ask, old)) = with_storage(&state, move |s| assist::title_request(s, id)).await? else {
         return Ok(None);
     };
-    let Some(title) = assist::clean_title(&assist::answer(ask).await?) else { return Ok(None) };
+    let Some(title) = assist::clean_title(&assist::answer(&state.storage()?.data, ask).await?) else { return Ok(None) };
     with_storage(&state, move |s| sessions::retitle(&s.data, id, &old, &title)).await
 }
 
@@ -31,8 +31,8 @@ pub async fn assist_commit_message(
 ) -> Result<String> {
     let ask = with_storage(&state, move |s| {
         let repo = Repo::open(&sessions::folder(&s.data, project, session)?)?;
-        assist::commit_request(s, &write::commit_patch(&repo, &paths, &partial)?)
+        assist::commit_request(s, project, &write::commit_patch(&repo, &paths, &partial)?)
     })
     .await?;
-    Ok(assist::clean_commit(&assist::answer(ask).await?))
+    Ok(assist::clean_commit(&assist::answer(&state.storage()?.data, ask).await?))
 }

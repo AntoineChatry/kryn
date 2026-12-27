@@ -493,6 +493,8 @@
   "ChatGPT takes no API key: sign in, or add OpenAI for a key.": "ChatGPT no usa clave de API: inicia sesión, o añade OpenAI para una clave.",
   "OpenAI could not be reached: {e}.": "No se pudo contactar con OpenAI: {e}.",
   "OpenAI refused to give the models of this account (HTTP {}): {}": "OpenAI se negó a dar los modelos de esta cuenta (HTTP {}): {}",
+  "The project “{}” only uses local models: “{what}” does not run on this computer or its local network. Choose another model, or change this in Projects.": "El proyecto «{}» solo usa modelos locales: «{what}» no se ejecuta en este ordenador ni en su red local. Elija otro modelo o cambie esto en Proyectos.",
+  "The project “{}” only uses local models, and Antigravity works with the servers of Google. Create a new session with a local model, or change this in Projects.": "El proyecto «{}» solo usa modelos locales, y Antigravity trabaja con los servidores de Google. Cree una nueva sesión con un modelo local o cambie esto en Proyectos.",
   "This provider is not ChatGPT.": "Este proveedor no es ChatGPT.",
   "This provider is already in the list: there can only be one of this type.": "Este proveedor ya está en la lista: solo puede haber uno de este tipo.",
   "Antigravity and ChatGPT cannot take the place of another provider, nor the other way round: add a new one.": "Antigravity y ChatGPT no pueden ocupar el lugar de otro proveedor, ni al revés: añade uno nuevo."

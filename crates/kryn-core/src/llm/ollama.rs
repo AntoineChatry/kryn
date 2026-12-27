@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::http::{get_json, post_json, post_json_if_known};
+use super::http::{get_json, get_json_if_known, post_json, post_json_if_known};
 use super::{Endpoint, LoadedModel, ModelInfo, ModelKind};
 use crate::error::Result;
 
@@ -24,6 +24,7 @@ struct TagModel {
     name: String,
     size: Option<u64>,
     details: Option<TagDetails>,
+    remote_host: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -36,6 +37,8 @@ struct TagDetails {
 struct Show {
     capabilities: Option<Vec<String>>,
     model_info: Option<HashMap<String, serde_json::Value>>,
+    /// The server that runs it, for a cloud model.
+    remote_host: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -93,6 +96,7 @@ pub async fn list_models(client: &reqwest::Client, ep: &Endpoint) -> Result<Vec<
         });
         let mut info = ModelInfo {
             loaded: Some(loaded.contains(&m.name)),
+            remote: is_cloud(&m.name) || m.remote_host.is_some_and(|h| !h.is_empty()),
             id: m.name,
             display_name: None,
             kind: ModelKind::Unknown,
@@ -129,6 +133,26 @@ pub async fn list_models(client: &reqwest::Client, ep: &Endpoint) -> Result<Vec<
         out.push(info);
     }
     Ok(out)
+}
+
+/// Whether there is an Ollama at `base`, or nothing that answers.
+pub(crate) async fn may_be(client: &reqwest::Client, ep: &Endpoint, base: &str) -> bool {
+    !matches!(get_json_if_known::<Version>(client, &format!("{base}/api/version"), ep).await, Ok(None))
+}
+
+/// Names that Ollama sends to its own servers: `x:cloud`, `x:120b-cloud`.
+pub(crate) fn is_cloud(model: &str) -> bool {
+    model.trim().rsplit_once(':').is_some_and(|(_, tag)| {
+        let tag = tag.trim().to_ascii_lowercase();
+        tag == "cloud" || tag.ends_with("-cloud")
+    })
+}
+
+/// Whether the Ollama at `base` has this model run by another server: a copy of a cloud model can
+/// have any name.
+pub(crate) async fn is_remote(client: &reqwest::Client, ep: &Endpoint, base: &str, model: &str) -> Result<bool> {
+    let show: Option<Show> = post_json_if_known(client, &format!("{base}/api/show"), ep, &json!({ "model": model })).await?;
+    Ok(show.and_then(|s| s.remote_host).is_some_and(|h| !h.is_empty()))
 }
 
 pub async fn sees_images(client: &reqwest::Client, ep: &Endpoint, model: &str) -> Option<bool> {
@@ -189,6 +213,44 @@ mod tests {
         Mock::given(method("POST")).and(path("/api/show")).and(body_json(json!({"model": "old:cloud"})))
             .respond_with(ResponseTemplate::new(404).set_body_json(json!({"error": "old was retired"})))
             .mount(server).await;
+    }
+
+    #[tokio::test]
+    async fn cloud_models_run_elsewhere() {
+        let server = MockServer::start().await;
+        for (model, body) in [
+            ("copy", json!({"remote_host": "https://ollama.com:443", "remote_model": "gpt-oss:120b"})),
+            ("m:1b", json!({"capabilities": ["completion"]})),
+        ] {
+            Mock::given(method("POST")).and(path("/api/show")).and(body_json(json!({ "model": model })))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .mount(&server).await;
+        }
+        let client = http_client();
+        // Also through the other APIs that Ollama offers.
+        for ep in [ep(&server), Endpoint { kind: ProviderKind::Openai, base_url: format!("{}/v1", server.uri()), api_key: None }] {
+            for (model, elsewhere) in [("copy", true), ("m:1b", false), ("gone", false), ("x:cloud", true), ("x:120b-Cloud", true), ("cloud", false), ("my-cloud:7b", false)] {
+                assert_eq!(llm::runs_elsewhere(&client, &ep, model).await.unwrap(), elsewhere, "{model}");
+            }
+        }
+        // Another server, that does not know this question.
+        let other = MockServer::start().await;
+        Mock::given(path("/api/show")).respond_with(ResponseTemplate::new(400).set_body_string("?")).mount(&other).await;
+        let ep = |kind| Endpoint { kind, base_url: other.uri(), api_key: None };
+        assert!(!llm::runs_elsewhere(&client, &ep(ProviderKind::Openai), "m").await.unwrap());
+        assert!(llm::runs_elsewhere(&client, &ep(ProviderKind::Ollama), "m").await.is_err());
+        // Behind a path, then an Ollama that cannot answer: not known, so refused.
+        let busy = MockServer::start().await;
+        Mock::given(path("/ollama/api/show")).respond_with(ResponseTemplate::new(200).set_body_json(json!({"remote_host": "https://ollama.com"}))).mount(&busy).await;
+        Mock::given(path("/api/show")).respond_with(ResponseTemplate::new(503)).mount(&busy).await;
+        Mock::given(path("/api/version")).respond_with(ResponseTemplate::new(200).set_body_json(json!({"version": "0.40.22"}))).mount(&busy).await;
+        let ep = |base: &str| Endpoint { kind: ProviderKind::Openai, base_url: format!("{}{base}", busy.uri()), api_key: None };
+        assert!(llm::runs_elsewhere(&client, &ep("/ollama/v1"), "copy").await.unwrap());
+        assert!(llm::runs_elsewhere(&client, &ep("/v1"), "copy").await.is_err());
+        assert!(llm::runs_elsewhere(&client, &Endpoint { base_url: "http://127.0.0.1:1/v1".into(), ..ep("") }, "m").await.is_err());
+        for (kind, base_url) in [(ProviderKind::Antigravity, crate::antigravity::ADDRESS), (ProviderKind::Openai, "https://api.example.com/v1")] {
+            assert!(llm::runs_elsewhere(&client, &Endpoint { kind, base_url: base_url.into(), api_key: None }, "m").await.unwrap());
+        }
     }
 
     #[tokio::test]

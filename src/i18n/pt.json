@@ -690,6 +690,8 @@
     "allowedCommands": "Comandos executados sem perguntar no nível Autônomo",
     "forgetCommand": "Voltar a perguntar",
     "fileTitle": "Ambiente dos comandos (.kryn/project.toml)",
+    "localOnly": "Somente modelos locais",
+    "localOnlyHint": "As conversas, os planos, os duelos, os títulos e as mensagens de commit deste projeto só usam modelos executados neste computador ou na rede local dele. Provedores remotos e os modelos na nuvem do Ollama são recusados. O Kryn não consegue saber se outro servidor local repassa os pedidos a um remoto. Comandos, pesquisas na web, páginas da web e servidores MCP não são bloqueados.",
     "preferredTitle": "Agente e modelo preferidos",
     "preferredNoModel": "Nenhum modelo preferido",
     "preferredHint": "Propostos primeiro para uma nova sessão deste projeto. O modelo também é proposto para um plano, um duelo ou uma tarefa agendada. Outro agente que tenha o próprio modelo o mantém. Você sempre pode escolher outra coisa.",

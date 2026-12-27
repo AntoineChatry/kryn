@@ -67,6 +67,7 @@ pub async fn sessions_create(
 pub fn new_session(s: &Storage, project_id: Option<i64>, provider_id: i64, model: &str, agent_id: Option<i64>) -> Result<Session> {
     project_id.map(|p| projects::get(&s.data, p)).transpose()?;
     let p = providers::get(&s.config, provider_id)?;
+    projects::check_provider(&s.data, project_id, &p)?;
     let agent = agent_id.map(|id| agents::get(&s.config, id)).transpose()?;
     // Read first: a failure must not leave an empty session.
     let assistant = agents::assistant_tools(&s.config)?;
@@ -199,7 +200,9 @@ pub async fn sessions_set_model(
 ) -> Result<Session> {
     with_storage(&state, move |s| {
         let p = providers::get(&s.config, provider_id)?;
-        if (p.kind == ProviderKind::Antigravity) != sessions::get(&s.data, id)?.antigravity {
+        let session = sessions::get(&s.data, id)?;
+        projects::check_provider(&s.data, session.project_id, &p)?;
+        if (p.kind == ProviderKind::Antigravity) != session.antigravity {
             return Err(CoreError::InvalidInput("Antigravity holds its own conversations: create a new session to go from it to another model, or the other way round.".into()));
         }
         sessions::set_model(&s.data, id, provider_id, &p.name, &model)
@@ -473,6 +476,8 @@ pub async fn send(app: &AppHandle, id: i64, text: String, attachments: Vec<Strin
         Ok((project, Endpoint::new(&cfg, key), params, atts, cfg, model, by))
     })
     .await?;
+    // Also checked before each request: told here, the message stays in its box.
+    projects::check_model(&state.storage()?.data, &state.http, project.as_ref().map(|p| p.id), &ep, &model).await?;
     let images = atts.iter().filter(|a| a.mime.is_some()).count();
     if images > sessions::MAX_IMAGES {
         return Err(CoreError::InvalidInput(format!("Too many images (maximum {} in a message).", sessions::MAX_IMAGES)));

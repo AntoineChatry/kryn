@@ -35,7 +35,7 @@ vi.mock("@/lib/settings", () => ({
 vi.mock("@/lib/ipc", () => ({ ipc: { terminalShells: () => fake.installed() } }));
 
 const project = (id: number) =>
-  ({ id, name: `p${id}`, path: "", createdAt: "", lastOpenedAt: null, setupCommand: null, preferredAgentId: null, preferredModel: null }) as never;
+  ({ id, name: `p${id}`, path: "", createdAt: "", lastOpenedAt: null, setupCommand: null, preferredAgentId: null, preferredModel: null, localOnly: false }) as never;
 const terminals = () => useTerminals.getState();
 
 /** Kryn starts again with what is stored. */

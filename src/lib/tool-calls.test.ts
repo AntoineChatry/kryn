@@ -12,9 +12,9 @@ describe("parseExternal", () => {
 describe("parseAgy", () => {
   it("holds with whatever Antigravity said", () => {
     expect(parseAgy({ tool: "agy:write_file", args: { title: "Edit", input: { a: 1 }, changes: [{ path: "a.txt" }], cut: true } })).toEqual({
-      name: "write_file", title: "Edit", input: { a: 1 }, changes: ["a.txt"], cut: true, special: false, lasting: false,
+      name: "write_file", title: "Edit", input: { a: 1 }, changes: ["a.txt"], cut: true, special: false, lasting: false, asked: false,
     });
-    expect(parseAgy({ tool: "agy:other", args: {} })).toEqual({ name: "other", title: null, input: undefined, changes: [], cut: false, special: false, lasting: false });
+    expect(parseAgy({ tool: "agy:other", args: {} })).toEqual({ name: "other", title: null, input: undefined, changes: [], cut: false, special: false, lasting: false, asked: false });
   });
 });
 

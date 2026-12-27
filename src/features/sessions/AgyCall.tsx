@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { StatusPill } from "@/components/ui/status-pill";
 import { t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
-import { errorMessage, ipc, type FileDiff, type ToolCall } from "@/lib/ipc";
+import { errorMessage, ipc, type ToolCall } from "@/lib/ipc";
 import { showIn } from "@/lib/show-in";
 import { parseAgy, visibleLines, visibleText } from "@/lib/tool-calls";
 import { FileDiffView } from "./DiffView";
@@ -13,7 +13,7 @@ import { Block, TOOL_TONE, useAnswer } from "./ToolCallView";
 /** The changes and the arguments of a call of Antigravity, whole. */
 function Details({ call, onLoaded }: { call: ToolCall; onLoaded?: () => void }) {
   const { input, changes, cut } = parseAgy(call);
-  const [diffs, setDiffs] = useState<FileDiff[] | null>(changes.length === 0 ? [] : null);
+  const [diffs, setDiffs] = useState<Awaited<ReturnType<typeof ipc.toolCallsChanges>> | null>(changes.length === 0 ? [] : null);
   const [error, setError] = useState<string | null>(null);
   const loaded = useRef(onLoaded);
   loaded.current = onLoaded;
@@ -29,7 +29,8 @@ function Details({ call, onLoaded }: { call: ToolCall; onLoaded?: () => void }) 
     return () => {
       stale = true;
     };
-  }, [call.id, files]);
+    // Once done, it tells more than with the question.
+  }, [call.id, files, call.status]);
   useEffect(() => {
     if (diffs) loaded.current?.();
   }, [diffs]);
@@ -39,7 +40,16 @@ function Details({ call, onLoaded }: { call: ToolCall; onLoaded?: () => void }) 
       {cut && <p className="text-warn">{t("antigravity.cut")}</p>}
       {error && <p className="text-destructive">{error}</p>}
       {files && !diffs && !error && <p className="text-muted-foreground">{t("diff.loading")}</p>}
-      {diffs?.map((d, i) => <FileDiffView key={i} diff={d} className="max-h-96" />)}
+      {/* Without its text: too long, or a file of secrets. */}
+      {diffs && changes.filter((path) => !diffs.some((d) => d.path === path)).map((path) => (
+        <p key={path} className="font-mono break-all select-text">{visibleText(path)}</p>
+      ))}
+      {diffs?.map((d, i) => (
+        <div key={i} className="flex flex-col gap-1">
+          {d.blind && <p className="text-warn">{t("antigravity.blind")}</p>}
+          <FileDiffView diff={d} className="max-h-96" />
+        </div>
+      ))}
       {input != null && (
         <pre className="rounded-md bg-accent/40 p-2 font-mono text-[0.6875rem] break-all whitespace-pre-wrap select-text">
           {visibleLines(typeof input === "string" ? input : JSON.stringify(input, null, 2))}
@@ -96,7 +106,7 @@ function AgyConfirmation({ call }: { call: ToolCall }) {
 export function AgyCall({ call }: { call: ToolCall }) {
   const [open, setOpen] = useState(false);
   if (call.status === "awaiting") return <AgyConfirmation call={call} />;
-  const { name, title, changes } = parseAgy(call);
+  const { name, title, changes, asked } = parseAgy(call);
   const summary = visibleText(changes.length > 0 ? changes.join(", ") : (title ?? ""));
   return (
     <details className="rounded-md border border-border text-xs" onToggle={(e) => setOpen(e.currentTarget.open)}>
@@ -106,7 +116,7 @@ export function AgyCall({ call }: { call: ToolCall }) {
         <span className="min-w-0 flex-1 basis-32 truncate font-mono text-muted-foreground" title={summary}>{summary}</span>
         <span className="ml-auto flex shrink-0 items-center gap-2">
           {/* It decided alone, from its own rules. */}
-          {call.decision === null && call.risk !== "read" && ["running", "done", "error"].includes(call.status) && <span className="text-[0.6875rem] text-warn" title={t("antigravity.notAskedHint")}>{t("antigravity.notAsked")}</span>}
+          {!asked && call.decision === null && call.risk !== "read" && ["running", "done", "error"].includes(call.status) && <span className="text-[0.6875rem] text-warn" title={t("antigravity.notAskedHint")}>{t("antigravity.notAsked")}</span>}
           {call.decision === "deny" && call.status === "done" && <span className="text-[0.6875rem] text-destructive">{t("antigravity.despite")}</span>}
           {call.scope && <span className="text-[0.6875rem] text-warn">{t(`tools.scope.${call.scope}`)}</span>}
           {call.risk && <span className="text-[0.6875rem] text-muted-foreground">{t(`tools.risk.${call.risk}`)}</span>}

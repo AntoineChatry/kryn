@@ -371,7 +371,7 @@ pub async fn tool_calls_diff(state: State<'_, AppState>, id: i64) -> Result<File
 
 /// The changes shown for a call of Antigravity.
 #[tauri::command]
-pub async fn tool_calls_changes(state: State<'_, AppState>, id: i64) -> Result<Vec<FileDiff>> {
+pub async fn tool_calls_changes(state: State<'_, AppState>, id: i64) -> Result<Vec<sessions::agy::Change>> {
     with_storage(&state, move |s| sessions::agy::changes(&s.data, id)).await
 }
 

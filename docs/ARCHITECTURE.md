@@ -353,7 +353,7 @@ If the storage cannot be opened, the application still starts: `app_status.stora
 | `sessions_update_tools` | `id` | `Session`, with the tools chosen for the assistant now; only for a session without agent, and not during an answer |
 | `sessions_tool_updates` | `id` | `[{ id, after, added, removed }]`: the updates of its tools, the oldest first |
 | `tool_calls_diff` | `id` | `FileDiff`: the change proposed by a call |
-| `tool_calls_changes` | `id` | `FileDiff[]`: the changes shown for a call of Antigravity |
+| `tool_calls_changes` | `id` | `(FileDiff & { blind })[]`: the changes shown for a call of Antigravity; `blind`: the file is written whole and its old content is not known |
 | `tool_calls_undo` | `id` | `Message` of the call: undoes an accepted change |
 | `tool_calls_answer` | `id, answer: "once" \| "session" \| "masked" \| "deny", note` (reason of a refusal, 500 characters) | —; answers a waiting call. Refused if it no longer waits, or if the choice does not apply |
 | `sessions_send` | `id, text, attachments: string[], agentId: number \| null` (who answers this message, if it is not the agent of the session) | —; the answer arrives through `kryn://session` events. Refused if an answer is already in progress in the session, if an attached file is neither UTF-8 text of at most 256 KB, nor a document (see `documents.rs`), nor a PNG, JPEG, GIF or WebP image of at most 5 MB (type read from its first bytes), if there are more than 5 images, if the server says the model does not read images, if the provider was deleted or is turned off |
@@ -643,7 +643,8 @@ A session can be held by Antigravity, the coding agent of Google, instead of a m
 - **One message**: a process is started in the folder of the session, the conversation is opened or taken back by its id (`session/resume`), then the mode, the model and the level of thinking (`low` unless the user chose another) are set and read back: if one was not taken, nothing is sent. The process is closed after the answer. If Antigravity no longer has the conversation, the user is told: it never starts again from nothing.
 - **What it asks** (`session/request_permission`) is shown with its changes; the answer is "once" or "no". The options that last are never chosen, and `--dangerously-skip-permissions` is never given. While a question waits, a second one about the same call is refused, and what is shown does not change: an answer is always about what the user read. A request that only offers a lasting permission can only be refused. Stopping sends `session/cancel`, answers `cancelled` to what is pending and leaves 5 s.
 - **Levels**: "it asks, by its rules" (its mode `default`) and "accepted edits" (`accept-edits`). No read only level: Kryn could not guarantee it.
-- **Calls** are kept in `tool_calls` as `agy:<name>`, with their title, arguments (64 KB at most) and changes (1 MB at most). The risk shown comes from what it says. A call done without a decision was not asked, and one that it reports as done in spite of a refusal is shown so.
+- **Calls** are kept in `tool_calls` as `agy:<name>`, with their title, arguments (64 KB at most) and changes (1 MB at most). The risk shown comes from what it says. A call done without a question or a decision was not asked, and one that it reports as done in spite of a refusal is shown so.
+- **Changes**: with its question, `agy` 1.6.4 only gives the part it replaces, and the whole file once done. Kryn completes the question from the file on the disk, so that the lines and what is lost are seen; if the part is in several places, it is shown without line numbers. A file of secrets, or outside the project once the links are followed, is not read, and what `agy` tells of it once done is not kept. "New file" is only said of a file that Kryn saw absent; otherwise the user is told that the old content is not shown.
 - **What Kryn does not control**: Antigravity reads, writes and runs by itself, with its own rules, settings and MCP servers. The protected folders, the secrets masked, the instructions of the project and undoing do not apply to it.
 
 The tests use a fake `agy` (`antigravity::fake`), which is the test program itself.
@@ -1058,7 +1059,7 @@ Each step is also checked **in the running application**, driven with real keybo
 
 ## Known limitations
 
-- Antigravity: see its section. Only tried with a simulated `agy`, except for a first exchange (start, a command refused) with the real 1.6.1 before the connector was written.
+- Antigravity: see its section. Tried on 2026-12-27 with the real `agy` 1.6.4, one model and short messages: a new file, a change refused then allowed, a command, taking back a conversation, stopping an answer, a `.env` changed in a project whose path has a space and an accent (paths come as they are written, not encoded). The rest was only tried with a simulated one: accepted edits, images, links, large files.
 
 - A model that repeats itself: only exact copies are seen. One that changes a word or a number each time, repeats a passage longer than 9,000 bytes, or does it in the arguments of a tool is not cut. A text that holds only copies on purpose is cut above these sizes: what was written stays, the rest is not asked for. What a paid provider counted for a cut answer is not known.
 - Updates: only tried against a local server with a small program in place of the installer. No installed copy was updated from a real release yet: the real installer was never started by Kryn.

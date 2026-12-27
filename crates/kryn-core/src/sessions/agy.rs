@@ -15,7 +15,7 @@ use super::*;
 use crate::antigravity::{Client, Incoming, Program, Setup, THINKING};
 use crate::diff::{file_diff, FileDiff};
 use crate::model_params::Reasoning;
-use crate::paths::display_rel;
+use crate::paths::{display_rel, resolve_for_write, ProjectPath};
 use crate::permissions::{effective_risk, ProjectPolicy, Target};
 use crate::process::Output;
 use crate::sensitive::is_sensitive;
@@ -47,7 +47,7 @@ pub fn hold(db: &Db, session: &Session) -> Result<Session> {
 }
 
 /// The changes shown for one of its calls.
-pub fn changes(db: &Db, call_id: i64) -> Result<Vec<FileDiff>> {
+pub fn changes(db: &Db, call_id: i64) -> Result<Vec<Change>> {
     let args: String = db
         .conn()?
         .query_row("SELECT args FROM tool_calls WHERE id = ?1 AND substr(tool, 1, 4) = ?2", (call_id, TOOL), |r| r.get(0))
@@ -55,7 +55,20 @@ pub fn changes(db: &Db, call_id: i64) -> Result<Vec<FileDiff>> {
         .ok_or_else(|| CoreError::NotFound("This change was not kept.".into()))?;
     let args: Value = serde_json::from_str(&args)?;
     let all = args["changes"].as_array().into_iter().flatten();
-    Ok(all.filter_map(|c| Some(file_diff(c["path"].as_str()?, c["old"].as_str(), c["new"].as_str()?))).collect())
+    let show = |c: &Value| {
+        let mut d = file_diff(c["path"].as_str()?, c["old"].as_str(), c["new"].as_str()?);
+        let blind = d.created && c["absent"] != true;
+        d.created &= !blind;
+        if c["part"] == true {
+            // Where it is in the file is not known, nor what follows it.
+            for l in &mut d.lines {
+                (l.old, l.new) = (None, None);
+                l.ending = if l.ending == "none" { "lf" } else { l.ending };
+            }
+        }
+        Some(Change { diff: d, blind })
+    };
+    Ok(all.filter_map(show).collect())
 }
 
 /// The arguments of a call for the interface: the texts of the changes are asked apart (`changes`).
@@ -63,6 +76,64 @@ pub(crate) fn without_texts(args: &mut Value) {
     for c in args["changes"].as_array_mut().into_iter().flatten() {
         *c = json!({ "path": c["path"] });
     }
+}
+
+/// Where a file it names really is, once the links are followed. `None`: outside the project, or a
+/// file of secrets. Kryn does not read it, nor keeps more of it than what the user was shown.
+fn open_place(root: &Path, path: &str) -> Option<ProjectPath> {
+    let p = resolve_for_write(root, path).ok()?;
+    (!is_sensitive(&p.rel) && !is_sensitive(Path::new(path))).then_some(p)
+}
+
+/// What it asks to change, as it would be in the whole file: with the question, it only gives the
+/// part it replaces, and nothing of a file it replaces whole. `room`: bytes that can still be kept.
+fn in_file(root: &Path, change: &mut Value, room: &mut usize) {
+    let place = open_place(root, change["path"].as_str().unwrap_or_default());
+    let new = change["new"].as_str().unwrap_or_default().to_owned();
+    let mut now = None;
+    if let Some(ProjectPath { abs: file, .. }) = place {
+        match std::fs::metadata(&file) {
+            Ok(m) if m.is_file() && m.len() as usize * 2 + new.len() <= *room => now = std::fs::read_to_string(&file).ok(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => change["absent"] = true.into(),
+            _ => {}
+        }
+    }
+    let whole = match (change["old"].as_str(), now) {
+        (None, now) => now.map(|now| (now, new)),
+        (Some(old), Some(now)) if old == now => return,
+        (Some(old), Some(now)) => once(&now, old).map(|at| {
+            let after = [&now[..at], &new, &now[at + old.len()..]].concat();
+            (now, after)
+        }),
+        _ => None,
+    };
+    if let Some((old, new)) = whole {
+        *room = room.saturating_sub(old.len() + new.len());
+        (change["old"], change["new"]) = (old.into(), new.into());
+    } else if change["old"].is_string() {
+        change["part"] = true.into();
+    }
+}
+
+/// Where `part` is, if it is in one place only: elsewhere too, it is not known which one is meant.
+fn once(text: &str, part: &str) -> Option<usize> {
+    let at = text.find(part)?;
+    let next = at + part.chars().next()?.len_utf8();
+    text[next..].find(part).is_none().then_some(at)
+}
+
+/// A change that it makes, or asks to make.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Change {
+    #[serde(flatten)]
+    pub diff: FileDiff,
+    /// The whole file is written, and what it held before is not known: it may be lost.
+    pub blind: bool,
+}
+
+fn size_of(changes: &[Value]) -> usize {
+    changes.iter().map(|c| c["old"].as_str().map_or(0, str::len) + c["new"].as_str().map_or(0, str::len)).sum()
 }
 
 struct Open {
@@ -226,7 +297,14 @@ impl Following<'_> {
 
     /// Its path from the folder of the project, or the full one if it is elsewhere.
     fn relative(&self, path: &str) -> String {
-        Path::new(path).strip_prefix(self.root).map_or_else(|_| path.to_owned(), display_rel)
+        // It writes `/C:/folder` too.
+        let Some(address) = path.strip_prefix('/').filter(|p| p.as_bytes().get(1) == Some(&b':')) else {
+            return Path::new(path).strip_prefix(self.root).map_or_else(|_| path.to_owned(), display_rel);
+        };
+        // Perhaps an address, with `%20` for a space: only if the file named as it is written is not there.
+        let decoded = || reqwest::Url::parse(&format!("file://{}", path.replace('#', "%23").replace('?', "%3F"))).ok()?.to_file_path().ok().filter(|p| p.exists());
+        let path = if !path.contains('%') || Path::new(address).exists() { None } else { decoded() }.unwrap_or_else(|| address.into());
+        path.strip_prefix(self.root).map_or_else(|_| path.to_string_lossy().into_owned(), display_rel)
     }
 
     /// Keeps a call, or what changed in it. Returns its row. `question`: it comes with
@@ -260,7 +338,7 @@ impl Following<'_> {
             self.calls.insert(id.clone(), Kept { row, message, args: before.map_or_else(|| json!({}), |b| b.2), asked: false, answered: false, late: None });
         }
         let content = || u["content"].as_array().into_iter().flatten();
-        let changes: Vec<Value> = content()
+        let mut changes: Vec<Value> = content()
             .filter(|c| c["type"] == "diff")
             .map(|c| json!({ "path": self.relative(c["path"].as_str().unwrap_or("?")), "old": c["oldText"], "new": c["newText"].as_str().unwrap_or_default() }))
             .collect();
@@ -276,9 +354,59 @@ impl Following<'_> {
             }
             return Ok(kept.row);
         }
+        if question.is_some() {
+            if changes.is_empty() {
+                // Told before the question.
+                let shown = kept.args["changes"].as_array().into_iter().flatten();
+                changes = shown.filter(|c| c["new"].is_string()).map(|c| json!({ "path": c["path"], "old": c["old"], "new": c["new"] })).collect();
+            }
+            kept.args["asked"] = true.into();
+            let given: usize = changes.iter().map(|c| c["new"].as_str().map_or(0, str::len)).sum();
+            let mut room = MAX_CHANGES.saturating_sub(given);
+            changes.iter_mut().for_each(|c| in_file(self.root, c, &mut room));
+        } else {
+            let shown = kept.args["changes"].as_array().cloned().unwrap_or_default();
+            // What the user was shown stays, until it says what it did.
+            if !shown.is_empty() && u["status"] != "completed" {
+                changes.clear();
+            }
+            let mut kept_ones: Vec<Value> = vec![];
+            for mut c in std::mem::take(&mut changes) {
+                let mut before = shown.iter().filter(|s| s["path"] == c["path"]);
+                if open_place(self.root, c["path"].as_str().unwrap_or_default()).is_none() {
+                    // It gives the whole file: a secret or a file from elsewhere is not copied here.
+                    if kept_ones.iter().any(|k| k["path"] == c["path"]) {
+                        continue;
+                    }
+                    let known = kept_ones.len();
+                    kept_ones.extend(before.cloned());
+                    if kept_ones.len() == known {
+                        kept_ones.push(json!({ "path": c["path"] }));
+                    }
+                    continue;
+                }
+                if let Some(s) = before.next().filter(|_| c["old"].is_null()) {
+                    (c["old"], c["absent"]) = (s["old"].clone(), s["absent"].clone());
+                }
+                kept_ones.push(c);
+            }
+            changes = kept_ones;
+            // Too long to be kept: what the user was shown is better than nothing.
+            if !shown.is_empty() && size_of(&changes) > MAX_CHANGES {
+                changes.clear();
+            }
+        }
         for (own, theirs) in [("title", "title"), ("kind", "kind"), ("input", "rawInput")] {
             if !u[theirs].is_null() {
                 kept.args[own] = u[theirs].clone();
+            }
+        }
+        // The folder of the project is left out before the name of a file. Never in a command, nor
+        // when it is the folder itself.
+        if matches!(kept.args["kind"].as_str(), Some("edit" | "read")) && let Some(title) = kept.args["title"].as_str() {
+            let folder = format!("{}/", self.root.to_string_lossy().replace('\\', "/"));
+            if title.match_indices(&folder).all(|(i, _)| title[i + folder.len()..].starts_with(|c: char| c.is_alphanumeric() || "._-".contains(c))) {
+                kept.args["title"] = title.replace(&format!("/{folder}"), "").replace(&folder, "").into();
             }
         }
         // A file named in the arguments, such as `.env` to be read. Before they are cut.
@@ -288,8 +416,7 @@ impl Following<'_> {
             kept.args["cut"] = true.into();
         }
         if !changes.is_empty() {
-            let size: usize = changes.iter().map(|c| c["old"].as_str().map_or(0, str::len) + c["new"].as_str().map_or(0, str::len)).sum();
-            if size > MAX_CHANGES {
+            if size_of(&changes) > MAX_CHANGES {
                 kept.args["cut"] = true.into();
                 kept.args["changes"] = changes.iter().map(|c| json!({ "path": c["path"] })).collect();
             } else {
@@ -304,8 +431,9 @@ impl Following<'_> {
             _ => Risk::Execute,
         };
         let special = kept.args["changes"].as_array().into_iter().flatten().filter_map(|c| c["path"].as_str()).any(|p| {
-            let p = Path::new(p);
-            p.is_absolute() || is_sensitive(p) || effective_risk(&policy, Risk::Write, Target::Path(p)) == Risk::Critical
+            // As it is written, and where it leads.
+            let protected = |p: &Path| effective_risk(&policy, Risk::Write, Target::Path(p)) == Risk::Critical;
+            open_place(self.root, p).is_none_or(|place| protected(&place.rel) || protected(Path::new(p)))
         });
         // Kept once seen: a later update may not name the files again.
         let special = special || secret || kept.args["special"] == true;
@@ -323,6 +451,7 @@ impl Following<'_> {
         let result = match &u["rawOutput"] {
             _ if !texts.is_empty() => Some(texts.join("\n")),
             Value::Null => None,
+            Value::Object(o) if o.is_empty() => None,
             Value::String(s) => Some(s.clone()),
             other => Some(format!("{other:#}")),
         }
@@ -598,7 +727,7 @@ mod tests {
     fn env() -> Env {
         let tmp = tempfile::tempdir().unwrap();
         let st = Storage::open(&tmp.path().join("appdata")).unwrap();
-        let dir = tmp.path().join("proj");
+        let dir = tmp.path().join("my proj");
         std::fs::create_dir(&dir).unwrap();
         std::fs::write(dir.join("a.txt"), "one\n").unwrap();
         let project = projects::add(&st.data, &dir).unwrap();
@@ -672,7 +801,7 @@ mod tests {
                 if let Some(id) = waiting(ev) {
                     assert!(get(&e.st.data, e.session).unwrap().awaiting);
                     let diffs = changes(&e.st.data, id).unwrap();
-                    assert_eq!((diffs[0].path.as_str(), diffs[0].added, diffs[0].removed), ("a.txt", 1, 1));
+                    assert_eq!((diffs[0].diff.path.as_str(), diffs[0].diff.added, diffs[0].diff.removed), ("a.txt", 1, 1));
                     // Only once at a time.
                     assert!(e.confirmations.answer(id, Answer::Session, None).is_err());
                     e.confirmations.answer(id, answer, None).unwrap();
@@ -693,6 +822,93 @@ mod tests {
         }
     }
 
+    /// As the real one does: a part of the file with the question, the whole file once done.
+    #[tokio::test]
+    async fn a_question_shows_the_change_in_the_whole_file() {
+        let lines = |d: &FileDiff| d.lines.iter().map(|l| (l.old, l.new, l.text.clone(), l.ending)).collect::<Vec<_>>();
+        let line = |old, new, text: &str| (old, new, text.to_owned(), "lf");
+        let part = vec![line(Some(1), Some(1), "zero"), line(Some(2), None, "one"), line(None, Some(2), "ONE"), line(Some(3), Some(3), "two")];
+        for (file, wanted) in [
+            ("zero\none\ntwo\n", part),
+            // Twice there: which one is not known, nor where.
+            ("one\none\n", vec![line(None, None, "one"), line(None, None, "ONE")]),
+        ] {
+            let e = env();
+            let path = Path::new(&e.project.path).join("a.txt");
+            std::fs::write(&path, file).unwrap();
+            let seen = std::sync::Mutex::new(vec![]);
+            let m = say(&e, "ok", "in parts", &ModelParams::default(), &|ev| {
+                if let Some(id) = waiting(ev) {
+                    seen.lock().unwrap().push(changes(&e.st.data, id).unwrap().remove(0));
+                    e.confirmations.answer(id, Answer::Once, None).unwrap();
+                }
+            })
+            .await;
+            let seen = seen.into_inner().unwrap();
+            assert_eq!((seen.len(), lines(&seen[0].diff)), (3, wanted));
+            // A file replaced whole is not a new one, and what goes away is shown.
+            assert!(!seen[1].diff.created && !seen[1].blind && seen[1].diff.removed > 0 && seen[1].diff.added == 1);
+            assert!(seen[2].diff.created);
+            let calls: Vec<_> = m.iter().flat_map(|m| &m.tool_calls).collect();
+            assert_eq!((calls[0].args["title"].as_str(), calls[0].result.as_deref()), (Some("File a.txt"), None));
+            assert_eq!(calls[0].args["changes"], json!([{ "path": "a.txt" }]));
+            let done = changes(&e.st.data, calls[0].id).unwrap();
+            assert_eq!(done[0].diff.lines.iter().filter(|l| l.text == "ONE").count(), 1);
+            // Still what it replaced, once done.
+            assert!(changes(&e.st.data, calls[1].id).unwrap()[0].diff.removed > 0);
+            // Out of the folder, however it is written.
+            assert_eq!((calls[3].risk.as_deref(), calls[3].args["special"].as_bool()), (Some("critical"), Some(true)));
+        }
+    }
+
+    /// Files that Kryn does not read: neither their content in the history, nor "new" said of them.
+    #[tokio::test]
+    async fn closed_files_are_neither_copied_nor_said_new() {
+        let e = env();
+        let folder = PathBuf::from(&e.project.path);
+        let elsewhere = folder.parent().unwrap().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("x.txt"), "HIDDEN\none\n").unwrap();
+        std::fs::write(folder.join(".env"), "HIDDEN\none\n").unwrap();
+        std::fs::write(folder.join("latin.txt"), b"HIDDEN \xe9\none\n").unwrap();
+        assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(folder.join("link")).arg(&elsewhere).output().unwrap().status.success());
+        std::fs::create_dir(folder.join(".git")).unwrap();
+        assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(folder.join("inner")).arg(folder.join(".git")).output().unwrap().status.success());
+        std::fs::write(folder.join("big.txt"), format!("one\n{}", "x\n".repeat(400_000))).unwrap();
+        let seen = std::sync::Mutex::new(vec![]);
+        let m = say(&e, "ok", "closed files", &ModelParams::default(), &|ev| {
+            if let Some(id) = waiting(ev) {
+                seen.lock().unwrap().push(changes(&e.st.data, id).unwrap().remove(0));
+                e.confirmations.answer(id, Answer::Once, None).unwrap();
+            }
+        })
+        .await;
+        let calls: Vec<_> = m.iter().flat_map(|m| &m.tool_calls).collect();
+        let kept = |id: i64| -> String { e.st.data.conn().unwrap().query_row("SELECT args FROM tool_calls WHERE id = ?1", [id], |r| r.get(0)).unwrap() };
+        let mut asked = 0;
+        for c in &calls {
+            let path = c.args["changes"][0]["path"].as_str().unwrap();
+            let args = kept(c.id);
+            assert!(!args.contains("HIDDEN"), "{path}: {args}");
+            assert_eq!(c.risk.as_deref(), Some(if matches!(path, "latin.txt" | "big.txt") { "write" } else { "critical" }), "{path}");
+            if c.decision.is_some() {
+                let s = &seen.lock().unwrap()[asked];
+                asked += 1;
+                assert_eq!((s.diff.created, s.diff.path.as_str()), (false, path));
+                // Either the part it replaces, or a warning.
+                assert_eq!(s.blind, s.diff.removed == 0, "{path}");
+                // What was allowed is still there.
+                assert_eq!(changes(&e.st.data, c.id).unwrap()[0].diff.added, s.diff.added, "{path}");
+            }
+        }
+        assert_eq!((asked, calls.len()), (10, 12));
+    }
+
+    #[test]
+    fn one_place_only() {
+        assert_eq!((once("a b", "b"), once("abab", "ab"), once("}\n}\n}", "}\n}"), once("éa", "é"), once("a", "")), (Some(2), None, None, Some(0), None));
+    }
+
     /// An answer only counts for what was shown.
     #[tokio::test]
     async fn one_question_at_a_time_about_a_call() {
@@ -707,7 +923,7 @@ mod tests {
             // Time for the second question to come.
             std::thread::sleep(Duration::from_millis(200));
             let new = changes(&e.st.data, id).unwrap();
-            shown.push((id, format!("{:?}", new[0].lines)));
+            shown.push((id, format!("{:?}", new[0].diff.lines)));
             e.confirmations.answer(id, if shown.len() == 1 { Answer::Once } else { Answer::Deny }, None).unwrap();
         })
         .await;

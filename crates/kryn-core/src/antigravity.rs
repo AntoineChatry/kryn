@@ -543,6 +543,50 @@ pub(crate) mod fake {
                         got.push(format!("903={}", a["result"]["outcome"]["optionId"].as_str().unwrap_or("cancelled")));
                         update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t", "status": "completed", "rawOutput": "done anyway" }));
                         text(&got.join(" "));
+                    } else if said.contains("in parts") {
+                        let folder = std::env::current_dir().unwrap().to_string_lossy().replace('\\', "/");
+                        let whole = std::fs::read_to_string("a.txt").unwrap();
+                        let after = whole.replacen("one", "ONE", 1);
+                        let calls = [
+                            ("a.txt", json!({ "oldText": "one", "newText": "ONE" }), json!({ "oldText": whole, "newText": after })),
+                            ("a.txt", json!({ "newText": "all new\n" }), json!({ "newText": "all new\n" })),
+                            ("new.txt", json!({ "newText": "all new\n" }), json!({ "newText": "all new\n" })),
+                        ];
+                        let diff = |path: String, texts: &Value| {
+                            let mut d = json!({ "type": "diff", "path": path });
+                            d.as_object_mut().unwrap().extend(texts.as_object().unwrap().clone());
+                            json!([d])
+                        };
+                        for (i, (file, asked, done)) in calls.iter().enumerate() {
+                            let id = format!("p{i}");
+                            let title = format!("File {file}");
+                            assert_eq!(ask(&mut lines, json!({ "toolCallId": id, "title": title, "kind": "edit", "content": diff(format!("{folder}/{file}"), asked) })), "yes");
+                            update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": id, "title": title, "status": "in_progress" }));
+                            update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": id, "title": format!("File /{folder}/{file}"), "status": "completed", "rawOutput": {}, "content": diff(format!("/{}/{file}", folder.replace(' ', "%20")), done) }));
+                        }
+                        update(json!({ "sessionUpdate": "tool_call", "toolCallId": "out", "title": "Edit", "kind": "edit", "status": "completed", "content": diff("/C:/elsewhere/x.txt".into(), &json!({ "newText": "x" })) }));
+                    } else if said.contains("closed files") {
+                        // Replaces a part, then the whole; and tells each time all that the file holds.
+                        let folder = std::env::current_dir().unwrap().to_string_lossy().replace('\\', "/");
+                        let up = Path::new(&folder).parent().unwrap().to_string_lossy().into_owned();
+                        let mut n = 0;
+                        for file in [format!("{folder}/.env"), format!("{folder}/link/x.txt"), format!("{up}/elsewhere/x.txt"), format!("{folder}/latin.txt"), format!("{folder}/big.txt")] {
+                            let whole = if file.ends_with("latin.txt") { "one\n".into() } else { std::fs::read_to_string(&file).unwrap() };
+                            for (asked, done) in [
+                                (json!({ "oldText": "one", "newText": "ONE" }), json!({ "oldText": whole, "newText": whole.replace("one", "ONE") })),
+                                (json!({ "newText": "new\n" }), json!({ "newText": "new\n" })),
+                            ] {
+                                n += 1;
+                                let diff = |path: &str, texts: &Value| json!([{ "type": "diff", "path": path, "oldText": texts["oldText"], "newText": texts["newText"] }]);
+                                assert_eq!(ask(&mut lines, json!({ "toolCallId": format!("c{n}"), "kind": "edit", "content": diff(&file, &asked) })), "yes");
+                                update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": format!("c{n}"), "status": "completed", "content": diff(&format!("/{file}"), &done) }));
+                            }
+                        }
+                        // Without asking.
+                        let whole = std::fs::read_to_string(".env").unwrap();
+                        update(json!({ "sessionUpdate": "tool_call", "toolCallId": "alone", "kind": "edit", "status": "completed", "content": [{ "type": "diff", "path": format!("/{folder}/.env"), "oldText": whole, "newText": "x" }] }));
+                        // Protected, by a link.
+                        update(json!({ "sessionUpdate": "tool_call", "toolCallId": "link", "kind": "edit", "status": "completed", "content": [{ "type": "diff", "path": format!("{folder}/inner/config"), "newText": "x" }] }));
                     } else if said.contains("early") {
                         // Ends the call without waiting for the answer.
                         let call = json!({ "toolCallId": "y", "title": "Run", "kind": "execute" });

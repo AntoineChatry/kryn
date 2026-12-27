@@ -1570,6 +1570,7 @@
     "consequence": "If you allow it, Antigravity does it itself: Kryn neither checks nor undoes it.",
     "special": "This touches a secret file, a protected folder or a place outside the project.",
     "deletes": "This deletes something.",
+    "blind": "This writes the whole file. What it held before, if it existed, is not shown.",
     "cut": "Too long to be kept: only a part is shown.",
     "notAsked": "without asking",
     "notAskedHint": "Antigravity did not ask, according to its own rules.",

@@ -1571,6 +1571,7 @@
     "consequence": "Se você permitir, o próprio Antigravity faz isso: o Kryn não controla nem pode desfazer.",
     "special": "Isto afeta um arquivo secreto, uma pasta protegida ou um local fora do projeto.",
     "deletes": "Isto exclui algo.",
+    "blind": "Isto escreve o arquivo inteiro. O conteúdo anterior, se existia, não é mostrado.",
     "cut": "Longo demais para ser guardado: só uma parte é mostrada.",
     "notAsked": "sem perguntar",
     "notAskedHint": "O Antigravity não perguntou, segundo as próprias regras.",

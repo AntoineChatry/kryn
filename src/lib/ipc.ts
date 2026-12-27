@@ -1498,8 +1498,8 @@ export const ipc = {
   toolCallsAnswer: (id: number, answer: ToolAnswer, note: string | null = null) =>
     invoke<void>("tool_calls_answer", { id, answer, note }),
   toolCallsDiff: (id: number) => invoke<FileDiff>("tool_calls_diff", { id }),
-  /** Of a call of Antigravity, which may change several files. */
-  toolCallsChanges: (id: number) => invoke<FileDiff[]>("tool_calls_changes", { id }),
+  /** Of a call of Antigravity, which may change several files. `blind`: written whole, over a content that is not known. */
+  toolCallsChanges: (id: number) => invoke<(FileDiff & { blind: boolean })[]>("tool_calls_changes", { id }),
   /** Returns the message of the call. */
   toolCallsUndo: (id: number) => invoke<Message>("tool_calls_undo", { id }),
   sessionsTools: (id: number) => invoke<(ToolInfo | ExternalToolInfo)[]>("sessions_tools", { id }),

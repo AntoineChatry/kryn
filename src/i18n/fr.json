@@ -1571,6 +1571,7 @@
     "consequence": "Si vous autorisez, Antigravity le fait lui-même : Kryn ne le contrôle pas et ne peut pas l'annuler.",
     "special": "Cela touche un fichier secret, un dossier protégé ou un emplacement hors du projet.",
     "deletes": "Cela supprime quelque chose.",
+    "blind": "Cela écrit le fichier en entier. Son ancien contenu, s'il existait, n'est pas affiché.",
     "cut": "Trop long pour être conservé : seule une partie est affichée.",
     "notAsked": "sans demander",
     "notAskedHint": "Antigravity n'a pas demandé, selon ses propres règles.",

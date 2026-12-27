@@ -57,8 +57,8 @@ export function parseCommand(call: { tool: string; target: string | null }): Com
 export const isAgy = (call: { tool: string }) => call.tool.startsWith("agy:");
 
 /** What Antigravity said of a call: nothing is certain to be there. */
-export function parseAgy(call: { tool: string; args: unknown }): { name: string; title: string | null; input: unknown; changes: string[]; cut: boolean; special: boolean; lasting: boolean } {
-  const a = (call.args ?? {}) as { title?: unknown; input?: unknown; changes?: { path: string }[]; cut?: boolean; special?: boolean; lasting?: boolean };
+export function parseAgy(call: { tool: string; args: unknown }): { name: string; title: string | null; input: unknown; changes: string[]; cut: boolean; special: boolean; lasting: boolean; asked: boolean } {
+  const a = (call.args ?? {}) as { title?: unknown; input?: unknown; changes?: { path: string }[]; cut?: boolean; special?: boolean; lasting?: boolean; asked?: boolean };
   return {
     name: call.tool.slice("agy:".length),
     title: typeof a.title === "string" && a.title ? a.title : null,
@@ -67,6 +67,7 @@ export function parseAgy(call: { tool: string; args: unknown }): { name: string;
     cut: a.cut ?? false,
     special: a.special ?? false,
     lasting: a.lasting ?? false,
+    asked: a.asked ?? false,
   };
 }
 

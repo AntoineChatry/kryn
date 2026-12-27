@@ -164,7 +164,8 @@ export const MessageView = memo(function MessageView({ m, session, onRestarted }
       {m.content ? (
         <Markdown text={m.content} live={live} />
       ) : (
-        live && <div className="text-muted-foreground">{t("chat.waiting")}</div>
+        // With a call under way or a question, the model is not what is waited for.
+        live && !m.toolCalls.some((c) => c.status === "awaiting" || c.status === "running") && <div className="text-muted-foreground">{t("chat.waiting")}</div>
       )}
       {m.toolCalls.map((c) => (
         <ToolCallView key={c.id} call={c} session={session} />

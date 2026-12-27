@@ -332,7 +332,13 @@ fn a_task_that_fails_blocks_the_next_ones_until_it_is_done() {
     e.answer(s, "idle", "I will now");
     e.db().conn().unwrap().execute("UPDATE messages SET metrics = '{\"finishReason\":\"length\"}' WHERE id = (SELECT MAX(id) FROM messages)", []).unwrap();
     session_ended(e.db(), s, None).unwrap();
-    assert!(get(e.db(), id).unwrap().tasks[0].error.as_deref().unwrap().contains("was cut"));
+    assert!(get(e.db(), id).unwrap().tasks[0].error.as_deref().unwrap().contains("limit of tokens"));
+    // Nor one of a model that repeated itself.
+    retry(e.db(), id, 1).unwrap();
+    e.answer(s, "idle", "Wait.");
+    e.db().conn().unwrap().execute("UPDATE messages SET metrics = '{\"finishReason\":\"repeated\"}' WHERE id = (SELECT MAX(id) FROM messages)", []).unwrap();
+    session_ended(e.db(), s, None).unwrap();
+    assert!(get(e.db(), id).unwrap().tasks[0].error.as_deref().unwrap().contains("repeated itself"));
 
     // The user asks something in its session: only they can say that the task is done.
     e.db().conn().unwrap().execute("UPDATE sessions SET status = 'running' WHERE id = ?1", [s]).unwrap();

@@ -44,6 +44,8 @@ pub struct SideAnswer {
     pub stopped: bool,
     /// The answer reached the limit of tokens.
     pub cut: bool,
+    /// Kryn cut it: the model repeated itself.
+    pub repeated: bool,
     pub prompt_tokens: Option<u64>,
     pub cached_tokens: Option<u64>,
     pub completion_tokens: Option<u64>,
@@ -52,7 +54,7 @@ pub struct SideAnswer {
 
 impl SideAnswer {
     fn stopped(ep: &Endpoint) -> Self {
-        Self { text: String::new(), destination: ep.base_url.clone(), wanted_tools: false, stopped: true, cut: false, prompt_tokens: None, cached_tokens: None, completion_tokens: None, total_ms: 0 }
+        Self { text: String::new(), destination: ep.base_url.clone(), wanted_tools: false, stopped: true, cut: false, repeated: false, prompt_tokens: None, cached_tokens: None, completion_tokens: None, total_ms: 0 }
     }
 }
 
@@ -151,8 +153,11 @@ async fn request(requests: &mut Requests<'_>, what: Asked<'_>) -> Result<ChatReq
     let with_tools = requests.offer.with_tools;
     let mut req = requests.build(history).await?;
     for (n, e) in earlier.iter().enumerate() {
+        let mut answer = e.answer.clone();
+        // Cut or not: one copy says as much.
+        keep_one(&mut answer, IN_TEXT);
         req.messages.push(ChatMessage::Assistant {
-            content: e.answer.clone(),
+            content: answer,
             tool_calls: vec![],
             reasoning: (with_tools && llm::is_deepseek(&ep.base_url)).then(String::new),
             reasoning_details: vec![],
@@ -271,9 +276,9 @@ pub(super) async fn answer(
     let kind = if matches!(what, Asked::Summary { .. }) { "summary" } else { "question" };
     let _ = record(db, session, kind, status, metrics.as_ref());
     let out = out?;
-    let (stopped, cut) = match &out.finish {
-        Finish::Cancelled => (true, false),
-        Finish::Completed(r) => (false, r.as_deref() == Some("length")),
+    let (stopped, cut, repeated) = match &out.finish {
+        Finish::Cancelled => (true, false, false),
+        Finish::Completed(r) => (false, r.as_deref() == Some("length"), r.as_deref() == Some(REPEATED)),
     };
     Ok(SideAnswer {
         text,
@@ -281,6 +286,7 @@ pub(super) async fn answer(
         wanted_tools: !out.tool_calls.is_empty(),
         stopped,
         cut,
+        repeated,
         prompt_tokens: out.usage.prompt_tokens,
         cached_tokens: out.usage.cached_tokens,
         completion_tokens: out.usage.completion_tokens,

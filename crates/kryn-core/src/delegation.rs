@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 
 use crate::agents::{self, Agent};
 use crate::error::{CoreError, Result};
+use crate::llm::repeat::{keep_one, IN_TEXT, REPEATED};
 use crate::llm::Endpoint;
 use crate::model_params::{self, ModelParams};
 use crate::permissions::{PermissionLevel, Risk};
@@ -359,11 +360,17 @@ pub(crate) async fn run(cx: &Runner<'_>, call_id: i64, ask: &Ask, changed: &(dyn
     files.dedup();
     let mut answer = messages.last().filter(|m| m.role == "assistant").map(|m| m.content.trim().to_owned()).unwrap_or_default();
     let empty = answer.is_empty();
+    let end = messages.last().and_then(|m| m.metrics.as_ref()?.finish_reason.as_deref());
+    if end == Some(REPEATED) {
+        keep_one(&mut answer, IN_TEXT);
+    }
     if answer.chars().count() > MAX_ANSWER {
         answer = answer.chars().take(MAX_ANSWER).collect::<String>() + "\n[cut by Kryn]";
     }
-    if messages.last().and_then(|m| m.metrics.as_ref()).is_some_and(|m| m.finish_reason.as_deref() == Some("length")) {
-        answer.push_str("\n\n[The limit of tokens stopped this answer: it is not complete.]");
+    match end {
+        Some("length") => answer.push_str("\n\n[The limit of tokens stopped this answer: it is not complete.]"),
+        Some(REPEATED) => answer.push_str("\n\n[Kryn stopped this answer, as the model repeated itself: it is not complete.]"),
+        _ => {}
     }
     if holds_secret(db, child.id, cx.destination)? {
         answer = "[The answer is not given: this agent worked on a secret file that the user allowed for its model server only. \

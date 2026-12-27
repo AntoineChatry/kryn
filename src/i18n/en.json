@@ -1490,6 +1490,7 @@
     "interrupted": "Generation interrupted: the app was closed during the answer.",
     "measured": "(measured)",
     "cut": "cut: token limit reached",
+    "repeated": "Stopped by Kryn: the model was repeating the same passage without end. Nothing written is lost; only one copy goes back to the model.",
     "placeholder": "Message… (Enter to send, Shift+Enter for a new line, @ for an agent or a file)",
     "placeholderAlone": "Message… (Enter to send, Shift+Enter for a new line, @ to choose who answers)",
     "agentsAndFiles": "Agents and files",

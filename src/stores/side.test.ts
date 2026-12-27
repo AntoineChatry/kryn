@@ -12,7 +12,7 @@ vi.mock("@/lib/ipc", () => ({
 const { useSide } = await import("./side");
 
 const answer = (text: string): SideAnswer => ({
-  text, destination: "here", wantedTools: false, stopped: false, cut: false, promptTokens: 1, cachedTokens: null, completionTokens: 1, totalMs: 1,
+  text, destination: "here", wantedTools: false, stopped: false, cut: false, repeated: false, promptTokens: 1, cachedTokens: null, completionTokens: 1, totalMs: 1,
 });
 const ask = (question: string) => {
   useSide.getState().setDraft(1, question);

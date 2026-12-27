@@ -17,6 +17,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{anthropic, google, responses, Endpoint};
 use crate::error::{CoreError, Result};
+use crate::llm::repeat::{Watch, REPEATED};
 use crate::model_params::{ModelParams, Reasoning};
 use crate::providers::ProviderKind;
 
@@ -202,7 +203,8 @@ pub struct Usage {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Finish {
-    /// The server ended the stream; reason as given ("stop", "length"…), if any.
+    /// The server ended the stream; reason as given ("stop", "length"…), if any. Or Kryn did,
+    /// as the model repeated itself: `repeat::REPEATED`.
     Completed(Option<String>),
     Cancelled,
 }
@@ -706,13 +708,18 @@ pub async fn chat_stream(
     let mut done = false;
     let mut calls = CallBuilder::default();
     let mut reasoning_details = Vec::new();
+    let (mut text, mut thought, mut repeated) = (Watch::text(), Watch::reasoning(), false);
 
-    let mut handle = |events: Vec<Event>, usage: &mut Usage, reason: &mut Option<String>, done: &mut bool| {
+    let mut handle = |events: Vec<Event>, usage: &mut Usage, reason: &mut Option<String>, done: &mut bool, repeated: &mut bool| {
         for ev in events {
             match ev {
                 Event::Deltas(ds) => {
                     first_token_ms.get_or_insert_with(|| start.elapsed().as_millis() as u64);
                     for d in ds {
+                        *repeated |= match &d {
+                            Delta::Text(t) => text.push(t),
+                            Delta::Reasoning(t) => thought.push(t),
+                        };
                         on_delta(d);
                     }
                 }
@@ -752,14 +759,18 @@ pub async fn chat_stream(
         };
         let Some(bytes) = chunk else { break };
         for line in lines.push(&bytes) {
-            handle(reader.line(&line)?, &mut usage, &mut reason, &mut done);
+            handle(reader.line(&line)?, &mut usage, &mut reason, &mut done, &mut repeated);
+        }
+        if repeated && !done {
+            // As for a cancelled answer: the server stops, and a call may be incomplete.
+            return Ok(ChatOutcome { finish: Finish::Completed(Some(REPEATED.into())), usage, first_token_ms, tool_calls: vec![], reasoning_details: vec![] });
         }
     }
     if let Some(rest) = lines.rest() {
-        handle(reader.line(&rest)?, &mut usage, &mut reason, &mut done);
+        handle(reader.line(&rest)?, &mut usage, &mut reason, &mut done, &mut repeated);
     }
     if !done {
-        handle(reader.close(), &mut usage, &mut reason, &mut done);
+        handle(reader.close(), &mut usage, &mut reason, &mut done, &mut repeated);
     }
     if !done {
         return Err(CoreError::Provider("The stream ended without an end mark: the answer may be incomplete.".into()));
@@ -1252,6 +1263,18 @@ mod tests {
         assert!(text.starts_with("{\"name\""));
         assert_eq!(out.finish, Finish::Completed(Some("stop".into())));
         assert_eq!(out.usage.prompt_tokens, Some(98));
+    }
+
+    /// The stream has no end mark, as the server would go on: Kryn ends it.
+    #[tokio::test]
+    async fn a_model_that_repeats_itself_is_cut() {
+        let server = MockServer::start().await;
+        let line = json!({"message": {"role": "assistant", "content": "", "thinking": "Wait, the code looks right. "}, "done": false}).to_string() + "\n";
+        Mock::given(method("POST")).and(path("/api/chat"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(line.repeat(2000), "application/x-ndjson"))
+            .mount(&server).await;
+        let out = run(&ep(ProviderKind::Ollama, &server), &CancellationToken::new()).await.0.unwrap();
+        assert_eq!((out.finish, out.tool_calls.len()), (Finish::Completed(Some(REPEATED.into())), 0));
     }
 
     #[tokio::test]

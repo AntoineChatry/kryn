@@ -1037,6 +1037,8 @@ export interface SideAnswer {
   stopped: boolean;
   /** The answer reached the limit of tokens. */
   cut: boolean;
+  /** Kryn cut it: the model repeated itself. */
+  repeated: boolean;
   promptTokens: number | null;
   cachedTokens: number | null;
   completionTokens: number | null;

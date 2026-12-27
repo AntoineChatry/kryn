@@ -60,6 +60,7 @@ function Question({ q, onUse }: { q: SideQuestion; onUse(text: string): void }) 
         {a?.wantedTools && <div className="text-xs text-warn">{t("side.wantedTools")}</div>}
         {a?.stopped && <div className="text-xs text-paused">{t("side.stopped")}</div>}
         {a?.cut && <div className="text-xs text-warn">{t("chat.cut")}</div>}
+        {a?.repeated && <div className="text-xs text-warn">{t("chat.repeated")}</div>}
         {a && !a.stopped && !a.wantedTools && !a.text.trim() && <div className="text-xs text-muted-foreground">{t("chat.emptyAnswer")}</div>}
         {q.error && (
           <div className="rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-xs text-destructive select-text">{q.error}</div>

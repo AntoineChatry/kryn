@@ -5,8 +5,8 @@ use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
 use crate::error::{CoreError, Result};
-use crate::llm::chat::{ChatMessage, ChatRequest, Delta, chat_stream};
-use crate::llm::{Endpoint, http_client};
+use crate::llm::chat::{ChatMessage, ChatRequest, Delta, Finish, chat_stream};
+use crate::llm::{Endpoint, http_client, repeat::REPEATED};
 use crate::storage::{Db, Storage, settings};
 use crate::{model_params, providers, sessions};
 
@@ -56,12 +56,15 @@ fn prepare(st: &Storage, small: &SmallModel, system: &str, user: String) -> Resu
 /// The text of the answer, its reasoning left out.
 pub async fn answer(ask: Ask) -> Result<String> {
     let mut text = String::new();
-    chat_stream(&http_client(), &ask.ep, &ask.req, &CancellationToken::new(), &mut |d| {
+    let out = chat_stream(&http_client(), &ask.ep, &ask.req, &CancellationToken::new(), &mut |d| {
         if let Delta::Text(t) = d {
             text.push_str(&t);
         }
     })
     .await?;
+    if out.finish == Finish::Completed(Some(REPEATED.into())) {
+        return Err(CoreError::InvalidInput("The small model repeated the same passage without end: try again, or choose another one in Settings.".into()));
+    }
     // Some models write their reasoning in the text.
     let text = match text.rfind("</think>") {
         Some(i) => text[i + "</think>".len()..].to_owned(),
@@ -141,6 +144,19 @@ mod tests {
         assert_eq!(clean_title("« Plan de test »"), Some("Plan de test".into()));
         assert_eq!(clean_title("  \n "), None);
         assert_eq!(clean_title(&"a".repeat(80)).unwrap().chars().count(), 60);
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_repeats_itself_is_not_used() {
+        let server = wiremock::MockServer::start().await;
+        let line = serde_json::json!({"message": {"role": "assistant", "content": "Fix the parser. "}, "done": false}).to_string() + "\n";
+        wiremock::Mock::given(wiremock::matchers::path("/api/chat"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_raw(line.repeat(2000), "application/x-ndjson"))
+            .mount(&server)
+            .await;
+        let ep = Endpoint { kind: providers::ProviderKind::Ollama, base_url: server.uri(), api_key: None };
+        let req = ChatRequest { model: "m".into(), messages: vec![], params: Default::default(), tools: vec![] };
+        assert!(answer(Ask { ep, req }).await.unwrap_err().to_string().contains("without end"));
     }
 
     #[test]

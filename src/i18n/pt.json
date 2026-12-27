@@ -1491,6 +1491,7 @@
     "interrupted": "Geração interrompida: o aplicativo foi fechado durante a resposta.",
     "measured": "(medido)",
     "cut": "cortada: limite de tokens atingido",
+    "repeated": "Interrompido pelo Kryn: o modelo repetia o mesmo trecho sem parar. Nada do que foi escrito se perde; só uma cópia volta ao modelo.",
     "placeholder": "Mensagem… (Enter para enviar, Shift+Enter para uma nova linha, @ para um agente ou um arquivo)",
     "placeholderAlone": "Mensagem… (Enter para enviar, Shift+Enter para uma nova linha, @ para escolher quem responde)",
     "agentsAndFiles": "Agentes e arquivos",

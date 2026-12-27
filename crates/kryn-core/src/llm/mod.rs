@@ -12,6 +12,7 @@ pub mod google;
 mod http;
 pub mod ollama;
 pub mod openai;
+pub mod repeat;
 pub mod responses;
 
 use std::collections::HashMap;

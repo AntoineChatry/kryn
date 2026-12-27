@@ -30,6 +30,7 @@ use crate::documents;
 use crate::error::{CoreError, Result};
 use crate::history;
 use crate::llm::chat::{chat_stream, ChatMessage, ChatOutcome, ChatRequest, Delta, Finish, Image, ToolCall, Usage, UserContent};
+use crate::llm::repeat::{keep_one, IN_REASONING, IN_TEXT, REPEATED};
 use crate::llm::{self, Endpoint, HttpClient};
 use crate::model_params::ModelParams;
 use crate::git::worktree::{self, Worktree, WorktreeState};
@@ -2175,6 +2176,13 @@ impl<'a> Requests<'a> {
     fn history(&mut self) -> Result<Vec<Stored>> {
         let mut history = stored(self.db, self.session.id)?;
         leave_out(&mut history, &self.left_out);
+        // The user keeps them whole. Only one of the two ends with the copies.
+        for m in history.iter_mut().map(|h| &mut h.msg).filter(|m| m.metrics.as_ref().is_some_and(|x| x.finish_reason.as_deref() == Some(REPEATED))) {
+            keep_one(&mut m.content, IN_TEXT);
+            if let Some(r) = &mut m.reasoning {
+                keep_one(r, IN_REASONING);
+            }
+        }
         self.summary = summary::current(self.db, self.session.id, &self.ep.base_url)?;
         // Counted with other messages: before the summary, with one removed since, by another server.
         let from = self.summary.as_ref().map(|s| s.id);
@@ -2753,6 +2761,25 @@ mod tests {
             json!({"message": {"role": "assistant", "content": "", "tool_calls": [call]}, "done": false}),
             json!({"message": {"role": "assistant", "content": ""}, "done": true, "done_reason": "stop"})
         )
+    }
+
+    /// The turn ends as usual, for a check to follow. The user keeps all, the next request gets one copy.
+    #[tokio::test]
+    async fn an_answer_that_repeats_itself_is_cut_and_sent_back_once() {
+        let e = env();
+        let piece = |key: &str, text: &str| json!({"message": {"role": "assistant", "content": "", key: text}, "done": false}).to_string() + "\n";
+        let endless = piece("thinking", "Let me see. ") + &piece("content", "It is fixed. ") + &piece("content", "The code is right now. ").repeat(1000);
+        let (server, seen) = tool_server(json!(["completion"]), vec![endless, STREAM.into()]).await;
+        let id = turn(&e, &server, &CancellationToken::new(), &|_| ()).await;
+        let m = messages(&e.st.data, id).unwrap().pop().unwrap();
+        assert_eq!((m.status.as_str(), m.reasoning.as_deref()), ("done", Some("Let me see. ")));
+        assert!(m.content.len() >= IN_TEXT && m.content.starts_with("It is fixed. The code is right now. The code"), "{}", m.content.len());
+        assert_eq!(m.metrics.unwrap().finish_reason.as_deref(), Some(REPEATED));
+        assert_eq!(get(&e.st.data, id).unwrap().status, "idle");
+        run_turn(&e.st, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, id, "y", vec![], None, &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| ())
+            .await
+            .unwrap();
+        assert_eq!(seen.lock().unwrap()[1]["messages"][2]["content"], "It is fixed. The code is right now. ");
     }
 
     async fn turn(e: &Env, server: &MockServer, cancel: &CancellationToken, emit: &(dyn Fn(SessionEvent) + Send + Sync)) -> i64 {

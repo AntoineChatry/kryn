@@ -251,6 +251,9 @@ fn checked(a: &SideAnswer) -> Result<String> {
     if a.cut {
         return refused("The summary reached the limit of tokens of the answer before its end. Nothing has changed: raise this limit in the parameters of the model.");
     }
+    if a.repeated {
+        return refused("The model repeated the same passage instead of ending the summary. Nothing has changed: try again, or with another model.");
+    }
     match a.text.trim() {
         "" => refused("The model wrote an empty summary. Nothing has changed: try again, or with another model."),
         text => Ok(text.to_owned()),

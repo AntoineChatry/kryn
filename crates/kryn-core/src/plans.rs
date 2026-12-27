@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 
 use crate::error::{CoreError, Result};
 use crate::git::{merge, read::Repo, snapshot};
+use crate::llm::repeat::REPEATED;
 use crate::permissions::{PermissionLevel, Risk};
 use crate::routing;
 use crate::sessions::{self, json_col, Session};
@@ -834,9 +835,9 @@ pub fn session_ended(db: &Db, session: i64, failed: Option<&str>) -> Result<Opti
 /// How the work given to a session ended: done | error | cancelled | interrupted, and why.
 pub(crate) fn outcome(conn: &Connection, session: i64, failed: Option<&str>) -> Result<(&'static str, Option<String>)> {
     const LAST: &str = "FROM messages m WHERE m.session_id = s.id AND m.role = 'assistant' ORDER BY m.id DESC LIMIT 1";
-    let (status, answer, cut): (String, Option<String>, bool) = conn.query_row(
+    let (status, answer, end): (String, Option<String>, Option<String>) = conn.query_row(
         &format!(
-            "SELECT s.status, (SELECT m.content {LAST}), COALESCE((SELECT m.metrics ->> '$.finishReason' {LAST}) = 'length', 0)
+            "SELECT s.status, (SELECT m.content {LAST}), (SELECT m.metrics ->> '$.finishReason' {LAST})
              FROM sessions s WHERE s.id = ?1"
         ),
         [session],
@@ -844,8 +845,12 @@ pub(crate) fn outcome(conn: &Connection, session: i64, failed: Option<&str>) -> 
     )?;
     Ok(match (failed, status.as_str()) {
         (Some(e), _) => ("error", Some(e.to_owned())),
-        (None, "idle") if cut => {
+        (None, "idle") if end.as_deref() == Some("length") => {
             let cut = bad("The answer was cut at the limit of tokens: the task may not be finished.".into());
+            ("error", Some(cut.to_string()))
+        }
+        (None, "idle") if end.as_deref() == Some(REPEATED) => {
+            let cut = bad("The answer was cut as the model repeated itself: the task may not be finished.".into());
             ("error", Some(cut.to_string()))
         }
         (None, "idle") if answer.is_some_and(|a| !a.trim().is_empty()) => ("done", None),

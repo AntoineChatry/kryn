@@ -181,6 +181,7 @@ export const MessageView = memo(function MessageView({ m, session, onRestarted }
           {translateMessage(m.error ?? "")}
         </div>
       )}
+      {m.metrics?.finishReason === "repeated" && <div className="mt-1.5 text-xs text-warn">{t("chat.repeated")}</div>}
       <MetricsLine m={m} />
     </div>
   );

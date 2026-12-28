@@ -210,6 +210,18 @@ impl RunCommand {
         &self.files
     }
 
+    pub(crate) fn program(&self) -> &Path {
+        &self.program
+    }
+
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub(crate) fn cwd(&self) -> &Path {
+        &self.cwd.abs
+    }
+
     pub fn at_root(&self) -> bool {
         self.cwd.rel.as_os_str().is_empty()
     }

@@ -1,12 +1,13 @@
 //! The small model: a second model chosen in Settings (`models.small`) for side work, the
-//! titles of the sessions and the messages of commits. Off until the user chooses one.
+//! titles of the sessions, the messages of commits and the review of commands (`review.rs`). Off until the user chooses one.
 
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
 use crate::error::{CoreError, Result};
 use crate::llm::chat::{ChatMessage, ChatRequest, Delta, Finish, chat_stream};
-use crate::llm::{Endpoint, http_client, repeat::REPEATED};
+use crate::llm::{Endpoint, http_client, is_local, repeat::REPEATED};
+use crate::model_params::Reasoning;
 use crate::storage::{Db, Storage, settings};
 use crate::{model_params, projects, providers, sessions};
 
@@ -22,6 +23,9 @@ pub struct SmallModel {
     pub titles: bool,
     #[serde(default)]
     pub commits: bool,
+    /// Whether it answers for the commands at the Auto level.
+    #[serde(default)]
+    pub review: bool,
 }
 
 /// `None`: no small model chosen.
@@ -37,6 +41,13 @@ pub struct Ask {
     project: Option<i64>,
     ep: Endpoint,
     req: ChatRequest,
+}
+
+impl Ask {
+    /// Address of the server it is sent to.
+    pub(crate) fn destination(&self) -> &str {
+        &self.ep.base_url
+    }
 }
 
 fn prepare(st: &Storage, project: Option<i64>, small: &SmallModel, system: &str, user: String) -> Result<Ask> {
@@ -55,6 +66,17 @@ fn prepare(st: &Storage, project: Option<i64>, small: &SmallModel, system: &str,
         tools: vec![],
     };
     Ok(Ask { project, ep, req })
+}
+
+/// The question about a command. A local model answers at once and always the same: its
+/// reasoning takes much longer and was not found to judge better.
+pub(crate) fn review_request(st: &Storage, project: Option<i64>, small: &SmallModel, system: &str, text: String) -> Result<Ask> {
+    let mut ask = prepare(st, project, small, system, text)?;
+    if is_local(&ask.ep.base_url) {
+        ask.req.params.reasoning = Some(Reasoning::None);
+        ask.req.params.temperature = Some(0.0);
+    }
+    Ok(ask)
 }
 
 /// The text of the answer, its reasoning left out.

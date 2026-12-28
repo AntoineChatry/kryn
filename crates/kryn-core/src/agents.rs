@@ -365,7 +365,7 @@ fn validated(db: &Db, spec: &AgentSpec) -> Result<AgentSpec> {
         _ => return bad("Choose a model."),
     }
     // Its sessions may work in the project folder: the user raises them one by one.
-    if matches!(s.permission_level, PermissionLevel::Edits | PermissionLevel::Autonomous) {
+    if matches!(s.permission_level, PermissionLevel::Edits | PermissionLevel::Auto | PermissionLevel::Autonomous) {
         return bad("An agent can only start its sessions read-only or with confirmed actions.");
     }
     // One that its MCP server no longer offers is kept: it may come back.

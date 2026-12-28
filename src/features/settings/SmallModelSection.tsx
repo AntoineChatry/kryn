@@ -13,6 +13,8 @@ export interface SmallModel {
   model: string;
   titles: boolean;
   commits: boolean;
+  /** Answers for the commands at the Auto level. */
+  review: boolean;
 }
 
 /** `null`: none chosen, or a value that is not one. */
@@ -20,10 +22,10 @@ export function readSmallModel(v: unknown): SmallModel | null {
   if (typeof v !== "object" || v === null) return null;
   const o = v as Record<string, unknown>;
   if (typeof o.providerId !== "number" || typeof o.model !== "string" || !o.model.trim()) return null;
-  return { providerId: o.providerId, model: o.model, titles: o.titles === true, commits: o.commits === true };
+  return { providerId: o.providerId, model: o.model, titles: o.titles === true, commits: o.commits === true, review: o.review === true };
 }
 
-/** A second model, for the titles of the sessions and the messages of commits. Off by default. */
+/** A second model, for the titles of the sessions and the messages of commits and the commands of the Auto level. Off by default. */
 export function SmallModelSection() {
   const [small, setSmall] = useState(() => readSmallModel(settings.get<unknown>(KEYS.smallModel, null)));
   const change = (next: SmallModel | null) => {
@@ -40,7 +42,7 @@ export function SmallModelSection() {
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <ModelPicker
               value={small}
-              onChange={(v) => change({ titles: true, commits: true, ...small, ...v })}
+              onChange={(v) => change({ titles: true, commits: true, review: false, ...small, ...v })}
               agy="alone"
             />
             {small && (
@@ -60,7 +62,12 @@ export function SmallModelSection() {
               <span className="w-[12.5rem] shrink-0 text-muted-foreground">{t("smallModel.commits")}</span>
               <Switch checked={small.commits} onChange={(commits) => change({ ...small, commits })} label={t("smallModel.commits")} />
             </div>
+            <div className="flex items-center gap-4">
+              <span className="w-[12.5rem] shrink-0 text-muted-foreground">{t("smallModel.review")}</span>
+              <Switch checked={small.review} onChange={(review) => change({ ...small, review })} label={t("smallModel.review")} />
+            </div>
             <p className="text-xs text-muted-foreground">{t("smallModel.hint")}</p>
+            <p className="text-xs text-muted-foreground">{t("smallModel.reviewHint")}</p>
           </>
         )}
       </div>

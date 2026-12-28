@@ -12,6 +12,7 @@ use kryn_core::sessions::summary::{self, Summary};
 use kryn_core::sessions::tool_updates::{self, ToolUpdate};
 use kryn_core::sessions::unsent::{self, Unsent};
 use kryn_core::model_params::{self, ModelParams};
+use kryn_core::review;
 use kryn_core::search;
 use kryn_core::session_export::{self, ExportFormat};
 use kryn_core::diff::FileDiff;
@@ -399,7 +400,13 @@ pub async fn sessions_set_permission_level(
     id: i64,
     level: PermissionLevel,
 ) -> Result<Session> {
-    with_storage(&state, move |s| sessions::set_permission_level(&s.data, id, level)).await
+    with_storage(&state, move |s| {
+        if level == PermissionLevel::Auto {
+            review::check_chosen(s)?;
+        }
+        sessions::set_permission_level(&s.data, id, level)
+    })
+    .await
 }
 
 /// Gives a session without agent the tools chosen for the assistant now.

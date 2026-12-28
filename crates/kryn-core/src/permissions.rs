@@ -43,6 +43,8 @@ pub enum PermissionLevel {
     Confirm,
     /// Ordinary files change without asking, the rest is as in `Confirm`.
     Edits,
+    /// As `Edits`, and a model answers for the ordinary commands (see `review.rs`).
+    Auto,
     Autonomous,
 }
 
@@ -53,6 +55,7 @@ impl PermissionLevel {
             Self::ReadOnly => "readonly",
             Self::Confirm => "confirm",
             Self::Edits => "edits",
+            Self::Auto => "auto",
             Self::Autonomous => "autonomous",
         }
     }
@@ -62,6 +65,7 @@ impl PermissionLevel {
         match s {
             "confirm" => Self::Confirm,
             "edits" => Self::Edits,
+            "auto" => Self::Auto,
             "autonomous" => Self::Autonomous,
             _ => Self::ReadOnly,
         }
@@ -208,8 +212,9 @@ pub fn decide(level: PermissionLevel, policy: &ProjectPolicy, risk: Risk, target
         (_, Risk::Critical) => ask("Critical action: always confirmed."),
         (_, Risk::Write) if is_outside(target) => ask("File outside the project: always confirmed."),
         (Confirm, Risk::Write) => ask("File change."),
-        (Confirm | Edits, Risk::Execute) => ask("Runs with your own rights."),
-        (Edits | Autonomous, Risk::Write) => match target {
+        // At the Auto level, `review` then looks at the question.
+        (Confirm | Edits | Auto, Risk::Execute) => ask("Runs with your own rights."),
+        (Edits | Auto | Autonomous, Risk::Write) => match target {
             Target::Path(_) | Target::Move(..) => Decision::Allow,
             _ => ask("Write whose target is not a file of the project."),
         },
@@ -337,6 +342,17 @@ mod tests {
             assert_eq!([ReadOnly, Confirm, Edits, Autonomous].map(|l| run(l, Risk::Write, target)), [Deny, Ask, Ask, Ask], "{target:?}");
         }
         assert_eq!([ReadOnly, Confirm, Edits, Autonomous].map(|l| run(l, Risk::Read, Target::Path(outside))), [Allow; 4]);
+    }
+
+    /// Its difference, the review of the commands, comes after the decision.
+    #[test]
+    fn auto_decides_as_edits() {
+        let (inside, hook, allowed) = (Path::new("a.rs"), Path::new(".git/x"), argv("cargo test"));
+        for risk in [Risk::Read, Risk::Write, Risk::Execute, Risk::Critical] {
+            for target in [Target::Path(inside), Target::Path(hook), Target::Secret(inside), Target::Command(&allowed), Target::External, Target::Web, Target::PageAct, Target::Other] {
+                assert_eq!(run(Auto, risk, target), run(Edits, risk, target), "{risk:?} {target:?}");
+            }
+        }
     }
 
     #[test]

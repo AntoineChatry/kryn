@@ -204,6 +204,7 @@
       "readonly": "The agent only reads: nothing will wait for you.",
       "confirm": "The agent waits for you before each change or command, except the commands always allowed in the project.",
       "edits": "The agent waits for you before each command, except those always allowed in the project.",
+      "auto": "The agent changes files. A model reviews its commands: what it is not sure of waits for you.",
       "autonomous": "The agent changes files and runs commands while you are away."
     }
   },
@@ -786,7 +787,9 @@
     "none": "No small model",
     "titles": "Write the titles of sessions",
     "commits": "Propose commit messages",
-    "hint": "Titles: after the first answer, the start of the conversation is sent to it, unless you renamed the session. Commits: the chosen changes are sent to it when you ask, never the content of files that may hold secrets. With an online model, this costs tokens."
+    "review": "Review commands (Auto level)",
+    "hint": "Titles: after the first answer, the start of the conversation is sent to it, unless you renamed the session. Commits: the chosen changes are sent to it when you ask, never the content of files that may hold secrets. With an online model, this costs tokens.",
+    "reviewHint": "Auto level, chosen in each session: before an ordinary command, your last messages, the command and the files it uses are sent to this model. It can be wrong: a command it accepts runs with your rights, outside of any sandbox. Prefer a capable model, and never use it with access to production."
   },
   "costs": {
     "title": "Estimated cost",
@@ -1546,6 +1549,8 @@
     "readonlyHint": "The agent cannot change files nor run commands in this session.",
     "confirmHint": "Each file change and each command is shown to you first: nothing is written or run without your agreement.",
     "edits": "Accepted edits",
+    "auto": "Auto",
+    "autoHint": "The agent changes the files of the project without asking, and a model reviews its commands: it lets them run or asks you. It can be wrong, and nothing holds back a command that runs. You are always asked about deletions, secret files, protected folders, commits, publishing, addresses of the web and the tools of MCP servers.",
     "editsHint": "The agent changes the files of the project without asking; you can undo each change once it has finished. You are always asked about commands, deletions, secret files, protected folders and commits. A command you allowed for the session may run code the agent has just written.",
     "stop": "Stop",
     "send": "Send",
@@ -1630,6 +1635,8 @@
     "allowCommandProject": "Always allow in this project",
     "allowCommandProjectHint": "At the Autonomous level, every session of this project runs this program with these arguments without asking. Can be removed in Projects.",
     "commandAutonomous": "The agent changed files without showing you: a command such as a test or a script may run what it wrote.",
+    "reviewed": "reviewed",
+    "reviewedBy": "Accepted by {{model}}: {{reason}}",
     "status": {
       "awaiting": "your decision",
       "pending": "waiting",

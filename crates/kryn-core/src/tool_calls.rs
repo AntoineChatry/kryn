@@ -28,6 +28,7 @@ use crate::permissions::{allow_command, decide, effective_risk, Decision, Permis
 use crate::plans::{self, PROPOSE_PLAN};
 use crate::project_file;
 use crate::projects::Project;
+use crate::review::{self, Review, Verdict};
 use crate::sessions::{self, agy, message, Message, Session, SessionEvent};
 use crate::sensitive::{is_env_file, is_sensitive};
 use crate::skills::{Chosen, Use, USE_SKILL};
@@ -427,6 +428,8 @@ pub struct ToolCallRecord {
     pub images: usize,
     /// Conversation of the agent asked by this call.
     pub asked_session: Option<i64>,
+    /// The model that let this command run without asking, at the Auto level.
+    pub review: Option<Review>,
     /// Their bytes, loaded only for the model (`sessions::put_call_images`).
     #[serde(skip)]
     pub image_data: Vec<Image>,
@@ -441,7 +444,7 @@ const COLUMNS: &str = "id, message_id, call_id, tool, args, risk, decision, stat
              (SELECT max(undone_at) FROM call_files WHERE tool_call_id = tool_calls.id)),
     (SELECT json_group_array(json_object('path', path, 'kind', kind, 'kept', kept)) FROM call_files WHERE tool_call_id = tool_calls.id),
     copied, removed_at, (SELECT count(*) FROM call_images WHERE tool_call_id = tool_calls.id),
-    (SELECT s.id FROM sessions s WHERE s.parent_call = tool_calls.id)";
+    (SELECT s.id FROM sessions s WHERE s.parent_call = tool_calls.id), review";
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
 fn from_row(r: &Row<'_>) -> rusqlite::Result<ToolCallRecord> {
@@ -464,6 +467,7 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<ToolCallRecord> {
         removed_at: r.get(19)?,
         images: r.get::<_, i64>(20)? as usize,
         asked_session: r.get(21)?,
+        review: r.get::<_, Option<String>>(22)?.map(|t| crate::sessions::json_col(22, &t)).transpose()?,
         image_data: vec![],
         images_left_out: false,
         id: r.get(0)?,
@@ -779,6 +783,11 @@ fn warning(db: &Db, cx: &Runner<'_>, command: &tools::RunCommand, known: bool) -
     {
         return Ok(Some(why));
     }
+    unseen_risks(&conn, cx, &since)
+}
+
+/// Risky code that the agents wrote after this time without showing it.
+fn unseen_risks(conn: &Connection, cx: &Runner<'_>, since: &str) -> Result<Option<String>> {
     // Those the user accepted one by one were shown. By time: the calls of another agent are
     // numbered after those that follow it.
     let mut st = conn.prepare(
@@ -788,9 +797,20 @@ fn warning(db: &Db, cx: &Runner<'_>, command: &tools::RunCommand, known: bool) -
     )?;
     let text = |r: &Row<'_>, i: usize| r.get::<_, Option<String>>(i).map(Option::unwrap_or_default);
     let written = st.query_map((cx.session_id, since), |r| Ok((r.get(0)?, text(r, 1)?, text(r, 2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    drop(st);
-    drop(conn);
     Ok(caution::new_risks(written))
+}
+
+/// When the user last accepted a command although it was said that the agents had written risky
+/// code: at the Auto level, that code is not a question for each new command.
+fn told_risks(conn: &Connection, cx: &Runner<'_>) -> Result<String> {
+    Ok(conn.query_row(
+        "SELECT COALESCE(max(t.started_at), '') FROM tool_calls t JOIN sessions s ON s.id = t.session_id LEFT JOIN tool_calls o ON o.id = s.root_call
+         WHERE COALESCE(s.root_id, s.id) = (SELECT COALESCE(root_id, id) FROM sessions WHERE id = ?1)
+         AND t.tool = 'run_command' AND t.destination = ?2 AND t.decision = 'allow' AND t.decided_by = 'user' AND t.reason LIKE 'The agent wrote code that may%'
+         AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.id IN (t.message_id, o.message_id) AND m.left_at IS NOT NULL)",
+        (cx.session_id, cx.destination),
+        |r| r.get(0),
+    )?)
 }
 
 /// Validates, decides and runs one pending call. Only storage failures are returned as
@@ -976,14 +996,36 @@ pub(crate) async fn run(
                 Some(t) if rememberable => allowed_for_session(&*db.conn()?, cx, &call.tool, &action.site().unwrap_or_else(|| t.clone()))?,
                 _ => false,
             };
-            let warned = match action.command().filter(|_| rememberable) {
+            let ordinary = action.command().filter(|_| rememberable);
+            let auto = ordinary.filter(|_| level == PermissionLevel::Auto && !known);
+            let warned = match ordinary {
+                // One whose script has changed is reviewed as a new one.
+                Some(_) if auto.is_some() => {
+                    let conn = db.conn()?;
+                    let since = told_risks(&conn, cx)?;
+                    unseen_risks(&conn, cx, &since)?
+                }
                 Some(c) => warning(db, cx, c, known)?,
                 None => None,
             };
-            let (answer, note) = if known && warned.is_none() {
+            let verdict = match auto.filter(|_| warned.is_none()) {
+                Some(c) => Some(review::judge(cx, c).await?),
+                None => None,
+            };
+            let (reviewed, doubt) = match verdict {
+                // The user may have changed the level meanwhile.
+                Some(Verdict::Allow(r)) => ((sessions::get(db, cx.session_id)?.permission_level == PermissionLevel::Auto).then_some(r), None),
+                Some(Verdict::Ask(why)) => (None, Some(why)),
+                Some(Verdict::Stopped) => return Ok(()),
+                None => (None, None),
+            };
+            let (answer, note) = if let Some(r) = &reviewed {
+                db.conn()?.execute("UPDATE tool_calls SET review = ?1 WHERE id = ?2", (serde_json::to_string(r)?, call.id))?;
+                (Answer::Once, None)
+            } else if known && warned.is_none() {
                 (Answer::Session, None)
             } else {
-                let reason = warned.unwrap_or(reason);
+                let reason = warned.or(doubt).unwrap_or(reason);
                 db.conn()?.execute(
                     "UPDATE tool_calls SET status = 'awaiting', reason = ?1 WHERE id = ?2",
                     (&reason, call.id),
@@ -1012,7 +1054,7 @@ pub(crate) async fn run(
                 Some(n) => format!("Refused by the user. Reason: {n}"),
                 None => "Refused by the user.".to_owned(),
             });
-            ("user", Some(answer), refusal)
+            if reviewed.is_some() { ("policy", None, None) } else { ("user", Some(answer), refusal) }
         }
     };
 
@@ -1179,6 +1221,7 @@ mod tests {
             removed_at: None,
             images: 0,
             asked_session: None,
+            review: None,
             image_data: vec![],
             images_left_out: false,
             id: 1,

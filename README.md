@@ -57,7 +57,7 @@ Kryn works with models that run on your computer: Ollama, LM Studio, or any Open
 - A model that writes the same passage again and again is stopped, and the answer says so. Only exact copies are recognised.
 - Conversations with Antigravity, the coding agent of Google, through its own program and your account. It decides by its own rules when to ask: Kryn then shows you the change or the command, and you allow or refuse. Off by default: add it, then turn it on (see [Providers](#providers)).
 - Generation settings per model, a default model, a preferred agent and model for each project, projects that only use local models, and a model for each type of task (planning, code, review...).
-- An optional small model writes the titles of the sessions and proposes commit messages.
+- An optional small model writes the titles of the sessions, proposes commit messages, and reviews commands at the Auto level.
 - Estimated cost of each answer, from the prices you give for each model.
 
 ### Agents and tools
@@ -85,6 +85,7 @@ Each session has a level:
 - **Read only**: the agent cannot change anything.
 - **Confirm** (default): the agent asks before each change and each command.
 - **Accepted edits**: the agent changes the files of the project without asking, and you can undo each change. Deletions, secret files, protected folders (`.git`, `.vscode`, `.claude`...), MCP tools, commits and the commands you have not allowed for the session still ask. You can switch to it while the agent works.
+- **Auto**: as Accepted edits, and a model you choose in Settings reviews the ordinary commands: it lets them run or asks you, with its reason. Fixed rules come first: what publishes, deploys, uses an address of the web or a dependency from outside the usual registries, and code the agent wrote that may delete files, always ask. The model can be wrong and nothing holds back a command once it runs: do not use it with access to production.
 - **Autonomous**: only in a session with its own copy of the project. The agent changes files without asking. Commands still ask, except the ones you allowed for this project. Deletions, secret files and commits always ask.
 
 ### Parallel work and plans

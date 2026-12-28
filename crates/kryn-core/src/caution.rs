@@ -30,10 +30,10 @@ const DANGEROUS: &[&str] = &[
 ];
 const GIT_READS: &[&str] = &["status", "diff", "log", "show", "ls-files", "blame", "rev-parse", "grep", "shortlog", "describe"];
 /// They run the scripts of `package.json`.
-const PACKAGES: &[&str] = &["npm", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx"];
+pub const PACKAGES: &[&str] = &["npm", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx"];
 
 /// Name of a program without its folder, its version (`rimraf@5`) nor its extension, in lower case.
-fn name(program: &str) -> String {
+pub fn name(program: &str) -> String {
     let name = program.rsplit(['/', '\\']).next().unwrap_or_default().to_lowercase();
     let name = name.split_once('@').map_or(name.as_str(), |(n, _)| if n.is_empty() { &name } else { n });
     [".com", ".exe", ".bat", ".cmd"].iter().find_map(|e| name.strip_suffix(e)).unwrap_or(name).to_owned()
@@ -46,7 +46,7 @@ fn ask(why: impl Into<String>) -> Option<String> {
 }
 
 /// This command, then those it may start, which may start others.
-fn commands(argv: &[String]) -> Vec<&[String]> {
+pub fn commands(argv: &[String]) -> Vec<&[String]> {
     let (mut all, mut i) = (vec![argv], 0);
     while let Some(&argv) = all.get(i) {
         i += 1;
@@ -178,8 +178,8 @@ fn started(argv: &[String]) -> Vec<&[String]> {
     let program = name(&argv[0]);
     let runs: &[&str] = match program.as_str() {
         // `env A=b program`.
-        "env" => return after(&argv[1..]).into_iter().map(|r| &r[r.iter().take_while(|a| a.contains('=')).count()..]).filter(|r| !r.is_empty()).collect(),
-        "npx" | "bunx" | "pnpx" | "uvx" | "shx" | "nohup" | "xargs" => return after(&argv[1..]),
+        "env" | "cross-env" => return after(&argv[1..]).into_iter().map(|r| &r[r.iter().take_while(|a| a.contains('=')).count()..]).filter(|r| !r.is_empty()).collect(),
+        "npx" | "bunx" | "pnpx" | "uvx" | "shx" | "nohup" | "xargs" | "dotenv" => return after(&argv[1..]),
         "npm" | "pnpm" | "yarn" => &["exec", "x", "dlx"],
         "bun" => &["x"],
         "uv" | "poetry" | "pipenv" | "conda" | "mamba" | "micromamba" => &["run"],
@@ -260,7 +260,7 @@ fn outside(arg: &str, root: &Path, cwd: &Path) -> Option<String> {
 }
 
 /// Without `.` nor `..`, whether the path exists or not.
-fn lexical(path: &Path) -> PathBuf {
+pub fn lexical(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for part in path.components() {
         match part {
@@ -294,9 +294,12 @@ pub fn files(program: &Path, argv: &[String], root: &Path, cwd: &Path) -> Files 
     for pair in argv.windows(2).filter(|p| ["-r", "--requirement", "-c", "--constraint", "--config", "--script"].contains(&p[0].as_str())) {
         kept.push(whole(&pair[1]));
     }
-    kept.extend(argv[1..].iter().filter_map(|a| a.strip_prefix('@').or_else(|| a.strip_prefix("--config="))).map(whole));
+    kept.extend(argv[1..].iter().filter_map(|a| a.strip_prefix('@').or_else(|| ["--config=", "--requirement=", "--constraint="].iter().find_map(|o| a.strip_prefix(o)))).map(whole));
+    if name(&argv[0]).starts_with("pip") || argv.iter().any(|a| a == "pip") {
+        kept.extend(argv[1..].iter().filter_map(|a| a.strip_prefix("-r").filter(|f| !f.is_empty())).map(whole));
+    }
     let mut paths: Vec<PathBuf> = argv[1..].iter().flat_map(|a| [a.as_str(), a.split_once('=').map_or("", |(_, v)| v)]).filter(|n| !n.is_empty()).map(whole).collect();
-    if PACKAGES.contains(&name(&argv[0]).as_str()) {
+    if all.iter().any(|c| PACKAGES.contains(&name(&c[0]).as_str())) {
         // Also in a folder given as an argument (`--prefix app`).
         let given: Vec<PathBuf> = paths.iter().filter(|p| p.is_dir()).cloned().collect();
         for folder in given.iter().map(PathBuf::as_path).chain([cwd.as_path()]) {
@@ -319,7 +322,7 @@ pub fn files(program: &Path, argv: &[String], root: &Path, cwd: &Path) -> Files 
 }
 
 /// Whether the files given to this command are what it tests or checks.
-fn checks_files(argv: &[String]) -> bool {
+pub fn checks_files(argv: &[String]) -> bool {
     const TOOLS: &[&str] = &[
         "pytest", "py.test", "unittest", "vitest", "jest", "mocha", "ava", "playwright", "cypress", "ruff", "flake8", "pylint", "mypy", "pyright",
         "black", "isort", "eslint", "prettier", "biome", "oxlint", "tsc", "stylelint", "rustfmt",
@@ -350,6 +353,11 @@ static RISKY: LazyLock<Regex> = LazyLock::new(|| {
     .expect("valid pattern")
 });
 
+/// Number of the first risky line.
+pub fn risky_line(text: &str) -> Option<usize> {
+    text.lines().position(|l| RISKY.is_match(l)).map(|i| i + 1)
+}
+
 /// The risky lines that the agents wrote without showing them: path, text before, text after,
 /// oldest first. Any command may run them in the end.
 pub fn new_risks(written: Vec<(String, String, String)>) -> Option<String> {
@@ -372,15 +380,16 @@ pub fn new_risks(written: Vec<(String, String, String)>) -> Option<String> {
     }
     places.truncate(5);
     let places = places.join(", ");
+    // `tool_calls::told_risks` looks for this beginning.
     ask(format!("The agent wrote code that may delete files or start programs, without showing it to you: {places}"))
 }
 
-fn is_interpreter(program: &str) -> bool {
+pub fn is_interpreter(program: &str) -> bool {
     ["python", "pypy"].iter().any(|p| program.starts_with(p))
         || ["py", "node", "bun", "deno", "tsx", "ts-node", "perl", "ruby", "php", "rscript", "lua"].contains(&program)
 }
 
-fn is_data(path: &Path) -> bool {
+pub fn is_data(path: &Path) -> bool {
     const DATA: &[&str] = &["log", "txt", "md", "csv", "tsv", "jsonl", "db", "sqlite", "sqlite3", "parquet", "pdf", "png", "jpg", "jpeg", "gif", "webp"];
     path.extension().is_some_and(|e| DATA.iter().any(|d| e.eq_ignore_ascii_case(d)))
 }
@@ -395,7 +404,12 @@ pub fn changed(before: &Files, now: &Files) -> Option<String> {
     ask(format!("Changed since you allowed this command: {files}"))
 }
 
-fn content(path: &Path) -> String {
+pub fn hash(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// What identifies the content of a file, as in `Files`.
+pub fn content(path: &Path) -> String {
     let read = || -> std::io::Result<String> {
         let mut file = std::fs::File::open(path)?;
         let meta = file.metadata()?;

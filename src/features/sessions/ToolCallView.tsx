@@ -167,8 +167,8 @@ function CommandConfirmation({ call, session }: { call: ToolCall; session: Sessi
         {critical ? <ShieldAlert className="size-4 shrink-0 text-warn" /> : <SquareTerminal className="size-4 shrink-0 text-warn" />}
         {t("tools.commandQuestion")}
       </div>
-      {(critical || /^(Changed since|The agent wrote code)/.test(call.reason ?? "")) && <p className="wrap-anywhere text-warn">{visibleText(translateMessage(call.reason ?? ""))}</p>}
-      {!critical && (session.permissionLevel === "edits" || session.permissionLevel === "autonomous") && (
+      {(critical || session.permissionLevel === "auto" || /^(Changed since|The agent wrote code)/.test(call.reason ?? "")) && <p className="wrap-anywhere text-warn">{visibleText(translateMessage(call.reason ?? ""))}</p>}
+      {!critical && ["edits", "auto", "autonomous"].includes(session.permissionLevel) && (
         <p className="text-warn">{t("tools.commandAutonomous")}</p>
       )}
       <p className="text-muted-foreground">{t("tools.commandConsequence", { destination: call.destination ?? "?" })}</p>
@@ -532,6 +532,7 @@ export function ToolCallView({ call, session }: { call: ToolCall; session: Sessi
           {call.scope && !change && <span className="text-[0.6875rem] text-warn">{t(`tools.scope.${call.scope}`)}</span>}
           {!change && call.files.length > 0 && <span className="text-[0.6875rem] text-warn">{t("tools.files", { count: call.files.length })}</span>}
           {call.removedAt && <span className="text-[0.6875rem] text-muted-foreground" title={t("tools.removedHint")}>{t("tools.removed")}</span>}
+          {call.review && <span className="text-[0.6875rem] text-warn" title={visibleText(call.review.reason)}>{t("tools.reviewed")}</span>}
           {call.risk && <span className="text-[0.6875rem] text-muted-foreground">{t(`tools.risk.${call.risk}`)}</span>}
           {call.undoneAt ? (
             <StatusPill tone="paused" label={t("undo.undone")} />
@@ -550,6 +551,7 @@ export function ToolCallView({ call, session }: { call: ToolCall; session: Sessi
         {isExternal(call.tool) && call.status === "interrupted" && call.startedAt && (
           <p className="text-warn">{t("tools.externalInterrupted")}</p>
         )}
+        {call.review && <p className="wrap-anywhere text-muted-foreground">{t("tools.reviewedBy", { model: call.review.model, reason: visibleText(call.review.reason) })}</p>}
         {command && call.status === "interrupted" && call.startedAt && (
           <p className="text-warn">{t("tools.commandInterrupted")}</p>
         )}

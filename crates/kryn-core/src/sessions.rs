@@ -812,13 +812,16 @@ pub fn set_model(db: &Db, id: i64, provider_id: i64, provider_name: &str, model:
 pub fn set_permission_level(db: &Db, id: i64, level: PermissionLevel) -> Result<Session> {
     let session = get(db, id)?;
     check_own(&session)?;
-    let same_tools = |l| matches!(l, PermissionLevel::Confirm | PermissionLevel::Edits);
+    let same_tools = |l| matches!(l, PermissionLevel::Confirm | PermissionLevel::Edits | PermissionLevel::Auto);
     if session.status == "running" && !(same_tools(session.permission_level) && same_tools(level)) {
         return Err(CoreError::InvalidInput("Wait for the end of the answer to change the level.".into()));
     }
     // It has no level that only reads, and its own list of commands.
     if session.antigravity && !matches!(level, PermissionLevel::Confirm | PermissionLevel::Edits) {
         return Err(CoreError::InvalidInput("Antigravity does not have this level.".into()));
+    }
+    if level == PermissionLevel::Auto && session.project_id.is_none() {
+        return Err(CoreError::InvalidInput("The Auto level needs a project.".into()));
     }
     if level == PermissionLevel::Autonomous && session.worktree.is_none() {
         return Err(CoreError::InvalidInput(
@@ -1455,7 +1458,7 @@ pub(crate) fn system_prompt(
             } else if level == PermissionLevel::ReadOnly {
                 "This session is read-only: you cannot change files nor run commands. If a change is asked, show it in \
                  your answer and say that the user must apply it or allow changes."
-            } else if matches!(level, PermissionLevel::Edits | PermissionLevel::Autonomous) {
+            } else if matches!(level, PermissionLevel::Edits | PermissionLevel::Auto | PermissionLevel::Autonomous) {
                 "Your changes of files are made at once: the user reviews them later. They may refuse a command. \
                  Read a file before changing it, and never run a command only to read, search or change files."
             } else if agent.is_some_and(|a| !a.tools.iter().any(|t| t == "read_file")) {
@@ -6029,6 +6032,81 @@ mod tests {
             "The agent wrote code that may delete files or start programs, without showing it to you: other.py:2",
             "The agent wrote code that may delete files or start programs, without showing it to you: other.py:2",
         ]);
+    }
+
+    #[tokio::test]
+    async fn a_model_answers_for_the_commands() {
+        let e = env();
+        let db = &e.st.data;
+        let id = plain(&e).id;
+        let root = Path::new(&e.project.path);
+        let (server, reviewer) = (MockServer::start().await, MockServer::start().await);
+        let asked = Mutex::new(Vec::new());
+        let accept = |conf: &Confirmations, c: &ToolCallRecord| {
+            asked.lock().unwrap().push(c.reason.clone().unwrap_or_default());
+            conf.answer(c.id, Answer::Once, None).unwrap();
+        };
+        let find = |what: &str| ("run_command", json!({"program": "where", "args": [what]}));
+        let turn = async |calls: &[(&str, serde_json::Value)]| {
+            let (done, _) = writing_turn(&e, &server, id, calls, &CancellationToken::new(), &accept).await;
+            (done, std::mem::take(&mut *asked.lock().unwrap()))
+        };
+        // The answer of the model that reviews.
+        let says = async |text: &str| {
+            reviewer.reset().await;
+            let line = json!({"message": {"content": text}, "done": true}).to_string() + "\n";
+            Mock::given(path("/api/chat")).respond_with(ResponseTemplate::new(200).set_body_raw(line, "application/x-ndjson")).mount(&reviewer).await;
+        };
+        assert!(crate::review::check_chosen(&e.st).is_err());
+        assert!(set_permission_level(db, create(db, None, 1, "Ollama", "m", None).unwrap().id, PermissionLevel::Auto).is_err());
+        set_permission_level(db, id, PermissionLevel::Auto).unwrap();
+        assert!(turn(&[find("cmd")]).await.1[0].starts_with("No model reviews commands"));
+
+        let input = serde_json::from_value(json!({"kind": "ollama", "name": "R", "baseUrl": reviewer.uri(), "enabled": true})).unwrap();
+        let provider = crate::providers::upsert(&e.st.config, &input).unwrap().id;
+        let choose = |review: bool| crate::storage::settings::set(&e.st.config, crate::assist::SETTING, &json!({"providerId": provider, "model": "r", "review": review})).unwrap();
+        choose(false);
+        assert!(crate::review::check_chosen(&e.st).is_err());
+        choose(true);
+        crate::review::check_chosen(&e.st).unwrap();
+        says("ALLOW\nIt only looks for a program.").await;
+        // The files change without asking, and an ordinary command runs.
+        let (done, questions) = turn(&[("write_file", json!({"path": "a.txt", "content": "x"})), find("cmd")]).await;
+        assert_eq!((done[0].status.as_str(), done[1].status.as_str(), questions.len()), ("done", "done", 0), "{done:?}");
+        let review = done[1].review.as_ref().unwrap();
+        assert_eq!((review.model.as_str(), review.reason.as_str(), done[1].scope.as_deref()), ("r", "It only looks for a program.", None));
+        let sent: serde_json::Value = reviewer.received_requests().await.unwrap().iter().find(|r| r.url.path() == "/api/chat").unwrap().body_json().unwrap();
+        assert_eq!((&sent["think"], &sent["options"]["temperature"], sent.get("tools")), (&json!(false), &json!(0.0), None));
+        let text = sent["messages"][1]["content"].as_str().unwrap();
+        assert!(text.contains("---\nx\n") && text.contains(r#"["where","cmd"]"#), "{text}");
+
+        // Never sent to the model.
+        says("ALLOW\nFine.").await;
+        std::fs::write(root.join("deploy.cmd"), "@echo x").unwrap();
+        let (done, questions) = turn(&[("run_command", json!({"program": "./deploy.cmd"})), ("run_command", json!({"program": "where", "args": [r"C:\Windows:x"]}))]).await;
+        assert!(done.iter().all(|c| c.review.is_none()) && questions[0].contains("may publish") && questions[1].contains("outside the project"), "{questions:?}");
+        // Told once for the code, then the model answers again.
+        let risky = ("write_file", json!({"path": "b.py", "content": "import shutil\nshutil.rmtree('x')"}));
+        let (_, questions) = turn(&[risky, find("cmd"), find("cmd")]).await;
+        assert_eq!(questions, ["The agent wrote code that may delete files or start programs, without showing it to you: b.py:2"]);
+        assert_eq!(reviewer.received_requests().await.unwrap().iter().filter(|r| r.url.path() == "/api/chat").count(), 1);
+
+        says("ASK\nIt is not asked for.").await;
+        assert_eq!(turn(&[find("cmd")]).await.1, ["The model that reviews commands is not sure: It is not asked for."]);
+        says("Sure, ALLOW").await;
+        assert_eq!(turn(&[find("cmd")]).await.1, ["The model that reviews commands did not answer as asked."]);
+        reviewer.reset().await;
+        assert!(turn(&[find("cmd")]).await.1[0].starts_with("The model that reviews commands gave no answer"));
+
+        // Its server did not get the secret file that this conversation holds.
+        says("ALLOW\nFine.").await;
+        std::fs::write(root.join(".env"), "A=1").unwrap();
+        let (_, questions) = turn(&[("read_file", json!({"path": ".env"})), find("cmd")]).await;
+        assert!(questions.len() == 2 && questions[1].contains("holds a secret file"), "{questions:?}");
+        assert!(reviewer.received_requests().await.unwrap().is_empty());
+        // At another level, no model is asked.
+        set_permission_level(db, id, PermissionLevel::Edits).unwrap();
+        assert!(!turn(&[find("cmd")]).await.1[0].contains("model"));
     }
 
     #[tokio::test]

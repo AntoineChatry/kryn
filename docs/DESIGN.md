@@ -261,7 +261,7 @@ One enum, five APIs (`ollama`, `openai`, `responses`, `anthropic`, `google`), di
 
 ```rust
 pub enum Risk { Read, Write, Execute, Critical }       // Critical: commit, push, deletion, protected files
-pub enum PermissionLevel { ReadOnly, Confirm, Edits, Autonomous }
+pub enum PermissionLevel { ReadOnly, Confirm, Edits, Auto, Autonomous }
 pub enum Decision { Allow, Ask { reason: String }, Deny { reason: String } }
 
 pub enum Target<'a> { Path(&'a Path), Secret(&'a Path), Move(&'a Path, &'a Path), Command(&'a [String]), … }  // already validated
@@ -275,6 +275,7 @@ pub fn decide(level: PermissionLevel, policy: &ProjectPolicy, risk: Risk,
 | ReadOnly | Allow (Ask for a secret file, at every level) | Deny | Deny | Deny |
 | Confirm | Allow | Ask (with diff) | Ask | Ask |
 | Edits | Allow | Allow (each change is kept and can be undone) | Ask | **Always Ask** |
+| Auto | Allow | As Edits | Fixed rules, then a model: Allow on a clear yes, otherwise Ask | **Always Ask** |
 | Autonomous | Allow | Allow in a dedicated worktree (I11, step 3.2), otherwise Ask | Allow if the command is in the allowlist of the project, otherwise Ask | **Always Ask** |
 
 - **Revised in step 2.1**: `decide` gets the target already validated rather than the raw arguments. Resolving a path reads the disk, which would have prevented it from being pure. Consequence: a path outside the project is refused before the decision, whatever the level. Writing in `.git` or `.kryn` is always *Critical*.

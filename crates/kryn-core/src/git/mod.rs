@@ -155,6 +155,13 @@ pub(crate) fn hooks_folder(root: &Path) -> Option<PathBuf> {
     Some(folder.strip_prefix(root).ok()?.to_owned()).filter(|p| !p.as_os_str().is_empty())
 }
 
+/// Text of a file under `root` in the last commit.
+pub(crate) fn committed(root: &Path, file: &Path) -> Option<String> {
+    let rel = file.strip_prefix(root).ok()?.to_string_lossy().replace('\\', "/");
+    let out = run_git_env(root, &["show", &format!("HEAD:./{rel}")], &[]).ok()?;
+    (out.status.success() && !out.too_long).then(|| out.text())
+}
+
 pub fn status(dir: &Path) -> GitStatus {
     status_env(dir, &[])
 }

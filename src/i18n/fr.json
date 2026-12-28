@@ -204,6 +204,7 @@
       "readonly": "L'agent ne fait que lire : rien ne vous attendra.",
       "confirm": "L'agent vous attend avant chaque modification ou commande, sauf les commandes toujours autorisées dans le projet.",
       "edits": "L'agent vous attend avant chaque commande, sauf celles toujours autorisées dans le projet.",
+      "auto": "L'agent modifie les fichiers. Un modèle relit ses commandes : celles dont il doute vous attendent.",
       "autonomous": "L'agent modifie des fichiers et lance des commandes en votre absence."
     }
   },
@@ -787,7 +788,9 @@
     "none": "Aucun petit modèle",
     "titles": "Écrire les titres des sessions",
     "commits": "Proposer les messages de commit",
-    "hint": "Titres : après la première réponse, le début de la conversation lui est envoyé, sauf si vous avez renommé la session. Commits : les changements choisis lui sont envoyés quand vous le demandez, jamais le contenu des fichiers pouvant contenir des secrets. Avec un modèle en ligne, cela coûte des tokens."
+    "review": "Relire les commandes (niveau Auto)",
+    "hint": "Titres : après la première réponse, le début de la conversation lui est envoyé, sauf si vous avez renommé la session. Commits : les changements choisis lui sont envoyés quand vous le demandez, jamais le contenu des fichiers pouvant contenir des secrets. Avec un modèle en ligne, cela coûte des tokens.",
+    "reviewHint": "Niveau Auto, à choisir dans chaque session : avant une commande ordinaire, vos derniers messages, la commande et les fichiers qu'elle utilise sont envoyés à ce modèle. Il peut se tromper : une commande qu'il accepte s'exécute avec vos droits, hors de tout bac à sable. Préférez un modèle capable, et ne l'utilisez jamais avec des accès de production."
   },
   "costs": {
     "title": "Coût estimé",
@@ -1547,6 +1550,8 @@
     "readonlyHint": "L'agent ne peut ni modifier de fichier ni lancer de commande dans cette session.",
     "confirmHint": "Chaque modification de fichier et chaque commande vous est d'abord montrée : rien n'est écrit ni lancé sans votre accord.",
     "edits": "Modifications acceptées",
+    "auto": "Auto",
+    "autoHint": "L'agent modifie les fichiers du projet sans demander, et un modèle relit ses commandes : il les laisse passer ou vous demande. Il peut se tromper, et rien ne retient une commande lancée. Les suppressions, fichiers secrets, dossiers protégés, commits, publications, adresses web et outils des serveurs MCP vous sont toujours demandés.",
     "editsHint": "L'agent modifie les fichiers du projet sans demander ; vous pouvez annuler chaque modification une fois qu'il a fini. Les commandes, suppressions, fichiers secrets, dossiers protégés et commits sont toujours demandés. Une commande autorisée pour la session peut exécuter du code que l'agent vient d'écrire.",
     "stop": "Arrêter",
     "send": "Envoyer",
@@ -1631,6 +1636,8 @@
     "allowCommandProject": "Toujours autoriser dans ce projet",
     "allowCommandProjectHint": "Au niveau Autonome, toutes les sessions de ce projet lancent ce programme avec ces arguments sans demander. À retirer dans Projets.",
     "commandAutonomous": "L'agent a changé des fichiers sans vous les montrer : une commande comme un test ou un script peut lancer ce qu'il a écrit.",
+    "reviewed": "relue",
+    "reviewedBy": "Acceptée par {{model}} : {{reason}}",
     "status": {
       "awaiting": "votre décision",
       "pending": "en attente",

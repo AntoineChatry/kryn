@@ -520,7 +520,7 @@ export interface Route {
 export type SessionAgent = Pick<Agent, "id" | "name" | "role" | "systemPrompt" | "tools"> & Partial<AgentLook>;
 
 /** What the agent may do in a session. */
-export type PermissionLevel = "readonly" | "confirm" | "edits" | "autonomous";
+export type PermissionLevel = "readonly" | "confirm" | "edits" | "auto" | "autonomous";
 
 /** Copy of the project of a session: a Git worktree. */
 export interface Worktree {
@@ -880,6 +880,8 @@ export interface ToolCall {
   images: number;
   /** Conversation of the agent asked by this call (`ask_agent`). */
   askedSession: number | null;
+  /** The model that let this command run without asking (Auto level), and why. */
+  review: { model: string; reason: string } | null;
 }
 
 export interface ToolInfo {

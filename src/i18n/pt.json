@@ -204,6 +204,7 @@
       "readonly": "O agente apenas lê: nada ficará à sua espera.",
       "confirm": "O agente espera por você antes de cada alteração ou comando, exceto os comandos sempre permitidos no projeto.",
       "edits": "O agente espera por você antes de cada comando, exceto os sempre permitidos no projeto.",
+      "auto": "O agente altera arquivos. Um modelo revisa os comandos: os duvidosos esperam por você.",
       "autonomous": "O agente altera arquivos e executa comandos na sua ausência."
     }
   },
@@ -787,7 +788,9 @@
     "none": "Nenhum modelo pequeno",
     "titles": "Escrever os títulos das sessões",
     "commits": "Propor as mensagens de commit",
-    "hint": "Títulos: após a primeira resposta, o início da conversa é enviado a ele, a menos que você tenha renomeado a sessão. Commits: as alterações escolhidas são enviadas quando você pede, nunca o conteúdo de arquivos que possam conter segredos. Com um modelo online, isso custa tokens."
+    "review": "Revisar os comandos (nível Auto)",
+    "hint": "Títulos: após a primeira resposta, o início da conversa é enviado a ele, a menos que você tenha renomeado a sessão. Commits: as alterações escolhidas são enviadas quando você pede, nunca o conteúdo de arquivos que possam conter segredos. Com um modelo online, isso custa tokens.",
+    "reviewHint": "Nível Auto, escolhido em cada sessão: antes de um comando comum, suas últimas mensagens, o comando e os arquivos que ele usa são enviados a este modelo. Ele pode errar: um comando que ele aceita é executado com suas permissões, fora de qualquer sandbox. Prefira um modelo capaz e nunca o use com acessos de produção."
   },
   "costs": {
     "title": "Custo estimado",
@@ -1547,6 +1550,8 @@
     "readonlyHint": "O agente não pode alterar arquivos nem executar comandos nesta sessão.",
     "confirmHint": "Cada alteração de arquivo e cada comando é mostrado a você primeiro: nada é escrito nem executado sem a sua aprovação.",
     "edits": "Alterações aceitas",
+    "auto": "Auto",
+    "autoHint": "O agente altera os arquivos do projeto sem perguntar, e um modelo revisa os comandos: ele os deixa passar ou pergunta a você. Ele pode errar, e nada segura um comando em execução. Você sempre é consultado sobre exclusões, arquivos secretos, pastas protegidas, commits, publicações, endereços da web e ferramentas dos servidores MCP.",
     "editsHint": "O agente altera os arquivos do projeto sem perguntar; você pode desfazer cada alteração quando ele terminar. Você sempre é consultado sobre comandos, exclusões, arquivos secretos, pastas protegidas e commits. Um comando permitido para a sessão pode executar código que o agente acabou de escrever.",
     "stop": "Parar",
     "send": "Enviar",
@@ -1631,6 +1636,8 @@
     "allowCommandProject": "Permitir sempre neste projeto",
     "allowCommandProjectHint": "No nível Autônomo, todas as sessões deste projeto executam este programa com estes argumentos sem perguntar. Pode ser removido em Projetos.",
     "commandAutonomous": "O agente alterou arquivos sem mostrá-los a você: um comando como um teste ou um script pode executar o que ele escreveu.",
+    "reviewed": "revisado",
+    "reviewedBy": "Aceito por {{model}}: {{reason}}",
     "status": {
       "awaiting": "sua decisão",
       "pending": "em espera",

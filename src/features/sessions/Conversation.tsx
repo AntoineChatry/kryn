@@ -211,8 +211,8 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
   const tools = supported && (alone ? offered !== null && offered.length > 0 : session.agent?.tools.length !== 0);
   const catalogue = useAgents((s) => s.tools);
   // The level only matters for an agent that can do more than read, or ask one that can.
-  // Between these two, the level may change while the agent works.
-  const sameTools = session.permissionLevel === "confirm" || session.permissionLevel === "edits";
+  // Between these three, the level may change while the agent works.
+  const sameTools = ["confirm", "edits", "auto"].includes(session.permissionLevel);
   const external = session.agent ? session.agent.tools.some(isExternal) : session.permissionLevel === "readonly" || offered?.some((x) => isExternal(x.name));
   const canChange =
     !session.agent || catalogue.some((x) => (x.risk !== "read" || x.name === ASK_AGENT) && session.agent?.tools.includes(x.name));
@@ -521,6 +521,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
               )}
               <option value="confirm">{t(agy ? "antigravity.ask" : "chat.confirm")}</option>
               <option value="edits">{t("chat.edits")}</option>
+              {!agy && <option value="auto">{t("chat.auto")}</option>}
               {session.worktree && !agy && (
                 <option value="autonomous" disabled={running}>
                   {t("chat.autonomous")}

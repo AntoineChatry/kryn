@@ -59,7 +59,7 @@ impl SideAnswer {
 }
 
 /// What an answer used, with the names of `Message`. No `metrics`: it failed.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SideUse {
     /// `question`, or `summary` of the conversation (see `sessions::summary`).

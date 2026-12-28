@@ -343,6 +343,17 @@ pub fn session_work(db: &Db, project: i64, session: i64) -> Result<Work> {
     work(Path::new(&projects::get(db, project)?.path), &copy_of(db, project, session)?)
 }
 
+/// Whether the branch of the project has the commits of a copy where something was done.
+fn brought(project: &Path, copy: &Worktree) -> Result<bool> {
+    let work = work(project, copy)?;
+    let head = Repo::open(project)?.head()?.filter(|_| work.total > 0);
+    head.map_or(Ok(false), |head| is_ancestor(project, &work.to, &head))
+}
+
+pub fn session_brought(db: &Db, project: i64, session: i64) -> Result<bool> {
+    brought(Path::new(&projects::get(db, project)?.path), &copy_of(db, project, session)?)
+}
+
 /// What bringing the work of these sessions into the project would do. Changes nothing.
 pub fn preview_sessions(db: &Db, project: i64, chosen: &[i64]) -> Result<Preview> {
     let path = projects::get(db, project)?.path;
@@ -455,7 +466,24 @@ mod tests {
         assert_eq!(text(&d, &["log", "--format=%an <%ae>"]).lines().collect::<HashSet<_>>(), HashSet::from(["t <t@t>"]));
 
         assert!(look(&d, &[&two]).done);
+        assert!(brought(&d, &two).unwrap());
         assert!(merge(&d, &works(&[&two]), &agree(&look(&d, &[&two])), "m").unwrap_err().to_string().contains("already has"));
+    }
+
+    #[test]
+    fn a_work_merged_by_hand_is_recognised() {
+        let (_tmp, d) = setup();
+        let (one, two, none) = (copy(&d, 1), copy(&d, 2), copy(&d, 3));
+        write(Path::new(&one.path), "a.txt", "ONE\n2\n3\n4\n5\n6\n7\n8\n9\n");
+        write(Path::new(&two.path), "a.txt", "TWO\n2\n3\n4\n5\n6\n7\n8\n9\n");
+        let all = || [&one, &two, &none].map(|c| brought(&d, c).unwrap());
+        assert_eq!(all(), [false; 3]);
+        // The content alone does not tell where it comes from.
+        git(&d, &["merge", "--squash", &look(&d, &[&one]).work]);
+        commit(&d, "squashed");
+        assert_eq!(all(), [false; 3]);
+        git(&d, &["-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", "-s", "ours", "-m", "m", &look(&d, &[&two]).work]);
+        assert_eq!(all(), [false, true, false]);
     }
 
     #[test]

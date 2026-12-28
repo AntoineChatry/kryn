@@ -10,6 +10,7 @@ import { useAgents } from "@/stores/agents";
 import { useDuels } from "@/stores/duels";
 import { useCurrentProject, useProjects } from "@/stores/projects";
 import type { LastModel } from "@/stores/sessions";
+import { Ranking } from "./Ranking";
 
 const MIN = 2;
 const MAX = 4;
@@ -119,6 +120,7 @@ export function NewDuel({ onCancel, onStarted }: { onCancel?: () => void; onStar
         )}
       </div>
       <p className="text-xs text-muted-foreground">{t("duels.modelsHint")}</p>
+      <Ranking />
       <label htmlFor="duel-check" className="font-medium">{t("duels.command")}</label>
       <input
         id="duel-check"

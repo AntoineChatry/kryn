@@ -1172,6 +1172,21 @@ export interface Duel {
   contestants: Contestant[];
 }
 
+/** A contestant of a duel where one was kept, as it was then. */
+export interface DuelResult {
+  /** The duel may be deleted. */
+  duelId: number;
+  providerId: number;
+  providerName: string;
+  model: string;
+  kept: boolean;
+  /** `null`: no check, or it did not go to its end. */
+  passed: boolean | null;
+  workedMs: number;
+  /** What its answer to the request used. `null`: unknown. */
+  uses: SideUse[] | null;
+}
+
 export interface Contestant extends ContestantInput {
   number: number;
   agentName: string | null;
@@ -1591,8 +1606,13 @@ export const ipc = {
   duelsStop: (id: number) => invoke<void>("duels_stop", { id }),
   duelsRetry: (id: number, number: number) => invoke<void>("duels_retry", { id, number }),
   duelsCheck: (id: number, number: number) => invoke<void>("duels_check", { id, number }),
-  duelsSetWinner: (id: number, number: number) => invoke<void>("duels_set_winner", { id, number }),
-  duelsDelete: (id: number) => invoke<void>("duels_delete", { id }),
+  /** Notes the contestant of this session as kept, without merging anything. */
+  duelsKeep: (session: number) => invoke<void>("duels_keep", { session }),
+  /** Notes the contestant whose work was merged without Kryn, if there is one. */
+  duelsFindMerged: (id: number) => invoke<void>("duels_find_merged", { id }),
+  duelsResults: (projectId: number) => invoke<DuelResult[]>("duels_results", { projectId }),
+  /** `forget`: its result leaves the ranking too. */
+  duelsDelete: (id: number, forget: boolean) => invoke<void>("duels_delete", { id, forget }),
 
   /** What the agent of this session did last in the page; `null`: nothing. */
   pageTestsDraft: (session: number) => invoke<PageTestDraft | null>("page_tests_draft", { session }),

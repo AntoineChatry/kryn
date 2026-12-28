@@ -1,7 +1,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use kryn_core::duels::{self, Duel, DuelInput, Ended};
+use kryn_core::duels::{self, Duel, DuelInput, DuelResult, Ended};
 use kryn_core::plans::Launch;
 use kryn_core::storage::Storage;
 use kryn_core::{CoreError, Result};
@@ -168,16 +168,37 @@ pub async fn duels_check(app: AppHandle, id: i64, number: u32) -> Result<()> {
     Ok(())
 }
 
-/// The work of this contestant was merged into the project.
-#[tauri::command]
-pub async fn duels_set_winner(app: AppHandle, id: i64, number: u32) -> Result<()> {
-    with(&app, move |s| duels::set_winner(&s.data, id, number)).await?;
-    changed(&app, id);
+/// The work of this session was merged into the project: its duel says so, if it is in one.
+pub async fn session_merged(app: &AppHandle, session: i64) -> Result<()> {
+    if let Some(duel) = with(app, move |s| duels::merged(&s.data, session)).await? {
+        changed(app, duel);
+    }
     Ok(())
 }
 
-/// Its sessions stay, with their copies.
+/// The user says they already took the work of this session: nothing is merged.
 #[tauri::command]
-pub async fn duels_delete(state: State<'_, AppState>, id: i64) -> Result<()> {
-    with_storage(&state, move |s| duels::delete(&s.data, id)).await
+pub async fn duels_keep(app: AppHandle, session: i64) -> Result<()> {
+    session_merged(&app, session).await
+}
+
+/// Looks for a contestant whose work was merged without Kryn.
+#[tauri::command]
+pub async fn duels_find_merged(app: AppHandle, id: i64) -> Result<()> {
+    if with(&app, move |s| duels::find_merged(&s.data, id)).await? {
+        changed(&app, id);
+    }
+    Ok(())
+}
+
+/// What the ranking of the models of a project is made of.
+#[tauri::command]
+pub async fn duels_results(state: State<'_, AppState>, project_id: i64) -> Result<Vec<DuelResult>> {
+    with_storage(&state, move |s| duels::results(&s.data, project_id)).await
+}
+
+/// Its sessions stay, with their copies, and its result too unless `forget`.
+#[tauri::command]
+pub async fn duels_delete(state: State<'_, AppState>, id: i64, forget: bool) -> Result<()> {
+    with_storage(&state, move |s| duels::delete(&s.data, id, forget)).await
 }

@@ -30,13 +30,15 @@ function Names({ text, files }: { text: string; files: string[] }) {
 }
 
 /** Shows what merging the work of these sessions would do, then does it if the user agrees. */
-export function MergeDialog({ project, sessions, title, onClose, onDone }: {
+export function MergeDialog({ project, sessions, title, onClose, onDone, onTaken }: {
   project: number;
   sessions: number[];
   /** First text of the commit message. */
   title: string;
   onClose(): void;
   onDone(text: string): void;
+  /** The user took this work without Kryn. All of it or a part. */
+  onTaken?: () => void;
 }) {
   const [epoch, setEpoch] = useState(0);
   const { data, error } = useRequest<MergePreview>(() => ipc.gitMergePreview(project, sessions), [epoch]);
@@ -123,6 +125,11 @@ export function MergeDialog({ project, sessions, title, onClose, onDone }: {
         </div>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy}>{t(possible ? "common.cancel" : "common.close")}</AlertDialogCancel>
+          {onTaken && (data || error) && (
+            <Button variant="outline" disabled={busy} title={t("duels.takenHint")} onClick={() => { onTaken(); onClose(); }}>
+              {t("duels.taken")}
+            </Button>
+          )}
           {possible && (
             <Button disabled={busy || !message.trim()} onClick={() => void merge()}>
               {t(busy ? "merge.merging" : "merge.confirm")}

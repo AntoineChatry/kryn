@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::checks::{self, Check, CheckRun};
 use crate::error::{CoreError, Result};
+use crate::git::merge::session_brought;
 use crate::git::read::Repo;
 use crate::permissions::PermissionLevel;
 use crate::plans::{self, Launch};
@@ -358,11 +359,12 @@ pub fn session_ended(db: &Db, session: i64, failed: Option<&str>) -> Result<Opti
         return Ok(Some(Ended { duel, to_check: None }));
     }
     let (status, error) = plans::outcome(&conn, session, failed)?;
+    let uses = serde_json::to_string(&schedules::uses_in(&conn, session)?)?;
     let to_check = (status == "done" && has_check).then_some(number);
     conn.execute(
         &format!("UPDATE contestants SET status = ?1, error = ?2, worked_ms = {WORKED}, started_at = NULL,
-             before_check = ?1, check_number = COALESCE(?4, check_number) WHERE session_id = ?3"),
-        (status, error, session, to_check),
+             before_check = ?1, check_number = COALESCE(?4, check_number), uses = ?5 WHERE session_id = ?3"),
+        (status, error, session, to_check, uses),
     )?;
     if to_check.is_some() {
         conn.execute("UPDATE contestants SET status = 'checking' WHERE session_id = ?1", [session])?;
@@ -465,23 +467,118 @@ pub fn of_session(db: &Db, session: i64) -> Result<Option<i64>> {
     Ok(db.conn()?.query_row("SELECT duel_id FROM contestants WHERE session_id = ?1", [session], |r| r.get(0)).optional()?)
 }
 
-/// The user merged the work of this contestant.
-pub fn set_winner(db: &Db, id: i64, number: u32) -> Result<()> {
-    let n = db.conn()?.execute(
-        "UPDATE duels SET winner = ?2 WHERE id = ?1 AND EXISTS (SELECT 1 FROM contestants WHERE duel_id = ?1 AND number = ?2)",
-        (id, number),
-    )?;
-    if n == 0 { Err(changed_state()) } else { Ok(()) }
+/// The work of this session was brought into the project: if it is a contestant, the user kept
+/// it. Returns its duel if this changes it.
+pub fn merged(db: &Db, session: i64) -> Result<Option<i64>> {
+    keep(db, session, true)
 }
 
-/// The sessions stay, with their copies.
-pub fn delete(db: &Db, id: i64) -> Result<()> {
-    let n = db.conn()?.execute(
+/// `replace`: even if another one was kept before.
+fn keep(db: &Db, session: i64, replace: bool) -> Result<Option<i64>> {
+    let mut conn = db.conn()?;
+    let tx = conn.transaction()?;
+    let kept: Option<(i64, u32)> = tx
+        .query_row(
+            "SELECT c.duel_id, c.number FROM contestants c JOIN duels d ON d.id = c.duel_id WHERE c.session_id = ?1 AND d.winner IS NOT c.number AND (?2 OR d.winner IS NULL)",
+            (session, replace),
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((id, number)) = kept else { return Ok(None) };
+    tx.execute("UPDATE duels SET winner = ?2 WHERE id = ?1", (id, number))?;
+    // Compared as they are now: those that did not go to the end were not judged.
+    tx.execute("DELETE FROM duel_results WHERE duel_id = ?1", [id])?;
+    tx.execute(
+        "INSERT INTO duel_results (duel_id, number, project_id, provider_id, provider_name, model, kept, passed, worked_ms, uses)
+         SELECT d.id, c.number, d.project_id, c.provider_id, c.provider_name, c.model, c.number = ?2,
+                CASE WHEN c.check_run ->> 'ending' <> 'stopped' THEN c.check_run ->> 'passed' END, c.worked_ms, c.uses
+         FROM contestants c JOIN duels d ON d.id = c.duel_id
+         WHERE d.id = ?1 AND (c.number = ?2 OR c.status = 'done' OR (c.status = 'checking' AND c.before_check = 'done'))",
+        (id, number),
+    )?;
+    tx.commit()?;
+    Ok(Some(id))
+}
+
+/// Looks for a contestant whose commits the user merged without Kryn, if none is kept yet. Says
+/// nothing if there are several. Returns whether one was found.
+pub fn find_merged(db: &Db, id: i64) -> Result<bool> {
+    let duel = load(&*db.conn()?, id)?;
+    let project = projects::get(db, duel.project_id)?;
+    if duel.winner.is_some() {
+        return Ok(false);
+    }
+    let repo = Repo::open(Path::new(&project.path))?;
+    // On no branch, the user may only be looking at a contestant. And if nothing was committed
+    // since, there is no need to read every copy.
+    if repo.branch()?.is_none() || repo.resolve("HEAD^{commit}")?.is_none_or(|head| head == duel.start) {
+        return Ok(false);
+    }
+    let mut found = vec![];
+    for c in duel.contestants.iter().filter(|c| !matches!(c.status.as_str(), "waiting" | "running" | "checking")) {
+        let Some(session) = c.session_id else { continue };
+        // A copy that is gone, or that Git cannot read, tells nothing.
+        if sessions::get(db, session)?.status != "running" && session_brought(db, project.id, session).unwrap_or(false) {
+            found.push(session);
+        }
+    }
+    let [session] = found[..] else { return Ok(false) };
+    Ok(keep(db, session, false)?.is_some())
+}
+
+/// A contestant of a duel where one was kept, as it was then.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DuelResult {
+    pub duel_id: i64,
+    pub provider_id: i64,
+    pub provider_name: String,
+    pub model: String,
+    pub kept: bool,
+    /// `None`: no check, or it did not go to its end.
+    pub passed: Option<bool>,
+    pub worked_ms: i64,
+    /// What its answer to the request used. `None`: unknown.
+    pub uses: Option<Vec<SideUse>>,
+}
+
+/// Of a project, the last duel first, those deleted since included.
+pub fn results(db: &Db, project: i64) -> Result<Vec<DuelResult>> {
+    let conn = db.conn()?;
+    let mut st = conn.prepare(
+        "SELECT duel_id, provider_id, provider_name, model, kept, passed, worked_ms, uses FROM duel_results WHERE project_id = ?1 ORDER BY duel_id DESC, number",
+    )?;
+    let rows = st.query_map([project], |r| {
+        Ok(DuelResult {
+            duel_id: r.get(0)?,
+            provider_id: r.get(1)?,
+            provider_name: r.get(2)?,
+            model: r.get(3)?,
+            kept: r.get(4)?,
+            passed: r.get(5)?,
+            worked_ms: r.get(6)?,
+            uses: r.get::<_, Option<String>>(7)?.map(|s| json_col(7, &s)).transpose()?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The sessions stay, with their copies, and its result too unless `forget`.
+pub fn delete(db: &Db, id: i64, forget: bool) -> Result<()> {
+    let mut conn = db.conn()?;
+    let tx = conn.transaction()?;
+    let n = tx.execute(
         "DELETE FROM duels WHERE id = ?1 AND NOT EXISTS
          (SELECT 1 FROM contestants WHERE duel_id = ?1 AND status IN ('waiting', 'running', 'checking'))",
         [id],
     )?;
-    if n == 0 { Err(bad("Stop this duel first.")) } else { Ok(()) }
+    if n == 0 {
+        return Err(bad("Stop this duel first."));
+    }
+    if forget {
+        tx.execute("DELETE FROM duel_results WHERE duel_id = ?1", [id])?;
+    }
+    Ok(tx.commit()?)
 }
 
 /// After a restart nothing goes on by itself. To call after `sessions::recover_interrupted`.

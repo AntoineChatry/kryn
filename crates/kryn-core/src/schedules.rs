@@ -3,7 +3,7 @@
 //! Kryn has to be open. A time that passed while it was closed, or the computer asleep, is
 //! `missed`: the user launches it or leaves it, it never starts late by itself.
 
-use rusqlite::{OptionalExtension, Row};
+use rusqlite::{Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, Result};
@@ -140,7 +140,10 @@ pub fn list(db: &Db) -> Result<Vec<Schedule>> {
 
 /// The answers of a session and of the agents it asked.
 pub(crate) fn uses(db: &Db, session: i64) -> Result<Vec<SideUse>> {
-    let conn = db.conn()?;
+    uses_in(&*db.conn()?, session)
+}
+
+pub(crate) fn uses_in(conn: &Connection, session: i64) -> Result<Vec<SideUse>> {
     let mut st = conn.prepare_cached(
         "SELECT COALESCE(m.provider_name, ''), COALESCE(m.model, ''), m.metrics FROM messages m JOIN sessions s ON s.id = m.session_id
          WHERE (s.id = ?1 OR s.root_id = ?1) AND m.metrics IS NOT NULL",

@@ -1,5 +1,5 @@
 import { Columns2, MessageSquare, RefreshCw, RotateCcw, Square, Trash2, Trophy } from "lucide-react";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -26,6 +26,7 @@ import { useCosts } from "@/stores/costs";
 import { useDuels } from "@/stores/duels";
 import { useProviders } from "@/stores/providers";
 import { useSessions } from "@/stores/sessions";
+import { Ranking } from "./Ranking";
 
 const TONE: Record<Contestant["status"], StatusTone> = {
   waiting: "idle",
@@ -197,10 +198,8 @@ function Rows({ duel, c, epoch, onOpen }: { duel: Duel; c: Contestant; epoch: nu
               sessions={[c.sessionId]}
               title={duel.title}
               onClose={() => setMerging(false)}
-              onDone={(text) => {
-                setMerged(text);
-                void act(() => ipc.duelsSetWinner(duel.id, c.number));
-              }}
+              onDone={setMerged}
+              onTaken={winner ? undefined : () => void act(() => ipc.duelsKeep(c.sessionId!))}
             />
           )}
         </td>
@@ -217,8 +216,34 @@ export function DuelView({ duel, onOpen, onTogether }: { duel: Duel; onOpen(sess
   const [epoch, setEpoch] = useState(0);
   const [confirm, setConfirm] = useState(false);
   const [withSessions, setWithSessions] = useState(false);
+  const [forget, setForget] = useState(false);
   const over = isOver(duel);
   const sessions = sessionsOf(duel);
+  // One search at a time, and once more if it was asked meanwhile.
+  const search = useRef({ looking: false, again: false });
+  // The user may have merged one in a terminal meanwhile.
+  const open = over && duel.winner === null;
+  useEffect(() => {
+    if (!open) return;
+    const look = async () => {
+      const s = search.current;
+      s.again = true;
+      if (s.looking) return;
+      s.looking = true;
+      while (s.again) {
+        s.again = false;
+        await ipc.duelsFindMerged(duel.id).catch(() => {});
+      }
+      s.looking = false;
+    };
+    const focused = () => void look();
+    focused();
+    window.addEventListener("focus", focused);
+    return () => {
+      search.current.again = false;
+      window.removeEventListener("focus", focused);
+    };
+  }, [open, duel.id, epoch]);
   const remove = () =>
     act(async () => {
       for (const id of withSessions ? sessions : []) {
@@ -226,7 +251,7 @@ export function DuelView({ duel, onOpen, onTogether }: { duel: Duel; onOpen(sess
         // It could not be: the duel stays, to try again.
         if (useSessions.getState().sessions.some((s) => s.id === id)) throw new Error(useSessions.getState().error?.text ?? "");
       }
-      await ipc.duelsDelete(duel.id);
+      await ipc.duelsDelete(duel.id, forget);
     });
   const head = "px-2 pb-1.5 text-left font-medium whitespace-nowrap";
   return (
@@ -279,6 +304,7 @@ export function DuelView({ duel, onOpen, onTogether }: { duel: Duel; onOpen(sess
           </tbody>
         </table>
         {over && <p className="mt-2 border-t border-border pt-2 text-muted-foreground">{t("duels.judge")}</p>}
+        <Ranking className="mt-3" />
       </div>
       <AlertDialog open={confirm} onOpenChange={setConfirm}>
         <AlertDialogContent>
@@ -293,6 +319,12 @@ export function DuelView({ duel, onOpen, onTogether }: { duel: Duel; onOpen(sess
                 {t("duels.deleteSessions", { count: sessions.length })}
                 <span className="block text-xs text-warn">{t("duels.deleteSessionsHint")}</span>
               </span>
+            </label>
+          )}
+          {duel.winner !== null && (
+            <label className="flex items-start gap-2">
+              <input type="checkbox" checked={forget} onChange={(e) => setForget(e.target.checked)} className="mt-0.5 accent-primary" />
+              <span>{t("duels.forget")}</span>
             </label>
           )}
           <AlertDialogFooter>

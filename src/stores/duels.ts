@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { errorMessage, ipc, type Duel, type DuelInput } from "@/lib/ipc";
+import { errorMessage, ipc, type Duel, type DuelInput, type DuelResult } from "@/lib/ipc";
 import { useSessions } from "./sessions";
 
 interface DuelsState {
@@ -7,6 +7,8 @@ interface DuelsState {
   projectId: number | null;
   /** The last one first. */
   duels: Duel[];
+  /** Of the duels where one was kept, those deleted since included. */
+  results: DuelResult[];
   /** Duel shown in place of the conversation. */
   shownId: number | null;
   /** Request of a new duel, kept while another view is shown. */
@@ -30,12 +32,13 @@ let asked = 0;
 export const useDuels = create<DuelsState>((set, get) => ({
   projectId: null,
   duels: [],
+  results: [],
   shownId: null,
   request: "",
   error: null,
 
   async loadProject(projectId) {
-    if (projectId !== get().projectId) set({ projectId, duels: [], shownId: null, request: "", error: null });
+    if (projectId !== get().projectId) set({ projectId, duels: [], results: [], shownId: null, request: "", error: null });
     await get().refresh();
   },
 
@@ -44,8 +47,8 @@ export const useDuels = create<DuelsState>((set, get) => ({
     if (projectId === null) return;
     const mine = ++asked;
     try {
-      const [duels] = await Promise.all([ipc.duelsList(projectId), useSessions.getState().refresh()]);
-      if (get().projectId === projectId && mine === asked) set({ duels });
+      const [duels, results] = await Promise.all([ipc.duelsList(projectId), ipc.duelsResults(projectId), useSessions.getState().refresh()]);
+      if (get().projectId === projectId && mine === asked) set({ duels, results });
     } catch (e) {
       set({ error: errorMessage(e) });
     }

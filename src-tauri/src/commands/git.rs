@@ -4,7 +4,7 @@ use kryn_core::git::read::{Branch, Changes, Commit, CommitDetail, DiffQuery, Git
 use kryn_core::git::write::{self, Committed, Exchanged};
 use kryn_core::sessions;
 use kryn_core::Result;
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use crate::state::{with_storage, AppState};
 
@@ -95,8 +95,17 @@ pub async fn git_merge_preview(state: State<'_, AppState>, project: i64, session
 }
 
 #[tauri::command]
-pub async fn git_merge(state: State<'_, AppState>, project: i64, sessions: Vec<i64>, agreed: Agreed, message: String) -> Result<Committed> {
-    with_storage(&state, move |s| merge::merge_sessions(&s.data, project, &sessions, &agreed, &message)).await
+pub async fn git_merge(app: AppHandle, state: State<'_, AppState>, project: i64, sessions: Vec<i64>, agreed: Agreed, message: String) -> Result<Committed> {
+    // Several together: none was preferred to another.
+    let alone = if let [session] = sessions[..] { Some(session) } else { None };
+    let done = with_storage(&state, move |s| merge::merge_sessions(&s.data, project, &sessions, &agreed, &message)).await?;
+    if let Some(session) = alone {
+        // The merge is made, whatever happens to this.
+        if let Err(e) = super::duels::session_merged(&app, session).await {
+            eprintln!("merge of session {session} not noted in its duel: {e}");
+        }
+    }
+    Ok(done)
 }
 
 /// A file of a merge in conflict: the whole version of one side.

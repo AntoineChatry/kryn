@@ -130,7 +130,7 @@ fn a_duel_stops_and_a_contestant_goes_on() {
     let (local, remote) = (first[0].session_id, first[1].session_id);
     let run = e.answer(remote, "idle").to_check.unwrap();
     assert!(e.sending(local));
-    assert!(delete(e.db(), id).unwrap_err().to_string().contains("Stop this duel first"));
+    assert!(delete(e.db(), id, true).unwrap_err().to_string().contains("Stop this duel first"));
     assert_eq!(stop(e.db(), id).unwrap(), [local, remote]);
     assert_eq!(e.states(id), ["running", "cancelled", "done"]);
     // A check that ends after that says nothing.
@@ -193,11 +193,77 @@ fn a_duel_stops_and_a_contestant_goes_on() {
     assert_eq!(e.states(id), ["done", "interrupted", "done"]);
     sessions::delete(e.db(), third.session_id, true).unwrap();
     assert!(check_again(e.db(), id, 2).is_err());
-    set_winner(e.db(), id, 3).unwrap();
-    assert!(set_winner(e.db(), id, 4).is_err());
+    assert_eq!((merged(e.db(), remote).unwrap(), merged(e.db(), 9999).unwrap()), (Some(id), None));
     assert_eq!(list(e.db(), e.project).unwrap()[0].winner, Some(3));
-    delete(e.db(), id).unwrap();
+    delete(e.db(), id, false).unwrap();
     assert!(list(e.db(), e.project).unwrap().is_empty() && sessions::get(e.db(), local).is_ok());
+}
+
+#[test]
+fn what_was_compared_stays_as_it_was() {
+    let e = env();
+    let id = create(&e.st, &e.input(&[e.local, e.remote, e.remote, e.remote], true)).unwrap().id;
+    let s: Vec<i64> = e.start(id).iter().map(|l| l.session_id).collect();
+    let used = |session: i64| {
+        let sql = "INSERT INTO messages (session_id, role, content, status, provider_name, model, metrics) VALUES (?1, 'assistant', 'x', 'done', 'P', 'm', '{\"promptTokens\":7}')";
+        e.db().conn().unwrap().execute(sql, [session]).unwrap();
+    };
+    used(s[0]);
+    let run = e.answer(s[0], "idle").to_check.unwrap();
+    checked(e.db(), s[0], run, &Ok(passed())).unwrap();
+    // Asked by the user afterwards: not part of the answer.
+    used(s[0]);
+    // The second one is still being checked, the third one failed, the last one still works.
+    e.answer(s[1], "idle");
+    e.answer(s[2], "error");
+    assert!(results(e.db(), e.project).unwrap().is_empty());
+    assert_eq!(merged(e.db(), s[0]).unwrap(), Some(id));
+    let kept = results(e.db(), e.project).unwrap();
+    assert_eq!(kept.iter().map(|r| (r.provider_id, r.kept, r.passed)).collect::<Vec<_>>(), [(e.local, true, Some(true)), (e.remote, false, None)]);
+    assert!(kept[0].worked_ms >= 1900 && kept[0].uses.as_ref().unwrap().len() == 1);
+
+    // Nothing that happens later changes it, not even another merge of the same one.
+    e.answer(s[3], "idle");
+    retry(e.db(), id, 3).unwrap();
+    assert_eq!(merged(e.db(), s[0]).unwrap(), None);
+    assert_eq!(results(e.db(), e.project).unwrap(), kept);
+    // Another choice does.
+    assert_eq!(merged(e.db(), s[1]).unwrap(), Some(id));
+    assert_eq!(results(e.db(), e.project).unwrap().iter().map(|r| r.kept).collect::<Vec<_>>(), [false, true, false]);
+    stop(e.db(), id).unwrap();
+    delete(e.db(), id, false).unwrap();
+    assert_eq!(results(e.db(), e.project).unwrap().len(), 3);
+}
+
+#[test]
+fn a_contestant_merged_by_hand_is_found() {
+    let e = env();
+    let id = create(&e.st, &e.input(&[e.remote, e.remote, e.remote], false)).unwrap().id;
+    let s: Vec<i64> = e.start(id).iter().map(|l| l.session_id).collect();
+    let copy = |n: usize| PathBuf::from(sessions::get(e.db(), s[n]).unwrap().worktree.unwrap().path);
+    write(&copy(0), "a.txt", "first\n");
+    write(&copy(1), "a.txt", "second\n");
+    write(&copy(2), "a.txt", "second\n");
+    for x in &s {
+        e.answer(*x, "idle");
+    }
+    assert!(!find_merged(e.db(), id).unwrap());
+    let work = |n: usize| crate::git::merge::session_work(e.db(), e.project, s[n]).unwrap().to;
+    // The same content does not tell where it comes from, the commits do.
+    write(&e.dir, "a.txt", "second\n");
+    git(&e.dir, &["add", "."]);
+    commit(&e.dir, "by hand");
+    assert!(!find_merged(e.db(), id).unwrap());
+    git(&e.dir, &["checkout", "-q", "--detach", &work(0)]);
+    assert!(!find_merged(e.db(), id).unwrap(), "only looked at");
+    git(&e.dir, &["checkout", "-q", "main"]);
+    git(&e.dir, &["-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", "-m", "m", &work(2)]);
+    assert!(find_merged(e.db(), id).unwrap());
+    assert_eq!(get(e.db(), id).unwrap().winner, Some(3));
+    assert!(!find_merged(e.db(), id).unwrap(), "already known");
+    assert!(keep(e.db(), s[0], false).unwrap().is_none(), "what is found does not replace a choice");
+    delete(e.db(), id, true).unwrap();
+    assert!(results(e.db(), e.project).unwrap().is_empty());
 }
 
 #[test]
@@ -217,7 +283,7 @@ fn a_duel_deleted_while_a_copy_is_made_leaves_no_session() {
     let e = env();
     let duel = create(&e.st, &e.input(&[e.local, e.local], false)).unwrap();
     stop(e.db(), duel.id).unwrap();
-    delete(e.db(), duel.id).unwrap();
+    delete(e.db(), duel.id, false).unwrap();
     assert!(prepare(&e.st, &duel, &duel.contestants[0]).is_err());
     assert!(sessions::list(e.db(), e.project).unwrap().is_empty());
 }

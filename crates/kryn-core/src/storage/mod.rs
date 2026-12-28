@@ -80,6 +80,7 @@ pub const DATA_MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/data/0042_local_only.sql"),
     include_str!("../../migrations/data/0043_project_folders.sql"),
     include_str!("../../migrations/data/0044_review.sql"),
+    include_str!("../../migrations/data/0045_duel_results.sql"),
 ];
 
 pub const CONFIG_FILE: &str = "config.db";
@@ -231,6 +232,28 @@ mod tests {
         let of_agent: Option<i64> = c.query_row("SELECT provider_id FROM agents WHERE name = 'A'", [], |r| r.get(0)).unwrap();
         assert_eq!(of_agent, Some(7));
         assert!(c.execute("UPDATE providers SET kind = 'unknown'", []).is_err());
+    }
+
+    #[test]
+    fn the_duels_already_won_have_their_results() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut c = Connection::open(dir.path().join(DATA_FILE)).unwrap();
+        migrate::migrate(&mut c, "data", &DATA_MIGRATIONS[..44]).unwrap();
+        c.execute_batch(
+            r#"INSERT INTO projects (id, name, path) VALUES (1, 'P', 'C:/p');
+               INSERT INTO duels (id, project_id, title, request, start_commit, winner) VALUES (1, 1, 'D', 'r', 'c', 2), (2, 1, 'E', 'r', 'c', NULL);
+               INSERT INTO contestants (duel_id, number, provider_id, provider_name, model, status, worked_ms, check_run) VALUES
+                 (1, 1, 1, 'O', 'a', 'done', 5, '{"passed":true,"ending":"exited"}'),
+                 (1, 2, 1, 'O', 'b', 'error', 6, '{"passed":false,"ending":"stopped"}'),
+                 (1, 3, 1, 'O', 'c', 'cancelled', 7, NULL),
+                 (1, 4, 1, 'O', 'd', 'done', 8, '{"passed":false,"ending":"timedOut"}'),
+                 (2, 1, 1, 'O', 'a', 'done', 9, NULL);"#,
+        )
+        .unwrap();
+        drop(c);
+        let st = Storage::open(dir.path()).unwrap();
+        let got: Vec<_> = crate::duels::results(&st.data, 1).unwrap().into_iter().map(|r| (r.model, r.kept, r.passed, r.worked_ms, r.uses)).collect();
+        assert_eq!(got, [("a".into(), false, Some(true), 5, None), ("b".into(), true, None, 6, None), ("d".into(), false, Some(false), 8, None)]);
     }
 
     /// The project of a session may be missing from v31: nothing that depends on it is lost.

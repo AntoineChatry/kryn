@@ -90,8 +90,9 @@ function NewPlan() {
   const proposed = forAlone(agentModel(agent ?? null, routes, project), project) ?? forAlone(usual, project);
   const choice = picked ?? proposed?.model ?? null;
   const known = useProviders((s) => "data" in (s.models[choice?.providerId ?? 0] ?? {}));
-  // Its steps only come here through a tool.
-  const noTools = useSupportsTools(choice?.providerId ?? 0, choice?.model ?? "") !== true && known;
+  // Its steps only come here through a tool. The list may be out of date or say nothing: only a sure answer stops
+  // the user, and the session refuses a model without tools.
+  const tools = useSupportsTools(choice?.providerId ?? 0, choice?.model ?? "");
   const submit = async () => {
     if (!choice || agentId === null) return;
     setBusy(true);
@@ -124,12 +125,12 @@ function NewPlan() {
             setPicked(null);
           }} />
           <ModelPicker value={choice} onChange={setPicked} agy="alone" localOnly={project?.localOnly} />
-          <Button type="submit" size="sm" disabled={busy || !choice || noTools || agentId === null || !request.trim()}>
+          <Button type="submit" size="sm" disabled={busy || !choice || tools === false || agentId === null || !request.trim()}>
             {t("plans.ask")}
           </Button>
         </div>
         {choice && <ModelOrigin source={picked ? null : (proposed?.source ?? null)} role={agent?.role} />}
-        {choice && noTools && <p className="text-xs text-warn">{t("plans.noTools")}</p>}
+        {choice && known && tools !== true && <p className="text-xs text-warn">{t("plans.noTools")}</p>}
         <p className="text-xs text-muted-foreground">{t("plans.modelHint")}</p>
         <NotCommitted />
       </form>

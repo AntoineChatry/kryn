@@ -1,5 +1,5 @@
 -- config.db v13: the ready-made agents get the tools made since: moving and deleting a file, reading
--- a web page, the skills, the web preview. Every call that changes, acts or goes out still asks.
+-- a web page, the skills, the web preview. What asks before it runs still follows the level of the session.
 -- Only for a preset that still has its first tools: a list the user has shortened stays as it is.
 -- One exception, as nothing tells them apart: without moving and deleting only, it is taken for the
 -- list of the versions that had neither.

@@ -2156,7 +2156,7 @@ async fn offer(
         })
         .collect();
     declarations.extend(external.iter().map(|o| o.tool.declaration()));
-    Ok(Ok(Offer { with_tools, external, team, skills: with_tools && skills.is_some(), plan: plan.filter(|_| with_tools), declarations }))
+    Ok(Ok(Offer { with_tools, external, team, skills: with_tools && skills.is_some(), plan: plan.filter(|p| with_tools || !p.open), declarations }))
 }
 
 /// Builds the requests of a session from what is stored. The same for its turns and for the
@@ -3314,6 +3314,7 @@ mod tests {
             let last = messages(db, s.id).unwrap().pop().unwrap();
             assert_eq!(last.error.is_some_and(|e| e.contains("Plans screen")), !answered);
             assert_eq!(seen.lock().unwrap().is_empty(), !answered);
+            assert!(seen.lock().unwrap().iter().all(|r| r["messages"][0]["content"].as_str().unwrap().contains("it cannot change any more")));
         }
 
         // Once the user has answered, the tool is gone, and the model is told why.

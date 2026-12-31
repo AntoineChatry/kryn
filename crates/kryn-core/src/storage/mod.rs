@@ -34,6 +34,7 @@ pub const CONFIG_MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/config/0010_agent_look.sql"),
     include_str!("../../migrations/config/0011_antigravity.sql"),
     include_str!("../../migrations/config/0012_chatgpt.sql"),
+    include_str!("../../migrations/config/0013_agent_tools.sql"),
 ];
 pub const DATA_MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/data/0001_init.sql"),
@@ -232,6 +233,59 @@ mod tests {
         let of_agent: Option<i64> = c.query_row("SELECT provider_id FROM agents WHERE name = 'A'", [], |r| r.get(0)).unwrap();
         assert_eq!(of_agent, Some(7));
         assert!(c.execute("UPDATE providers SET kind = 'unknown'", []).is_err());
+    }
+
+    #[test]
+    fn the_presets_get_the_new_tools() {
+        use crate::agents::{list, presets};
+        let dir = tempfile::tempdir().unwrap();
+        let old = ["move_file", "delete_file", "web_preview", "web_preview_act", "read_web_page", "use_skill"];
+        {
+            let mut c = Connection::open(dir.path().join(CONFIG_FILE)).unwrap();
+            migrate::migrate(&mut c, "config", &CONFIG_MIGRATIONS[..12]).unwrap();
+            let add = |name: &str, tools: &[&str], prompt: &str, preset: Option<&str>| {
+                c.execute(
+                    "INSERT INTO agents (name, role, description, system_prompt, tools, permission_level, preset) VALUES (?1, 'coder', '', ?2, ?3, 'confirm', ?4)",
+                    (name, prompt, serde_json::to_string(tools).unwrap(), preset),
+                )
+                .unwrap();
+            };
+            for p in presets() {
+                let mut first: Vec<&str> = p.tools.iter().map(String::as_str).filter(|t| !old.contains(t)).collect();
+                match p.name.as_str() {
+                    // One tool taken away by the user, and one added.
+                    "Tester" => first.retain(|t| *t != "run_command"),
+                    "Debugger" => first.push("mcp__files__read"),
+                    _ => {}
+                }
+                let prompt = "Mine. You have no access to the internet: say so if the answer is not in the project.";
+                add(&p.name, &first, prompt, Some(p.role.as_str()));
+            }
+            add("Own", &["list_dir", "read_file", "search_code", "git_diff"], "", None);
+        }
+        let st = Storage::open(dir.path()).unwrap();
+        let all = list(&st.config).unwrap();
+        for (a, p) in all.iter().zip(presets()) {
+            let sorted = |tools: &[String]| {
+                let mut t = tools.to_vec();
+                t.sort();
+                t
+            };
+            match p.name.as_str() {
+                "Tester" => assert!(!a.spec.tools.iter().any(|t| old.contains(&t.as_str())), "{:?}", a.spec.tools),
+                "Debugger" => {
+                    // Moving and deleting may have been taken away since.
+                    let mut wanted = p.tools.clone();
+                    wanted.retain(|t| !["move_file", "delete_file"].contains(&t.as_str()));
+                    wanted.push("mcp__files__read".into());
+                    assert_eq!(sorted(&a.spec.tools), sorted(&wanted));
+                }
+                _ => assert_eq!(sorted(&a.spec.tools), sorted(&p.tools), "{}", p.name),
+            }
+            assert_eq!(a.spec.system_prompt.contains("no access to the internet"), p.name != "Researcher");
+            assert!(a.spec.system_prompt.starts_with("Mine."));
+        }
+        assert_eq!((all.len(), all[6].spec.tools.len()), (7, 4));
     }
 
     #[test]

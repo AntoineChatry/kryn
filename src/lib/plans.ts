@@ -61,10 +61,10 @@ export function broughtAlong(plan: Pick<Plan, "tasks">, chosen: number[]): numbe
     .filter((n) => !chosen.includes(n) && chosen.some((c) => needs(plan.tasks, c, n)));
 }
 
-export type PlanState = "planning" | "draft" | "running" | "blocked" | "stopped" | "refused" | "done";
+export type PlanState = "planning" | "empty" | "draft" | "running" | "blocked" | "stopped" | "refused" | "done";
 
 export function planState(p: Plan): PlanState {
-  if (p.status === "draft") return p.planning ? "planning" : "draft";
+  if (p.status === "draft") return p.planning ? "planning" : p.tasks.length === 0 ? "empty" : "draft";
   if (p.status === "refused") return "refused";
   if (p.tasks.every((t) => t.status === "done")) return "done";
   if (p.status === "stopped") return "stopped";

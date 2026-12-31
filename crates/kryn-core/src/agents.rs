@@ -165,11 +165,18 @@ impl From<&Agent> for SessionAgent {
 
 /// The six agents every installation starts with, one per role.
 pub fn presets() -> Vec<AgentSpec> {
-    const READ: &[&str] = &["list_dir", "read_file", "search_code", "git_diff"];
-    const ALL: &[&str] =
-        &["list_dir", "read_file", "search_code", "edit_file", "write_file", "move_file", "delete_file", "run_command", "git_diff", "git_commit"];
-    const NO_COMMIT: &[&str] =
-        &["list_dir", "read_file", "search_code", "edit_file", "write_file", "move_file", "delete_file", "run_command", "git_diff"];
+    // Not `ask_agent`, which costs more, nor `search_web`, which uses an outside service: the user turns them on.
+    // A tool added here only reaches the agents already installed with a migration of config.db.
+    const RESEARCH: &[&str] = &["list_dir", "read_file", "search_code", "git_diff", "read_web_page", "use_skill"];
+    const READ: &[&str] = &["list_dir", "read_file", "search_code", "git_diff", "web_preview", "read_web_page", "use_skill"];
+    const ALL: &[&str] = &[
+        "list_dir", "read_file", "search_code", "edit_file", "write_file", "move_file", "delete_file", "run_command", "git_diff",
+        "git_commit", "web_preview", "web_preview_act", "read_web_page", "use_skill",
+    ];
+    const NO_COMMIT: &[&str] = &[
+        "list_dir", "read_file", "search_code", "edit_file", "write_file", "move_file", "delete_file", "run_command", "git_diff",
+        "web_preview", "web_preview_act", "read_web_page", "use_skill",
+    ];
     use PermissionLevel::{Confirm, ReadOnly};
     [
         (
@@ -242,12 +249,12 @@ pub fn presets() -> Vec<AgentSpec> {
         (
             "Researcher",
             Role::Researcher,
-            READ,
+            RESEARCH,
             ReadOnly,
             "Answer questions about this project from what is in its files. Search and read before you \
              answer, and give the file and line each statement comes from. Separate what you read from \
-             what you suppose. You have no access to the internet: say so if the answer is not in the \
-             project.",
+             what you suppose. If the answer is not in the project, say so; you may then read the web page \
+             that has it with read_web_page, if you have this tool, and give its address.",
         ),
         (
             "Tester",

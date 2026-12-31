@@ -17,7 +17,7 @@ import { Input } from "@/components/ui/input";
 import { StatusPill, type StatusTone } from "@/components/ui/status-pill";
 import { AgentTile } from "@/features/agents/identity";
 import { ModelOrigin, ModelPicker } from "@/features/sessions/ModelPicker";
-import { forAlone, preferredAlone, usualModel } from "@/features/sessions/useChatModels";
+import { forAlone, preferredAlone, usualModel, useSupportsTools } from "@/features/sessions/useChatModels";
 import { useWaits } from "@/features/sessions/waits";
 import { t } from "@/i18n";
 import { translateMessage } from "@/i18n/messages";
@@ -30,12 +30,14 @@ import { useAgents } from "@/stores/agents";
 import { useDuels } from "@/stores/duels";
 import { usePlans } from "@/stores/plans";
 import { useCurrentProject, useProjects } from "@/stores/projects";
+import { useProviders } from "@/stores/providers";
 import { type LastModel, useSessions } from "@/stores/sessions";
 import { useUi } from "@/stores/ui";
 import { Results } from "./Results";
 
 const PLAN_TONE: Record<PlanState, StatusTone> = {
   planning: "ok",
+  empty: "warn",
   draft: "warn",
   running: "ok",
   blocked: "error",
@@ -87,6 +89,9 @@ function NewPlan() {
   const [usual] = useState(() => usualModel(project));
   const proposed = forAlone(agentModel(agent ?? null, routes, project), project) ?? forAlone(usual, project);
   const choice = picked ?? proposed?.model ?? null;
+  const known = useProviders((s) => "data" in (s.models[choice?.providerId ?? 0] ?? {}));
+  // Its steps only come here through a tool.
+  const noTools = useSupportsTools(choice?.providerId ?? 0, choice?.model ?? "") !== true && known;
   const submit = async () => {
     if (!choice || agentId === null) return;
     setBusy(true);
@@ -119,11 +124,12 @@ function NewPlan() {
             setPicked(null);
           }} />
           <ModelPicker value={choice} onChange={setPicked} agy="alone" localOnly={project?.localOnly} />
-          <Button type="submit" size="sm" disabled={busy || !choice || agentId === null || !request.trim()}>
+          <Button type="submit" size="sm" disabled={busy || !choice || noTools || agentId === null || !request.trim()}>
             {t("plans.ask")}
           </Button>
         </div>
         {choice && <ModelOrigin source={picked ? null : (proposed?.source ?? null)} role={agent?.role} />}
+        {choice && noTools && <p className="text-xs text-warn">{t("plans.noTools")}</p>}
         <p className="text-xs text-muted-foreground">{t("plans.modelHint")}</p>
         <NotCommitted />
       </form>
@@ -350,6 +356,8 @@ function PlanDetail({ plan }: { plan: Plan }) {
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const state = planState(plan);
+  // Without any task too: the user may add them.
+  const open = state === "draft" || state === "empty";
   const draft = edits[plan.id];
   const shown = draft ?? { title: plan.title, tasks: plan.tasks.map(toInput), base: content(plan) };
   const running = state === "planning" || plan.tasks.some((x) => x.status === "running");
@@ -390,9 +398,9 @@ function PlanDetail({ plan }: { plan: Plan }) {
       </details>
 
       {state === "planning" && <p className="px-3 py-3 text-muted-foreground">{t("plans.planningHint")}</p>}
-      {state === "draft" && plan.tasks.length === 0 && !draft && <p className="px-3 py-3 text-warn">{t("plans.noTask")}</p>}
+      {state === "empty" && !draft && <p className="px-3 py-3 text-warn">{t("plans.noTask")}</p>}
 
-      {state === "draft" ? (
+      {open ? (
         <>
           <div className="flex items-center gap-2 border-b border-border px-3 py-2">
             <label htmlFor="pl-title" className="shrink-0 text-xs text-muted-foreground">{t("plans.title")}</label>
@@ -423,7 +431,7 @@ function PlanDetail({ plan }: { plan: Plan }) {
       {(plan.status === "approved" || plan.status === "stopped") && <Results plan={plan} />}
 
       <div className="flex flex-col gap-2 border-t border-border p-3">
-        {state === "draft" && (
+        {open && (
           <>
             <div>
               <Button size="xs" variant="ghost" onClick={addTask}>
@@ -443,7 +451,7 @@ function PlanDetail({ plan }: { plan: Plan }) {
         )}
         {state === "blocked" && <p className="text-xs text-warn">{t("plans.blockedHint")}</p>}
         <div className="flex flex-wrap items-center gap-2">
-          {state === "draft" && (
+          {open && (
             <>
               <Button
                 size="sm"
@@ -481,10 +489,10 @@ function PlanDetail({ plan }: { plan: Plan }) {
             <Button
               size="sm"
               variant="ghost"
-              title={state === "draft" ? t("plans.plannerHint") : undefined}
+              title={open ? t("plans.plannerHint") : undefined}
               onClick={() => plan.sessionId !== null && void openSession(plan.projectId, plan.sessionId)}
             >
-              {t(state === "draft" ? "plans.askChanges" : "plans.planner")}
+              {t(open ? "plans.askChanges" : "plans.planner")}
             </Button>
           )}
         </div>

@@ -57,6 +57,7 @@ describe("plans", () => {
 
   it("gives the state of a plan", () => {
     expect(planState(plan([], { status: "draft", planning: true }))).toBe("planning");
+    expect(planState(plan([], { status: "draft" }))).toBe("empty");
     expect(planState(plan([["waiting"]], { status: "draft" }))).toBe("draft");
     expect(planState(plan([["error"], ["running"]]))).toBe("running");
     expect(planState(plan([["done"], ["waiting", 1]]))).toBe("running");

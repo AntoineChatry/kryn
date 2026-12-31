@@ -309,6 +309,7 @@ function AgentForm({
               <span className="text-xs text-muted-foreground">{t(`inspector.toolInfo.${tool.name}`)}</span>
             </label>
           ))}
+          <p className="text-xs text-muted-foreground">{t("agents.planTool")}</p>
         </div>
 
         {servers.length > 0 && (

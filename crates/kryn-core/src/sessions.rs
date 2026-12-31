@@ -1254,12 +1254,12 @@ fn page_open(servers: &Servers, session: &Session) -> bool {
 }
 
 /// `plan`: the one this session proposes the tasks of.
-fn offered<'a>(session: &'a Session, root: Option<&Path>, plan: Option<i64>) -> impl Iterator<Item = &'static ToolSpec> + use<'a> {
+fn offered<'a>(session: &'a Session, root: Option<&Path>, plan: Option<plans::Made>) -> impl Iterator<Item = &'static ToolSpec> + use<'a> {
     // The one that makes a plan only proposes.
     let asks = plan.is_none();
     tools::offered(root, session.permission_level, |name| session.has_tool(name))
         .filter(move |s| asks || s.name != ASK_AGENT.name)
-        .chain(plan.map(|_| &PROPOSE_PLAN))
+        .chain(plan.filter(|p| p.open).map(|_| &PROPOSE_PLAN))
 }
 
 pub(crate) fn message(db: &Db, id: i64) -> Result<Message> {
@@ -1924,6 +1924,13 @@ async fn turn(
             session.model
         ));
     }
+    // It would write the plan in its answer, and the Plans screen would stay empty.
+    if plan.is_some_and(|p| p.open) && !offer.with_tools && !cancel.is_cancelled() {
+        return refused(format!(
+            "Nothing says that the model “{}” can use tools: it could not give the steps to the Plans screen. Choose another model in this session, or turn them on in Providers, by clicking on the model.",
+            session.model
+        ));
+    }
     let output = |call_id: i64, text: String| emit(SessionEvent::Output { session_id, call_id, text });
     let runner = Runner {
         db,
@@ -1933,7 +1940,7 @@ async fn turn(
         servers,
         external: &offer.external,
         files: &std::sync::Mutex::default(),
-        plan,
+        plan: plan.map(|p| p.id),
         confirmations,
         cancel,
         output: &output,
@@ -2087,6 +2094,7 @@ struct Offer {
     team: Vec<Helper>,
     /// Whether it can load skills.
     skills: bool,
+    plan: Option<plans::Made>,
     declarations: Vec<serde_json::Value>,
 }
 
@@ -2099,7 +2107,7 @@ async fn offer(
     params: &ModelParams,
     session: &Session,
     root: Option<&Path>,
-    plan: Option<i64>,
+    plan: Option<plans::Made>,
     servers: &Servers,
     cancel: &CancellationToken,
 ) -> Result<std::result::Result<Offer, String>> {
@@ -2111,8 +2119,8 @@ async fn offer(
     };
     specs.retain(|s| skills.is_some() || s.name != USE_SKILL.name);
     let external = external_tools(session).iter().any(|t| mcp::is_external(t));
-    // The assistant without a project always has this one: nobody chose it.
-    let only_web = !external && session.agent.is_none() && specs.iter().all(|s| s.name == READ_WEB_PAGE.name);
+    // Without a project, the assistant and the ready-made agents always have this one: nobody chose it.
+    let only_web = !external && root.is_none() && specs.iter().all(|s| s.name == READ_WEB_PAGE.name);
     let with_tools = match params.tools {
         // Nothing to offer: no need to ask the server.
         _ if specs.is_empty() && !external => false,
@@ -2148,7 +2156,7 @@ async fn offer(
         })
         .collect();
     declarations.extend(external.iter().map(|o| o.tool.declaration()));
-    Ok(Ok(Offer { with_tools, external, team, skills: with_tools && skills.is_some(), declarations }))
+    Ok(Ok(Offer { with_tools, external, team, skills: with_tools && skills.is_some(), plan: plan.filter(|_| with_tools), declarations }))
 }
 
 /// Builds the requests of a session from what is stored. The same for its turns and for the
@@ -2322,6 +2330,11 @@ impl<'a> Requests<'a> {
             && let Some(ChatMessage::System(prompt)) = messages.first_mut()
         {
             prompt.push_str(skills::NOTE);
+        }
+        if let Some(plan) = self.offer.plan
+            && let Some(ChatMessage::System(prompt)) = messages.first_mut()
+        {
+            prompt.push_str(plan.note());
         }
         Ok(ChatRequest {
             model: session.model.clone(),
@@ -3266,6 +3279,8 @@ mod tests {
             tool_server(json!(["tools"]), vec![call_stream("propose_plan", args), STREAM.into()]).await;
         let id = turn(&e, &server, &CancellationToken::new(), &|_| {}).await;
         assert!(messages(db, id).unwrap()[1].tool_calls[0].result.as_deref().unwrap().contains("Unknown tool"));
+        let told = |request: &serde_json::Value| request["messages"][0]["content"].as_str().unwrap().contains(plans::NOTE.trim());
+        assert!(!told(&seen.lock().unwrap()[0]));
 
         seen.lock().unwrap().clear();
         let s = set_permission_level(db, plain(&e).id, PermissionLevel::ReadOnly).unwrap();
@@ -3279,10 +3294,36 @@ mod tests {
         assert_eq!((c.status.as_str(), c.risk.as_deref(), c.decision.as_deref()), ("done", Some("read"), Some("allow")), "{c:?}");
         let plan = plans::list(db, e.project.id).unwrap().remove(0);
         assert_eq!((plan.title.as_str(), plan.tasks[0].agent_name.as_str()), ("P", "Coder"));
-        let seen = seen.lock().unwrap();
+        let seen = seen.lock().unwrap().clone();
         let names: Vec<_> = seen[0]["tools"].as_array().unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap()).collect();
         assert!(names.contains(&"propose_plan") && !names.contains(&"edit_file"), "{names:?}");
         assert!(seen[1]["messages"][3]["content"].as_str().unwrap().contains("not approved yet"));
+        assert!(told(&seen[0]) && told(&seen[1]));
+        let export = |id| crate::session_export::export(&e.st, id, crate::session_export::ExportFormat::Markdown, "2026-12-22T02:00:00.000Z").unwrap().content;
+        assert!(export(s.id).contains(plans::NOTE.trim()) && !export(id).contains(plans::NOTE.trim()));
+
+        // A model without tools could only write the plan in its answer: it is not asked.
+        for answered in [false, true] {
+            if answered {
+                plans::refuse(db, plan.id).unwrap();
+            }
+            let (server, seen) = tool_server(json!([]), vec![STREAM.into()]).await;
+            run_turn(&e.st, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, s.id, "y", vec![], None, &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
+                .await
+                .unwrap();
+            let last = messages(db, s.id).unwrap().pop().unwrap();
+            assert_eq!(last.error.is_some_and(|e| e.contains("Plans screen")), !answered);
+            assert_eq!(seen.lock().unwrap().is_empty(), !answered);
+        }
+
+        // Once the user has answered, the tool is gone, and the model is told why.
+        let (server, seen) = tool_server(json!(["tools"]), vec![STREAM.into()]).await;
+        run_turn(&e.st, &http_client(), &ollama_ep(&server), &ModelParams::default(), &e.project, s.id, "y", vec![], None, &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
+            .await
+            .unwrap();
+        let sent = seen.lock().unwrap()[0].clone();
+        assert!(!sent["tools"].to_string().contains("propose_plan") && !told(&sent));
+        assert!(sent["messages"][0]["content"].as_str().unwrap().contains("it cannot change any more"));
     }
 
     #[tokio::test]
@@ -4114,7 +4155,21 @@ mod tests {
         let agent = crate::agents::list(&e.st.config).unwrap().into_iter().find(|a| a.spec.tools.iter().any(|t| t == "run_command")).unwrap();
         let by = answerer(&e.st, &get(db, id).unwrap(), agent.id).unwrap().unwrap();
         let (done, sent) = ask(streams(), Some(&by)).await;
-        assert!(done[..7].iter().all(|c| c.status == "denied") && sent[0].get("tools").is_none_or(|t| t.as_array().is_none_or(Vec::is_empty)));
+        assert!(done[..7].iter().all(|c| c.status == "denied"));
+        assert_eq!(given(&sent[0]), ["read_web_page", "use_skill"]);
+
+        // The server does not say whether the model can use tools: they answer all the same, without this one.
+        skills::enable(&e.st, ".claude/skills/pdf", false).unwrap();
+        for by in [None, Some(&by)] {
+            let silent = MockServer::start().await;
+            Mock::given(method("POST")).and(wiremock::matchers::path("/api/chat")).respond_with(ResponseTemplate::new(200).set_body_string(STREAM)).mount(&silent).await;
+            run_turn(&e.st, &http_client(), &ollama_ep(&silent), &ModelParams::default(), None, id, "x", vec![], by, &Confirmations::default(), &Servers::default(), &Slots::default(), &CancellationToken::new(), &|_| {})
+                .await
+                .unwrap();
+            let last = messages(db, id).unwrap().pop().unwrap();
+            assert_eq!((last.status.as_str(), last.error), ("done", None));
+        }
+        skills::enable(&e.st, ".claude/skills/pdf", true).unwrap();
 
         // A question beside it.
         let (server, seen) = tool_server(json!(["tools"]), vec![STREAM.into()]).await;
@@ -4991,7 +5046,7 @@ mod tests {
         let (server, _) = tool_server(json!(["tools"]), vec![STREAM.into()]).await;
         let session = get(db, id).unwrap();
         let (client, ep, params, cancel) = (http_client(), ollama_ep(&server), small(), CancellationToken::new());
-        let offer = Offer { with_tools: false, external: vec![], team: vec![], skills: false, declarations: vec![] };
+        let offer = Offer { with_tools: false, external: vec![], team: vec![], skills: false, plan: None, declarations: vec![] };
         let counted = |ep: &Endpoint| {
             let mut r = Requests::new(db, &client, ep, &params, None, None, &session, "K", None, &offer, &cancel).unwrap();
             r.history().unwrap().iter().filter(|s| s.msg.metrics.is_some()).count()

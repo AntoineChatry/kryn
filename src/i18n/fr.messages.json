@@ -2,6 +2,7 @@
   "{MAX_RELAY} models at most can take over.": "{MAX_RELAY} modèles au maximum peuvent prendre le relais.",
   "The model “{}” is there twice: it would not do better the second time.": "Le modèle « {} » est là deux fois : il ne ferait pas mieux la seconde fois.",
   "Nothing says that the model “{}” can use tools: it could not change the files. They can be turned on in Providers, by clicking on the model.": "Rien n'indique que le modèle « {} » sait utiliser les outils : il ne pourrait pas modifier les fichiers. Ils s'activent dans Fournisseurs, en cliquant sur le modèle.",
+  "Nothing says that the model “{}” can use tools: it could not give the steps to the Plans screen. Choose another model in this session, or turn them on in Providers, by clicking on the model.": "Rien n'indique que le modèle « {} » sait utiliser les outils : il ne pourrait pas transmettre les étapes à l'écran Plans. Choisissez un autre modèle dans cette session, ou activez-les dans Fournisseurs, en cliquant sur le modèle.",
   "The provider of “{}”, which had to take over, no longer exists.": "Le fournisseur de « {} », qui devait prendre le relais, n'existe plus.",
   "From 1 to {MAX_FIXES} fixes.": "De 1 à {MAX_FIXES} corrections.",
   "The agent can only read in this session: let it change files first.": "L'agent peut seulement lire dans cette session : autorisez-le d'abord à modifier des fichiers.",

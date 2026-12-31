@@ -70,6 +70,16 @@ pub const PROPOSE_PLAN: ToolSpec = ToolSpec {
     },
 };
 
+/// Told at each message: the first one, that asks for the plan, is far after a discussion.
+pub(crate) const NOTE: &str = "\n\nThis session makes a plan. The user can only approve it in the Plans screen, which shows the tasks given to \
+     propose_plan and nothing of what you write here. As soon as you have a plan, and again each time the user asks to change it, call \
+     propose_plan with all its tasks: never only write them in your answer. If the user agrees with a plan that is only written here, \
+     call propose_plan with it. If they agree with the one already given to propose_plan, do not call it again, it would undo the \
+     changes they made there: tell them to approve it in Plans. Do not call it when you are told that no tool would run.";
+/// In its place once the user has answered: a small model calls the tool again and again if it still has it.
+const ANSWERED: &str = "\n\nThis session made a plan, that the user has approved or refused in the Plans screen: it cannot change any more, \
+     whatever they ask here. For another one, tell them to click “New plan” in Plans.";
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Plan {
@@ -249,9 +259,25 @@ pub fn under_way(db: &Db) -> Result<Vec<Plan>> {
     )
 }
 
+/// The plan that a session makes.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Made {
+    pub id: i64,
+    /// The user has not answered yet: its tasks may be proposed.
+    pub open: bool,
+}
+
+impl Made {
+    /// For the instructions of the model.
+    pub fn note(self) -> &'static str {
+        if self.open { NOTE } else { ANSWERED }
+    }
+}
+
 /// Plan made by this session, if it is the one of a planner.
-pub(crate) fn made_by(db: &Db, session: i64) -> Result<Option<i64>> {
-    Ok(db.conn()?.query_row("SELECT id FROM plans WHERE session_id = ?1", [session], |r| r.get(0)).optional()?)
+pub(crate) fn made_by(db: &Db, session: i64) -> Result<Option<Made>> {
+    let sql = "SELECT id, status = 'draft' FROM plans WHERE session_id = ?1";
+    Ok(db.conn()?.query_row(sql, [session], |r| Ok(Made { id: r.get(0)?, open: r.get(1)? })).optional()?)
 }
 
 pub(crate) fn changes_files(tools: &[String]) -> bool {

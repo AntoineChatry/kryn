@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::projects;
+use crate::{plans, projects};
 use crate::sessions::summary::{self, Summary};
 use crate::sessions::{self, Message};
 use crate::skills::{self, USE_SKILL};
@@ -55,6 +55,9 @@ pub fn export(st: &Storage, session_id: i64, format: ExportFormat, exported_at: 
     }
     if session.has_tool(USE_SKILL.name) && skills::any(st, session.project_id)? {
         prompt.push_str(skills::NOTE);
+    }
+    if let Some(plan) = plans::made_by(db, session_id)? {
+        prompt.push_str(plan.note());
     }
 
     let content = match format {

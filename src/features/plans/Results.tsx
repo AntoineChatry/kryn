@@ -16,17 +16,27 @@ interface Result {
 
 const sum = (files: GitChangedFile[], of: "added" | "removed") => files.reduce((n, f) => n + (f[of] ?? 0), 0);
 
+/** Copies read at once. With more, a slow disk could make Git exceed its time limit. */
+const AT_ONCE = 4;
+
 async function readWorks(plan: Plan): Promise<Result[]> {
-  const results: Result[] = [];
-  for (const task of plan.tasks) {
-    const session = task.sessionId;
-    if (task.status !== "done" || session === null) continue;
+  const read = async (task: PlanTask, session: number): Promise<Result> => {
     try {
-      results.push({ task, session, work: await ipc.gitWork(plan.projectId, session), error: null });
+      return { task, session, work: await ipc.gitWork(plan.projectId, session), error: null };
     } catch (e) {
-      results.push({ task, session, work: null, error: errorMessage(e) });
+      return { task, session, work: null, error: errorMessage(e) };
     }
-  }
+  };
+  const todo = plan.tasks.flatMap((task) => (task.status === "done" && task.sessionId !== null ? [{ task, session: task.sessionId }] : []));
+  const results: Result[] = [];
+  let next = 0;
+  const reader = async () => {
+    while (next < todo.length) {
+      const i = next++;
+      results[i] = await read(todo[i].task, todo[i].session);
+    }
+  };
+  await Promise.all(Array.from({ length: AT_ONCE }, reader));
   return results;
 }
 
@@ -44,7 +54,8 @@ export function Results({ plan }: { plan: Plan }) {
 
   if (!plan.tasks.some((x) => x.status === "done" && x.sessionId !== null)) return null;
   const results = data ?? [];
-  const changed = results.filter((r) => r.work?.total !== 0);
+  const merged = results.filter((r) => r.work?.merged);
+  const changed = results.filter((r) => r.work?.total !== 0 && !r.work?.merged);
   const idle = results.filter((r) => r.work?.total === 0);
   const shared = sharedFiles(changed.map((r) => ({ number: r.task.number, files: r.work?.files ?? [] })));
   const chosen = changed.filter((r) => r.work && !left.has(r.task.number));
@@ -122,6 +133,12 @@ export function Results({ plan }: { plan: Plan }) {
         {idle.length > 0 && <p>{t("plans.noFile", { tasks: idle.map((r) => r.task.number).join(", ") })}</p>}
         {along.length > 0 && <p className="text-warn">{t("plans.along", { tasks: along.join(", ") })}</p>}
         {done && <p className="text-ok">{done}</p>}
+        {merged.length > 0 && (
+          <p>
+            <span className="text-ok">{t("plans.merged", { tasks: merged.map((r) => r.task.number).join(", ") })}</span>{" "}
+            {t("plans.mergedWhere")}
+          </p>
+        )}
         {changed.length > 0 && (
           <>
             <p>{t("plans.mergeHint")}</p>
@@ -135,7 +152,7 @@ export function Results({ plan }: { plan: Plan }) {
         <MergeDialog
           project={plan.projectId}
           sessions={chosen.map((r) => r.session)}
-          title={chosen.length === 1 && changed.length > 1 ? chosen[0].task.title : plan.title}
+          title={chosen.length === 1 && changed.length + merged.length > 1 ? chosen[0].task.title : plan.title}
           onClose={() => setMerging(false)}
           onDone={(text) => {
             setDone(text);

@@ -108,6 +108,8 @@
     "alsoChanged": "também alterado por {{tasks}}",
     "noFile": "Nenhum arquivo alterado por: {{tasks}}. A resposta está na lista acima.",
     "along": "Essas tarefas partiram do trabalho de {{tasks}}, que vem junto.",
+    "merged": "Já mesclado no branch atual do projeto: {{tasks}}.",
+    "mergedWhere": "No Git, o commit está em Histórico, com “Pasta do projeto” escolhida no topo. Alterações só mostra o que ainda não tem commit.",
     "merge_one": "Mesclar o trabalho de {{count}} tarefa…",
     "merge_other": "Mesclar o trabalho de {{count}} tarefas…"
   },

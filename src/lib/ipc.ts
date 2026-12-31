@@ -633,6 +633,8 @@ export interface GitWork {
   to: string;
   files: GitChangedFile[];
   total: number;
+  /** The current branch of the project has all of it. */
+  merged: boolean;
 }
 
 /** What merging the work of some sessions into the project would do. */

@@ -108,6 +108,8 @@
     "alsoChanged": "also changed by {{tasks}}",
     "noFile": "No file changed by: {{tasks}}. Their answer is in the list above.",
     "along": "These tasks started from the work of {{tasks}}, which comes with them.",
+    "merged": "Already merged into the current branch of the project: {{tasks}}.",
+    "mergedWhere": "In Git, the commit is in History, with “Project folder” chosen at the top. Changes only lists what is not committed yet.",
     "merge_one": "Merge the work of {{count}} task…",
     "merge_other": "Merge the work of {{count}} tasks…"
   },

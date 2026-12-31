@@ -41,6 +41,8 @@ pub struct Work {
     pub files: Vec<ChangedFile>,
     /// More than `files` when there are too many to show.
     pub total: usize,
+    /// The branch of the project has these commits. Never when nothing was done.
+    pub merged: bool,
 }
 
 /// What a merge into the project would do.
@@ -87,7 +89,10 @@ fn work(project: &Path, copy: &Worktree) -> Result<Work> {
     let to = snapshot::take(copy)?;
     let from = repo.resolve(&format!("{}^{{commit}}", copy.base))?.ok_or_else(|| bad("Git gave an unexpected answer.".into()))?;
     let (files, total) = limited(repo.counted(&from, &to)?);
-    Ok(Work { from, to, files, total })
+    // On no branch, the project may only be looking at these commits.
+    let head = if total > 0 && repo.branch()?.is_some() { repo.head()? } else { None };
+    let merged = head.map_or(Ok(false), |head| is_ancestor(project, &to, &head))?;
+    Ok(Work { from, to, files, total, merged })
 }
 
 fn preview(project: &Path, works: &[String]) -> Result<Preview> {
@@ -344,14 +349,8 @@ pub fn session_work(db: &Db, project: i64, session: i64) -> Result<Work> {
 }
 
 /// Whether the branch of the project has the commits of a copy where something was done.
-fn brought(project: &Path, copy: &Worktree) -> Result<bool> {
-    let work = work(project, copy)?;
-    let head = Repo::open(project)?.head()?.filter(|_| work.total > 0);
-    head.map_or(Ok(false), |head| is_ancestor(project, &work.to, &head))
-}
-
 pub fn session_brought(db: &Db, project: i64, session: i64) -> Result<bool> {
-    brought(Path::new(&projects::get(db, project)?.path), &copy_of(db, project, session)?)
+    Ok(session_work(db, project, session)?.merged)
 }
 
 /// What bringing the work of these sessions into the project would do. Changes nothing.
@@ -466,7 +465,7 @@ mod tests {
         assert_eq!(text(&d, &["log", "--format=%an <%ae>"]).lines().collect::<HashSet<_>>(), HashSet::from(["t <t@t>"]));
 
         assert!(look(&d, &[&two]).done);
-        assert!(brought(&d, &two).unwrap());
+        assert!(work(&d, &two).unwrap().merged);
         assert!(merge(&d, &works(&[&two]), &agree(&look(&d, &[&two])), "m").unwrap_err().to_string().contains("already has"));
     }
 
@@ -476,7 +475,7 @@ mod tests {
         let (one, two, none) = (copy(&d, 1), copy(&d, 2), copy(&d, 3));
         write(Path::new(&one.path), "a.txt", "ONE\n2\n3\n4\n5\n6\n7\n8\n9\n");
         write(Path::new(&two.path), "a.txt", "TWO\n2\n3\n4\n5\n6\n7\n8\n9\n");
-        let all = || [&one, &two, &none].map(|c| brought(&d, c).unwrap());
+        let all = || [&one, &two, &none].map(|c| work(&d, c).unwrap().merged);
         assert_eq!(all(), [false; 3]);
         // The content alone does not tell where it comes from.
         git(&d, &["merge", "--squash", &look(&d, &[&one]).work]);
@@ -484,6 +483,8 @@ mod tests {
         assert_eq!(all(), [false; 3]);
         git(&d, &["-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", "-s", "ours", "-m", "m", &look(&d, &[&two]).work]);
         assert_eq!(all(), [false, true, false]);
+        git(&d, &["switch", "-q", "--detach"]);
+        assert_eq!(all(), [false; 3]);
     }
 
     #[test]

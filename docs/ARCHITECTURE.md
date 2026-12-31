@@ -292,7 +292,7 @@ If the storage cannot be opened, the application still starts: `app_status.stora
 | `preview_errors` | none | `{ errors: [{ text, place, times }], more }`: errors of the console since the page was loaded or its code replaced, with the places in the source files when they are known |
 | `preview_capture` | none | `AttachmentMeta` of an image of what is seen of the page |
 | `git_create_branch`, `git_switch_branch` | `project, name` | — |
-| `git_work` | `project, session` | `{ from, to, files: [{ …change, added, removed }], total }` |
+| `git_work` | `project, session` | `{ from, to, files: [{ …change, added, removed }], total, merged }` |
 | `git_merge_preview` | `project, sessions` | `{ branch, head, work, result, files, total, conflicts, inTheWay, done }` |
 | `git_merge` | `project, sessions, agreed {branch, head, work}, message` | `{ head, files }` |
 | `backup_save` | `title` | `{ path, size } \| null` (native dialog; `null`: cancelled) |
@@ -589,7 +589,7 @@ The files of the current project, or of the copy of one of its sessions, to read
 - **What the agent receives**: its instructions, the request, and for each task it depends on the last answer (6,000 characters) the names of the changed files (100) and both commits its work lies between, which `git_diff` takes: a Reviewer reads the real changes of each task. The answer is replaced by a note if it goes to another model server after a command or a secret file, in this task or those before it.
 - **"Done" means that the agent ended with an answer**, not that Kryn checked its work. An error, a stop, an empty answer or one cut at the limit of tokens blocks the tasks that depend on it, until "Try again" ends well or the user, who may talk with the agent in its session, chooses "Mark as done". A task whose session was deleted can be done again.
 - **Stop** ends the answers in progress, at once, and no other task starts. After a restart the plan is stopped and its running tasks are interrupted: nothing goes on without "Resume".
-- **Results** (`Results.tsx`): for each finished task, the files it changed since its copy was created, with their lines and their diff; a file changed by several tasks says so. The user chooses the tasks to merge (see "Copies of the project").
+- **Results** (`Results.tsx`): for each finished task, the files it changed since its copy was created, with their lines and their diff; a file changed by several tasks says so. The user chooses the tasks to merge (see "Copies of the project"). A task whose commits are all in the current branch of the project (`merged` of `git_work`) leaves the list and is named as already merged; if its agent changes something afterwards, it comes back.
 - Deleting a plan keeps its sessions and their copies.
 
 ### Duels

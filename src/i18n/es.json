@@ -108,6 +108,8 @@
     "alsoChanged": "también modificado por {{tasks}}",
     "noFile": "Ningún archivo modificado por: {{tasks}}. Su respuesta está en la lista de arriba.",
     "along": "Estas tareas partieron del trabajo de {{tasks}}, que viene con ellas.",
+    "merged": "Ya fusionado en la rama actual del proyecto: {{tasks}}.",
+    "mergedWhere": "En Git, el commit está en Historial, con «Carpeta del proyecto» elegida arriba. Cambios solo muestra lo que aún no tiene commit.",
     "merge_one": "Fusionar el trabajo de {{count}} tarea…",
     "merge_other": "Fusionar el trabajo de {{count}} tareas…"
   },

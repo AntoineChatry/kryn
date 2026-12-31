@@ -257,6 +257,7 @@ fn the_work_of_the_tasks_is_compared_then_merged() {
     };
     assert_eq!(lines(one), [("one.txt".to_owned(), Some(1), Some(0))]);
     assert_eq!(lines(two), [("one.txt".to_owned(), Some(1), Some(0))]);
+    assert!(!session_work(e.db(), e.project, one).unwrap().merged);
 
     let p = preview_sessions(e.db(), e.project, &[one, two]).unwrap();
     assert_eq!((p.total, p.files[0].added, p.done), (1, Some(2), false));
@@ -265,6 +266,12 @@ fn the_work_of_the_tasks_is_compared_then_merged() {
     merge_sessions(e.db(), e.project, &[one, two], &agreed, "All of it").unwrap();
     assert_eq!(std::fs::read_to_string(e.dir.join("one.txt")).unwrap(), "1\n2\n");
     assert!(preview_sessions(e.db(), e.project, &[one, two]).unwrap().done);
+    let merged = || [one, two].map(|s| session_work(e.db(), e.project, s).unwrap().merged);
+    assert_eq!(merged(), [true, true]);
+    // What an agent does afterwards is still to merge.
+    write(&e.copy(two), "one.txt", "1\n2\n3\n");
+    assert_eq!(merged(), [true, false]);
+    write(&e.copy(two), "one.txt", "1\n2\n");
     // Both copies can go without losing anything, and what each did can still be seen.
     for s in [one, two] {
         assert_eq!(lines(s).len(), 1);

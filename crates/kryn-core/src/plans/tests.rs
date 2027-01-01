@@ -283,6 +283,25 @@ fn the_work_of_the_tasks_is_compared_then_merged() {
 }
 
 #[test]
+fn a_task_waits_for_a_session_at_work_then_starts() {
+    let e = env();
+    let id = e.approved(&[&[], &[1]], false);
+    let first = launched(&e.start(id)[0]).session_id;
+    e.answer(first, "idle", "done");
+    session_ended(e.db(), first, None).unwrap();
+    // Its conversation is being summarized.
+    let set = |status: &str| e.db().conn().unwrap().execute("UPDATE sessions SET status = ?1 WHERE id = ?2", (status, first)).unwrap();
+    set("running");
+    assert!(e.start(id).is_empty());
+    assert_eq!(e.states(id), ["done", "waiting"]);
+    set("idle");
+    assert_eq!(of_session(e.db(), first).unwrap(), Some(id));
+    assert_eq!(e.start(id).len(), 1);
+    let planner = get(e.db(), id).unwrap().session_id.unwrap();
+    assert_eq!(of_session(e.db(), planner).unwrap(), None);
+}
+
+#[test]
 fn a_task_can_go_on_after_another_started_from_it() {
     use crate::git::merge::{preview_sessions, session_work};
     let e = env();

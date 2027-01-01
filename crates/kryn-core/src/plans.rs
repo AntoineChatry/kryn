@@ -851,6 +851,11 @@ fn task_text(plan: &Plan, task: &Task, before: &str) -> String {
     s
 }
 
+/// Plan whose tasks may have waited for this session.
+pub fn of_session(db: &Db, session: i64) -> Result<Option<i64>> {
+    Ok(db.conn()?.query_row("SELECT plan_id FROM tasks WHERE session_id = ?1", [session], |r| r.get(0)).optional()?)
+}
+
 /// The answer of a session ended, or could not start (`failed`). Returns the plan it belongs
 /// to, whose next tasks may start. Only a running task changes: what the user asks in the
 /// session of another one does not make it done.

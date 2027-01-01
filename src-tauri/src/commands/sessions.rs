@@ -331,7 +331,16 @@ pub async fn sessions_compact(app: AppHandle, state: State<'_, AppState>, id: i6
         .await
     }
     .await;
+    // Before the session is free: it may be deleted as soon as it is.
+    let plan = with_storage(&state, move |s| kryn_core::plans::of_session(&s.data, id)).await;
     state.runs()?.remove(&id);
+    // A task of its plan may have waited for it. Apart: preparing a copy may take long.
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = plans::go_on(&app, plan).await {
+            let _ = app.emit(SESSION_EVENT, SessionEvent::Failed { session_id: id, error: e.to_string() });
+        }
+    });
     written
 }
 

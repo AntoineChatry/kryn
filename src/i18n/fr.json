@@ -1637,7 +1637,7 @@
   },
   "tools": {
     "removed": "plus envoyé",
-    "removedHint": "Pour faire de la place dans le contexte, Kryn n'envoie plus ce résultat au modèle. Il reste visible ici, et le modèle sait qu'il a été retiré.",
+    "removedHint": "Pour faire de la place dans le contexte ou envoyer moins de tokens, Kryn n'envoie plus ce résultat au modèle. Il reste visible ici, et le modèle sait qu'il a été retiré.",
     "files_one": "{{count}} fichier modifié",
     "files_other": "{{count}} fichiers modifiés",
     "filesTitle": "Fichiers du projet modifiés pendant l'appel",

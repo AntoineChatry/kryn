@@ -1,9 +1,12 @@
 //! Makes room in the context of the model: the oldest results of tools are no longer sent.
 //!
 //! Rarely and many at once: it changes the beginning of the conversation, which the cache of
-//! the provider then no longer serves. Never to save money, only not to exceed the context.
+//! the provider then no longer serves. So not to exceed the context, or, long before the limit of
+//! a large one, when what each later request costs less pays for it (`to_save`).
 
 use crate::error::Result;
+use crate::llm::{self, Endpoint};
+use crate::providers::ProviderKind;
 use crate::sessions::Stored;
 use crate::storage::Db;
 use crate::tool_calls::ToolCallRecord;
@@ -21,6 +24,12 @@ const URGENT: u64 = 95;
 const RECENT_ANSWERS: usize = 3;
 /// Shorter results are not worth the note that replaces them.
 const MIN_CHARS: usize = 1000;
+
+/// A paid server bills the whole conversation again at each answer, though less for what is in its
+/// cache. From this size (the default of Anthropic for the same thing), old results are left out.
+const LONG: u64 = 100_000;
+/// The results of this many last answers with calls are then kept: there is no hurry.
+const KEPT_ANSWERS: usize = 10;
 
 /// Between text and tokens, the estimates err on the side of making room: what was added
 /// counts for more, what is removed for less.
@@ -113,6 +122,30 @@ pub(crate) fn to_remove(history: &[Stored], model: &str, destination: &str, size
     }
     // So little would only lose the cache, again at each request.
     if freed * 100 < size * 10 && next * 100 < size * URGENT { vec![] } else { ids }
+}
+
+/// Calls whose result is no longer worth sending to a paid server, whatever the size of the context.
+/// All at once, and only if they are half of the request: what is left is then billed once without
+/// the cache, which the next 10 answers or so pay for when the cache costs a tenth.
+///
+/// Only what can be read again, and the output of commands. Not a skill, which the work still follows.
+/// Nor an image: only the last ones are sent anyway.
+pub(crate) fn to_save(history: &[Stored], model: &str, destination: &str) -> Vec<i64> {
+    let Some(next) = next_request(history, model, destination).filter(|n| *n >= LONG) else { return vec![] };
+    let kept = |id: i64| {
+        let c = history.iter().flat_map(|s| &s.msg.tool_calls).find(|c| c.id == id);
+        c.is_none_or(|c| c.images > 0 || c.tool == "use_skill" || (c.risk.as_deref() != Some("read") && c.tool != "run_command"))
+    };
+    let mut old = removable(history, KEPT_ANSWERS, destination);
+    old.retain(|(id, _)| !kept(*id));
+    let freed = (old.iter().map(|(_, len)| len).sum::<usize>() / REMOVED_CHARS) as u64;
+    if freed * 2 < next { vec![] } else { old.into_iter().map(|(id, _)| id).collect() }
+}
+
+/// Whether `to_save` is worth it there. Claude ties its reasoning to what came before it: it would
+/// lose that of its last answers.
+pub(crate) fn bills_again(ep: &Endpoint, model: &str) -> bool {
+    !llm::is_local(&ep.base_url) && ep.kind != ProviderKind::Anthropic && !model.to_lowercase().contains("claude")
 }
 
 pub(crate) fn remove(db: &Db, ids: &[i64]) -> Result<()> {

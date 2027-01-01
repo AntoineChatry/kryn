@@ -1637,7 +1637,15 @@ fn build_context(
     model: &str,
 ) -> Vec<ChatMessage> {
     let destination = ep.base_url.as_str();
-    let mut out = vec![ChatMessage::System(system_prompt(project, instr, session, tools))];
+    let mut system = system_prompt(project, instr, session, tools);
+    // Each answer sends the whole conversation again. Not for a local model: its context is often small.
+    if tools.is_some() && !llm::is_local(destination) {
+        system.push_str(
+            "\n\nWhen you need several things that do not depend on each other, such as files to read or searches, \
+             call the tools for all of them in the same answer, up to 10, rather than one at a time.",
+        );
+    }
+    let mut out = vec![ChatMessage::System(system)];
     // Told where it happened, between two turns: what was read before is out of date. Past
     // messages stay the same, so the prompt cache of the provider still serves.
     let mut undone = undone_in(history);
@@ -1989,7 +1997,11 @@ async fn turn(
             }
         };
         let mut history = requests.history()?;
-        let old = requests.excess(&history).await;
+        let mut old = requests.excess(&history).await;
+        // Not for a model that only answers this message: the session would send them again at the next one.
+        if old.is_empty() && !passing {
+            old = requests.costly(&history);
+        }
         if !old.is_empty() && passing {
             requests.leave_out(&old, &mut history)?;
         } else if !old.is_empty() {
@@ -2262,6 +2274,15 @@ impl<'a> Requests<'a> {
         }
         let size = self.context(history).await;
         size.map_or_else(Vec::new, |s| history::to_remove(history, model, destination, s))
+    }
+
+    /// Calls whose result costs more to send again than it brings, for a session that goes on.
+    fn costly(&self, history: &[Stored]) -> Vec<i64> {
+        let model = self.session.model.as_str();
+        if !history::bills_again(self.ep, model) {
+            return vec![];
+        }
+        history::to_save(&history[self.first(history)..], model, &self.ep.base_url)
     }
 
     /// Size of the context of the model, `None` if nobody says.
@@ -5281,6 +5302,44 @@ mod tests {
         assert!(sent.contains("0.rs"));
         // Nothing is lost in the session.
         assert!(messages(db, id).unwrap().iter().flat_map(|m| &m.tool_calls).all(|c| c.result.as_ref().is_some_and(|r| r.starts_with("xxx"))));
+    }
+
+    #[test]
+    fn old_results_go_once_they_cost_more_than_they_bring() {
+        let e = env();
+        let m = "qwen2.5-coder:7b";
+        let save = |sizes: &[usize], sent: u64| {
+            let (id, calls) = read_files(&e, sizes, sent);
+            let ids = history::to_save(&stored(&e.st.data, id).unwrap(), m, "");
+            (ids, calls)
+        };
+        // 20 files of 5,000 tokens: the last ten stay.
+        let (ids, calls) = save(&[20_000; 20], 120_000);
+        assert!(ids.is_empty(), "50,000 tokens out of 120,000 do not pay for the cache");
+        let (ids, more) = save(&[20_000; 25], 140_000);
+        assert_eq!(ids, more[..15]);
+        assert_eq!(calls.len(), 20);
+        // Not in a shorter conversation.
+        assert!(save(&[20_000; 25], 80_000).0.is_empty());
+
+        // A skill, a tool of a server and an image stay; the output of a command goes.
+        let (id, calls) = read_files(&e, &[20_000; 29], 140_000);
+        let set = |id: i64, sql: &str| e.st.data.conn().unwrap().execute(&format!("UPDATE tool_calls SET {sql} WHERE id = {id}"), []).unwrap();
+        set(calls[0], "tool = 'use_skill'");
+        set(calls[1], "tool = 'mail__send', risk = 'execute'");
+        set(calls[2], "tool = 'run_command', risk = 'execute', destination = '', started_at = 'x'");
+        e.st.data.conn().unwrap().execute("INSERT INTO call_images (tool_call_id, position, mime, data) VALUES (?1, 0, 'image/png', x'00')", [calls[3]]).unwrap();
+        assert_eq!(history::to_save(&stored(&e.st.data, id).unwrap(), m, ""), [&calls[2..3], &calls[4..19]].concat());
+
+        let at = |kind, url: &str| Endpoint { kind, base_url: url.into(), api_key: None };
+        let open = at(ProviderKind::Openai, "https://openrouter.ai/api/v1");
+        assert!(history::bills_again(&open, "mistralai/mistral-medium"));
+        assert!(!history::bills_again(&open, "anthropic/Claude-opus"));
+        assert!(!history::bills_again(&at(ProviderKind::Anthropic, "https://api.anthropic.com"), "other"));
+        assert!(!history::bills_again(&nowhere("http://localhost:11434"), m));
+        // Asked only where it is billed.
+        let asks = |url| format!("{:?}", build_context(Some(&e.project), None, &get(&e.st.data, id).unwrap(), &[], Some(PermissionLevel::Confirm), &nowhere(url), m)).contains("in the same answer");
+        assert_eq!((asks("https://openrouter.ai/api/v1"), asks("http://localhost:11434")), (true, false));
     }
 
     #[test]

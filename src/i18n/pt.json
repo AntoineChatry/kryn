@@ -1637,7 +1637,7 @@
   },
   "tools": {
     "removed": "não é mais enviado",
-    "removedHint": "Para liberar espaço no contexto, o Kryn não envia mais este resultado ao modelo. Ele continua aqui, e o modelo sabe que ele foi removido.",
+    "removedHint": "Para liberar espaço no contexto ou enviar menos tokens, o Kryn não envia mais este resultado ao modelo. Ele continua aqui, e o modelo sabe que ele foi removido.",
     "files_one": "{{count}} arquivo alterado",
     "files_other": "{{count}} arquivos alterados",
     "filesTitle": "Arquivos do projeto alterados durante a chamada",

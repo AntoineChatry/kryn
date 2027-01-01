@@ -308,11 +308,13 @@ mod tests {
         let go = |command: &str, stop: &CancellationToken| {
             run(&Check { command: command.into(), timeout_s: 30 }, dir, &Applied::default(), stop, &|_| {})
         };
-        let ok = go("where where", &CancellationToken::new()).unwrap();
+        // Only in this folder: all those of PATH may take long on a busy disk.
+        let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        let ok = go(&format!(r"where {system}\System32:where.exe"), &CancellationToken::new()).unwrap();
         assert!(ok.passed && ok.ending == Ending::Exited && ok.exit_code == Some(0), "{ok:?}");
         assert!(ok.output.to_lowercase().contains("where.exe"), "{}", ok.output);
 
-        let failed = go("where no-such-program-for-kryn", &CancellationToken::new()).unwrap();
+        let failed = go(&format!(r"where {system}\System32:no-such-program-for-kryn"), &CancellationToken::new()).unwrap();
         assert!(!failed.passed && failed.exit_code == Some(1), "{failed:?}");
 
         let stop = CancellationToken::new();
@@ -324,9 +326,8 @@ mod tests {
         assert!(e.contains("not found"), "{e}");
 
         // A full path, outside the folder: chosen by the user, so accepted (not for the agent).
-        let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
         for program in [format!(r"{system}\System32\where.exe"), format!(r"{system}\System32\where"), format!(r#""{system}\System32\where.exe""#)] {
-            let r = go(&format!("{program} where"), &CancellationToken::new()).unwrap();
+            let r = go(&format!(r"{program} {system}\System32:where.exe"), &CancellationToken::new()).unwrap();
             assert!(r.passed, "{program}: {r:?}");
         }
         let e = go(&format!(r"{system}\System32\no-such-program.exe"), &CancellationToken::new()).unwrap_err().to_string();

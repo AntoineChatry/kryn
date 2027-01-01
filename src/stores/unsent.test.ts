@@ -14,7 +14,7 @@ vi.mock("@/lib/ipc", () => ({
   },
   errorMessage: String,
 }));
-vi.mock("@/lib/settings", () => ({ KEYS: {}, settings: { set: () => undefined } }));
+vi.mock("@/lib/settings", () => ({ KEYS: {}, settings: { set: () => undefined, get: (_: string, or: unknown) => or } }));
 vi.mock("@/i18n", () => ({ t: (key: string) => key }));
 vi.mock("@/i18n/messages", () => ({ translateMessage: (text: string) => text }));
 vi.mock("./agents", () => ({ useAgents: { getState: () => ({ agents: [] }) } }));

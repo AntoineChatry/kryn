@@ -118,7 +118,7 @@ export function useSlashCommands(
         : {},
     list: found.length > 0 && (
       <div className="absolute bottom-full left-0 z-20 mb-1 w-96 max-w-full rounded-md border border-border bg-popover p-1 text-xs shadow-md">
-        <ul id={id} role="listbox" aria-label={t("slash.title")} className="max-h-60 overflow-auto">
+        <ul id={id} role="listbox" aria-label={t("slash.title")} className="max-h-[clamp(3.5rem,65cqh-10.5rem,15rem)] overflow-auto">
           {found.map((c, i) => (
             <li
               key={c.name}

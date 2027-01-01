@@ -1239,7 +1239,10 @@
     "retryHint": "The provider refused for now: Kryn asks it again by itself, up to 5 times. “Stop” gives up at once.",
     "focus": "One session",
     "grid": "Side by side",
-    "gridHint": "Up to 8 sessions side by side: click one in the list to add it",
+    "gridHint": "Up to 8 sessions side by side: click a session in the list to add it. Drag their borders to resize them, their headers to move them.",
+    "movePanel": "Drag to move this session: onto another one to exchange them, near an edge to place it there",
+    "resizePanel": "Drag to resize, double-click for equal sizes",
+    "showNext": "Show this session, then the next one at each click",
     "enlarge": "Show only this session",
     "closePanel": "Close this panel (the session goes on)",
     "status": {

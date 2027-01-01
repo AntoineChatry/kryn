@@ -1240,7 +1240,10 @@
     "retryHint": "Le fournisseur refuse pour le moment : Kryn lui redemande tout seul, 5 fois au plus. « Arrêter » abandonne tout de suite.",
     "focus": "Une session",
     "grid": "Côte à côte",
-    "gridHint": "Jusqu'à 8 sessions côte à côte : cliquez sur une session de la liste pour l'ajouter",
+    "gridHint": "Jusqu'à 8 sessions côte à côte : cliquez sur une session de la liste pour l'ajouter. Tirez les bordures pour les redimensionner, les en-têtes pour les déplacer.",
+    "movePanel": "Glissez pour déplacer cette session : sur une autre pour les échanger, près d'un bord pour la placer là",
+    "resizePanel": "Glissez pour redimensionner, double-cliquez pour des tailles égales",
+    "showNext": "Afficher cette session, puis la suivante à chaque clic",
     "enlarge": "Afficher seulement cette session",
     "closePanel": "Fermer ce panneau (la session continue)",
     "status": {

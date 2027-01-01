@@ -32,14 +32,14 @@ import { useProviders } from "@/stores/providers";
 import { cn } from "@/lib/utils";
 import { useCrowded } from "@/stores/preview";
 import { useCurrentProject, useProjects } from "@/stores/projects";
-import { columns } from "@/stores/session-panels";
+import { evenGrid, keepPanels, panelIds } from "@/stores/session-panels";
 import { type LastModel, useSessions } from "@/stores/sessions";
 import { useAgents } from "@/stores/agents";
 import { useDuels } from "@/stores/duels";
 import { useTerminals } from "@/stores/terminals";
 import { useUi } from "@/stores/ui";
-import { Conversation } from "./Conversation";
 import { Inspector } from "./Inspector";
+import { SessionGrid } from "./SessionGrid";
 import { ModelOrigin, ModelPicker } from "./ModelPicker";
 import { allowed, preferredAllowed, usualModel } from "./useChatModels";
 import { useWaits } from "./waits";
@@ -212,37 +212,57 @@ export function CopyWarning({ state, copy }: { state: WorktreeState; copy: Workt
 
 type View = "focus" | "grid";
 
-/** What runs, only the states that exist now. */
-function Counts() {
+/** Shows a session where it is: its panel may have been scrolled away, or its end, where it asks its questions. */
+function reveal(id: number, toEnd: boolean) {
+  const { selectedId, select } = useSessions.getState();
+  useDuels.getState().show(null);
+  const shown = document.querySelector(`[data-conversation="${id}"]`);
+  if (toEnd) shown?.querySelector("[data-messages]")?.scrollTo({ top: Number.MAX_SAFE_INTEGER });
+  if (toEnd || id === selectedId) shown?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  void select(id);
+}
+
+/** What runs, only the states that exist now. A click shows the sessions of a state one after the other. */
+function Counts({ onShow }: { onShow(): void }) {
   const { sessions, queued, retries } = useSessions(useShallow((s) => ({ sessions: s.sessions, queued: s.queued, retries: s.retries })));
   const running = sessions.filter((s) => s.status === "running");
-  const awaiting = running.filter((s) => s.awaiting).length;
-  const waits = running.filter((s) => !s.awaiting && queued.has(s.id)).length;
-  const busy = running.filter((s) => !s.awaiting && s.id in retries).length;
+  const awaiting = running.filter((s) => s.awaiting);
+  const waits = running.filter((s) => !s.awaiting && queued.has(s.id));
+  const busy = running.filter((s) => !s.awaiting && s.id in retries);
   const shown = [
-    { n: running.length - awaiting - waits, label: t("sessions.status.running"), dot: STATUS_DOT.running },
-    { n: awaiting, label: t("sessions.awaiting"), dot: "bg-warn animate-pulse" },
-    { n: waits, label: t("sessions.queued"), dot: QUEUED_DOT },
-    { n: busy, label: t("sessions.busy"), dot: QUEUED_DOT },
-  ].filter((x) => x.n > 0);
+    { of: running.filter((s) => !awaiting.includes(s) && !waits.includes(s)), label: t("sessions.status.running"), dot: STATUS_DOT.running },
+    { of: awaiting, label: t("sessions.awaiting"), dot: "bg-warn animate-pulse" },
+    { of: waits, label: t("sessions.queued"), dot: QUEUED_DOT },
+    { of: busy, label: t("sessions.busy"), dot: QUEUED_DOT },
+  ].filter((x) => x.of.length > 0);
   if (shown.length === 0) return null;
   return (
     <div className="flex shrink-0 flex-col gap-0.5 border-b border-border px-3 py-1.5 text-[0.6875rem] text-muted-foreground">
       {shown.map((x) => (
-        <span key={x.label} className="flex items-center gap-2">
-          <span className={cn("size-1.5 shrink-0 rounded-full", x.dot)} /> {x.n} · {x.label}
-        </span>
+        <button
+          key={x.label}
+          type="button"
+          title={t("sessions.showNext")}
+          onClick={() => {
+            const at = x.of.findIndex((s) => s.id === useSessions.getState().selectedId);
+            reveal(x.of[(at + 1) % x.of.length].id, true);
+            onShow();
+          }}
+          className="flex items-center gap-2 text-left hover:text-foreground"
+        >
+          <span className={cn("size-1.5 shrink-0 rounded-full", x.dot)} /> {x.of.length} · {x.label}
+        </button>
       ))}
     </div>
   );
 }
 
-function SessionList({ view, onView, onNew }: { view: View; onView(v: View): void; onNew(): void }) {
-  const { sessions, selectedId, panels } = useSessions(
-    useShallow((s) => ({ sessions: s.sessions, selectedId: s.selectedId, panels: s.panels })),
-  );
+/** `onShow`: a session was chosen, maybe the one already selected. */
+function SessionList({ view, onView, onNew, onShow }: { view: View; onView(v: View): void; onNew(): void; onShow(): void }) {
+  const { sessions, selectedId, grid } = useSessions(useShallow((s) => ({ sessions: s.sessions, selectedId: s.selectedId, grid: s.grid })));
+  const panels = panelIds(grid);
   const waits = useWaits();
-  const { select, remove, setPinned, setArchived, setSnoozed } = useSessions.getState();
+  const { remove, setPinned, setArchived, setSnoozed } = useSessions.getState();
   const { duels, shownId } = useDuels(useShallow((s) => ({ duels: s.duels, shownId: s.shownId })));
   const [foldedDuels, setFoldedDuels] = useState<ReadonlySet<number>>(new Set());
   const [confirm, setConfirm] = useState<Session | null>(null);
@@ -302,12 +322,16 @@ function SessionList({ view, onView, onNew }: { view: View; onView(v: View): voi
       <button
         type="button"
         onClick={() => {
-          useDuels.getState().show(null);
-          void select(s.id);
-          // Already selected, its panel may have been scrolled away.
-          if (s.id === selectedId) document.querySelector(`[data-conversation="${s.id}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+          reveal(s.id, false);
+          onShow();
         }}
-        title={`${sessionTitle(s.title)}\n${answers(s)} · ${s.model} · ${waits(s.id) ?? t(`sessions.status.${s.status}`)}`}
+        title={[
+          sessionTitle(s.title),
+          `${answers(s)} · ${s.model} · ${waits(s.id) ?? t(`sessions.status.${s.status}`)}`,
+          s.worktree && t("sessions.inCopy", { branch: s.worktree.branch }),
+        ]
+          .filter(Boolean)
+          .join("\n")}
         className={cn(
           "flex w-full flex-col gap-0.5 px-3 py-1.5 text-left hover:bg-accent/60",
           s.id === selectedId && shownId === null ? "bg-primary/10" : view === "grid" && panels.includes(s.id) && "bg-accent/40",
@@ -316,12 +340,9 @@ function SessionList({ view, onView, onNew }: { view: View; onView(v: View): voi
         <span className="flex items-center gap-2">
           <span className={cn("size-1.5 shrink-0 rounded-full", s.awaiting ? "bg-warn animate-pulse" : waits(s.id) ? QUEUED_DOT : STATUS_DOT[s.status])} />
           {s.pinned && <Pin className="-ml-1 size-3 shrink-0 text-muted-foreground" aria-label={t("sessions.pin")} />}
+          {/* Before the title: at the end, the buttons of the row cover it. */}
+          {s.worktree && <GitBranch className="-ml-0.5 size-3.5 shrink-0 text-muted-foreground" aria-label={t("sessions.inCopy", { branch: s.worktree.branch })} />}
           <span className="truncate pr-5">{sessionTitle(s.title)}</span>
-          {s.worktree && (
-            <span className="mr-5 ml-auto shrink-0 text-muted-foreground" title={t("sessions.inCopy", { branch: s.worktree.branch })}>
-              <GitBranch className="size-3.5" />
-            </span>
-          )}
         </span>
         <span className="truncate pl-3.5 text-[0.6875rem] text-muted-foreground">
           {s.awaiting ? (
@@ -417,7 +438,7 @@ function SessionList({ view, onView, onNew }: { view: View; onView(v: View): voi
           <MessageSquarePlus /> {t("sessions.newShort")}
         </Button>
       </div>
-      <Counts />
+      <Counts onShow={onShow} />
       <ul className="min-h-0 flex-1 overflow-y-auto py-1">
         {withDuels(
           sessions.filter((s) => !s.archived && s.snoozedUntil === null),
@@ -461,12 +482,16 @@ function SessionList({ view, onView, onNew }: { view: View; onView(v: View): voi
 
 export function SessionsPage() {
   const project = useCurrentProject();
-  const { sessions, selectedId, panels } = useSessions(useShallow((s) => ({ sessions: s.sessions, selectedId: s.selectedId, panels: s.panels })));
-  const { loadProject, select, closePanel } = useSessions.getState();
+  const { sessions, selectedId, grid } = useSessions(useShallow((s) => ({ sessions: s.sessions, selectedId: s.selectedId, grid: s.grid })));
+  const { loadProject, select } = useSessions.getState();
   const [view, setView_] = useState<View>(() => settings.get<View>(KEYS.sessionsView, "focus"));
-  const changeView = (v: View) => {
+  const setView = (v: View) => {
     settings.set(KEYS.sessionsView, v);
     setView_(v);
+  };
+  const changeView = (v: View) => {
+    setView(v);
+    if (v === "grid") useSessions.getState().showPanels();
   };
   const [creating, setCreating] = useState(false);
   const { listSide, inspectorSide, inspector: wanted } = useArrangement();
@@ -487,12 +512,7 @@ export function SessionsPage() {
     });
   }, [noInspector, listSide, inspectorSide, listRef, inspectorRef]);
   const selected = sessions.find((s) => s.id === selectedId) ?? null;
-  const shown =
-    view === "grid"
-      ? panels.flatMap((id) => sessions.find((s) => s.id === id) ?? [])
-      : selected
-        ? [selected]
-        : [];
+  const shown = view === "grid" ? keepPanels(grid, (id) => sessions.some((s) => s.id === id)) : evenGrid(selected ? [selected.id] : []);
 
   useEffect(() => {
     void loadProject(project?.id ?? null);
@@ -512,7 +532,7 @@ export function SessionsPage() {
     <>
       {listSide === "right" && separator}
       <Panel id="sessions" panelRef={listRef} defaultSize={settings.get<number | string>(KEYS.sessionsWidth, "14.375rem")} minSize={170} maxSize={380} groupResizeBehavior="preserve-pixel-size">
-        <SessionList view={view} onView={changeView} onNew={() => setCreating(true)} />
+        <SessionList view={view} onView={changeView} onNew={() => setCreating(true)} onShow={() => setCreating(false)} />
       </Panel>
       {listSide === "left" && separator}
     </>
@@ -554,40 +574,21 @@ export function SessionsPage() {
             }}
             onTogether={(ids) => {
               useDuels.getState().show(null);
-              changeView("grid");
-              void useSessions.getState().showTogether(ids);
+              useSessions.getState().showTogether(ids);
+              setView("grid");
             }}
           />
         ) : creating || !selected ? (
           <NewSession key={project?.id ?? 0} onCancel={selected || duel ? () => setCreating(false) : undefined} onStarted={() => setCreating(false)} />
         ) : (
-          <div
-            className={cn(
-              "grid h-full gap-px overflow-x-auto bg-border",
-              shown.length > 2 && "grid-rows-2",
-              shown.length > 2 && shown.length % 2 === 1 && "[&>:last-child]:col-span-2",
-            )}
-            // Beyond two columns, they keep a width that can be read, and the rest is reached by scrolling.
-            style={{ gridTemplateColumns: `repeat(${columns(shown.length)}, minmax(${columns(shown.length) > 2 ? "300px" : "0"}, 1fr))` }}
-          >
-            {shown.map((s) => (
-              <Conversation
-                key={s.id}
-                session={s}
-                panel={
-                  shown.length > 1
-                    ? {
-                        onEnlarge: () => {
-                          void select(s.id);
-                          changeView("focus");
-                        },
-                        onClose: () => closePanel(s.id),
-                      }
-                    : undefined
-                }
-              />
-            ))}
-          </div>
+          <SessionGrid
+            grid={shown}
+            sessions={sessions}
+            onEnlarge={(id) => {
+              void select(id);
+              changeView("focus");
+            }}
+          />
         )}
       </Panel>
       {inspectorSide === "right" && inspector}

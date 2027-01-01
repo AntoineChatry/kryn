@@ -178,6 +178,7 @@ html[data-density="comfortable"] {
 @layer base {
   * {
     @apply border-border outline-ring/50;
+    scrollbar-width: thin;
   }
   html,
   body,
@@ -186,6 +187,8 @@ html[data-density="comfortable"] {
   }
   html {
     @apply font-sans;
+    /* The bars of Windows are wide and light: they would cut the panels side by side. */
+    scrollbar-color: color-mix(in oklab, var(--muted-foreground) 60%, transparent) transparent;
   }
   body {
     @apply bg-background text-foreground;

@@ -1240,7 +1240,10 @@
     "retryHint": "O provedor recusa por enquanto: o Kryn pede de novo sozinho, no máximo 5 vezes. “Parar” desiste na hora.",
     "focus": "Uma sessão",
     "grid": "Lado a lado",
-    "gridHint": "Até 8 sessões lado a lado: clique em uma da lista para adicioná-la",
+    "gridHint": "Até 8 sessões lado a lado: clique em uma sessão da lista para adicioná-la. Arraste as bordas para redimensioná-las e os cabeçalhos para movê-las.",
+    "movePanel": "Arraste para mover esta sessão: sobre outra para trocá-las, perto de uma borda para colocá-la ali",
+    "resizePanel": "Arraste para redimensionar, clique duas vezes para tamanhos iguais",
+    "showNext": "Mostrar esta sessão e, a cada clique, a próxima",
     "enlarge": "Mostrar somente esta sessão",
     "closePanel": "Fechar este painel (a sessão continua)",
     "status": {

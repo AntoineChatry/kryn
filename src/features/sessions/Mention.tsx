@@ -101,7 +101,7 @@ export function useMentions(
     },
     list: (items.length > 0 || (looking && !files)) && (
       <div className="absolute bottom-full left-0 z-20 mb-1 w-96 max-w-full rounded-md border border-border bg-popover p-1 text-xs shadow-md">
-        <ul id={id} role="listbox" aria-label={t(session.projectId === null ? "chat.agents" : "chat.agentsAndFiles")} className="max-h-60 overflow-auto">
+        <ul id={id} role="listbox" aria-label={t(session.projectId === null ? "chat.agents" : "chat.agentsAndFiles")} className="max-h-[clamp(3.5rem,65cqh-10.5rem,15rem)] overflow-auto">
           {items.map((item, i) => (
             <li
               key={typeof item === "string" ? item : item.id}

@@ -248,7 +248,13 @@ function TaskEditor({
 }
 
 function TaskPill({ plan, task }: { plan: Plan; task: PlanTask }) {
-  if (task.awaiting) return <StatusPill tone="warn" label={t("sessions.awaiting")} />;
+  const session = task.sessionId;
+  if (task.awaiting && session !== null)
+    return (
+      <button type="button" title={t("plans.openSession")} onClick={() => void openSession(plan.projectId, session)} className="shrink-0 hover:underline">
+        <StatusPill tone="warn" label={t("sessions.awaiting")} />
+      </button>
+    );
   const blocked = task.status === "waiting" ? blockers(plan, task) : [];
   if (blocked.length > 0) return <StatusPill tone="warn" label={t("plans.blockedBy", { tasks: blocked.join(", ") })} />;
   const tone: Record<PlanTask["status"], StatusTone> = {

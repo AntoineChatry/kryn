@@ -1,5 +1,6 @@
 import { beforeEach, expect, test, vi } from "vitest";
 import type { Message, Session } from "@/lib/ipc";
+import { NO_PANEL } from "./session-panels";
 
 const db = vi.hoisted(() => ({ sessions: [] as unknown[], reads: [] as number[] }));
 vi.mock("@tauri-apps/api/core", () => ({
@@ -11,6 +12,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   },
 }));
 
+import { KEYS, settings } from "@/lib/settings";
 import { useSessions } from "./sessions";
 
 /** Session 1 asked an agent (101), which asked another one (102). */
@@ -24,9 +26,10 @@ const loaded = () => Object.keys(store().messages).map(Number);
 const settled = () => new Promise((r) => setTimeout(r));
 
 beforeEach(async () => {
+  settings.set(KEYS.sessionsView, "grid");
   db.sessions = [1, 2, 3].map((id) => session(id));
   db.reads = [];
-  useSessions.setState({ projectId: 1, sessions: [1, 2, 3].map((id) => session(id)), selectedId: null, panels: [], messages: {}, summaries: {}, toolUpdates: {} });
+  useSessions.setState({ projectId: 1, sessions: [1, 2, 3].map((id) => session(id)), selectedId: null, grid: NO_PANEL, messages: {}, summaries: {}, toolUpdates: {} });
   for (const id of [1, 2]) await store().select(id);
   for (const id of [101, 102]) await store().load(id);
 });

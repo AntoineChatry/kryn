@@ -126,7 +126,7 @@ export function SideChat({ session }: { session: Session }) {
           const el = e.currentTarget;
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
         }}
-        className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3"
+        className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3 wrap-break-word"
       >
         {side.questions.length === 0 && <p className="text-xs text-muted-foreground">{t("side.empty")}</p>}
         {side.questions.map((q) => (

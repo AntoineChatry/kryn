@@ -7,7 +7,7 @@ import type { SummaryAnswered } from "@/lib/summary";
 import { KEYS, settings } from "@/lib/settings";
 import { useAgents } from "./agents";
 import { applyDelta, keepSessions, sameSessions, upsertMessage, withTheirAgents } from "./session-messages";
-import { closePanel, MAX_PANELS, openPanel } from "./session-panels";
+import { closePanel, evenGrid, keepPanels, NO_PANEL, openPanel, panelIds, readGrid, type Grid } from "./session-panels";
 import { useDrafts } from "./drafts";
 import { useSide } from "./side";
 
@@ -33,8 +33,8 @@ interface SessionsState {
   projectId: number | null | undefined;
   sessions: Session[];
   selectedId: number | null;
-  /** Sessions shown side by side, the selected one included. */
-  panels: number[];
+  /** Sessions shown side by side, the selected one included, and their sizes. Kept for each project. */
+  grid: Grid;
   /** Running sessions that wait for their turn (see `Slots` in the backend). */
   queued: ReadonlySet<number>;
   /** Those whose provider is busy: when it is asked again, and what it answered. */
@@ -66,7 +66,11 @@ interface SessionsState {
   load(id: number): Promise<void>;
   closePanel(id: number): void;
   /** Shows these sessions, and only them, side by side. */
-  showTogether(ids: number[]): Promise<void>;
+  showTogether(ids: number[]): void;
+  /** Sizes and places of the sessions side by side, as the user puts them. */
+  arrange(grid: Grid): void;
+  /** Once the sessions are side by side: adds the selected one, and reads the conversations not loaded yet. */
+  showPanels(): void;
   /** Reads the list again: a session was made elsewhere. */
   refresh(): Promise<void>;
   create(providerId: number, model: string, agentId: number | null, ownCopy: boolean): Promise<Session | null>;
@@ -139,11 +143,11 @@ export const useSessions = create<SessionsState>((set, get) => {
 
   /** Sessions that work, any project: `sessions` only has those of the current one. */
   const working = new Set<number>();
-  /** Frees the conversations neither in a panel nor running: read again when they are shown. */
+  /** Frees the conversations neither shown, in a panel nor running: read again when they are shown. */
   const forgetHidden = () =>
     set((s) => {
       const running = s.sessions.filter((x) => x.status === "running").map((x) => x.id);
-      const kept = withTheirAgents(s.messages, [...s.panels, ...running, ...working, ...s.compacting]);
+      const kept = withTheirAgents(s.messages, [...panelIds(s.grid), ...(s.selectedId === null ? [] : [s.selectedId]), ...running, ...working, ...s.compacting]);
       return { messages: keepSessions(s.messages, kept), summaries: keepSessions(s.summaries, kept), toolUpdates: keepSessions(s.toolUpdates, kept) };
     });
 
@@ -265,11 +269,40 @@ export const useSessions = create<SessionsState>((set, get) => {
 
   const loading = new Set<number>();
 
+  const savedGrids = () => settings.get<Record<string, Grid>>(KEYS.sessionsGrids, {});
+  const savedGrid = () => {
+    const { projectId, sessions } = get();
+    return readGrid(savedGrids()[projectId ?? "none"], (id) => sessions.some((s) => s.id === id && !s.archived && !s.snoozedUntil));
+  };
+  /** The grid only compares the sessions of a duel: the one of the user is given back with the next session chosen. */
+  let comparing = false;
+  const saveGrid = () => {
+    if (comparing) return;
+    const { projectId, sessions } = get();
+    // Nothing is known of the project while its list is read: a session of the one before may still arrive.
+    if (projectId === undefined || sessions.length === 0) return;
+    const key = projectId ?? "none";
+    const grid = keepPanels(get().grid, (id) => sessions.some((s) => s.id === id));
+    if (savedGrids()[key] !== grid) settings.set(KEYS.sessionsGrids, { ...savedGrids(), [key]: grid });
+  };
+  /** Whether the sessions are shown side by side. Otherwise, choosing one leaves them as they were put. */
+  const together = () => settings.get<string>(KEYS.sessionsView, "focus") === "grid";
+  const ownGrid = () => {
+    comparing = false;
+    set({ grid: savedGrid() });
+  };
+  /** `but`: read by the caller. */
+  const loadPanels = (but?: number | null) => {
+    const missing = panelIds(get().grid).filter((id) => id !== but && !get().messages[id]);
+    // Some may have been closed meanwhile.
+    void Promise.all(missing.map((id) => get().load(id))).then(forgetHidden);
+  };
+
   return {
     projectId: undefined,
     sessions: [],
     selectedId: null,
-    panels: [],
+    grid: NO_PANEL,
     queued: new Set(),
     retries: {},
     messages: {},
@@ -285,24 +318,36 @@ export const useSessions = create<SessionsState>((set, get) => {
 
     async loadProject(projectId) {
       if (projectId === get().projectId && get().sessions.length > 0) return;
-      set({ projectId, sessions: [], selectedId: null, panels: [], error: null });
+      comparing = false;
+      set({ projectId, sessions: [], selectedId: null, grid: NO_PANEL, error: null });
       forgetHidden();
       try {
         const sessions = await ipc.sessionsList(projectId);
         if (get().projectId !== projectId) return;
         set({ sessions });
-        if (sessions[0]) await get().select(sessions[0].id);
+        comparing = false;
+        const grid = savedGrid();
+        set({ grid });
+        // Side by side, the last session that was there: another one would be added to them.
+        const first = (together() && sessions.find((s) => panelIds(grid).includes(s.id))) || sessions[0];
+        if (first) await get().select(first.id);
+        if (together() && get().projectId === projectId) get().showPanels();
       } catch (e) {
         fail(e);
       }
     },
 
     async select(id) {
+      if (comparing && (id === null || !panelIds(get().grid).includes(id))) {
+        ownGrid();
+        if (together()) loadPanels(id);
+      }
       set((s) => ({
         selectedId: id,
-        panels: id === null ? s.panels : openPanel(s.panels, id, s.selectedId),
+        grid: id === null || !together() ? s.grid : openPanel(s.grid, id, s.selectedId),
         error: s.error?.sessionId == null ? null : s.error,
       }));
+      saveGrid();
       forgetHidden();
       if (id !== null && !get().messages[id]) {
         try {
@@ -329,17 +374,29 @@ export const useSessions = create<SessionsState>((set, get) => {
     },
 
     closePanel(id) {
-      const { panels, next } = closePanel(get().panels, id);
-      set({ panels });
+      const { grid, next } = closePanel(get().grid, id);
+      get().arrange(grid);
       if (get().selectedId === id) void get().select(next);
       else forgetHidden();
     },
 
-    async showTogether(ids) {
+    arrange(grid) {
+      set({ grid });
+      saveGrid();
+    },
+
+    showPanels() {
+      const { grid, selectedId } = get();
+      if (selectedId !== null) get().arrange(openPanel(grid, selectedId, null));
+      loadPanels();
+    },
+
+    showTogether(ids) {
       if (ids.length === 0) return;
-      set({ panels: ids.slice(0, MAX_PANELS), selectedId: ids[0] });
-      for (const id of get().panels) await get().select(id);
-      await get().select(ids[0]);
+      comparing = true;
+      set({ grid: evenGrid(ids), selectedId: ids[0] });
+      loadPanels();
+      forgetHidden();
     },
 
     refresh: reloadList,
@@ -434,7 +491,7 @@ export const useSessions = create<SessionsState>((set, get) => {
         set((s) => {
           const { [id]: _waiting, ...waiting } = s.waiting;
           const { [id]: _back, ...givenBack } = s.givenBack;
-          return { sessions: s.sessions.filter((x) => x.id !== id), waiting, givenBack, panels: s.panels.filter((x) => x !== id) };
+          return { sessions: s.sessions.filter((x) => x.id !== id), waiting, givenBack, grid: closePanel(s.grid, id).grid };
         });
         later.delete(id);
         answering.delete(id);
@@ -442,7 +499,12 @@ export const useSessions = create<SessionsState>((set, get) => {
         setQueued(id, false);
         setRetry(id, null);
         forgetHidden();
-        if (get().selectedId === id) await get().select(get().panels[0] ?? get().sessions[0]?.id ?? null);
+        // The last one compared: one of the sessions of the user, another one would be added to them.
+        if (comparing && panelIds(get().grid).length === 0) {
+          ownGrid();
+          if (together()) loadPanels();
+        }
+        if (get().selectedId === id) await get().select(panelIds(get().grid)[0] ?? get().sessions[0]?.id ?? null);
       } catch (e) {
         fail(e);
       }

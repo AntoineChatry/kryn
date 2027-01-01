@@ -1,5 +1,5 @@
 import { Brain, Download, FileText, Image as ImageIcon, Maximize2, Paperclip, Pencil, Send, Square, SquareTerminal, X } from "lucide-react";
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
 import {
@@ -460,7 +460,7 @@ function Composer({ session, compact }: { session: Session; compact: boolean }) 
               void submit();
             }
           }}
-          className={cn("block max-h-60 w-full resize-y bg-transparent px-3 py-2 outline-none select-text placeholder:text-muted-foreground", compact ? "min-h-9" : "min-h-16")}
+          className={cn("block max-h-[min(15rem,35cqh)] w-full resize-y bg-transparent px-3 py-2 outline-none select-text placeholder:text-muted-foreground", compact ? "min-h-9" : "min-h-16")}
         />
         <Answerer agent={agy ? null : !running ? mentioned(text, agents, own) : waitsForEnd(session.id, text) ? named(text, agents) : null} session={session} />
         <div className="flex flex-wrap items-center gap-2 px-2 pb-2">
@@ -617,7 +617,7 @@ function ExportMenu({ session, onDone }: { session: Session; onDone(ok: boolean,
 }
 
 /** `panel`: shown next to other sessions, with less around it. */
-export function Conversation({ session, panel }: { session: Session; panel?: { onEnlarge(): void; onClose(): void } }) {
+export function Conversation({ session, panel }: { session: Session; panel?: { onEnlarge(): void; onClose(): void; onDrag(e: PointerEvent): void } }) {
   const hasCommands = useCommands(session.id).length > 0;
   const terminals = useTerminals();
   const commandsShown = terminals.open && terminals.active === AGENT_TAB;
@@ -685,7 +685,11 @@ export function Conversation({ session, panel }: { session: Session; panel?: { o
       onFocus={(e) => !selected && e.target.matches(":focus-visible") && void select(session.id)}
       className={cn("flex h-full min-h-0 min-w-0 flex-col", panel && "bg-background", panel && selected && "shadow-[inset_0_2px_0_var(--color-primary)]")}
     >
-      <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-3 py-1.5">
+      <div
+        title={panel && t("sessions.movePanel")}
+        onPointerDown={panel?.onDrag}
+        className={cn("flex min-h-11 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-3 py-1.5", panel && "cursor-grab touch-none")}
+      >
         <Title session={session} />
         <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground" title={session.agent?.systemPrompt}>
           <AgentTile role={session.agent?.role ?? null} look={session.agent} className="size-5 rounded" />
@@ -747,6 +751,7 @@ export function Conversation({ session, panel }: { session: Session; panel?: { o
         <div className="flex h-full flex-col @3xl:flex-row">
           <div
             ref={scroller}
+            data-messages
             onScroll={(e) => {
               const el = e.currentTarget;
               // Below the end only because the room has just changed: the observer goes back to it.
@@ -758,7 +763,7 @@ export function Conversation({ session, panel }: { session: Session; panel?: { o
             // `strict`: a letter typed below does not lay out the whole conversation again.
             className="min-h-0 min-w-0 flex-1 overflow-y-auto contain-strict"
           >
-            <div className="mx-auto flex max-w-[56.25rem] flex-col gap-3 px-4 py-4">
+            <div className="mx-auto flex max-w-[56.25rem] flex-col gap-3 px-4 py-4 wrap-break-word">
               {messages === undefined && <p className="text-muted-foreground">{t("common.loading")}</p>}
               {messages?.length === 0 && (
                 <p className="text-muted-foreground">
@@ -786,7 +791,7 @@ export function Conversation({ session, panel }: { session: Session; panel?: { o
       </div>
       {error && (
         <div className={cn("mx-3 mt-2 flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-destructive")}>
-          <span className="flex-1 text-xs select-text">{error}</span>
+          <span className="min-w-0 flex-1 text-xs wrap-anywhere select-text">{error}</span>
           <button type="button" onClick={() => clearError(session.id)} title={t("common.close")}>
             <X className="size-4" />
           </button>

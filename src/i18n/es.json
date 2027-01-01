@@ -1240,7 +1240,10 @@
     "retryHint": "El proveedor rechaza por ahora: Kryn se lo vuelve a pedir solo, 5 veces como máximo. «Detener» abandona enseguida.",
     "focus": "Una sesión",
     "grid": "Lado a lado",
-    "gridHint": "Hasta 8 sesiones lado a lado: haz clic en una de la lista para añadirla",
+    "gridHint": "Hasta 8 sesiones una al lado de otra: haz clic en una sesión de la lista para añadirla. Arrastra los bordes para cambiar su tamaño y los encabezados para moverlas.",
+    "movePanel": "Arrastra para mover esta sesión: sobre otra para intercambiarlas, cerca de un borde para colocarla ahí",
+    "resizePanel": "Arrastra para cambiar el tamaño, doble clic para tamaños iguales",
+    "showNext": "Mostrar esta sesión y, con cada clic, la siguiente",
     "enlarge": "Mostrar solo esta sesión",
     "closePanel": "Cerrar este panel (la sesión continúa)",
     "status": {

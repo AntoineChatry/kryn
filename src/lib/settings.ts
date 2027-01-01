@@ -45,6 +45,8 @@ export const KEYS = {
   inspectorWidth: "ui.inspector.width",
   /** Sessions screen: one session or several side by side ("focus" | "grid"). */
   sessionsView: "ui.sessions.view",
+  /** Those shown side by side and their sizes, by project ({ [id or "none"]: Grid }, see stores/session-panels.ts). */
+  sessionsGrids: "ui.sessions.grids",
   /** Bottom panel (terminals and commands of the agent): shown or not, height in pixels. */
   terminalOpen: "ui.terminal.open",
   terminalHeight: "ui.terminal.height",

@@ -1640,6 +1640,7 @@
   "tools": {
     "removed": "not sent any more",
     "removedHint": "To make room in the context or to send fewer tokens, Kryn no longer sends this result to the model. It stays here, and the model is told that it was removed.",
+    "removedContentHint": "To make room in the context or to send fewer tokens, Kryn no longer sends the content of this file to the model. It stays here, and the model is told to read the file again if it needs it.",
     "files_one": "{{count}} file changed",
     "files_other": "{{count}} files changed",
     "filesTitle": "Files of the project that changed during the call",

@@ -1,5 +1,6 @@
 import { Brain, Download, FileText, Image as ImageIcon, Maximize2, Paperclip, Pencil, Send, Square, SquareTerminal, X } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
+import { CopyButton } from "@/components/CopyButton";
 import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
 import {
@@ -92,7 +93,7 @@ function MetricsLine({ m }: { m: Message }) {
     cost !== null && `~${formatCost(cost, costs.currency, formatNumber)}`,
     x.finishReason === "length" && t("chat.cut"),
   ].filter(Boolean);
-  return <div className="mt-1.5 text-[0.6875rem] text-muted-foreground">{parts.join(" · ")}</div>;
+  return <span>{parts.join(" · ")}</span>;
 }
 
 /** At about 4 characters each. */
@@ -185,7 +186,10 @@ export const MessageView = memo(function MessageView({ m, session, onRestarted }
         </div>
       )}
       {m.metrics?.finishReason === "repeated" && <div className="mt-1.5 text-xs text-warn">{t("chat.repeated")}</div>}
-      <MetricsLine m={m} />
+      <div className="mt-1.5 flex items-center gap-3 text-[0.6875rem] text-muted-foreground empty:hidden">
+        {!live && m.content.trim() && <CopyButton text={m.content} />}
+        <MetricsLine m={m} />
+      </div>
     </div>
   );
 });

@@ -1641,6 +1641,7 @@
   "tools": {
     "removed": "ya no se envía",
     "removedHint": "Para hacer sitio en el contexto o enviar menos tokens, Kryn ya no envía este resultado al modelo. Sigue aquí, y el modelo sabe que se ha retirado.",
+    "removedContentHint": "Para hacer sitio en el contexto o enviar menos tokens, Kryn ya no envía el contenido de este archivo al modelo. Sigue aquí, y el modelo sabe que debe volver a leer el archivo si lo necesita.",
     "files_one": "{{count}} archivo modificado",
     "files_other": "{{count}} archivos modificados",
     "filesTitle": "Archivos del proyecto modificados durante la llamada",

@@ -415,6 +415,18 @@ struct ReasoningDetails {
     kind: Option<ProviderKind>,
 }
 
+impl Stored {
+    /// Whether its server gets this answer back as it gave it, calls included, or with a signature that
+    /// may cover them: the content of its calls cannot be left out.
+    pub(crate) fn is_tied(&self) -> bool {
+        self.reasoning.iter().flat_map(|r| &r.items).any(|i| {
+            i["functionCall"].is_object()
+                || matches!(i["type"].as_str(), Some("tool_use" | "function_call" | "reasoning.encrypted"))
+                || i["signature"].as_str().is_some_and(|s| !s.is_empty())
+        })
+    }
+}
+
 fn stored_from_row(r: &Row<'_>) -> rusqlite::Result<Stored> {
     let attachments: Vec<Attachment> = json_col(5, &r.get::<_, String>(5)?)?;
     let metrics: Option<String> = r.get(10)?;
@@ -5340,6 +5352,57 @@ mod tests {
         // Asked only where it is billed.
         let asks = |url| format!("{:?}", build_context(Some(&e.project), None, &get(&e.st.data, id).unwrap(), &[], Some(PermissionLevel::Confirm), &nowhere(url), m)).contains("in the same answer");
         assert_eq!((asks("https://openrouter.ai/api/v1"), asks("http://localhost:11434")), (true, false));
+    }
+
+    #[test]
+    fn the_content_of_old_written_files_goes_not_what_was_done() {
+        let e = env();
+        let db = &e.st.data;
+        let m = "qwen2.5-coder:7b";
+        let (id, calls) = read_files(&e, &[300; 25], 101_000);
+        let set = |id: i64, sql: &str| db.conn().unwrap().execute(&format!("UPDATE tool_calls SET {sql} WHERE id = {id}"), []).unwrap();
+        for c in &calls {
+            set(*c, &format!("tool = 'write_file', risk = 'write', result = 'File created.', args = json_object('path', 'f{c}.rs', 'content', '{}')", "y".repeat(20_000)));
+        }
+        set(calls[0], "status = 'denied'");
+        // Kept as the server gave them: its own copy of the call would go anyway.
+        let reasoning = |call: i64, item: serde_json::Value| {
+            let kept = json!({ "destination": "", "items": [item] }).to_string();
+            db.conn().unwrap().execute("UPDATE messages SET reasoning_details = ?1 WHERE id = (SELECT message_id FROM tool_calls WHERE id = ?2)", (kept, call)).unwrap();
+        };
+        reasoning(calls[1], json!({ "type": "function_call", "name": "write_file" }));
+        reasoning(calls[2], json!({ "type": "reasoning.text", "text": "t", "signature": "S" }));
+        reasoning(calls[3], json!({ "functionCall": { "name": "write_file" } }));
+        reasoning(calls[4], json!({ "type": "reasoning.text", "text": "t", "signature": null }));
+        let h = stored(db, id).unwrap();
+        // The last ten stay.
+        assert_eq!(history::to_save(&h, m, ""), calls[4..15]);
+        let (next, sent) = (history::next_request(&h, m, "").unwrap(), |h: &[Stored]| build_context(Some(&e.project), None, &get(db, id).unwrap(), h, Some(PermissionLevel::Confirm), &nowhere(""), m));
+        let old = history::to_remove(&h, m, "", 100_000);
+        assert_eq!(old, calls[4..16]);
+        let before = format!("{:?}", sent(&h));
+        history::remove(db, &old).unwrap();
+        let h = stored(db, id).unwrap();
+        let after = sent(&h);
+        let text = format!("{after:?}");
+        assert_eq!((before.matches(&"y".repeat(20_000)).count(), text.matches(&"y".repeat(20_000)).count()), (25, 13));
+        // No longer counted.
+        assert_eq!(history::next_request(&h, m, "").unwrap(), next - 12 * 5000);
+        let call = messages(db, id).unwrap().into_iter().flat_map(|m| m.tool_calls).find(|c| c.id == calls[4]).unwrap();
+        assert_eq!(call.args_for_model(""), json!({ "path": format!("f{}.rs", calls[4]) }));
+        let note = call.result_for_model("");
+        assert!(note.starts_with("File created.\n[The content") && note.contains("20000 characters") && note.contains("read the file"), "{note}");
+        // The session keeps it.
+        assert_eq!(call.args["content"].as_str().unwrap().len(), 20_000);
+        // Told as text, without tools, the same way.
+        let told = format!("{:?}", build_context(Some(&e.project), None, &get(db, id).unwrap(), &h, None, &nowhere(""), m));
+        assert_eq!((told.matches(&"y".repeat(20_000)).count(), told.matches("The content of this call was removed").count()), (13, 12));
+        // Undone, it is no longer on the disk: sent again. For another server, a secret file only tells that it was written.
+        let undone = ToolCallRecord { undone_at: Some("x".into()), ..call.clone() };
+        assert_eq!((undone.args_for_model(""), undone.result_for_model("")), (call.args.clone(), "File created.".to_owned()));
+        let secret = ToolCallRecord { target: Some(".env".into()), destination: Some("http://a".into()), args: json!({ "path": ".env", "content": "K=1" }), ..call };
+        assert!(secret.result_for_model("http://a").contains("read the file"));
+        assert_eq!((secret.args_for_model("http://b"), secret.result_for_model("http://b")), (json!({ "path": ".env" }), "File created.".to_owned()));
     }
 
     #[test]

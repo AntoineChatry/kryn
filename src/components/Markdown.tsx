@@ -1,7 +1,7 @@
-import { Check, Copy } from "lucide-react";
 import { memo, useEffect, useMemo, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { CopyButton } from "@/components/CopyButton";
 import { Diagram, measureText } from "@/components/Diagram";
 import { t } from "@/i18n";
 import { highlight } from "@/lib/highlight";
@@ -26,7 +26,6 @@ function textOf(n: HastNode): string {
 
 function CodeBlock({ code, lang, live }: { code: string; lang: string; live: boolean }) {
   const [html, setHtml] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
   const [asCode, setAsCode] = useState(false);
   const mermaid = lang === "mermaid" && !live;
   const drawing = useMemo(() => (mermaid ? draw(code, measureText) : null), [code, mermaid]);
@@ -59,19 +58,7 @@ function CodeBlock({ code, lang, live }: { code: string; lang: string; live: boo
             {asCode ? t("markdown.seeDiagram") : t("markdown.seeCode")}
           </button>
         )}
-        <button
-          type="button"
-          className="flex items-center gap-1 hover:text-foreground"
-          onClick={() => {
-            void navigator.clipboard.writeText(code).then(() => {
-              setCopied(true);
-              setTimeout(() => setCopied(false), 1500);
-            });
-          }}
-        >
-          {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-          {copied ? t("markdown.copied") : t("markdown.copy")}
-        </button>
+        <CopyButton text={code} />
       </div>
       {drawing && !asCode ? (
         <Diagram drawing={drawing} label={t("markdown.diagram")} />

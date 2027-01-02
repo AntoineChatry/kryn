@@ -499,6 +499,7 @@ function ReadConfirmation({ call }: { call: ToolCall }) {
 export function ToolCallView({ call, session }: { call: ToolCall; session: Session }) {
   const [open, setOpen] = useState(false);
   const change = isChange(call);
+  const removedHint = t(call.tool === "write_file" ? "tools.removedContentHint" : "tools.removedHint");
   const page = parsePage(call);
   const output = useSessions((s) => s.outputs[call.id]);
   if (isAgy(call)) return <AgyCall call={call} />;
@@ -531,7 +532,7 @@ export function ToolCallView({ call, session }: { call: ToolCall; session: Sessi
         <span className="ml-auto flex shrink-0 items-center gap-2">
           {call.scope && !change && <span className="text-[0.6875rem] text-warn">{t(`tools.scope.${call.scope}`)}</span>}
           {!change && call.files.length > 0 && <span className="text-[0.6875rem] text-warn">{t("tools.files", { count: call.files.length })}</span>}
-          {call.removedAt && <span className="text-[0.6875rem] text-muted-foreground" title={t("tools.removedHint")}>{t("tools.removed")}</span>}
+          {call.removedAt && <span className="text-[0.6875rem] text-muted-foreground" title={removedHint}>{t("tools.removed")}</span>}
           {call.review && <span className="text-[0.6875rem] text-warn" title={visibleText(call.review.reason)}>{t("tools.reviewed")}</span>}
           {call.risk && <span className="text-[0.6875rem] text-muted-foreground">{t(`tools.risk.${call.risk}`)}</span>}
           {call.undoneAt ? (
@@ -567,7 +568,7 @@ export function ToolCallView({ call, session }: { call: ToolCall; session: Sessi
         {call.result !== null && (
           <Block title={call.status === "done" || (command && call.startedAt && call.status !== "denied") ? t("tools.result") : t("tools.reason")} text={call.result} />
         )}
-        {call.removedAt && <p className="text-muted-foreground">{t("tools.removedHint")}</p>}
+        {call.removedAt && <p className="text-muted-foreground">{removedHint}</p>}
         {call.copied === false && <p className="text-muted-foreground">{t("tools.notCopied")}</p>}
         {!change && call.files.length > 0 && (
           <div className="flex flex-col gap-1">

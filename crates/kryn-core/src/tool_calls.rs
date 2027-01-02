@@ -547,7 +547,24 @@ impl ToolCallRecord {
         file && self.started_at.is_some() && self.target.is_some() && self.is_private(destination)
     }
 
+    /// The content it gave to a file, as this server gets it: it can be read again on the disk, unless
+    /// the user undid it.
+    fn written(&self, destination: &str) -> Option<&str> {
+        let wrote = self.tool == "write_file" && self.status == "done" && self.undone_at.is_none() && !self.is_withheld(destination);
+        self.args["content"].as_str().filter(|_| wrote)
+    }
+
+    /// What its removal takes out of the request, in characters, without its images.
+    pub(crate) fn removable_len(&self, destination: &str) -> usize {
+        self.written(destination).map_or_else(|| self.full_result(destination).len(), str::len)
+    }
+
+    /// The content removed is missing, not replaced by a note: a model that did the same in a new call
+    /// would be refused, instead of writing the note in a file.
     pub(crate) fn args_for_model(&self, destination: &str) -> Value {
+        if self.removed_at.is_some() && self.written(destination).is_some() {
+            return serde_json::json!({ "path": self.args["path"] });
+        }
         match (self.is_withheld(destination), &self.target) {
             (false, _) => self.args.clone(),
             (true, Some(path)) if !self.is_command() && !self.is_external() && !self.is_ask() && !self.is_page_act() && self.tool != "git_commit" => serde_json::json!({ "path": path }),
@@ -592,7 +609,14 @@ impl ToolCallRecord {
 
     pub(crate) fn result_for_model(&self, destination: &str) -> String {
         let full = self.full_result(destination);
-        if self.removed_at.is_none() || self.status != "done" || self.result.as_ref() != Some(&full) {
+        if let Some(text) = self.written(destination).filter(|_| self.removed_at.is_some()) {
+            return format!(
+                "{full}\n[The content of this call was removed by Kryn to make room: {} characters. If you still need it, read the file, and always before you change it.]",
+                text.chars().count()
+            );
+        }
+        // Of a file written, the result is never what was removed.
+        if self.removed_at.is_none() || self.status != "done" || self.tool == "write_file" || self.result.as_ref() != Some(&full) {
             return full;
         }
         let advice = match self.tool.as_str() {

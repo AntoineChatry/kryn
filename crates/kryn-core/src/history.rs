@@ -75,21 +75,23 @@ pub(crate) fn next_request(history: &[Stored], model: &str, destination: &str) -
         .iter()
         .flat_map(|s| &s.msg.tool_calls)
         .filter(|c| c.removed_at.as_deref().is_some_and(|r| r > last.msg.created_at.as_str()))
-        .map(|c| c.full_result(destination).len() + c.images * IMAGE_CHARS)
+        .map(|c| c.removable_len(destination) + c.images * IMAGE_CHARS)
         .sum();
     Some((sent + tokens(added)).saturating_sub((removed / REMOVED_CHARS) as u64))
 }
 
 /// Results that may be left out, the oldest first, with the size this server gets. Changes of files,
 /// commits, answers of other agents, refusals and errors stay: they say what happened, or cost a lot.
+/// Of a file written whole, its content goes, not its result.
 fn removable(history: &[Stored], recent: usize, destination: &str) -> Vec<(i64, usize)> {
     let with_calls: Vec<_> = history.iter().filter(|s| !s.msg.tool_calls.is_empty()).collect();
     let old = &with_calls[..with_calls.len().saturating_sub(recent)];
     old.iter()
-        .flat_map(|s| &s.msg.tool_calls)
-        .filter(|c| c.removed_at.is_none() && c.status == "done")
-        .filter(|c| !matches!(c.tool.as_str(), "edit_file" | "write_file" | "move_file" | "delete_file" | "git_commit" | "propose_plan" | "ask_agent"))
-        .map(|c| (c.id, c.full_result(destination).len() + c.images * IMAGE_CHARS))
+        .flat_map(|s| s.msg.tool_calls.iter().map(move |c| (s, c)))
+        .filter(|(_, c)| c.removed_at.is_none() && c.status == "done")
+        .filter(|(s, c)| c.tool != "write_file" || !s.is_tied())
+        .filter(|(_, c)| !matches!(c.tool.as_str(), "edit_file" | "move_file" | "delete_file" | "git_commit" | "propose_plan" | "ask_agent"))
+        .map(|(_, c)| (c.id, c.removable_len(destination) + c.images * IMAGE_CHARS))
         .filter(|(_, len)| *len >= MIN_CHARS)
         .collect()
 }
@@ -128,13 +130,13 @@ pub(crate) fn to_remove(history: &[Stored], model: &str, destination: &str, size
 /// All at once, and only if they are half of the request: what is left is then billed once without
 /// the cache, which the next 10 answers or so pay for when the cache costs a tenth.
 ///
-/// Only what can be read again, and the output of commands. Not a skill, which the work still follows.
+/// Only what can be read again, files written included, and the output of commands. Not a skill, which the work still follows.
 /// Nor an image: only the last ones are sent anyway.
 pub(crate) fn to_save(history: &[Stored], model: &str, destination: &str) -> Vec<i64> {
     let Some(next) = next_request(history, model, destination).filter(|n| *n >= LONG) else { return vec![] };
     let kept = |id: i64| {
         let c = history.iter().flat_map(|s| &s.msg.tool_calls).find(|c| c.id == id);
-        c.is_none_or(|c| c.images > 0 || c.tool == "use_skill" || (c.risk.as_deref() != Some("read") && c.tool != "run_command"))
+        c.is_none_or(|c| c.images > 0 || c.tool == "use_skill" || (c.risk.as_deref() != Some("read") && !matches!(c.tool.as_str(), "run_command" | "write_file")))
     };
     let mut old = removable(history, KEPT_ANSWERS, destination);
     old.retain(|(id, _)| !kept(*id));
